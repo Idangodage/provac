@@ -2,9 +2,10 @@
 
 /**
  * An Auto route preview's turned cassettes on the plan: each one's footprint
- * as it will be (dashed), where its pipes will leave it, a turn arrow, and
- * what the turn saves. Drawn in the drawing's own frame (inside an overlay
- * group that carries the view transform).
+ * as it will be (dashed), where its pipes will leave it, a turn arrow, and a
+ * short tag ("FDT28KXZE1 · turned 180°", placed by the plan's label placer;
+ * what the turn saves is in the review). Drawn in the drawing's own frame
+ * (inside an overlay group that carries the view transform).
  */
 import React from 'react';
 
@@ -28,7 +29,11 @@ function footprint(element: HvacElement): Point2D[] {
   });
 }
 
-export function UnitTurnGhosts({ turns, units, hpx }: { turns: readonly UnitTurn[]; units: readonly HvacElement[]; hpx: (n: number) => number }) {
+export function UnitTurnGhosts({ turns, units, hpx, tagFor }: {
+  turns: readonly UnitTurn[]; units: readonly HvacElement[]; hpx: (n: number) => number;
+  /** Where each turn's tag was placed, and its words (none: no room for it at this zoom). */
+  tagFor?: (unitId: string) => { point: Point2D; angleDeg: number; text: string } | null;
+}) {
   if (!turns.length) return null;
   const byId = new Map(units.map((unit) => [unit.id, unit]));
   return (
@@ -54,7 +59,11 @@ export function UnitTurnGhosts({ turns, units, hpx }: { turns: readonly UnitTurn
               <path d={pathData([bundle.point, { x: bundle.point.x + bundle.direction.x * hpx(26), y: bundle.point.y + bundle.direction.y * hpx(26) }])}
                 stroke={COLOR} strokeWidth={hpx(3)} strokeLinecap="round" />
             ) : null}
-            <Tag x={centre.x - unit.width / 2} y={centre.y - unit.depth / 2 - hpx(10)} text={unitTurnText(turn)} hpx={hpx} tone="ok" />
+            {(() => {
+              const tag = tagFor ? tagFor(turn.unitId)
+                : { point: { x: centre.x, y: centre.y - unit.depth / 2 - hpx(14) }, angleDeg: 0, text: unitTurnText(turn) };
+              return tag ? <Tag x={tag.point.x} y={tag.point.y} angle={tag.angleDeg} text={tag.text} hpx={hpx} tone="ok" /> : null;
+            })()}
           </g>
         );
       })}

@@ -7,6 +7,7 @@
  */
 import type { Point2D } from '../../../../types';
 import { HVAC_SERVICE_COLORS } from '../hvacServiceColors';
+import { estimatePlanTagTextPx, PLAN_TAG_FONT_PX } from '../labels/planLabelLayout';
 
 import { condensateFlowArrows, type CondensatePlanPresentation } from './condensatePlanPresentation';
 import type { CondensateFitting } from './condensateTypes';
@@ -26,22 +27,27 @@ export function pathData(points: readonly Point2D[]): string {
   return points.map((point, index) => `${index === 0 ? 'M' : 'L'}${point.x} ${point.y}`).join(' ');
 }
 
+/**
+ * A plan tag: one style for every service (planLabelLayout.ts sizes it the same way, so placed tags never overlap):
+ * a white pill, a thin border in the tone's colour, 11 px text, a soft shadow.
+ */
 export function Tag({ x, y, text, hpx, angle = 0, tone = 'info' }: {
   x: number; y: number; text: string; hpx: (n: number) => number; angle?: number; tone?: 'info' | 'ok' | 'warn' | 'bad' | 'pump';
 }) {
   const palette = {
-    info: { fill: TUBE.tagFill, stroke: TUBE.tagStroke, text: TUBE.text },
-    ok: { fill: '#f0fdf4', stroke: '#86efac', text: '#166534' },
-    warn: { fill: '#fefce8', stroke: '#fde047', text: '#854d0e' },
-    bad: { fill: '#fef2f2', stroke: '#fca5a5', text: '#991b1b' },
-    pump: { fill: '#eef2ff', stroke: '#a5b4fc', text: '#3730a3' },
+    info: { stroke: '#4ade80', text: TUBE.text },
+    ok: { stroke: '#5eead4', text: '#115e59' },
+    warn: { stroke: '#facc15', text: '#713f12' },
+    bad: { stroke: '#f87171', text: '#7f1d1d' },
+    pump: { stroke: '#a5b4fc', text: '#3730a3' },
   }[tone];
-  const width = hpx(text.length * 5.9 + 12);
-  const height = hpx(17);
+  const width = hpx(estimatePlanTagTextPx(text) + 12);
+  const height = hpx(18);
   return (
-    <g transform={`translate(${x} ${y}) rotate(${angle})`}>
-      <rect x={-width / 2} y={-height / 2} width={width} height={height} rx={hpx(4)} fill={palette.fill} stroke={palette.stroke} strokeWidth={hpx(1)} />
-      <text x={0} y={hpx(4)} textAnchor="middle" fontSize={hpx(10.5)} fontFamily="system-ui, sans-serif" fill={palette.text}>{text}</text>
+    <g transform={`translate(${x} ${y}) rotate(${angle})`} data-plan-tag={tone}>
+      <rect x={-width / 2} y={-height / 2 + hpx(1)} width={width} height={height} rx={hpx(5)} fill="rgba(15,23,42,0.10)" />
+      <rect x={-width / 2} y={-height / 2} width={width} height={height} rx={hpx(5)} fill="#ffffff" fillOpacity={0.97} stroke={palette.stroke} strokeWidth={hpx(1)} />
+      <text x={0} y={hpx(3.9)} textAnchor="middle" fontSize={hpx(PLAN_TAG_FONT_PX)} fontWeight={500} fontFamily="Inter, ui-sans-serif, system-ui, sans-serif" fill={palette.text}>{text}</text>
     </g>
   );
 }

@@ -25,6 +25,8 @@ import {
 } from '../../coordinateTransform';
 import { MM_TO_PX } from '../../scale';
 import { useCondensatePreviewStore } from '../condensate/condensatePreviewStore';
+import { usePlanLabelRegistry } from '../labels/planLabelRegistry';
+import { serviceLineObstacles } from '../labels/serviceLineObstacles';
 import type { HvacMoveBegin } from '../move/hvacMoveSession';
 import { pickWithModifier } from '../segments/piecePicking';
 import { sizesText, type HvacUnitSystem } from '../units/hvacUnits';
@@ -809,9 +811,15 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
     const sources: DuctTagSource[] = drawn.map(({ presentation, selected, draft }) => ({
       runId: presentation.id, service: presentation.service, status: presentation.status, selected, draft, tags: tagsIn(presentation.tags, settings.unitSystem),
     }));
-    return { placed: layoutDuctTags(sources, k, { measure: measureTagText, obstacles }), obstacles };
+    // Off the refrigerant lines and drains where a place allows (a pipe would cross the words out).
+    const softObstacles = serviceLineObstacles(hvacElements, k);
+    return { placed: layoutDuctTags(sources, k, { measure: measureTagText, obstacles, softObstacles }), obstacles };
   }, [settings, k, hvacElements, terminals, runs, replacedIds, selectedSet, previewPresentations]);
   tagLayoutRef.current = tagLayout;
+  // The other overlays' labels keep off the size tags (planLabelRegistry.ts).
+  useEffect(() => {
+    usePlanLabelRegistry.getState().setDuctTags(enabled ? tagLayout?.placed.map((tag) => tag.box) ?? [] : []);
+  }, [tagLayout, enabled]);
   const tagMarkup = useMemo(() => (tagLayout ? {
     committed: placedDuctTagMarkup(tagLayout.placed.filter((tag) => !tag.draft), k),
     preview: placedDuctTagMarkup(tagLayout.placed.filter((tag) => tag.draft), k),

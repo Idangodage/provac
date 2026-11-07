@@ -31,8 +31,13 @@ import { MM_TO_PX } from '../../scale';
 import { UnitTurnGhosts } from '../UnitTurnGhosts';
 import { useDuctGapStore } from '../duct/ductGapController';
 import { openEndsMarkup, segmentFocusMarkup } from '../duct/ductOverlayMarkup';
+import { FULL_TAG_MIN_K, polygonObstacle, type TagObstacle } from '../duct/ductTagLayout';
 import type { ScreenRect } from '../duct/popoverPlacement';
 import { useDuctBuilding } from '../duct/useDuctBuilding';
+import { PLAN_LEGEND_CLEAR } from '../labels/PlanLegend';
+import { layoutPlanLabels, type PlacedPlanLabel } from '../labels/planLabelLayout';
+import { markerObstacle, usePlanLabelRegistry } from '../labels/planLabelRegistry';
+import { serviceLineObstacles } from '../labels/serviceLineObstacles';
 import { pickWithModifier } from '../segments/piecePicking';
 import { domainOf, focusId, useSegmentUiStore, type SegmentFocus } from '../segments/segmentUiStore';
 
@@ -50,6 +55,7 @@ import {
   condensateRunOf,
 } from './condensatePieces';
 import { FittingGlyph, PipeTube, Tag, pathData } from './condensatePlanGlyphs';
+import { condensateLabelRequests, equipmentFootprints, turnTagText, type PreviewUnitTag } from './condensatePlanLabels';
 import {
   buildCondensatePlanPresentation,
   headMarginColor,
@@ -82,14 +88,16 @@ export interface CondensateOverlayProps {
   onEditPreviewChange?: (elements: HvacElement[] | null, removeIds: string[]) => void;
 }
 
-/** A fall tag is drawn on runs at least this long on screen. */
-const FALL_TAG_MIN_SCREEN_PX = 90;
+/** The plan's top-right corner (screen px) holds the view buttons and the Design checks pill: no label goes under it. */
+const TOP_RIGHT_CLEAR = { width: 290, height: 104 };
 
 export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateOverlayProps>(function CondensateOverlay(props, ref) {
   const { enabled, width, height, viewportZoom, panOffset, hvacElements, selectedIds, settings, interactive = false, onEditPreviewChange } = props;
   const gRef = useRef<SVGGElement | null>(null);
   // The drain tool's own layer (above the other overlays' hit targets), in the same frame.
   const toolGRef = useRef<SVGGElement | null>(null);
+  // The tags' own layer, above the refrigerant lines (so no line crosses their words), in the same frame.
+  const labelGRef = useRef<SVGGElement | null>(null);
   const liveViewportRef = useRef<FabricViewportMatrix | null>(null);
   const preview = useCondensatePreviewStore((state) => state.result);
   // An Auto route preview's turned cassettes (drawn here, in the drawing's frame, with the preview's drains).
@@ -102,7 +110,7 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
     if (!live.every(Number.isFinite)) return;
     liveViewportRef.current = live;
     const value = affineMatrixToSvg(fabricViewportToWorldSvgMatrix(live));
-    for (const target of [gRef.current, toolGRef.current]) {
+    for (const target of [gRef.current, toolGRef.current, labelGRef.current]) {
       if (target && target.getAttribute('transform') !== value) target.setAttribute('transform', value);
     }
   }, []);
@@ -265,8 +273,78 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
   }, []);
   useEffect(() => useDuctGapStore.subscribe(paintGapWay), [paintGapWay]);
 
-  if (!enabled || (!committed.length && !gullies.length && !preview && !drawing && !turnPreview?.turns.length)) return null;
+  // ---- Labels: every tag this overlay draws, placed together by the plan's label placer (planLabelLayout.ts), clear
+  // of the duct size tags and the check signs (planLabelRegistry.ts), the units and terminals, the plan's edges and its
+  // top-right buttons; a tag with no room waits until the user zooms in. ----
   const showDetail = k > 0.05;
+  const ductTagBoxes = usePlanLabelRegistry((state) => state.ductTags);
+  const markerSpots = usePlanLabelRegistry((state) => state.markers);
+  const footprints = useMemo(() => equipmentFootprints(hvacElements), [hvacElements]);
+  // The refrigerant lines, the preview's too: a tag keeps off them where it can.
+  const previewRefrigerant = useCondensatePreviewStore((state) => state.unified?.refrigerant?.elementsToAdd ?? null);
+  const refrigerantLines = useMemo(() => serviceLineObstacles([...hvacElements, ...(previewRefrigerant ?? [])], k, { drains: false }),
+    [hvacElements, previewRefrigerant, k]);
+  const previewUnitTags = useMemo<PreviewUnitTag[]>(() => {
+    if (!preview) return [];
+    return preview.perUnit.flatMap((unit) => {
+      const start = preview.elementsToAdd
+        .map((element) => element.properties.drainStart as { unitId?: string; point?: Point2D } | undefined)
+        .find((connection) => connection?.unitId === unit.unitId)?.point
+        ?? preview.unresolvedPaths.find((path) => path.unitId === unit.unitId)?.points[0];
+      return start ? [{ unitId: unit.unitId, label: unit.label, status: unit.status, liftMm: unit.liftMm, shortfallMm: unit.shortfallMm, start }] : [];
+    });
+  }, [preview]);
+  const turnTags = useMemo(() => (turnPreview?.turns ?? []).flatMap((turn) => {
+    const unit = turnPreview?.units.find((candidate) => candidate.id === turn.unitId);
+    if (!unit) return [];
+    const half = Math.max(unit.width, unit.depth) / 2;
+    return [{ unitId: turn.unitId, text: turnTagText(turn), centre: { x: unit.position.x + unit.width / 2, y: unit.position.y + unit.depth / 2 }, halfWidthMm: half, halfDepthMm: half }];
+  }), [turnPreview]);
+  const labels = useMemo(() => {
+    const placed = new Map<string, PlacedPlanLabel>();
+    if (!enabled || width <= 0 || height <= 0) return placed;
+    // Screen pixels to model millimetres (screen = (model × MM_TO_PX − pan) × zoom).
+    const toModel = (x: number, y: number) => ({ x: (x / viewportZoom + panOffset.x) / MM_TO_PX, y: (y / viewportZoom + panOffset.y) / MM_TO_PX });
+    const topLeft = toModel(4, 4);
+    const bottomRight = toModel(width - 4, height - 4);
+    const corner = toModel(width - TOP_RIGHT_CLEAR.width, TOP_RIGHT_CLEAR.height);
+    const cornerFar = toModel(width, 0);
+    const legendNear = toModel(0, height - PLAN_LEGEND_CLEAR.height);
+    const legendFar = toModel(PLAN_LEGEND_CLEAR.width, height);
+    const obstacles: TagObstacle[] = [
+      ...ductTagBoxes,
+      ...markerSpots.map((spot) => markerObstacle(spot, k)),
+      ...footprints.map((polygon) => polygonObstacle(polygon)),
+      polygonObstacle([{ x: corner.x, y: cornerFar.y }, { x: cornerFar.x, y: cornerFar.y }, { x: cornerFar.x, y: corner.y }, { x: corner.x, y: corner.y }]),
+      polygonObstacle([{ x: legendNear.x, y: legendNear.y }, { x: legendFar.x, y: legendNear.y }, { x: legendFar.x, y: legendFar.y }, { x: legendNear.x, y: legendFar.y }]),
+    ];
+    const gullyTags = showDetail ? gullies.map((gully) => {
+      const spec = readCondensateGullySpec(gully);
+      const text = spec.terminationKind === 'floor-gully' ? `${gully.label} · rim ${Math.round(spec.inletElevationMm)}`
+        : spec.terminationKind === 'stack-connection' ? `${gully.label} · stack @ ${Math.round(spec.inletElevationMm)}`
+          : `${gully.label} · outlet @ ${Math.round(spec.inletElevationMm)}`;
+      return { id: gully.id, text, point: spec.connectionPoint, clearancePx: Math.max((gully.depth / 2) * k, 10) };
+    }) : [];
+    const requests = condensateLabelRequests({
+      k, showDetail, showFallTags: settings.showFallTags, showLevelTags: settings.showLevelTags,
+      committed: committed.filter((entry) => !editIds.has(entry.id) && !(preview && replaced.has(entry.id)))
+        .map((view) => ({ view, selected: selectedSet.has(view.id) })),
+      editViews, previewViews: preview ? previewViews : [], gullies: gullyTags,
+      previewUnits: preview ? previewUnitTags : [], turns: turnTags,
+    });
+    for (const label of layoutPlanLabels(requests, k, {
+      obstacles, softObstacles: refrigerantLines, visible: { minX: topLeft.x, minY: topLeft.y, maxX: bottomRight.x, maxY: bottomRight.y },
+    })) {
+      placed.set(label.id, label);
+    }
+    return placed;
+  }, [enabled, width, height, viewportZoom, panOffset.x, panOffset.y, k, showDetail, ductTagBoxes, markerSpots, footprints, gullies, settings.showFallTags,
+    settings.showLevelTags, committed, editIds, preview, replaced, selectedSet, editViews, previewViews, previewUnitTags, turnTags, refrigerantLines]);
+  const unitTones = useMemo(() => new Map(previewUnitTags.map((unit) => [unit.unitId, unit.status === 'pumped' ? 'pump' as const : 'bad' as const])), [previewUnitTags]);
+  const toneOf = (id: string): 'info' | 'ok' | 'pump' | 'bad' => (id.startsWith('turn:') ? 'ok'
+    : id.startsWith('unit:') ? unitTones.get(id.slice(5)) ?? 'bad' : 'info');
+
+  if (!enabled || (!committed.length && !gullies.length && !preview && !drawing && !turnPreview?.turns.length)) return null;
   const matrix = liveViewportRef.current
     ? affineMatrixToSvg(fabricViewportToWorldSvgMatrix(liveViewportRef.current))
     : canvasTransformToSvgMatrix(view);
@@ -286,20 +364,12 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
                 <g key={entry.id}>
                   <PipeTube view={entry} hpx={hpx} k={k} selected={selected} showArrows={showDetail} />
                   {showDetail ? entry.fittings.map((fitting) => <FittingGlyph key={fitting.id} fitting={fitting} hpx={hpx} />) : null}
-                  {settings.showHangers && showDetail
+                  {settings.showHangers && k >= FULL_TAG_MIN_K
                     ? layoutCondensateSupports(entry.element, settings)
                       .filter((support) => support.orientation === 'horizontal')
                       .map((support, index) => (
                         <circle key={`h${index}`} cx={support.point.x} cy={support.point.y} r={hpx(2)} fill="#334155" />
                       ))
-                    : null}
-                  {settings.showFallTags && entry.fallTag && entry.fallTag.runLengthMm * k > FALL_TAG_MIN_SCREEN_PX
-                    ? <Tag x={entry.fallTag.point.x} y={entry.fallTag.point.y} angle={entry.fallTag.angleDeg} text={entry.fallTag.text} hpx={hpx} />
-                    : null}
-                  {settings.showLevelTags && (selected || k > 0.22)
-                    ? entry.levelTags.map((tag, index) => (
-                      <Tag key={index} x={tag.point.x + hpx(28)} y={tag.point.y - hpx(14)} text={tag.text} hpx={hpx} />
-                    ))
                     : null}
                 </g>
               );
@@ -309,20 +379,8 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
               <g key={`edit-${entry.id}`} data-testid={dragResult ? 'condensate-edit-ghost' : 'condensate-card-preview'}>
                 <PipeTube view={entry} hpx={hpx} k={k} selected={entry.id === editPipe?.id} showArrows={showDetail} />
                 {showDetail ? entry.fittings.map((fitting) => <FittingGlyph key={fitting.id} fitting={fitting} hpx={hpx} />) : null}
-                {settings.showFallTags && entry.fallTag && entry.fallTag.runLengthMm * k > FALL_TAG_MIN_SCREEN_PX
-                  ? <Tag x={entry.fallTag.point.x} y={entry.fallTag.point.y} angle={entry.fallTag.angleDeg} text={entry.fallTag.text} hpx={hpx} />
-                  : null}
               </g>
             ))}
-
-            {gullies.map((gully) => {
-              const spec = readCondensateGullySpec(gully);
-              if (!showDetail) return null;
-              const label = spec.terminationKind === 'floor-gully' ? `${gully.label} · rim ${Math.round(spec.inletElevationMm)}`
-                : spec.terminationKind === 'stack-connection' ? `${gully.label} · stack @ ${Math.round(spec.inletElevationMm)}`
-                  : `${gully.label} · outlet @ ${Math.round(spec.inletElevationMm)}`;
-              return <Tag key={gully.id} x={spec.connectionPoint.x} y={spec.connectionPoint.y + Math.max(gully.depth / 2, hpx(10)) + hpx(14)} text={label} hpx={hpx} />;
-            })}
 
             {preview ? (
               <g data-testid="condensate-preview">
@@ -331,9 +389,6 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
                     <PipeTube view={entry} hpx={hpx} k={k} selected={false} opacity={0.92} showArrows={showDetail}
                       colorFor={(run) => headMarginColor(slackLookup.get(`${Math.round(run.a.x)},${Math.round(run.a.y)}`) ?? 200)} />
                     {showDetail ? entry.fittings.map((fitting) => <FittingGlyph key={fitting.id} fitting={fitting} hpx={hpx} />) : null}
-                    {settings.showFallTags && entry.fallTag && entry.fallTag.runLengthMm * k > FALL_TAG_MIN_SCREEN_PX
-                      ? <Tag x={entry.fallTag.point.x} y={entry.fallTag.point.y} angle={entry.fallTag.angleDeg} text={entry.fallTag.text} hpx={hpx} />
-                      : null}
                   </g>
                 ))}
                 {preview.unresolvedPaths.map((path) => (
@@ -347,25 +402,9 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
                     </text>
                   </g>
                 ))}
-                {preview.perUnit.map((unit) => {
-                  const start = preview.elementsToAdd
-                    .map((element) => element.properties.drainStart as { unitId?: string; point?: Point2D } | undefined)
-                    .find((connection) => connection?.unitId === unit.unitId)?.point
-                    ?? preview.unresolvedPaths.find((path) => path.unitId === unit.unitId)?.points[0];
-                  if (!start) return null;
-                  const tone = unit.status === 'gravity' ? 'ok' : unit.status === 'pumped' ? 'pump' : 'bad';
-                  const text = unit.status === 'gravity' ? `${unit.label} · gravity`
-                    : unit.status === 'pumped' ? `${unit.label} · pump +${Math.round(unit.liftMm)}`
-                      : unit.status === 'infeasible' ? `${unit.label} · short ${unit.shortfallMm ?? '?'} mm` : `${unit.label} · skipped`;
-                  return (
-                    <g key={unit.unitId} opacity={highlightUnitId && highlightUnitId !== unit.unitId ? 0.45 : 1}>
-                      <Tag x={start.x} y={start.y - hpx(22)} text={text} hpx={hpx} tone={tone} />
-                    </g>
-                  );
-                })}
               </g>
             ) : null}
-            {turnPreview ? <UnitTurnGhosts turns={turnPreview.turns} units={turnPreview.units} hpx={hpx} /> : null}
+            {turnPreview ? <UnitTurnGhosts turns={turnPreview.turns} units={turnPreview.units} hpx={hpx} tagFor={() => null} /> : null}
             <g ref={focusRef} data-testid="condensate-segment-focus" style={{ pointerEvents: 'none' }} />
             {openEndMarkup ? <g data-testid="drain-open-ends" style={{ pointerEvents: 'none' }} dangerouslySetInnerHTML={{ __html: openEndMarkup }} /> : null}
             <g ref={gapWayRef} data-testid="drain-gap-way" style={{ pointerEvents: 'none' }} />
@@ -378,6 +417,21 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
         </svg>
         {editPipe && edit.model ? <CondensateEditBar pipe={editPipe} api={edit} /> : null}
       </div>
+      {labels.size ? (
+        // Every tag above the pipes (z 8) and under the check signs (z 12); each unit's preview tag (pump, short, skipped:
+        // the usual gravity drain has none) dims with the rest when another unit is picked out.
+        <div className="absolute left-0 top-0 z-[9]" style={{ width, height, pointerEvents: 'none' }} data-testid="plan-label-layer">
+          <svg width={width} height={height} style={{ display: 'block', pointerEvents: 'none' }}>
+            <g ref={labelGRef} transform={matrix}>
+              {[...labels.values()].map((label) => (
+                <g key={label.id} opacity={label.id.startsWith('unit:') && highlightUnitId && label.id !== `unit:${highlightUnitId}` ? 0.45 : 1}>
+                  <Tag x={label.point.x} y={label.point.y} angle={label.angleDeg} text={label.text} hpx={hpx} tone={toneOf(label.id)} />
+                </g>
+              ))}
+            </g>
+          </svg>
+        </div>
+      ) : null}
       {drawing ? (
         // The drain tool owns the pointer: above every plan overlay's hit targets (pipes, ducts, grips, design markers),
         // below the cards and chips.

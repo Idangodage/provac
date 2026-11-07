@@ -128,6 +128,7 @@ import { isDuctTerminalElement, listTerminalPorts, readDuctTerminalSpec } from "
 import { isDuctElement, readDuctRunSpec, roundLeg, type DuctPoint3 } from "./canvas/hvac/duct/ductTypes";
 import { useTerminalProposalStore } from "./canvas/hvac/duct/terminalProposalStore";
 import { useDuctBuilding } from "./canvas/hvac/duct/useDuctBuilding";
+import { PlanLegend } from "./canvas/hvac/labels/PlanLegend";
 import { DuctResizeGrips } from "./canvas/hvac/move/DuctResizeGrips";
 import { DuctResizeGrips3D } from "./canvas/hvac/move/DuctResizeGrips3D";
 import { HvacMoveGizmo3D } from "./canvas/hvac/move/HvacMoveGizmo3D";
@@ -3970,6 +3971,8 @@ export function DrawingCanvas({
             onBeginMove={tool === "select" && !isSpacePressed ? beginHvacMove : undefined}
             hiddenIds={movingIds ?? undefined}
           />
+          {/* The plan's colour key (and, in an Auto route preview, what its look means). */}
+          {!projectionViewOnly ? <PlanLegend hvacElements={hvacElements} /> : null}
           <DuctLegDimension enabled={!projectionViewOnly && tool === "select"} hidden={Boolean(movingIds)}
             width={hostWidth} height={hostHeight} viewportZoom={viewportZoom} panOffset={panOffset} hvacElements={hvacElements} />
           <DuctResizeGrips enabled={!projectionViewOnly && tool === "select" && !isSpacePressed}

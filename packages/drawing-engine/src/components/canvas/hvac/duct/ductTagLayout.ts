@@ -184,6 +184,11 @@ export interface DuctTagLayoutOptions {
   measure?: TextMeasure;
   /** Already on the plan: duct pieces, units, terminals and their tags, other labels (tags keep off them). */
   obstacles?: readonly TagObstacle[];
+  /**
+   * Kept off where a place allows (the refrigerant pipes and drains): a tag lies over one only when no place, in its
+   * full words or its size, clears it; it is never left out for them.
+   */
+  softObstacles?: readonly TagObstacle[];
 }
 
 /** Where a tag goes beside an anchor, on one side: clear of the duct's side by SIDE_GAP_PX. */
@@ -198,6 +203,7 @@ export function layoutDuctTags(sources: readonly DuctTagSource[], k: number, opt
   const measure = options.measure ?? estimateTagTextPx;
   const placed: PlacedDuctTag[] = [];
   const taken: TagObstacle[] = [...(options.obstacles ?? [])];
+  const soft = options.softObstacles ?? [];
   const queue = sources.flatMap((source, sourceIndex) => source.tags.map((tag, tagIndex) => ({ source, tag, order: sourceIndex * 1000 + tagIndex })))
     .sort((a, b) => Number(Boolean(b.source.selected)) - Number(Boolean(a.source.selected))
       || (b.tag.areaMm2 ?? 0) - (a.tag.areaMm2 ?? 0) || a.order - b.order);
@@ -208,20 +214,25 @@ export function layoutDuctTags(sources: readonly DuctTagSource[], k: number, opt
     const places = tag.anchors?.length ? tag.anchors.flatMap((anchor) => ([1, -1] as const).map((side) => ({ anchor, side })))
       : [{ anchor: null, side: 1 as const }];
     let chosen: PlacedDuctTag | null = null;
-    for (const text of texts) {
-      const textPx = measure(text);
-      // Along its own straight, or not at all; but a selected run's full tag is what the designer asked to read, so it
-      // may run past (it is placed before any other; outlines and labels still stop it).
-      const mustFit = !(source.selected && text === tag.text);
-      for (const { anchor, side } of places) {
-        if (mustFit && anchor && anchor.spanMm !== null && textPx / Math.max(k, 1e-6) > anchor.spanMm) continue;
-        const point = anchor ? tagPoint(anchor, side, k) : tag.point;
-        const angleDeg = anchor ? anchor.angleDeg : tag.angleDeg;
-        const box = tagTextBox(point, angleDeg, textPx, k);
-        const prepared = prepareBox(box);
-        if (taken.some((other) => preparedOverlaps(prepared, other))) continue;
-        chosen = { runId: source.runId, service: source.service, status: source.status, draft: Boolean(source.draft), point, angleDeg, text, full: text === tag.text, box };
-        break;
+    // Clear of the pipes and drains first; then, rather than left out, over them.
+    for (const clearOfSoft of soft.length ? [true, false] : [false]) {
+      for (const text of texts) {
+        const textPx = measure(text);
+        // Along its own straight, or not at all; but a selected run's full tag is what the designer asked to read, so it
+        // may run past (it is placed before any other; outlines and labels still stop it).
+        const mustFit = !(source.selected && text === tag.text);
+        for (const { anchor, side } of places) {
+          if (mustFit && anchor && anchor.spanMm !== null && textPx / Math.max(k, 1e-6) > anchor.spanMm) continue;
+          const point = anchor ? tagPoint(anchor, side, k) : tag.point;
+          const angleDeg = anchor ? anchor.angleDeg : tag.angleDeg;
+          const box = tagTextBox(point, angleDeg, textPx, k);
+          const prepared = prepareBox(box);
+          if (taken.some((other) => preparedOverlaps(prepared, other))) continue;
+          if (clearOfSoft && soft.some((other) => preparedOverlaps(prepared, other))) continue;
+          chosen = { runId: source.runId, service: source.service, status: source.status, draft: Boolean(source.draft), point, angleDeg, text, full: text === tag.text, box };
+          break;
+        }
+        if (chosen) break;
       }
       if (chosen) break;
     }

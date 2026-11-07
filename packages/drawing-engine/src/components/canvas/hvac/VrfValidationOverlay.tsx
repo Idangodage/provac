@@ -29,6 +29,7 @@ import {
 } from './checks/designCheckMarkers';
 import { goToElement, useDesignCheckUiStore } from './checks/designCheckUiStore';
 import { DESIGN_CHECK_COLORS } from './hvacServiceColors';
+import { usePlanLabelRegistry } from './labels/planLabelRegistry';
 import type { HvacMoveBegin } from './move/hvacMoveSession';
 import { toDisplayText } from './units/hvacUnits';
 import { useHvacUnitSystem } from './units/useHvacUnits';
@@ -206,6 +207,13 @@ export function VrfValidationOverlay({
     return clusterMarkers(onScreen, CLUSTER_RADIUS_PX);
   }, [markers, hiddenIds, panOffset.x, panOffset.y, viewportZoom, width, height, showMarkers, showOnDrawing, paused]);
   const hovered = hoverKey ? clusters.find((cluster) => cluster.key === hoverKey) ?? null : null;
+  // The plan's other labels keep off the signs (planLabelRegistry.ts); only the layer that draws them says where.
+  useEffect(() => {
+    if (showSummary) return;
+    usePlanLabelRegistry.getState().setMarkers(enabled
+      ? clusters.map((cluster) => ({ anchor: cluster.members[0]!.anchor, radiusPx: cluster.members.length > 1 ? 24 : 15 }))
+      : []);
+  }, [clusters, enabled, showSummary]);
 
   const cancelClose = () => {
     if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
