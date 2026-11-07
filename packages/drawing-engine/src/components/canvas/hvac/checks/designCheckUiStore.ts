@@ -1,11 +1,15 @@
 /**
  * How the user wants the design checks shown: notes (advisories) on the drawing or only in the list, markers on the
  * drawing at all, and which levels the list shows. Kept in the browser as a convenience (a private window starts
- * from the defaults: errors and warnings on the drawing, notes in the list).
+ * from the defaults: errors and warnings on the drawing, notes in the list). Also the element just gone to, which the
+ * drawing's marker layer pulses (not kept).
  */
 import { create } from 'zustand';
 
-import type { MarkerLevel } from './designCheckMarkers';
+import type { HvacElement } from '../../../../types';
+import { requestFrameModel } from '../viewFrameRequest';
+
+import { elementBounds, grownBounds, type MarkerLevel } from './designCheckMarkers';
 
 const KEY = 'provacx.designChecks.ui';
 
@@ -13,9 +17,12 @@ export interface DesignCheckUiState {
   showNotes: boolean;
   showOnDrawing: boolean;
   levels: Record<MarkerLevel, boolean>;
+  /** The element just gone to (the marker layer pulses it for a moment). */
+  pulse: { elementId: string; at: number } | null;
   setShowNotes: (value: boolean) => void;
   setShowOnDrawing: (value: boolean) => void;
   toggleLevel: (level: MarkerLevel) => void;
+  requestPulse: (elementId: string) => void;
 }
 
 type Stored = Pick<DesignCheckUiState, 'showNotes' | 'showOnDrawing' | 'levels'>;
@@ -52,8 +59,16 @@ export const useDesignCheckUiStore = create<DesignCheckUiState>((set, get) => {
   };
   return {
     ...read(),
+    pulse: null,
     setShowNotes: (value) => save({ showNotes: value }),
     setShowOnDrawing: (value) => save({ showOnDrawing: value }),
     toggleLevel: (level) => save({ levels: { ...get().levels, [level]: !get().levels[level] } }),
+    requestPulse: (elementId) => set({ pulse: { elementId, at: Date.now() } }),
   };
 });
+
+/** Takes the plan to an element (framed with room round it, clear of a panel `insetRightPx` wide) and pulses it. */
+export function goToElement(element: HvacElement, minSpanMm = 2500, insetRightPx = 0): void {
+  requestFrameModel({ ...grownBounds(elementBounds(element), minSpanMm), insetRightPx });
+  useDesignCheckUiStore.getState().requestPulse(element.id);
+}

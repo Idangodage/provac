@@ -98,5 +98,8 @@ describe('framing an area', () => {
     expect(screen(5000, 2500).y).toBeCloseTo(400, 5);
     const tiny = frameView({ minX: 0, minY: 0, maxX: 10, maxY: 10 }, 1000, 800, mmToPx);
     expect(tiny.viewportZoom * mmToPx).toBeCloseTo(0.25, 5);
+    // Clear of a 400 px panel at the right: centred in the 600 px left of it.
+    const beside = frameView({ minX: 0, minY: 0, maxX: 1000, maxY: 1000, insetRightPx: 400 }, 1000, 800, mmToPx);
+    expect((5000 * 0 + 500 * mmToPx - beside.pan.x) * beside.viewportZoom).toBeCloseTo(300, 5);
   });
 });

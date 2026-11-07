@@ -9,28 +9,25 @@
  * The summary pill and its list are the checks for the whole drawing.
  */
 import { Crosshair, MousePointer2, Wrench, X, ZoomIn } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { HvacElement, Point2D } from '../../../types';
-import type {
-  ValidationLevel,
-  VrfValidationIssue,
-  VrfValidationReport,
-} from '../../../vrf/rules/validation-engine';
+import type { VrfValidationIssue, VrfValidationReport } from '../../../vrf/rules/validation-engine';
 import { MM_TO_PX } from '../scale';
 
 import { CheckGlyph } from './checks/CheckGlyph';
+import { DesignChecksPanel, DesignChecksPill } from './checks/DesignChecksPanel';
 import { checkTitle } from './checks/designCheckCatalog';
+import { checkCounts } from './checks/designCheckGroups';
 import {
   boundsOfAnchors,
   checkMarkers,
   clusterMarkers,
-  elementBounds,
-  LEVEL_RANK,
+  elementAnchor,
   type MarkerCluster,
   type ScreenMarker,
 } from './checks/designCheckMarkers';
-import { useDesignCheckUiStore } from './checks/designCheckUiStore';
+import { goToElement, useDesignCheckUiStore } from './checks/designCheckUiStore';
 import { DESIGN_CHECK_COLORS } from './hvacServiceColors';
 import type { HvacMoveBegin } from './move/hvacMoveSession';
 import { toDisplayText } from './units/hvacUnits';
@@ -81,12 +78,6 @@ export function selectionAfterMarkerClick(current: readonly string[], elementId:
 
 function issueElement(issue: VrfValidationIssue, elements: HvacElement[]): HvacElement | null {
   return resolveVrfValidationIssueElement(issue, elements);
-}
-
-function grown(bounds: { minX: number; minY: number; maxX: number; maxY: number }, minSpanMm: number) {
-  const growX = Math.max(0, minSpanMm - (bounds.maxX - bounds.minX)) / 2;
-  const growY = Math.max(0, minSpanMm - (bounds.maxY - bounds.minY)) / 2;
-  return { minX: bounds.minX - growX, minY: bounds.minY - growY, maxX: bounds.maxX + growX, maxY: bounds.maxY + growY };
 }
 
 function CardButton({ onClick, children, primary = false, label }: { onClick: () => void; children: React.ReactNode; primary?: boolean; label?: string }) {
@@ -195,17 +186,12 @@ export function VrfValidationOverlay({
   const collapseButtonRef = useRef<HTMLButtonElement | null>(null);
   const [hoverKey, setHoverKey] = useState<string | null>(null);
   const closeTimer = useRef<number | null>(null);
-  const [pulse, setPulse] = useState<{ elementId: string; anchor: Point2D } | null>(null);
-  const visibleIssues = useMemo(
-    () => report.issues
-      .filter((issue) => issue.level !== 'information')
-      .sort((left, right) => LEVEL_RANK[left.level] - LEVEL_RANK[right.level]),
-    [report],
-  );
-  const markers = useMemo(
-    () => checkMarkers(report.issues, (issue) => issueElement(issue, hvacElements), { showNotes }),
-    [hvacElements, report, showNotes],
-  );
+  const pulseRequest = useDesignCheckUiStore((state) => state.pulse);
+  const [pulseShown, setPulseShown] = useState<string | null>(null);
+  const counts = useMemo(() => checkCounts(report.issues), [report]);
+  const total = counts.error + counts.warning + counts.advisory;
+  const resolve = useCallback((issue: VrfValidationIssue) => issueElement(issue, hvacElements), [hvacElements]);
+  const markers = useMemo(() => checkMarkers(report.issues, resolve, { showNotes }), [report, resolve, showNotes]);
   const clusters = useMemo(() => {
     if (!showMarkers || !showOnDrawing || paused) return [];
     const reach = 17;
@@ -234,37 +220,38 @@ export function VrfValidationOverlay({
     closeTimer.current = window.setTimeout(() => setHoverKey(null), 180);
   };
   useEffect(() => () => cancelClose(), []);
+  // The element just gone to (from a card or the panel) pulses for a moment.
   useEffect(() => {
-    if (!pulse) return undefined;
-    const timer = window.setTimeout(() => setPulse(null), 1800);
+    if (!pulseRequest) return undefined;
+    setPulseShown(pulseRequest.elementId);
+    const timer = window.setTimeout(() => setPulseShown(null), 1800);
     return () => window.clearTimeout(timer);
-  }, [pulse]);
+  }, [pulseRequest]);
   useEffect(() => {
-    if (!enabled || !showSummary || visibleIssues.length === 0 || paused) {
+    if (!enabled || !showSummary || total === 0 || paused) {
       setExpanded(false);
     }
-  }, [enabled, showSummary, visibleIssues.length, paused]);
+  }, [enabled, showSummary, total, paused]);
 
-  const goTo = (marker: ScreenMarker) => {
-    requestFrameModel(grown(elementBounds(marker.element), GO_TO_MIN_SPAN_MM));
-    setPulse({ elementId: marker.element.id, anchor: marker.anchor });
-  };
+  const goTo = (marker: ScreenMarker) => goToElement(marker.element, GO_TO_MIN_SPAN_MM);
 
   if (
     !enabled
     || paused
-    || visibleIssues.length === 0
+    || total === 0
     || (!showSummary && (!showMarkers || clusters.length === 0))
   ) return null;
-  const pulseAt = pulse ? {
-    x: -panOffset.x * viewportZoom + pulse.anchor.x * MM_TO_PX * viewportZoom,
-    y: -panOffset.y * viewportZoom + pulse.anchor.y * MM_TO_PX * viewportZoom,
+  const pulseElement = pulseShown && showMarkers ? hvacElements.find((element) => element.id === pulseShown) ?? null : null;
+  const pulseAnchor = pulseElement ? elementAnchor(pulseElement) : null;
+  const pulseAt = pulseAnchor ? {
+    x: -panOffset.x * viewportZoom + pulseAnchor.x * MM_TO_PX * viewportZoom,
+    y: -panOffset.y * viewportZoom + pulseAnchor.y * MM_TO_PX * viewportZoom,
   } : null;
   return (
     <div
       className="pointer-events-none absolute left-0 top-0 z-[12] overflow-hidden"
       style={{ width, height }}
-      aria-label={`${visibleIssues.length} design check${visibleIssues.length === 1 ? '' : 's'}`}
+      aria-label={`${total} design check${total === 1 ? '' : 's'}`}
     >
       {pulseAt ? (
         <span className="pointer-events-none absolute h-10 w-10 -translate-x-1/2 -translate-y-1/2" style={{ left: pulseAt.x, top: pulseAt.y }} aria-hidden="true">
@@ -340,119 +327,19 @@ export function VrfValidationOverlay({
           onFix={onApplyFix} />
       ) : null}
       {showSummary && (!expanded ? (
-        <button
-          ref={collapsedButtonRef}
-          type="button"
-          className={`pointer-events-auto absolute right-3 top-16 flex items-center gap-2 rounded-full border bg-white/95 px-3 py-1.5 text-[11px] font-semibold shadow-sm backdrop-blur transition-colors hover:bg-white ${
-            report.commitBlocked
-              ? 'border-rose-200 text-rose-700'
-              : 'border-amber-200 text-amber-700'
-          }`}
-          onClick={(event) => {
-            event.stopPropagation();
+        <DesignChecksPill counts={counts} buttonRef={collapsedButtonRef}
+          onOpen={() => {
             setExpanded(true);
             window.requestAnimationFrame(() => collapseButtonRef.current?.focus());
-          }}
-          aria-expanded={false}
-          aria-controls="vrf-validation-issues"
-          title={`${report.counts.error} errors, ${report.counts.warning} warnings. Show VRF checks.`}
-        >
-          <span
-            className={`h-2 w-2 rounded-full ${
-              report.commitBlocked ? 'bg-rose-600' : 'bg-amber-500'
-            }`}
-          />
-          <span>VRF checks</span>
-          <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-700">
-            {visibleIssues.length}
-          </span>
-        </button>
+          }} />
       ) : (
-        <section
-          id="vrf-validation-issues"
-          className="pointer-events-auto absolute right-3 top-16 w-72 max-w-[calc(100%-1.5rem)] overflow-hidden rounded-lg border border-slate-200 bg-white/95 text-slate-700 shadow-lg backdrop-blur"
-          aria-label="VRF validation issues"
-        >
-          <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
-            <div>
-              <div className="text-xs font-semibold uppercase tracking-wide text-slate-600">VRF checks</div>
-              <div className="text-[11px] text-slate-500">
-                {report.counts.error} errors · {report.counts.warning} warnings
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                  report.commitBlocked
-                    ? 'bg-rose-100 text-rose-700'
-                    : 'bg-amber-100 text-amber-700'
-                }`}
-              >
-                {report.commitBlocked ? 'Action needed' : 'Review'}
-              </span>
-              <button
-                ref={collapseButtonRef}
-                type="button"
-                className="rounded px-1.5 py-0.5 text-sm leading-none text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setExpanded(false);
-                  window.requestAnimationFrame(() => collapsedButtonRef.current?.focus());
-                }}
-                aria-label="Collapse VRF checks"
-                aria-expanded
-                aria-controls="vrf-validation-issues"
-              >
-                ×
-              </button>
-            </div>
-          </div>
-          <div className="max-h-44 overflow-y-auto py-1">
-            {visibleIssues.map((issue) => {
-              const element = issueElement(issue, hvacElements);
-              return (
-                <div
-                  key={issue.id}
-                  className="flex items-start gap-1 px-1 hover:bg-slate-50"
-                  title={text(issue.suggestedFix ?? issue.message)}
-                >
-                  <button
-                    type="button"
-                    disabled={!element}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      if (element) onSelectElement?.(element.id);
-                    }}
-                    className="flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left disabled:cursor-default"
-                  >
-                    <span
-                      className="mt-1 h-2 w-2 shrink-0 rounded-full"
-                      style={{ background: DESIGN_CHECK_COLORS[issue.level as ValidationLevel].fill }}
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-[10px] font-semibold text-slate-500">{checkTitle(issue.code)}</span>
-                      <span className="block text-[11px] leading-4 text-slate-700">{text(issue.message)}</span>
-                    </span>
-                  </button>
-                  {issue.fix && onApplyFix && (
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onApplyFix(issue);
-                      }}
-                      className="mt-1.5 shrink-0 rounded bg-sky-50 px-2 py-1 text-[10px] font-semibold text-sky-700 hover:bg-sky-100"
-                      title={issue.suggestedFix ? text(issue.suggestedFix) : 'Apply deterministic fix'}
-                      aria-label={`Apply fix for ${issue.code}: ${text(issue.message)}`}
-                    >
-                      Fix
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
+        <DesignChecksPanel issues={report.issues} resolve={resolve} height={height} text={text} closeButtonRef={collapseButtonRef}
+          onClose={() => {
+            setExpanded(false);
+            window.requestAnimationFrame(() => collapsedButtonRef.current?.focus());
+          }}
+          onSelectElement={(elementId) => onSelectElement?.(elementId)}
+          onApplyFix={onApplyFix} />
       ))}
     </div>
   );

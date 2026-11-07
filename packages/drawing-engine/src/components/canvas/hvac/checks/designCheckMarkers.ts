@@ -165,6 +165,13 @@ export function clusterMarkers(markers: readonly ScreenMarker[], radiusPx = 26):
   return clusters;
 }
 
+/** `bounds` grown about its centre to at least `minSpanMm` each way. */
+export function grownBounds(bounds: ModelBounds, minSpanMm: number): ModelBounds {
+  const growX = Math.max(0, minSpanMm - (bounds.maxX - bounds.minX)) / 2;
+  const growY = Math.max(0, minSpanMm - (bounds.maxY - bounds.minY)) / 2;
+  return { minX: bounds.minX - growX, minY: bounds.minY - growY, maxX: bounds.maxX + growX, maxY: bounds.maxY + growY };
+}
+
 /** The plan area to show for these markers: their anchors, grown to at least `minSpanMm` each way. */
 export function boundsOfAnchors(markers: readonly CheckMarker[], minSpanMm = 3000): ModelBounds {
   const xs = markers.map((marker) => marker.anchor.x);
