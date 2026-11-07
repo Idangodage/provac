@@ -1,5 +1,14 @@
 'use client';
 
+/**
+ * The design checks on the drawing: a small sign per element with checks (an error a red octagon, a warning an
+ * amber triangle; notes only when asked), merged into one count where they would overlap and parting as you zoom
+ * in (designCheckMarkers.ts). Hovering a sign opens a card: what the check is, on what, why, and Zoom to / Select /
+ * Fix. While an Auto route preview is open the checks wait: they describe the drawing before the route.
+ *
+ * The summary pill and its list are the checks for the whole drawing.
+ */
+import { Crosshair, MousePointer2, Wrench, X, ZoomIn } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { HvacElement, Point2D } from '../../../types';
@@ -10,16 +19,31 @@ import type {
 } from '../../../vrf/rules/validation-engine';
 import { MM_TO_PX } from '../scale';
 
+import { CheckGlyph } from './checks/CheckGlyph';
+import { checkTitle } from './checks/designCheckCatalog';
+import {
+  boundsOfAnchors,
+  checkMarkers,
+  clusterMarkers,
+  elementBounds,
+  LEVEL_RANK,
+  type MarkerCluster,
+  type ScreenMarker,
+} from './checks/designCheckMarkers';
+import { useDesignCheckUiStore } from './checks/designCheckUiStore';
+import { DESIGN_CHECK_COLORS } from './hvacServiceColors';
 import type { HvacMoveBegin } from './move/hvacMoveSession';
-import { readPipeRouteNodes3d } from './pipeRoute3d';
 import { toDisplayText } from './units/hvacUnits';
 import { useHvacUnitSystem } from './units/useHvacUnits';
+import { requestFrameModel } from './viewFrameRequest';
 import { resolveVrfValidationIssueElement } from './vrfValidationFixes';
 
 export interface VrfValidationOverlayProps {
   enabled: boolean;
   showMarkers?: boolean;
   showSummary?: boolean;
+  /** An Auto route preview is open (or being worked out): the checks describe the drawing before it, so they wait. */
+  paused?: boolean;
   width: number;
   height: number;
   viewportZoom: number;
@@ -39,82 +63,11 @@ export interface VrfValidationOverlayProps {
   hiddenIds?: ReadonlySet<string>;
 }
 
-const LEVEL_PRIORITY: Record<ValidationLevel, number> = {
-  error: 0,
-  warning: 1,
-  advisory: 2,
-  information: 3,
-};
-
-const LEVEL_STYLE: Record<ValidationLevel, { fill: string; ring: string; label: string }> = {
-  error: { fill: '#dc2626', ring: 'rgba(220,38,38,.24)', label: 'Error' },
-  warning: { fill: '#b45309', ring: 'rgba(180,83,9,.22)', label: 'Warning' },
-  advisory: { fill: '#2563eb', ring: 'rgba(37,99,235,.2)', label: 'Advisory' },
-  information: { fill: '#64748b', ring: 'rgba(100,116,139,.18)', label: 'Information' },
-};
-
-function midpoint(points: readonly Point2D[]): Point2D | null {
-  if (points.length === 0) return null;
-  if (points.length === 1) return points[0]!;
-  let total = 0;
-  const lengths: number[] = [];
-  for (let index = 1; index < points.length; index += 1) {
-    const length = Math.hypot(
-      points[index]!.x - points[index - 1]!.x,
-      points[index]!.y - points[index - 1]!.y,
-    );
-    lengths.push(length);
-    total += length;
-  }
-  if (total <= 1e-9) return points[0]!;
-  let remaining = total / 2;
-  for (let index = 0; index < lengths.length; index += 1) {
-    const length = lengths[index]!;
-    if (remaining > length) {
-      remaining -= length;
-      continue;
-    }
-    const start = points[index]!;
-    const end = points[index + 1]!;
-    const t = length <= 1e-9 ? 0 : remaining / length;
-    return { x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t };
-  }
-  return points[points.length - 1]!;
-}
-
-function readRoutePoints(element: HvacElement): Point2D[] {
-  const route3d = readPipeRouteNodes3d(element);
-  if (route3d.length > 0) return route3d.map(({ x, y }) => ({ x, y }));
-  const value = element.properties.routePoints;
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((candidate) => {
-    if (!candidate || typeof candidate !== 'object') return [];
-    const point = candidate as { x?: unknown; y?: unknown };
-    return typeof point.x === 'number' && typeof point.y === 'number'
-      ? [{ x: point.x, y: point.y }]
-      : [];
-  });
-}
-
-/**
- * Where an element's marker sits: on a run, its middle; on a unit or terminal,
- * its footprint's top-right corner, clear of the body a press drags.
- */
-function elementAnchor(element: HvacElement): Point2D {
-  const route = midpoint(readRoutePoints(element));
-  if (route) return route;
-  const centre = { x: element.position.x + element.width / 2, y: element.position.y + element.depth / 2 };
-  const angle = ((element.rotation ?? 0) * Math.PI) / 180;
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => {
-    const x = (sx! * element.width) / 2;
-    const y = (sy! * element.depth) / 2;
-    return { x: centre.x + x * cos - y * sin, y: centre.y + x * sin + y * cos };
-  });
-  // Top-right on screen (y runs down): the largest x − y.
-  return corners.reduce((best, corner) => (corner.x - corner.y > best.x - best.y ? corner : best));
-}
+/** Markers nearer than this on screen merge (px): a sign and its count badge. */
+const CLUSTER_RADIUS_PX = 30;
+/** Taking the user to an element shows at least this much round it (mm). */
+const GO_TO_MIN_SPAN_MM = 2500;
+const CARD_WIDTH_PX = 300;
 
 /**
  * The selection after a click on a marker: the element alone, or, with Shift,
@@ -130,11 +83,97 @@ function issueElement(issue: VrfValidationIssue, elements: HvacElement[]): HvacE
   return resolveVrfValidationIssueElement(issue, elements);
 }
 
+function grown(bounds: { minX: number; minY: number; maxX: number; maxY: number }, minSpanMm: number) {
+  const growX = Math.max(0, minSpanMm - (bounds.maxX - bounds.minX)) / 2;
+  const growY = Math.max(0, minSpanMm - (bounds.maxY - bounds.minY)) / 2;
+  return { minX: bounds.minX - growX, minY: bounds.minY - growY, maxX: bounds.maxX + growX, maxY: bounds.maxY + growY };
+}
+
+function CardButton({ onClick, children, primary = false, label }: { onClick: () => void; children: React.ReactNode; primary?: boolean; label?: string }) {
+  return (
+    <button type="button" onClick={(event) => { event.stopPropagation(); onClick(); }} aria-label={label}
+      className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${primary
+        ? 'bg-slate-900 text-white hover:bg-slate-700' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
+      {children}
+    </button>
+  );
+}
+
+/** The card a hovered sign opens: its checks in words, and where to go from there. */
+function CheckCard({ cluster, width, height, text, onEnter, onLeave, onClose, onGoTo, onSelect, onFix }: {
+  cluster: MarkerCluster; width: number; height: number; text: (message: string) => string;
+  onEnter: () => void; onLeave: () => void; onClose: () => void;
+  onGoTo: (marker: ScreenMarker) => void; onSelect: (marker: ScreenMarker) => void; onFix?: (issue: VrfValidationIssue) => void;
+}) {
+  const right = cluster.x + 20 + CARD_WIDTH_PX <= width - 8;
+  const left = right ? cluster.x + 20 : Math.max(8, cluster.x - 20 - CARD_WIDTH_PX);
+  const top = Math.max(8, Math.min(cluster.y - 22, height - 240));
+  const single = cluster.members.length === 1 ? cluster.members[0]! : null;
+  return (
+    <div role="dialog" aria-label={single ? `Checks on ${single.element.label}` : `${cluster.issueCount} checks here`}
+      data-testid="design-check-card"
+      className="pointer-events-auto absolute z-[2] overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-700 shadow-xl"
+      style={{ left, top, width: CARD_WIDTH_PX, maxHeight: Math.max(160, height - top - 8) }}
+      onPointerEnter={onEnter} onPointerLeave={onLeave} onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+      <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-3 py-2">
+        <div className="min-w-0">
+          <p className="truncate text-[12px] font-semibold text-slate-900">{single ? single.element.label || 'Element' : `${cluster.issueCount} checks here`}</p>
+          <p className="text-[10.5px] text-slate-500">{single
+            ? `${single.issues.length} check${single.issues.length === 1 ? '' : 's'}`
+            : `on ${cluster.members.length} items · zoom in to see each`}</p>
+        </div>
+        <button type="button" aria-label="Close" onClick={(event) => { event.stopPropagation(); onClose(); }}
+          className="-mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X size={13} /></button>
+      </div>
+      <div className="max-h-[260px] overflow-y-auto">
+        {single ? single.issues.slice(0, 4).map((issue) => (
+          <div key={issue.id} className="flex gap-2 px-3 py-2 [&+&]:border-t [&+&]:border-slate-100">
+            <CheckGlyph level={issue.level} size={15} className="mt-[1px] shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p className="text-[11.5px] font-semibold leading-4 text-slate-900">{checkTitle(issue.code)}</p>
+              <p className="mt-0.5 text-[11px] leading-4 text-slate-600">{text(issue.message)}</p>
+              {issue.suggestedFix ? <p className="mt-0.5 text-[10.5px] leading-4 text-slate-500">{text(issue.suggestedFix)}</p> : null}
+              {issue.fix && onFix ? (
+                <button type="button" onClick={(event) => { event.stopPropagation(); onFix(issue); }}
+                  className="mt-1 inline-flex items-center gap-1 rounded-md bg-sky-50 px-2 py-0.5 text-[10.5px] font-semibold text-sky-800 hover:bg-sky-100"
+                  aria-label={`Fix: ${checkTitle(issue.code)}`}><Wrench size={11} aria-hidden="true" /> Fix</button>
+              ) : null}
+            </div>
+          </div>
+        )) : cluster.members.slice(0, 6).map((member) => (
+          <button key={member.element.id} type="button" onClick={(event) => { event.stopPropagation(); onGoTo(member); }}
+            className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none">
+            <CheckGlyph level={member.level} size={14} className="mt-[1px] shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[11.5px] font-medium text-slate-900">{checkTitle(member.issues[0]!.code)}{member.issues.length > 1 ? ` +${member.issues.length - 1}` : ''}</span>
+              <span className="block truncate text-[10.5px] text-slate-500">{member.element.label || 'Element'}</span>
+            </span>
+          </button>
+        ))}
+        {single && single.issues.length > 4 ? <p className="px-3 pb-2 text-[10.5px] text-slate-500">and {single.issues.length - 4} more in Design checks</p> : null}
+        {!single && cluster.members.length > 6 ? <p className="px-3 pb-2 text-[10.5px] text-slate-500">and {cluster.members.length - 6} more</p> : null}
+      </div>
+      <div className="flex flex-wrap gap-1.5 border-t border-slate-100 bg-slate-50/70 px-3 py-2">
+        {single ? (
+          <>
+            <CardButton primary onClick={() => onGoTo(single)}><Crosshair size={12} aria-hidden="true" /> Zoom to</CardButton>
+            <CardButton onClick={() => onSelect(single)}><MousePointer2 size={12} aria-hidden="true" /> Select</CardButton>
+          </>
+        ) : (
+          <CardButton primary onClick={() => requestFrameModel(boundsOfAnchors(cluster.members, GO_TO_MIN_SPAN_MM))}><ZoomIn size={12} aria-hidden="true" /> Zoom in</CardButton>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Lightweight marker layer; validation remains headless and renderer-agnostic. */
 export function VrfValidationOverlay({
   enabled,
   showMarkers = true,
   showSummary = true,
+  paused = false,
   width,
   height,
   viewportZoom,
@@ -150,71 +189,132 @@ export function VrfValidationOverlay({
   // The checks' figures in the document's unit system (in IP each with its IP value).
   const system = useHvacUnitSystem();
   const text = (message: string) => toDisplayText(message, system);
+  const showNotes = useDesignCheckUiStore((state) => state.showNotes);
+  const showOnDrawing = useDesignCheckUiStore((state) => state.showOnDrawing);
   const collapsedButtonRef = useRef<HTMLButtonElement | null>(null);
   const collapseButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [hoverKey, setHoverKey] = useState<string | null>(null);
+  const closeTimer = useRef<number | null>(null);
+  const [pulse, setPulse] = useState<{ elementId: string; anchor: Point2D } | null>(null);
   const visibleIssues = useMemo(
     () => report.issues
       .filter((issue) => issue.level !== 'information')
-      .sort((left, right) => LEVEL_PRIORITY[left.level] - LEVEL_PRIORITY[right.level]),
+      .sort((left, right) => LEVEL_RANK[left.level] - LEVEL_RANK[right.level]),
     [report],
   );
-  const markers = useMemo(() => {
-    const byElement = new Map<string, { element: HvacElement; issues: VrfValidationIssue[] }>();
-    for (const issue of report.issues) {
-      if (issue.level === 'information') continue;
-      const element = issueElement(issue, hvacElements);
-      if (!element) continue;
-      const existing = byElement.get(element.id);
-      if (existing) existing.issues.push(issue);
-      else byElement.set(element.id, { element, issues: [issue] });
+  const markers = useMemo(
+    () => checkMarkers(report.issues, (issue) => issueElement(issue, hvacElements), { showNotes }),
+    [hvacElements, report, showNotes],
+  );
+  const clusters = useMemo(() => {
+    if (!showMarkers || !showOnDrawing || paused) return [];
+    const reach = 17;
+    const onScreen: ScreenMarker[] = [];
+    for (const marker of markers) {
+      if (hiddenIds?.has(marker.element.id)) continue;
+      const x = -panOffset.x * viewportZoom + marker.anchor.x * MM_TO_PX * viewportZoom;
+      const y = -panOffset.y * viewportZoom + marker.anchor.y * MM_TO_PX * viewportZoom;
+      if (x < -reach || x > width + reach || y < -reach || y > height + reach) continue;
+      onScreen.push({ ...marker, x, y });
     }
-    return [...byElement.values()].map(({ element, issues }) => ({
-      element,
-      issues: [...issues].sort((left, right) => LEVEL_PRIORITY[left.level] - LEVEL_PRIORITY[right.level]),
-      anchor: elementAnchor(element),
-    }));
-  }, [hvacElements, report]);
+    return clusterMarkers(onScreen, CLUSTER_RADIUS_PX);
+  }, [markers, hiddenIds, panOffset.x, panOffset.y, viewportZoom, width, height, showMarkers, showOnDrawing, paused]);
+  const hovered = hoverKey ? clusters.find((cluster) => cluster.key === hoverKey) ?? null : null;
 
+  const cancelClose = () => {
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+    closeTimer.current = null;
+  };
+  const open = (key: string) => {
+    cancelClose();
+    setHoverKey(key);
+  };
+  const closeSoon = () => {
+    cancelClose();
+    closeTimer.current = window.setTimeout(() => setHoverKey(null), 180);
+  };
+  useEffect(() => () => cancelClose(), []);
   useEffect(() => {
-    if (!enabled || !showSummary || visibleIssues.length === 0) {
+    if (!pulse) return undefined;
+    const timer = window.setTimeout(() => setPulse(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [pulse]);
+  useEffect(() => {
+    if (!enabled || !showSummary || visibleIssues.length === 0 || paused) {
       setExpanded(false);
     }
-  }, [enabled, showSummary, visibleIssues.length]);
+  }, [enabled, showSummary, visibleIssues.length, paused]);
+
+  const goTo = (marker: ScreenMarker) => {
+    requestFrameModel(grown(elementBounds(marker.element), GO_TO_MIN_SPAN_MM));
+    setPulse({ elementId: marker.element.id, anchor: marker.anchor });
+  };
 
   if (
     !enabled
+    || paused
     || visibleIssues.length === 0
-    || (!showSummary && (!showMarkers || markers.length === 0))
+    || (!showSummary && (!showMarkers || clusters.length === 0))
   ) return null;
+  const pulseAt = pulse ? {
+    x: -panOffset.x * viewportZoom + pulse.anchor.x * MM_TO_PX * viewportZoom,
+    y: -panOffset.y * viewportZoom + pulse.anchor.y * MM_TO_PX * viewportZoom,
+  } : null;
   return (
     <div
       className="pointer-events-none absolute left-0 top-0 z-[12] overflow-hidden"
       style={{ width, height }}
-      aria-label={`${visibleIssues.length} VRF validation issue${visibleIssues.length === 1 ? '' : 's'}`}
+      aria-label={`${visibleIssues.length} design check${visibleIssues.length === 1 ? '' : 's'}`}
     >
-      {showMarkers && markers.map(({ element, issues, anchor }) => {
-        if (hiddenIds?.has(element.id)) return null;
-        const level = issues[0]!.level;
-        const style = LEVEL_STYLE[level];
-        const left = -panOffset.x * viewportZoom + anchor.x * MM_TO_PX * viewportZoom;
-        const top = -panOffset.y * viewportZoom + anchor.y * MM_TO_PX * viewportZoom;
-        const markerExtent = 17;
-        if (
-          left < -markerExtent
-          || left > width + markerExtent
-          || top < -markerExtent
-          || top > height + markerExtent
-        ) return null;
-        const title = issues.map((issue) => `${issue.code}: ${text(issue.message)}`).join('\n');
+      {pulseAt ? (
+        <span className="pointer-events-none absolute h-10 w-10 -translate-x-1/2 -translate-y-1/2" style={{ left: pulseAt.x, top: pulseAt.y }} aria-hidden="true">
+          <span className="absolute inset-0 animate-ping rounded-full border-2 border-sky-500" />
+          <span className="absolute inset-2 rounded-full border-2 border-sky-500/70" />
+        </span>
+      ) : null}
+      {clusters.map((cluster) => {
+        const { level } = cluster;
+        if (cluster.members.length > 1) {
+          return (
+            <button
+              type="button"
+              key={`cluster-${cluster.key}`}
+              data-check-cluster={level}
+              className="pointer-events-auto absolute flex h-6 -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border bg-white/95 pl-1 pr-2 text-[11px] font-semibold tabular-nums text-slate-800 shadow-md backdrop-blur transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              style={{ left: cluster.x, top: cluster.y, borderColor: DESIGN_CHECK_COLORS[level].border }}
+              onPointerEnter={() => open(cluster.key)}
+              onPointerLeave={closeSoon}
+              onFocus={() => open(cluster.key)}
+              onBlur={closeSoon}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                requestFrameModel(boundsOfAnchors(cluster.members, GO_TO_MIN_SPAN_MM));
+              }}
+              onKeyDown={(event) => { if (event.key === 'Escape') setHoverKey(null); }}
+              aria-label={`${cluster.issueCount} checks on ${cluster.members.length} items here: zoom in`}
+            >
+              <CheckGlyph level={level} size={15} />
+              {cluster.issueCount}
+            </button>
+          );
+        }
+        const marker = cluster.members[0]!;
+        const { element, issues } = marker;
+        const titles = issues.map((issue) => checkTitle(issue.code)).join('; ');
         return (
           <button
             type="button"
             key={element.id}
-            className="pointer-events-auto absolute flex h-6 min-w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white shadow"
-            style={{ left, top, background: style.fill, boxShadow: `0 0 0 5px ${style.ring}` }}
-            title={title}
+            data-check-marker={level}
+            className="pointer-events-auto absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+            style={{ left: cluster.x, top: cluster.y, filter: 'drop-shadow(0 1px 1.5px rgba(15,23,42,0.35))' }}
+            onPointerEnter={() => open(cluster.key)}
+            onPointerLeave={closeSoon}
+            onFocus={() => open(cluster.key)}
+            onBlur={closeSoon}
             onPointerDown={(event) => {
-              // A drag that starts on the marker moves its element (the click still opens its issues).
+              // A drag that starts on the marker moves its element (the click still selects it).
               if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || !onBeginMove) return;
               if (onBeginMove({ pressedId: element.id, clientX: event.clientX, clientY: event.clientY })) event.stopPropagation();
             }}
@@ -222,12 +322,23 @@ export function VrfValidationOverlay({
               event.stopPropagation();
               onSelectElement?.(element.id, event.shiftKey || event.ctrlKey || event.metaKey);
             }}
-            aria-label={`${style.label} on ${element.label}: ${title}`}
+            onKeyDown={(event) => { if (event.key === 'Escape') setHoverKey(null); }}
+            aria-label={`${DESIGN_CHECK_COLORS[level].label} on ${element.label}: ${titles}`}
           >
-            {issues.length}
+            <CheckGlyph level={level} size={18} />
+            {issues.length > 1 ? (
+              <span className="absolute -right-1.5 -top-1.5 min-w-[14px] rounded-full bg-slate-900 px-[3px] text-center text-[9px] font-bold leading-[14px] text-white ring-1 ring-white">{issues.length}</span>
+            ) : null}
           </button>
         );
       })}
+      {hovered ? (
+        <CheckCard cluster={hovered} width={width} height={height} text={text}
+          onEnter={cancelClose} onLeave={closeSoon} onClose={() => setHoverKey(null)}
+          onGoTo={goTo}
+          onSelect={(marker) => onSelectElement?.(marker.element.id)}
+          onFix={onApplyFix} />
+      ) : null}
       {showSummary && (!expanded ? (
         <button
           ref={collapsedButtonRef}
@@ -299,7 +410,6 @@ export function VrfValidationOverlay({
           <div className="max-h-44 overflow-y-auto py-1">
             {visibleIssues.map((issue) => {
               const element = issueElement(issue, hvacElements);
-              const style = LEVEL_STYLE[issue.level];
               return (
                 <div
                   key={issue.id}
@@ -317,10 +427,10 @@ export function VrfValidationOverlay({
                   >
                     <span
                       className="mt-1 h-2 w-2 shrink-0 rounded-full"
-                      style={{ background: style.fill }}
+                      style={{ background: DESIGN_CHECK_COLORS[issue.level as ValidationLevel].fill }}
                     />
                     <span className="min-w-0">
-                      <span className="block text-[10px] font-semibold text-slate-500">{issue.code}</span>
+                      <span className="block text-[10px] font-semibold text-slate-500">{checkTitle(issue.code)}</span>
                       <span className="block text-[11px] leading-4 text-slate-700">{text(issue.message)}</span>
                     </span>
                   </button>

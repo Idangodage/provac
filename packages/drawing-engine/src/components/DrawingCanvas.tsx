@@ -170,6 +170,7 @@ import { domainOf, useSegmentUiStore, type SegmentFocus } from "./canvas/hvac/se
 import { applyRefrigerantProposal } from "./canvas/hvac/unifiedAutoRoute";
 import { unitConnectionReport } from "./canvas/hvac/unitConnectionReport";
 import { formatNumberIn, formatQuantity, sizesText } from "./canvas/hvac/units/hvacUnits";
+import { FRAME_MODEL_EVENT, frameView, type FrameModelRequest } from "./canvas/hvac/viewFrameRequest";
 import {
   buildVrfValidationFixCommand,
   resolveVrfValidationIssueElement,
@@ -2063,6 +2064,8 @@ export function DrawingCanvas({
   // way. Taken out in a 3D view it turns the view back to the plan; it is put down when another tool is taken or the
   // view leaves the plan.
   const drainDrawing = useDrainDrawStore((state) => state.armed || Boolean(state.session));
+  // An Auto route preview open (or being worked out): the design checks describe the drawing before it, so they wait.
+  const autoRoutePreviewOpen = useCondensatePreviewStore((state) => state.running || state.unified !== null);
   const onPlanRef = useRef(!projectionViewOnly);
   useEffect(() => {
     // Leaving the plan puts it down, not being out of it (it is taken out in 3D, then the view turns).
@@ -2303,6 +2306,21 @@ export function DrawingCanvas({
     });
     controller.setBoardView(pxPerMm, centerWorld.x, centerWorld.y, 0);
   }, [viewportZoom, panOffset.x, panOffset.y, hostWidth, hostHeight, hybridWebglAvailable, applyDerivedHybridView]);
+
+  // "Show this area" (viewFrameRequest.ts: the design checks' Zoom to): framed through the store view, which the bridge
+  // above hands to the camera, as the toolbar's zoom buttons do. On the plan only.
+  useEffect(() => {
+    const onFrame = (event: Event) => {
+      const bounds = (event as CustomEvent<FrameModelRequest>).detail;
+      if (!bounds || projectionViewOnly || hostWidth <= 0 || hostHeight <= 0) return;
+      const view = frameView(bounds, hostWidth, hostHeight, MM_TO_PX);
+      const storeZoom = view.viewportZoom / safePaperPerRealRatio;
+      setInteractionViewTransform(storeZoom, view.pan);
+      setViewTransform(storeZoom, view.pan);
+    };
+    window.addEventListener(FRAME_MODEL_EVENT, onFrame);
+    return () => window.removeEventListener(FRAME_MODEL_EVENT, onFrame);
+  }, [projectionViewOnly, hostWidth, hostHeight, safePaperPerRealRatio, setInteractionViewTransform, setViewTransform]);
 
   // 2D NAVIGATION FALLBACK. The camera owns navigation; with no WebGL there is no camera, so the plan is zoomed and
   // panned here instead: the wheel zooms about the pointer (within the camera's own limits), a middle-button drag,
@@ -3940,6 +3958,7 @@ export function DrawingCanvas({
             enabled={!projectionViewOnly}
             showMarkers={!drawingToolActive && !drainDrawing}
             showSummary={false}
+            paused={autoRoutePreviewOpen}
             width={hostWidth}
             height={hostHeight}
             viewportZoom={viewportZoom}
@@ -4028,6 +4047,7 @@ export function DrawingCanvas({
         <VrfValidationOverlay
           enabled={tool === "select"}
           showMarkers={false}
+          paused={autoRoutePreviewOpen}
           width={hostWidth}
           height={hostHeight}
           viewportZoom={viewportZoom}

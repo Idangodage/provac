@@ -28,6 +28,17 @@ export const HVAC_SERVICE_COLORS = {
 
 export type HvacService = keyof typeof HVAC_SERVICE_COLORS;
 
+/**
+ * The design checks' severities, after the safety-sign convention (ISO 7010 / ANSI Z535): an error red with a white
+ * mark, a warning amber-yellow with a dark mark, a note blue with a white mark. Amber, not the duct hangers' brown.
+ */
+export const DESIGN_CHECK_COLORS = {
+  error: { fill: '#dc2626', edge: '#ffffff', ink: '#ffffff', text: '#b91c1c', soft: '#fef2f2', border: '#fecaca', label: 'Error' },
+  warning: { fill: '#fbbf24', edge: '#b45309', ink: '#1c1917', text: '#92400e', soft: '#fffbeb', border: '#fde68a', label: 'Warning' },
+  advisory: { fill: '#2563eb', edge: '#ffffff', ink: '#ffffff', text: '#1d4ed8', soft: '#eff6ff', border: '#bfdbfe', label: 'Note' },
+  information: { fill: '#64748b', edge: '#ffffff', ink: '#ffffff', text: '#475569', soft: '#f8fafc', border: '#e2e8f0', label: 'Info' },
+} as const;
+
 /** The one colour that stands for a service in a legend, a tick or a dot. */
 export function serviceDotColor(service: HvacService): string {
   return HVAC_SERVICE_COLORS[service].dot;
