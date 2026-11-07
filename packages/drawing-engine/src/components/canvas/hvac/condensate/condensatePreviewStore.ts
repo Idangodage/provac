@@ -14,10 +14,10 @@ export interface CondensateProgress {
   stage: string;
   completed: number;
   total: number;
-  /** For the progress bar (autoRouteProgress.ts). */
+  /** For the progress bar (autoRouteProgress.ts): the share of the run's time gone, redrawn about four times a second. */
   fraction?: number;
+  /** About how long is left (ms); null until the estimate has settled. */
   timeLeftMs?: number | null;
-  estimatedAt?: number;
 }
 
 export interface AutoRouteSignatures {

@@ -88,23 +88,21 @@ function ServiceChip({ tick, checked, disabled, onToggle, duct }: { tick: Servic
   );
 }
 
-/** How far the run has got and, once it can tell, about how long it still takes. */
+/**
+ * How much of the run's time has gone and, once it can tell, about how long is left (autoRouteProgress.ts): redrawn
+ * about four times a second by the controller, each step eased over the next, so it moves steadily.
+ */
 function AutoRouteProgressBar({ progress }: { progress: CondensateProgress }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const percent = Math.round((progress.fraction ?? 0) * 100);
-  const timeLeft = progress.timeLeftMs === null || progress.timeLeftMs === undefined ? null
-    : Math.max(0, progress.timeLeftMs - Math.max(0, now - (progress.estimatedAt ?? now)));
+  const fraction = Math.max(0, Math.min(1, progress.fraction ?? 0));
+  const timeLeft = progress.timeLeftMs ?? null;
   return (
     <span className="flex shrink-0 items-center gap-1.5" data-testid="auto-route-progress">
-      <span role="progressbar" aria-label="Auto route progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+      {/* (100 only when the answer is there: the bar stops short of full until then.) */}
+      <span role="progressbar" aria-label="Auto route progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(fraction * 100)}
         className="block h-1.5 w-20 overflow-hidden rounded-full bg-slate-200">
-        <span className="block h-full rounded-full bg-teal-600 transition-[width] duration-300" style={{ width: `${percent}%` }} />
+        <span className="block h-full rounded-full bg-teal-600 transition-[width] duration-300 ease-linear" style={{ width: `${(fraction * 100).toFixed(1)}%` }} />
       </span>
-      {timeLeft !== null ? <span className="whitespace-nowrap text-[11px] tabular-nums text-slate-500">{formatAutoRouteTimeLeft(timeLeft)}</span> : null}
+      {timeLeft !== null && fraction < 1 ? <span className="whitespace-nowrap text-[11px] tabular-nums text-slate-500">{formatAutoRouteTimeLeft(timeLeft)}</span> : null}
     </span>
   );
 }

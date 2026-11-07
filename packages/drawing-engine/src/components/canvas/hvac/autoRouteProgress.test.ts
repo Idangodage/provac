@@ -1,88 +1,163 @@
 import { describe, expect, it } from 'vitest';
 
-import { autoRouteEstimator, formatAutoRouteTimeLeft } from './autoRouteProgress';
-import type { AutoRouteServices } from './unifiedAutoRoute';
+import { createAutoRouteProgress, formatAutoRouteTimeLeft } from './autoRouteProgress';
+import type { WorkEvent } from './autoRouteWork';
+import { WORK_MODEL } from './autoRouteWorkModel';
+import type { RunWorkStep } from './unifiedAutoRoute';
 
-const EVERYTHING: AutoRouteServices = { gas: true, liquid: true, condensate: true, supplyDuct: true, returnDuct: true };
-const WORK = { terminals: 20, units: 7 };
+/** A work event as a script says it: its time is the moment it is said, unless given. */
+type Said = { [K in WorkEvent['e']]: Omit<Extract<WorkEvent, { e: K }>, 'at'> & { at?: number } }[WorkEvent['e']];
 
-function clock(start = 1000) {
-  let time = start;
-  return { now: () => time, pass: (ms: number) => { time += ms; } };
+/**
+ * A run told by script: events said at given times (ms after the click), heard in time order as the bar is read, on
+ * a clock the test moves. The worker's clock starts with its run, 200 ms after the click here.
+ */
+function scripted(outline: RunWorkStep[] = [], pace: { speed?: number; speedWeightMs?: number } = {}) {
+  let time = 0;
+  // (The page works out the run's steps before the worker's first word, as the app does.)
+  const estimator = createAutoRouteProgress({ now: () => time, outline, ...pace });
+  const schedule: Array<{ at: number; events: Said[] }> = [];
+  const deliver = (until: number) => {
+    schedule.sort((a, b) => a.at - b.at);
+    while (schedule.length && schedule[0]!.at <= until) {
+      const { at, events } = schedule.shift()!;
+      time = at;
+      estimator.hearWork(events.map((event) => ({ ...event, at: (event.at ?? at) - 200 })) as WorkEvent[]);
+    }
+  };
+  const say = (at: number, events: Said[]) => { schedule.push({ at, events }); };
+  const read = (t: number) => {
+    deliver(t);
+    time = t;
+    return estimator.at(t);
+  };
+  const sample = (from: number, to: number, step = 100) => {
+    const out: Array<{ t: number; fraction: number; left: number | null }> = [];
+    for (let t = from; t <= to; t += step) {
+      const reading = read(t);
+      out.push({ t, fraction: reading.fraction, left: reading.timeLeftMs });
+    }
+    return out;
+  };
+  return { estimator, say, sample, read };
 }
 
-describe('Auto route progress', () => {
-  it('moves through the planned steps in order, and reaches the end', () => {
-    const { now } = clock();
-    const estimate = autoRouteEstimator(EVERYTHING, WORK, now);
-    const seen = [
-      estimate({ stage: 'Designing ducts', completed: 0, total: 0, step: 'ducts' }),
-      estimate({ stage: 'Ducts', completed: 1, total: 3, step: 'ducts' }),
-      estimate({ stage: 'Refrigerant', completed: 0, total: 0, step: 'refrigerant' }),
-      estimate({ stage: 'Refrigerant', completed: 5, total: 7, step: 'refrigerant' }),
-      estimate({ stage: 'Condensate', completed: 1, total: 2, step: 'condensate' }),
-      estimate({ stage: 'Clashes', completed: 1, total: 1, step: 'audit' }),
-    ].map((entry) => entry.fraction);
-    expect(seen).toEqual([...seen].sort((a, b) => a - b));
-    expect(seen[0]).toBeLessThan(0.01);
-    expect(seen.at(-1)).toBe(0.97);
+/** Two duct units of 3 + 3 terminals, the audit, the hand-over: as planned, each piece as long as the model expects. */
+function ductRunAsExpected(slowdown = 1, pace: { speed?: number; speedWeightMs?: number } = {}) {
+  const run = scripted([
+    { id: 'ducts', kind: 'ducts', f: { ducted: 2, supply: 6, return: 6, shape: 2 } },
+    { id: 'audit', kind: 'audit', f: { elements: 20 } },
+    { id: 'finish', kind: 'finish', f: { elements: 20 } },
+  ], pace);
+  const unitMs = (index: number) => {
+    const service = WORK_MODEL.ductUnit.base + WORK_MODEL.ductUnit.perTerminal * 3 ** WORK_MODEL.ductUnit.power;
+    return 2 * service * (WORK_MODEL.ductUnit.shape[2] ?? 1) * (1 + WORK_MODEL.ductUnit.laterUnit * index) * slowdown;
+  };
+  run.say(200, [
+    { e: 'piece', id: 'ducts', kind: 'ducts', f: { ducted: 2, supply: 6, return: 6, shape: 2 } },
+    { e: 'piece', id: 'audit', kind: 'audit', f: { elements: 20 } },
+    { e: 'piece', id: 'finish', kind: 'finish', f: { elements: 20 } },
+    { e: 'begin', id: 'ducts' },
+    { e: 'piece', id: 'ducts/as-placed', kind: 'duct-pass', parent: 'ducts' },
+    { e: 'begin', id: 'ducts/as-placed' },
+    { e: 'piece', id: 'ducts/as-placed/u:a', kind: 'duct-unit', parent: 'ducts/as-placed', f: { supply: 3, return: 3, shape: 2, index: 0 } },
+    { e: 'piece', id: 'ducts/as-placed/u:b', kind: 'duct-unit', parent: 'ducts/as-placed', f: { supply: 3, return: 3, shape: 2, index: 1 } },
+    { e: 'begin', id: 'ducts/as-placed/u:a' },
+  ]);
+  let t = 200;
+  const a = unitMs(0);
+  run.say(t + a / 2, [{ e: 'tick', id: 'ducts/as-placed/u:a', done: 0.5 }]);
+  t += a;
+  run.say(t, [{ e: 'end', id: 'ducts/as-placed/u:a' }, { e: 'begin', id: 'ducts/as-placed/u:b' }]);
+  const b = unitMs(1);
+  run.say(t + b / 2, [{ e: 'tick', id: 'ducts/as-placed/u:b', done: 0.5 }]);
+  t += b;
+  run.say(t, [{ e: 'end', id: 'ducts/as-placed/u:b' }, { e: 'end', id: 'ducts/as-placed' }, { e: 'end', id: 'ducts' }, { e: 'begin', id: 'audit' }]);
+  t += (WORK_MODEL.audit.base + WORK_MODEL.audit.perElement * 20) * slowdown;
+  run.say(t, [{ e: 'end', id: 'audit' }, { e: 'fact', name: 'answer-elements', value: 10 }, { e: 'begin', id: 'finish' }]);
+  t += (WORK_MODEL.finish.base + WORK_MODEL.finish.perElement * 10) * slowdown;
+  return { run, end: t };
+}
+
+describe('The Auto route progress bar', () => {
+  it('moves from the click, never back, never standing still, and is full only when the answer is there', () => {
+    const { run, end } = ductRunAsExpected();
+    const readings = run.sample(0, end - 1, 50);
+    for (let index = 1; index < readings.length; index += 1) {
+      expect(readings[index]!.fraction).toBeGreaterThan(readings[index - 1]!.fraction);
+    }
+    expect(readings.at(-1)!.fraction).toBeLessThan(1);
+    run.estimator.finish(end);
+    expect(run.estimator.at(end + 10).fraction).toBe(1);
   });
 
-  it('starts at the start, with the cassettes being turned', () => {
-    const { now } = clock();
-    const estimate = autoRouteEstimator(EVERYTHING, WORK, now);
-    expect(estimate({ stage: 'Turning cassettes', completed: 0, total: 0, step: 'turns' }).fraction).toBe(0);
-    expect(estimate({ stage: 'Designing ducts', completed: 0, total: 0, step: 'ducts' }).fraction).toBeLessThan(0.01);
+  it('on a run that goes as expected, shows the share of its time gone', () => {
+    const { run, end } = ductRunAsExpected();
+    const worst = Math.max(...run.sample(0, end, 50).map((reading) => Math.abs(reading.fraction - reading.t / end)));
+    expect(worst).toBeLessThan(0.05);
   });
 
-  it('only counts the services ticked', () => {
-    const { now } = clock();
-    const ducts = autoRouteEstimator({ gas: false, liquid: false, condensate: false, supplyDuct: true }, WORK, now);
-    expect(ducts({ stage: 'Ducts', completed: 3, total: 6, step: 'ducts' }).fraction).toBeGreaterThan(0.45);
-    const pipes = autoRouteEstimator({ gas: true, liquid: true, condensate: false }, WORK, now);
-    expect(pipes({ stage: 'Refrigerant', completed: 7, total: 7, step: 'refrigerant' }).fraction).toBeGreaterThan(0.95);
+  it('on a computer twice as slow, its pace remembered from earlier runs, keeps true from the start', () => {
+    const { run, end } = ductRunAsExpected(2, { speed: 2, speedWeightMs: 4000 });
+    const worst = Math.max(...run.sample(0, end, 50).map((reading) => Math.abs(reading.fraction - reading.t / end)));
+    expect(worst).toBeLessThan(0.06);
   });
 
-  it('follows the run\'s own pace for the time left, and says nothing too early', () => {
-    const { now, pass } = clock();
-    const estimate = autoRouteEstimator(EVERYTHING, WORK, now);
-    expect(estimate({ stage: 'Preparing', completed: 0, total: 0, step: 'ducts' }).timeLeftMs).toBeNull();
-    pass(10_000);
-    const half = estimate({ stage: 'Refrigerant', completed: 0, total: 0, step: 'refrigerant' });
-    // Ten seconds for the ducts' share: the shares left at that pace.
-    const share = (0.27 * 49 + 0.06 * 49 + 0.1) / (0.1 + 0.6 * 20);
-    expect(half.timeLeftMs).toBeCloseTo(10_000 * share, 3);
-    expect(half.estimatedAt).toBe(11_000);
+  it('on a computer twice as slow it has not seen, has its pace by the second unit', () => {
+    // (Nothing says the computer is slow until the first unit says how far it has got: the first seconds run ahead.)
+    const { run, end } = ductRunAsExpected(2);
+    const readings = run.sample(0, end, 50);
+    const late = readings.filter((reading) => reading.t > end * 0.6 && reading.left !== null);
+    expect(late.length).toBeGreaterThan(0);
+    for (const reading of late) expect(Math.abs(reading.left! - (end - reading.t))).toBeLessThan(end * 0.2);
+    expect(Math.abs(readings.at(-1)!.fraction - 1)).toBeLessThan(0.1);
   });
 
-  it('never moves back or fills up early, even when an alternative layout is added to compare', () => {
-    const { now, pass } = clock();
-    const estimate = autoRouteEstimator(EVERYTHING, WORK, now);
-    pass(20_000);
-    const last = estimate({ stage: 'Clashes', completed: 1, total: 1, step: 'audit' });
-    expect(last.fraction).toBe(0.97);
-    expect(last.timeLeftMs).toBe(0);
-    pass(100);
-    const after = estimate({ stage: 'Comparing a drainage-first layout', completed: 0, total: 1, step: 'drainage-first' });
-    expect(after.fraction).toBe(0.97);
-    expect(after.timeLeftMs).toBeGreaterThan(5000);
+  it('slows when more work turns up, and does not go back', () => {
+    const run = scripted();
+    run.say(200, [
+      { e: 'piece', id: 'refrigerant', kind: 'refrigerant', f: { indoor: 4, workers: 4 } },
+      { e: 'piece', id: 'audit', kind: 'audit', f: { elements: 20 } },
+      { e: 'piece', id: 'drainage-first', kind: 'drainage-first', f: {}, maybe: true },
+      { e: 'piece', id: 'finish', kind: 'finish', f: { elements: 20 } },
+      { e: 'begin', id: 'refrigerant' },
+    ]);
+    // The refrigerant ends about when expected (some 3 s for 4 units); then the comparison, doing it again, turns up.
+    const refrigerantMs = 3000;
+    const before = run.sample(250, refrigerantMs, 50);
+    run.say(refrigerantMs + 100, [{ e: 'end', id: 'refrigerant' }, { e: 'fact', name: 'drainage-first', value: 1 }, { e: 'begin', id: 'drainage-first' }]);
+    const after = run.sample(refrigerantMs + 150, refrigerantMs + 1500, 50);
+    const rate = (list: typeof before) => (list.at(-1)!.fraction - list[0]!.fraction) / (list.at(-1)!.t - list[0]!.t);
+    expect(after[0]!.fraction).toBeGreaterThanOrEqual(before.at(-1)!.fraction);
+    expect(rate(after)).toBeLessThan(rate(before));
   });
 
-  it('when the count of a step starts again, the time left does not jump back up', () => {
-    const { now, pass } = clock();
-    const estimate = autoRouteEstimator(EVERYTHING, WORK, now);
-    pass(5000);
-    const ahead = estimate({ stage: 'Refrigerant', completed: 6, total: 7, step: 'refrigerant' });
-    const again = estimate({ stage: 'Starting a network from another unit', completed: 0, total: 7, step: 'refrigerant' });
-    expect(again.fraction).toBe(ahead.fraction);
-    expect(again.timeLeftMs).toBe(ahead.timeLeftMs);
+  it('takes a step the last run already had off the work left at once', () => {
+    const run = scripted();
+    run.say(200, [
+      { e: 'piece', id: 'ducts', kind: 'ducts', f: { ducted: 3, supply: 15, return: 15, shape: 1 } },
+      { e: 'piece', id: 'audit', kind: 'audit', f: { elements: 20 } },
+      { e: 'piece', id: 'finish', kind: 'finish', f: { elements: 20 } },
+    ]);
+    run.say(260, [{ e: 'begin', id: 'ducts' }, { e: 'tick', id: 'ducts', done: 0.01 }]);
+    // Three units of ducts ahead: seconds of work.
+    const planned = run.read(1250).timeLeftMs;
+    run.say(1260, [{ e: 'skip', id: 'ducts', why: 'reused' }, { e: 'end', id: 'ducts' }, { e: 'begin', id: 'audit' }]);
+    const reading = run.read(1500);
+    expect(planned).not.toBeNull();
+    expect(planned!).toBeGreaterThan(4000);
+    expect(reading.timeLeftMs).not.toBeNull();
+    expect(reading.timeLeftMs!).toBeLessThan(1000);
   });
 
-  it('a message without a step leaves the bar where it is', () => {
-    const { now } = clock();
-    const estimate = autoRouteEstimator(EVERYTHING, WORK, now);
-    const moved = estimate({ stage: 'Ducts', completed: 3, total: 3, step: 'ducts' }).fraction;
-    expect(estimate({ stage: 'Something', completed: 0, total: 0 }).fraction).toBe(moved);
+  it('keeps the pace it found for the next run, once it has seen enough', () => {
+    const { run, end } = ductRunAsExpected(1.5);
+    run.sample(0, end, 100);
+    run.estimator.finish(end);
+    const pace = run.estimator.pace();
+    expect(pace).not.toBeNull();
+    expect(pace!.speed).toBeGreaterThan(1.2);
+    expect(pace!.speed).toBeLessThan(1.6);
   });
 
   it('says the time left plainly', () => {

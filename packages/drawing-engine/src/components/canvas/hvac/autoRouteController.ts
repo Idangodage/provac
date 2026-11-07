@@ -11,7 +11,7 @@ import type { ManufacturerRuleProfile } from '../../../vrf/rules';
 import { autoRouteSourceSignature, prepareAutoRouteCommand } from './autoRouteCommand';
 import { incompleteServiceRouteRefusal, leftOutParts, partialApplyRefusal, withDuctLeftOutReasons } from './autoRouteCompleteness';
 import { effectiveAutoRouteSettings, type AutoRouteCostRates } from './autoRouteEvaluation';
-import { autoRouteEstimator } from './autoRouteProgress';
+import { createAutoRouteProgress } from './autoRouteProgress';
 import { condensateSourceSignature, prepareCondensateCommand, type CondensateCommandSource } from './condensate/condensateCommand';
 import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
 import { buildRefrigerantHopUpdates } from './condensate/refrigerantHopProposal';
@@ -22,15 +22,18 @@ import type { FanSpeed } from './duct/ductSizing';
 import { stampDesignedAt } from './duct/ductSizingRecord';
 import { isDuctTerminalElement } from './duct/ductTerminals';
 import { useTerminalProposalStore } from './duct/terminalProposalStore';
+import { poolSizeFor } from './parallel/workerPool';
 import { applyServiceRouteCommand, serviceRouteCommitIssues } from './serviceRouteValidation';
 import {
   foldRefrigerantHopUpdates,
   planUnifiedAutoRoute,
+  runWorkOutline,
   unitTurnCommandUpdates,
   wantsDucts,
   type AutoRouteServices,
   type AutoRouteStepMemo,
   type HvacElementUpdate,
+  type UnifiedAutoRouteProgress,
 } from './unifiedAutoRoute';
 import type { UnifiedAutoRouteRequest, UnifiedAutoRouteResponse } from './unifiedAutoRouteProtocol';
 import { autoTurnSettingsOf } from './unitOrientation';
@@ -53,6 +56,47 @@ let activeWorker: Worker | null = null;
 let lastSteps: AutoRouteStepMemo | null = null;
 /** The rule profile the open preview was calculated with (needed again at apply). */
 let previewProfile: ManufacturerRuleProfile | undefined;
+/** Moves the progress bar between the run's messages (it moves with time). */
+let progressTimer: ReturnType<typeof setInterval> | null = null;
+/** Counts runs (and cancels): an answer shown after its full bar belongs to the run still current. */
+let runSerial = 0;
+/** How often the bar is moved on (ms): about four times a second, smoothed by its own transition. */
+const PROGRESS_REDRAW_MS = 250;
+/** How long the full bar stays after the answer arrives (ms): the run is seen to finish. */
+const FULL_BAR_MS = 350;
+
+function stopProgressTimer(): void {
+  if (progressTimer !== null) clearInterval(progressTimer);
+  progressTimer = null;
+}
+
+/** This computer's pace from earlier runs (autoRouteProgress.ts), remembered in the browser: a convenience only. */
+const AUTO_ROUTE_PACE_STORAGE_KEY = 'provacx.autoRoute.pace';
+/** How much an earlier pace weighs against a run's own (reference ms): conditions change (the charger, other programs). */
+const REMEMBERED_PACE_WEIGHT_MS = 4000;
+
+function readAutoRoutePace(): { speed: number; weightMs: number } | null {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(AUTO_ROUTE_PACE_STORAGE_KEY) ?? 'null') as { speed?: unknown; weightMs?: unknown } | null;
+    if (!stored || typeof stored.speed !== 'number' || !(stored.speed > 0) || typeof stored.weightMs !== 'number') return null;
+    return { speed: stored.speed, weightMs: Math.min(REMEMBERED_PACE_WEIGHT_MS, stored.weightMs) };
+  } catch {
+    return null;
+  }
+}
+
+function keepAutoRoutePace(pace: { speed: number; weightMs: number } | null): void {
+  if (!pace) return;
+  try {
+    const before = readAutoRoutePace();
+    // The new run counts for more than the old ones: the pace follows the computer as it is now.
+    const weight = (before?.weightMs ?? 0) * 0.5 + pace.weightMs;
+    const speed = before ? (before.speed * before.weightMs * 0.5 + pace.speed * pace.weightMs) / weight : pace.speed;
+    window.localStorage.setItem(AUTO_ROUTE_PACE_STORAGE_KEY, JSON.stringify({ speed, weightMs: Math.min(30_000, weight) }));
+  } catch {
+    // (No storage: the next run starts from the reference pace.)
+  }
+}
 
 function condensateSource(): CondensateCommandSource {
   const state = useSmartDrawingStore.getState();
@@ -75,6 +119,8 @@ export function isAutoRouteRunning(): boolean {
 }
 
 export function cancelAutoRoute(): void {
+  stopProgressTimer();
+  runSerial += 1;
   activeWorker?.terminate();
   activeWorker = null;
   const preview = useCondensatePreviewStore.getState();
@@ -160,19 +206,27 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
   previewProfile = options.profile;
   preview.setMessage(null);
   preview.setUnified(null, null);
-  preview.setRunning({ stage: 'Preparing equipment, drains and routing rules', completed: 0, total: 0 });
-  const estimate = autoRouteEstimator(services, {
-    terminals: request.scene.filter(isDuctTerminalElement).length,
-    units: request.scene.filter((element) => element.type === 'ducted-ac' || element.type === 'ceiling-cassette-ac').length,
+  // The progress bar (autoRouteProgress.ts): the run's steps worked out here at once, the rest as the worker tells
+  // them; moved on with time between messages, so it never stands still while work is left.
+  const run = (runSerial += 1);
+  const pace = readAutoRoutePace();
+  const estimator = createAutoRouteProgress({
+    outline: runWorkOutline(request.scene, request.options, request.inlineTasks ? 1 : poolSizeFor(typeof navigator === 'undefined' ? undefined : navigator.hardwareConcurrency)),
+    ...(pace ? { speed: pace.speed, speedWeightMs: pace.weightMs } : {}),
   });
+  let words: UnifiedAutoRouteProgress = { stage: 'Preparing equipment, drains and routing rules', completed: 0, total: 0 };
+  const redraw = () => useCondensatePreviewStore.getState().setRunning({ ...words, ...estimator.at() });
+  redraw();
+  stopProgressTimer();
+  progressTimer = setInterval(redraw, PROGRESS_REDRAW_MS);
   const finish = (response: UnifiedAutoRouteResponse) => {
     const store = useCondensatePreviewStore.getState();
-    if (response.type === 'progress') { store.setRunning({ ...response.progress, ...estimate(response.progress) }); return; }
-    // (The run's pieces of work: read by the progress bar that follows.)
-    if (response.type === 'work') return;
+    if (response.type === 'progress') { words = response.progress; redraw(); return; }
+    if (response.type === 'work') { estimator.hearWork(response.events); return; }
     if (response.type === 'partial') { store.setPartial(response.result); return; }
     activeWorker?.terminate();
     activeWorker = null;
+    stopProgressTimer();
     if (response.type === 'error') {
       store.setUnified(null, null);
       store.setRunning(null);
@@ -180,8 +234,18 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
       return;
     }
     lastSteps = response.memo ?? null;
-    store.setUnified(response.result, signatures);
-    store.setMessage(null);
+    estimator.finish();
+    keepAutoRoutePace(estimator.pace());
+    // The answer is there: the bar full for a moment (the run is seen to finish), then the review and Apply.
+    store.setRunning({ ...words, ...estimator.at() });
+    const { result } = response;
+    setTimeout(() => {
+      // (Not if the run was cancelled, or another started, meanwhile.)
+      if (run !== runSerial) return;
+      const latest = useCondensatePreviewStore.getState();
+      latest.setUnified(result, signatures);
+      latest.setMessage(null);
+    }, FULL_BAR_MS);
   };
   try {
     const worker = new Worker(new URL('./unifiedAutoRoute.worker.ts', import.meta.url), { type: 'module' });
@@ -200,7 +264,8 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
     activeWorker = null;
     void planUnifiedAutoRoute(request.scene, {
       ...request.options,
-      onProgress: (progress) => useCondensatePreviewStore.getState().setRunning(progress),
+      onProgress: (progress) => finish({ type: 'progress', progress }),
+      onWork: (events) => finish({ type: 'work', events }),
     }).then(
       (result) => finish({ type: 'result', result }),
       (error: unknown) => finish({ type: 'error', message: error instanceof Error ? error.message : 'Unable to calculate the network.' }),
