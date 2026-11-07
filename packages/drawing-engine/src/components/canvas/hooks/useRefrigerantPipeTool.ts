@@ -17,6 +17,7 @@ import {
   createBranchProposalScheduler, createProposalCostEstimator,
   type BranchProposalScheduler, type ProposalCostEstimator,
 } from '../hvac/branchProposalScheduler';
+import { HVAC_SERVICE_COLORS } from '../hvac/hvacServiceColors';
 import { isNetworkLevelPlanCurrent, type NetworkLevelSummary } from '../hvac/networkPipeLevels';
 import { planBundleBypasses } from '../hvac/pipeClashRouting';
 import { resolvePipeCommandKeyAction } from '../hvac/pipeCommandKeyPolicy';
@@ -483,11 +484,11 @@ export function useRefrigerantPipeTool(
       canvas.bringObjectToFront(line);
     };
 
-    createMarker(bundle.gasPoint, '#ea580c');
-    createMarker(bundle.liquidPoint, '#2563eb');
+    createMarker(bundle.gasPoint, HVAC_SERVICE_COLORS.gas.core);
+    createMarker(bundle.liquidPoint, HVAC_SERVICE_COLORS.liquid.core);
     createMarker(snappedPoint, '#10b981');
-    createVector(bundle.gasPoint, bundle.gasDirection ?? bundle.direction, '#ea580c');
-    createVector(bundle.liquidPoint, bundle.liquidDirection ?? bundle.direction, '#2563eb');
+    createVector(bundle.gasPoint, bundle.gasDirection ?? bundle.direction, HVAC_SERVICE_COLORS.gas.core);
+    createVector(bundle.liquidPoint, bundle.liquidDirection ?? bundle.direction, HVAC_SERVICE_COLORS.liquid.core);
 
     const debugLabel = new fabric.Text(
       `snap:${snapSource ?? 'none'} start:${toDebugPointString(snappedPoint)}`,

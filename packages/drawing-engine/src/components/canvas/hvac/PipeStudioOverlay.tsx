@@ -60,6 +60,7 @@ import type { CopperSocketElbowPlacement } from './copperSocketElbowRoute';
 import { useDuctGapStore } from './duct/ductGapController';
 import { openEndsMarkup, segmentFocusMarkup } from './duct/ductOverlayMarkup';
 import type { ScreenRect } from './duct/popoverPlacement';
+import { HVAC_SERVICE_COLORS } from './hvacServiceColors';
 import type { PipeSnapIndicator } from './pipeDraftingPolicy';
 import {
   buildAdaptivePipeEdit, buildPipeTopologyEdit, editablePipeNodes, isEditablePipe, nearestSkeletonLegIndex,
@@ -127,8 +128,8 @@ const KIT_IMG: Record<'gas' | 'liquid' | 'both', string> = {
 };
 const KIT_IMG_ASPECT = BRANCH_KIT_SPRITE_ASPECT;
 const DEFAULT_OUTER_DIAMETER_MM = 28;
-const GAS_COLORS = { ins: '#D2E2F1', core: '#1F6FB2', sheen: '#7FB2E0' };
-const LIQUID_COLORS = { ins: '#F1E4CD', core: '#B5742F', sheen: '#E3A968' };
+const GAS_COLORS = { ins: HVAC_SERVICE_COLORS.gas.insulation, core: HVAC_SERVICE_COLORS.gas.core, sheen: HVAC_SERVICE_COLORS.gas.sheen };
+const LIQUID_COLORS = { ins: HVAC_SERVICE_COLORS.liquid.insulation, core: HVAC_SERVICE_COLORS.liquid.core, sheen: HVAC_SERVICE_COLORS.liquid.sheen };
 /** An inline accessory's symbol: a white body inked in its line's colour (red, dashed, where it has no room). */
 const ACCESSORY_FILLS: Record<Exclude<AccessoryGlyphFill, 'ink'>, string> = { body: '#FFFFFF', glass: '#ECFDF5', indicator: '#10B981', none: 'none' };
 const ACCESSORY_PROBLEM_INK = '#DC2626';
@@ -2494,8 +2495,8 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
                   {/* For a 'both' kit only, faint gas/liquid points so both lines read. */}
                   {halfSpan > hpx(2.5) ? (
                     <>
-                      <circle cx={port.gasPos.x} cy={port.gasPos.y} r={hpx(2.6)} fill="#1F6FB2" fillOpacity={0.85} />
-                      <circle cx={port.liquidPos.x} cy={port.liquidPos.y} r={hpx(2.6)} fill="#B5742F" fillOpacity={0.85} />
+                      <circle cx={port.gasPos.x} cy={port.gasPos.y} r={hpx(2.6)} fill={GAS_COLORS.core} fillOpacity={0.85} />
+                      <circle cx={port.liquidPos.x} cy={port.liquidPos.y} r={hpx(2.6)} fill={LIQUID_COLORS.core} fillOpacity={0.85} />
                     </>
                   ) : null}
                   {/* Green dashed snap ring centred exactly on the port. */}

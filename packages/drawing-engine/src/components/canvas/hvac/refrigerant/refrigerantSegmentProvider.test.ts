@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { HvacElement } from '../../../../types';
 import type { VrfValidationIssue, VrfValidationReport } from '../../../../vrf/rules/validation-engine';
+import { HVAC_SERVICE_COLORS } from '../hvacServiceColors';
 import type { PipeRouteNode3D } from '../pipeRoute3d';
 import type { SegmentFocus } from '../segments/segmentUiStore';
 
@@ -46,8 +47,9 @@ describe('the refrigerant segment provider', () => {
     expect(model.head.title).toBe('Gas · Straight 1');
     expect(model.head.tag).toBe('G-S1');
     expect(model.head.size).toBe('Ø15.88 (5/8″)');
-    expect(model.head.tone).toContain('orange');
-    expect(provider.model(scene, focusOn('liquid', refrigerantLineOf(liquid, scene)!.pieces[0]!.key))!.head.tone).toContain('blue');
+    // The plan's colours: gas blue, liquid copper (hvacServiceColors.ts).
+    expect(model.head.tone).toBe(HVAC_SERVICE_COLORS.gas.chipClass);
+    expect(provider.model(scene, focusOn('liquid', refrigerantLineOf(liquid, scene)!.pieces[0]!.key))!.head.tone).toBe(HVAC_SERVICE_COLORS.liquid.chipClass);
     expect(provider.model(scene, focusOn('gas', bend.key))!.head.title).toBe('Gas · Bend 1');
   });
 

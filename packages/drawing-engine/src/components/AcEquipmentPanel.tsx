@@ -23,6 +23,7 @@ import { DrawToolsSection } from './canvas/hvac/DrawToolsSection';
 import { useAirSystemUiStore } from './canvas/hvac/duct/airSystemUiStore';
 import { airSystemTags } from './canvas/hvac/duct/ductAirSystems';
 import { EQUIPMENT_CATEGORY_ICONS, EquipmentIcon, equipmentIconKind } from './canvas/hvac/equipmentIcons';
+import { serviceDotColor } from './canvas/hvac/hvacServiceColors';
 import { tonsOf, type HvacUnitSystem } from './canvas/hvac/units/hvacUnits';
 import { useHvacUnits } from './canvas/hvac/units/useHvacUnits';
 
@@ -51,13 +52,8 @@ const MOUNT_LABELS: Record<string, string> = {
   floor: 'floor',
 };
 
+/** A tile's dot: the plan colour of the service it belongs to (hvacServiceColors.ts). */
 type Tone = 'gas' | 'liquid' | 'supply' | 'return' | null;
-const TONE_DOT: Record<Exclude<Tone, null>, string> = {
-  gas: 'bg-orange-500',
-  liquid: 'bg-blue-600',
-  supply: 'bg-blue-700',
-  return: 'bg-teal-700',
-};
 
 interface TileText {
   title: string;
@@ -165,7 +161,7 @@ function EquipmentHoverCard({ hover, placedCount, id }: { hover: HoverState; pla
         <div className="min-w-0">
           <p className="text-[13px] font-semibold leading-4 text-slate-900">{definition.name}</p>
           <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500">
-            {text.tone ? <span className={`inline-block h-1.5 w-1.5 rounded-full ${TONE_DOT[text.tone]}`} aria-hidden="true" /> : null}
+            {text.tone ? <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: serviceDotColor(text.tone) }} data-service-dot={text.tone} aria-hidden="true" /> : null}
             {definition.modelLabel}
           </p>
         </div>
@@ -355,7 +351,7 @@ export function AcEquipmentPanel({
                       <span className="w-full truncate text-[11px] font-medium leading-[14px]">{text.title}</span>
                       {text.caption ? (
                         <span className="flex w-full items-center justify-center gap-1 text-[9.5px] leading-3 text-slate-400">
-                          {text.tone ? <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${TONE_DOT[text.tone]}`} aria-hidden="true" /> : null}
+                          {text.tone ? <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: serviceDotColor(text.tone) }} data-service-dot={text.tone} aria-hidden="true" /> : null}
                           <span className="truncate">{text.caption}</span>
                         </span>
                       ) : null}

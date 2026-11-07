@@ -29,6 +29,7 @@ import { formatFallRatio } from './condensate/condensateSettings';
 import { AUTO_DUCT_SHAPE_OPTIONS } from './duct/DuctAutoCard';
 import { DEFAULT_AUTO_DUCT_SHAPE, type AutoDuctShape } from './duct/ductAutoLayout';
 import { FAN_SPEED_LABELS, FAN_SPEEDS, type FanSpeed } from './duct/ductSizing';
+import { HVAC_SERVICE_COLORS, type HvacService } from './hvacServiceColors';
 import { wantsDucts, type AutoRouteServices } from './unifiedAutoRoute';
 import { fromDisplay, toDisplay } from './units/hvacUnits';
 import { useHvacUnits } from './units/useHvacUnits';
@@ -61,28 +62,29 @@ type RateDraft = Record<(typeof RATE_FIELDS)[number][0] | 'currency', string>;
 const EMPTY_RATES: RateDraft = { currency: '', gasPipePerMetre: '', liquidPipePerMetre: '', elbowEach: '', branchPairEach: '', riserEach: '' };
 
 type ServiceKey = keyof AutoRouteServices;
-interface ServiceTick { key: ServiceKey; label: string; aria: string; hint: string; swatch: string }
+interface ServiceTick { key: ServiceKey; label: string; aria: string; hint: string; service: HvacService }
 /** Ducts: a duct-section swatch in the plan colour of the service. */
 const DUCT_TICKS: ServiceTick[] = [
-  { key: 'supplyDuct', label: 'Supply', aria: 'Route supply ducts', hint: 'Supply ducts from each ducted unit to its supply terminals — the optimiser\'s best life-cycle design', swatch: 'border-blue-700 bg-blue-500/15' },
-  { key: 'returnDuct', label: 'Return', aria: 'Route return ducts', hint: 'Return ducts from each ducted unit\'s return terminals (grilles and return diffusers) back to its return collar', swatch: 'border-teal-700 bg-teal-500/15' },
+  { key: 'supplyDuct', label: 'Supply', aria: 'Route supply ducts', hint: 'Supply ducts from each ducted unit to its supply terminals — the optimiser\'s best life-cycle design', service: 'supply' },
+  { key: 'returnDuct', label: 'Return', aria: 'Route return ducts', hint: 'Return ducts from each ducted unit\'s return terminals (grilles and return diffusers) back to its return collar', service: 'return' },
 ];
-/** Pipes: a dot in the plan colour of the line. */
+/** Pipes: a dot in the plan colour of the line (hvacServiceColors.ts, as the plan draws it). */
 const PIPE_TICKS: ServiceTick[] = [
-  { key: 'gas', label: 'Gas', aria: 'Route gas pipes', hint: 'Refrigerant gas line', swatch: 'text-orange-600' },
-  { key: 'liquid', label: 'Liquid', aria: 'Route liquid pipes', hint: 'Refrigerant liquid line', swatch: 'text-blue-600' },
-  { key: 'condensate', label: 'Condensate', aria: 'Route condensate pipes', hint: 'Condensate drains to the gullies, by gravity', swatch: 'text-sky-500' },
+  { key: 'gas', label: 'Gas', aria: 'Route gas pipes', hint: 'Refrigerant gas line', service: 'gas' },
+  { key: 'liquid', label: 'Liquid', aria: 'Route liquid pipes', hint: 'Refrigerant liquid line', service: 'liquid' },
+  { key: 'condensate', label: 'Condensate', aria: 'Route condensate pipes', hint: 'Condensate drains to the gullies, by gravity', service: 'drain' },
 ];
 const ALL_SERVICES: AutoRouteServices = { gas: true, liquid: true, condensate: true, supplyDuct: true, returnDuct: true };
 
 function ServiceChip({ tick, checked, disabled, onToggle, duct }: { tick: ServiceTick; checked: boolean; disabled: boolean; onToggle: () => void; duct: boolean }) {
+  const colors = HVAC_SERVICE_COLORS[tick.service];
   return (
     <label title={tick.hint}
       className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border px-1.5 text-xs transition-colors focus-within:ring-2 focus-within:ring-teal-600 ${checked ? 'border-slate-300 bg-white text-slate-800 shadow-sm' : 'border-transparent text-slate-500 hover:bg-white hover:text-slate-700'}`}>
       <input type="checkbox" className="h-3.5 w-3.5 accent-teal-700" checked={checked} disabled={disabled} onChange={onToggle} aria-label={tick.aria} />
-      {duct
-        ? <span className={`inline-block h-2.5 w-3.5 rounded-[2px] border-[1.5px] ${tick.swatch} ${checked ? '' : 'opacity-50'}`} aria-hidden="true" />
-        : <span className={tick.swatch} aria-hidden="true">●</span>}
+      {duct && 'fill' in colors
+        ? <span className={`inline-block h-2.5 w-3.5 rounded-[2px] border-[1.5px] ${checked ? '' : 'opacity-50'}`} style={{ borderColor: colors.stroke, background: colors.fill }} aria-hidden="true" />
+        : <span className={`inline-block h-2 w-2 rounded-full ${checked ? '' : 'opacity-50'}`} style={{ background: colors.dot }} data-service-dot={tick.service} aria-hidden="true" />}
       {tick.label}
     </label>
   );

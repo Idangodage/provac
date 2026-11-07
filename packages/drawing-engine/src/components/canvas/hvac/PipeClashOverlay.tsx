@@ -9,6 +9,7 @@ import type { HvacElement, Point2D } from '../../../types';
 import { MM_TO_PX } from '../scale';
 
 import { PipeClashSuggestionCard } from './PipeClashSuggestionCard';
+import { HVAC_SERVICE_COLORS } from './hvacServiceColors';
 import {
   normalizeBypasses,
   type BypassRoutingMode,
@@ -33,8 +34,8 @@ export interface PipeClashOverlayProps {
   setProcessingStatus?: (status: string, isProcessing: boolean) => void;
 }
 
-const GAS_COLOR = '#ea580c';
-const LIQUID_COLOR = '#2563eb';
+const GAS_COLOR = HVAC_SERVICE_COLORS.gas.core;
+const LIQUID_COLOR = HVAC_SERVICE_COLORS.liquid.core;
 const SHADOW_COLOR = 'rgba(15,23,42,0.20)';
 const CONFLICT_FILL = 'rgba(244,63,94,0.14)';
 const CONFLICT_STROKE = 'rgba(244,63,94,0.65)';

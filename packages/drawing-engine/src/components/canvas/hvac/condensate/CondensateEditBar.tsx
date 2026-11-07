@@ -11,6 +11,7 @@
 import { CircleDot, Lock, LockOpen, RotateCcw, Route, Trash2 } from 'lucide-react';
 
 import type { HvacElement } from '../../../../types';
+import { HVAC_SERVICE_COLORS } from '../hvacServiceColors';
 
 import type { CondensateEditingApi } from './CondensateEditLayer';
 import {
@@ -45,7 +46,7 @@ export function CondensateEditBar({ pipe, api, surface }: {
       onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
       <span className="flex items-center gap-1.5 px-1 text-xs font-semibold text-sky-900"
         title="Drag bends, legs or the run · double-click adds a bend · right-click removes one · click a piece for its card (size, fall, riser, level) · Shift = free · Esc cancels">
-        <span className="h-2.5 w-2.5 rounded-full bg-sky-400" aria-hidden="true" />
+        <span className="h-2.5 w-2.5 rounded-full" style={{ background: HVAC_SERVICE_COLORS.drain.dot }} aria-hidden="true" />
         {branch ? 'Drain run' : spec.segmentRole === 'main' ? 'Drain main' : 'Drain drop'}
         <span className="font-normal text-slate-500">· {spec.nominalSize} · {formatFallRatio(spec.designSlopePercent)}{rise > 0 ? ` · riser ${rise}` : ''}</span>
         {owner?.editPolicy === 'retain' ? <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800" title="Hand-edited: Auto route keeps this network">Edited</span> : null}

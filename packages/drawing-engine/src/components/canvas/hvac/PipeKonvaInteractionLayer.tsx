@@ -9,6 +9,7 @@ import { viewportToViewTransform } from '../coordinateTransform';
 import { MM_TO_PX } from '../scale';
 import { viewTransformToKonvaLayer } from '../viewTransform';
 
+import { HVAC_SERVICE_COLORS } from './hvacServiceColors';
 import { beginPipeDrag, type PipeDragSession } from './pipeDragSession';
 import { validatePipeModelReplacement } from './pipeEditModel';
 import { withCanonicalPipeRoute } from './pipeRoute3d';
@@ -720,7 +721,7 @@ export function PipeKonvaInteractionLayer({
               {dragPreview.visual.segmentVisuals.map((segment) => {
                 const points = toKonvaPolylinePoints(segment.points);
                 const lineColor =
-                  dragPreview.visual.lineKind === 'liquid' ? '#b45309' : '#2563eb';
+                  dragPreview.visual.lineKind === 'liquid' ? HVAC_SERVICE_COLORS.liquid.core : HVAC_SERVICE_COLORS.gas.core;
                 const outerStrokeWidth = Math.max(
                   dragPreview.visual.outerRadiusMm * 2 * MM_TO_PX,
                   5 / safeZoom,

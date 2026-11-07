@@ -18,15 +18,17 @@ import { activeDrawKind, armDrawKind, armDrawSpec } from './drawArm';
 import { DRAW_KIND_TITLES, drawSpecOf, ductSectionText, type DrawKind } from './drawSpec';
 import { useDuctToolStore } from './duct/ductToolStore';
 import { EquipmentIcon, type EquipmentIconKind } from './equipmentIcons';
+import { serviceDotColor, type HvacService } from './hvacServiceColors';
 import { useHvacUnits } from './units/useHvacUnits';
 
-const TILES: Array<{ kind: DrawKind; icon: EquipmentIconKind; dot: string | null; hint: string }> = [
-  { kind: 'supply-duct', icon: 'duct-supply', dot: 'bg-blue-700', hint: 'From a unit\'s supply collar, an open end, or anywhere on the plan' },
-  { kind: 'return-duct', icon: 'duct-return', dot: 'bg-teal-700', hint: 'From a unit\'s return collar, an open end, or anywhere on the plan' },
+/** Each tile's dot is the plan colour of what it draws (hvacServiceColors.ts). */
+const TILES: Array<{ kind: DrawKind; icon: EquipmentIconKind; dot: HvacService | null; hint: string }> = [
+  { kind: 'supply-duct', icon: 'duct-supply', dot: 'supply', hint: 'From a unit\'s supply collar, an open end, or anywhere on the plan' },
+  { kind: 'return-duct', icon: 'duct-return', dot: 'return', hint: 'From a unit\'s return collar, an open end, or anywhere on the plan' },
   { kind: 'pair', icon: 'pipe-pair', dot: null, hint: 'A gas and a liquid line together, from a unit\'s ports or an open pair' },
-  { kind: 'gas', icon: 'pipe-gas', dot: 'bg-orange-500', hint: 'The gas line alone' },
-  { kind: 'liquid', icon: 'pipe-liquid', dot: 'bg-blue-600', hint: 'The liquid line alone' },
-  { kind: 'drain', icon: 'drain-pipe', dot: null, hint: 'From a unit\'s drain outlet or an open drain end, into a drain or a termination' },
+  { kind: 'gas', icon: 'pipe-gas', dot: 'gas', hint: 'The gas line alone' },
+  { kind: 'liquid', icon: 'pipe-liquid', dot: 'liquid', hint: 'The liquid line alone' },
+  { kind: 'drain', icon: 'drain-pipe', dot: 'drain', hint: 'From a unit\'s drain outlet or an open drain end, into a drain or a termination' },
 ];
 
 export function DrawToolsSection({ onKeyDown }: { onKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => void }) {
@@ -111,7 +113,7 @@ export function DrawToolsSection({ onKeyDown }: { onKeyDown?: (event: React.Keyb
               <EquipmentIcon kind={tile.icon} size={26} className={isActive ? 'text-amber-800' : isSelected ? 'text-sky-800' : 'text-slate-600 group-hover:text-slate-800'} />
               <span className="w-full truncate text-[11px] font-medium leading-[14px]">{title}</span>
               <span className="flex w-full items-center justify-center gap-1 text-[9.5px] leading-3 text-slate-400">
-                {tile.dot ? <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${tile.dot}`} aria-hidden="true" /> : null}
+                {tile.dot ? <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: serviceDotColor(tile.dot) }} data-service-dot={tile.dot} aria-hidden="true" /> : null}
                 <span className="truncate" data-testid="draw-tile-caption">{text}</span>
               </span>
             </button>

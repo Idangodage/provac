@@ -7,6 +7,7 @@
 import { unitSpecificationFor } from '../../../data/unitSpecifications';
 import type { HvacElement, Point2D } from '../../../types';
 
+import { HVAC_SERVICE_COLORS } from './hvacServiceColors';
 import { drainConnectionOf, unitConnectionOf, unitConnectionsFor } from './unitConnections';
 import { unitHasDrainPump } from './unitDrainPump';
 import { inchFractionText } from './units/hvacUnits';
@@ -44,10 +45,10 @@ export function makerConnectionTags(
   };
   const gas = unitConnectionOf(set, 'gas');
   const liquid = unitConnectionOf(set, 'liquid');
-  add(gas, 'G', property('refrigerantGasPipeDiameterMm') ?? spec?.gasMm ?? (gas && !gas.inModel ? gas.outerDiameterMm : null), '#2f6f96', gas?.joint ?? '');
-  add(liquid, 'L', property('refrigerantLiquidPipeDiameterMm') ?? spec?.liquidMm ?? (liquid && !liquid.inModel ? liquid.outerDiameterMm : null), '#9a6a2a', liquid?.joint ?? '');
+  add(gas, 'G', property('refrigerantGasPipeDiameterMm') ?? spec?.gasMm ?? (gas && !gas.inModel ? gas.outerDiameterMm : null), HVAC_SERVICE_COLORS.gas.text, gas?.joint ?? '');
+  add(liquid, 'L', property('refrigerantLiquidPipeDiameterMm') ?? spec?.liquidMm ?? (liquid && !liquid.inModel ? liquid.outerDiameterMm : null), HVAC_SERVICE_COLORS.liquid.text, liquid?.joint ?? '');
   const drain = drainConnectionOf(set, pumped);
-  add(drain, 'D', null, '#0f766e', pumped && drain?.kind === 'drain' ? 'pump' : 'gravity');
+  add(drain, 'D', null, HVAC_SERVICE_COLORS.drain.text, pumped && drain?.kind === 'drain' ? 'pump' : 'gravity');
   return tags;
 }
 

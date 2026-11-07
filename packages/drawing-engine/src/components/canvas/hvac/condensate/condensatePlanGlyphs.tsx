@@ -6,18 +6,20 @@
  * `hpx` converts screen pixels to millimetres at the current zoom).
  */
 import type { Point2D } from '../../../../types';
+import { HVAC_SERVICE_COLORS } from '../hvacServiceColors';
 
 import { condensateFlowArrows, type CondensatePlanPresentation } from './condensatePlanPresentation';
 import type { CondensateFitting } from './condensateTypes';
 
+/** The drain's colours (hvacServiceColors.ts): green, never read as the blue gas line or the teal return duct. */
 export const TUBE = {
-  edge: '#0c4a6e',
-  insulation: '#7dd3fc',
-  sheen: '#e0f2fe',
-  selected: '#0ea5e9',
-  text: '#0c4a6e',
-  tagFill: '#f0f9ff',
-  tagStroke: '#7dd3fc',
+  edge: HVAC_SERVICE_COLORS.drain.edge,
+  insulation: HVAC_SERVICE_COLORS.drain.insulation,
+  sheen: HVAC_SERVICE_COLORS.drain.sheen,
+  selected: HVAC_SERVICE_COLORS.drain.selected,
+  text: HVAC_SERVICE_COLORS.drain.text,
+  tagFill: HVAC_SERVICE_COLORS.drain.tagFill,
+  tagStroke: HVAC_SERVICE_COLORS.drain.tagStroke,
 };
 
 export function pathData(points: readonly Point2D[]): string {

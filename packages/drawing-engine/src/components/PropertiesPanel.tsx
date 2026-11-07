@@ -67,6 +67,7 @@ import {
   type DuctMainLocation,
 } from "./canvas/hvac/duct/ductDesignCriteria";
 import { readRoomCriteria } from "./canvas/hvac/duct/unitCriteria";
+import { HVAC_SERVICE_COLORS } from "./canvas/hvac/hvacServiceColors";
 import { HvacMoveSection } from "./canvas/hvac/move/HvacMoveSection";
 import { HvacRotateSection, HvacRotationField } from "./canvas/hvac/move/HvacRotateSection";
 import { isTurnableElement } from "./canvas/hvac/move/hvacMoveModel";
@@ -266,8 +267,9 @@ function TabButton({
 
 // On-canvas pipe colors, mirrored here so the selector reads like the drawing:
 // gas = orange, liquid = blue (see the snap-marker theme in useRefrigerantPipeTool).
-const REFRIGERANT_GAS_DOT_COLOR = "#ea580c";
-const REFRIGERANT_LIQUID_DOT_COLOR = "#2563eb";
+// The plan colours of the lines (hvacServiceColors.ts): gas blue, liquid copper.
+const REFRIGERANT_GAS_DOT_COLOR = HVAC_SERVICE_COLORS.gas.dot;
+const REFRIGERANT_LIQUID_DOT_COLOR = HVAC_SERVICE_COLORS.liquid.dot;
 
 function LineDot({ color }: { color: string }) {
   return (

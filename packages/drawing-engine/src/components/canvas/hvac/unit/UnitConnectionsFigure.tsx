@@ -8,6 +8,7 @@
  * how high it is above the underside.
  */
 import type { HvacElement } from '../../../../types';
+import { HVAC_SERVICE_COLORS } from '../hvacServiceColors';
 import { drainConnectionOf, MAKER_DRAIN_FIELD_OUTER_DIAMETER_MM, unitConnectionOf, unitConnectionsFor, type UnitConnection } from '../unitConnections';
 import { unitHasDrainPump } from '../unitDrainPump';
 import { inchFractionText, type HvacUnitSystem } from '../units/hvacUnits';
@@ -22,7 +23,7 @@ const PAD_TOP = 10;
 const PAD_BOTTOM = 16;
 const MARK_MIN_RADIUS = 7.5;
 
-export const CONNECTION_COLOURS = { gas: '#4088b3', liquid: '#bc863f', drain: '#0f8a6a' } as const;
+export const CONNECTION_COLOURS = { gas: HVAC_SERVICE_COLORS.gas.dot, liquid: HVAC_SERVICE_COLORS.liquid.dot, drain: HVAC_SERVICE_COLORS.drain.dot } as const;
 
 export type ConnectionService = keyof typeof CONNECTION_COLOURS;
 

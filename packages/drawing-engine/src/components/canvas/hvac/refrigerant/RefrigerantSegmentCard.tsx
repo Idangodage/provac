@@ -31,6 +31,7 @@ import { useSmartDrawingStore } from '../../../../store';
 import type { HvacElement } from '../../../../types';
 import { PROJECT_FALLBACK_RULE_PROFILE, type ManufacturerRuleProfile, type RuleValue } from '../../../../vrf/rules/rule-profile';
 import type { VrfValidationReport } from '../../../../vrf/rules/validation-engine';
+import { HVAC_SERVICE_COLORS } from '../hvacServiceColors';
 import {
   ChipRow,
   EditBlock,
@@ -92,10 +93,11 @@ const ACCESSORY_PRACTICE: Record<RefrigerantAccessoryKind, string> = {
   'sight-glass': 'In sight on the liquid line, after the filter-drier: clear liquid means full, bubbles a short charge; its indicator shows moisture.',
   'flare-union': 'A joint that can be broken: keep it where it can be reached (an access panel in a closed ceiling), never buried.',
 };
+/** Each line's chip in its plan colour (hvacServiceColors.ts): gas blue, liquid copper; a pair neutral. */
 const LINE_TONE: Record<RefrigerantLine['lineKind'], string> = {
-  gas: 'bg-orange-50 text-orange-600',
-  liquid: 'bg-blue-50 text-blue-600',
-  pair: 'bg-amber-50 text-amber-700',
+  gas: HVAC_SERVICE_COLORS.gas.chipClass,
+  liquid: HVAC_SERVICE_COLORS.liquid.chipClass,
+  pair: 'bg-slate-100 text-slate-700',
 };
 const LINE_NAME: Record<RefrigerantLine['lineKind'], string> = { gas: 'Gas', liquid: 'Liquid', pair: 'Pair' };
 
@@ -188,9 +190,10 @@ function LineSwitch({ focus, lineKind, partner }: { focus: SegmentFocus; lineKin
         return (
           <button key={value} type="button" role="radio" aria-checked={active}
             className={`rounded-md px-2 py-[1px] text-[11px] font-medium transition-colors ${active
-              ? `bg-white shadow-sm ${value === 'gas' ? 'text-orange-700' : 'text-blue-700'}` : 'text-slate-500 hover:text-slate-800'}`}
+              ? 'bg-white shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+            style={active ? { color: HVAC_SERVICE_COLORS[value].text } : undefined}
             onClick={() => (active ? undefined : pin({ ...focus, runId: partner.id, key: partner.key, anchorMark: null }))}>
-            <span className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${value === 'gas' ? 'bg-orange-500' : 'bg-blue-500'}`} aria-hidden="true" />
+            <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full" style={{ background: HVAC_SERVICE_COLORS[value].dot }} aria-hidden="true" />
             {value === 'gas' ? 'Gas' : 'Liquid'}
           </button>
         );

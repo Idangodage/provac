@@ -5,6 +5,7 @@
  * Strokes are non-scaling so line weights stay constant at every zoom.
  */
 import type { HvacElement, Point2D } from '../../../../types';
+import { HVAC_SERVICE_COLORS } from '../hvacServiceColors';
 import { inchesText, sizesText, type HvacUnitSystem } from '../units/hvacUnits';
 
 import type { DuctAirPort } from './ductAirPorts';
@@ -27,8 +28,8 @@ export interface DuctMarkupStyle {
 }
 
 const COLORS = {
-  supply: { stroke: '#1d4ed8', fill: 'rgba(59,130,246,0.12)' },
-  return: { stroke: '#0f766e', fill: 'rgba(20,184,166,0.12)' },
+  supply: { stroke: HVAC_SERVICE_COLORS.supply.stroke, fill: HVAC_SERVICE_COLORS.supply.fill },
+  return: { stroke: HVAC_SERVICE_COLORS.return.stroke, fill: HVAC_SERVICE_COLORS.return.fill },
   error: { stroke: '#dc2626', fill: 'rgba(220,38,38,0.10)' },
   warning: '#d97706',
   selected: '#f59e0b',
