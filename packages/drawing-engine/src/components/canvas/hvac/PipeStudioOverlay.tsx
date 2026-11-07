@@ -128,6 +128,9 @@ const KIT_IMG: Record<'gas' | 'liquid' | 'both', string> = {
 };
 const KIT_IMG_ASPECT = BRANCH_KIT_SPRITE_ASPECT;
 const DEFAULT_OUTER_DIAMETER_MM = 28;
+/** A tube is never drawn thinner than this on screen (px): its insulation and its copper; true scale once wider. */
+const PIPE_MIN_INSULATION_PX = 2.2;
+const PIPE_MIN_CORE_PX = 1.2;
 const GAS_COLORS = { ins: HVAC_SERVICE_COLORS.gas.insulation, core: HVAC_SERVICE_COLORS.gas.core, sheen: HVAC_SERVICE_COLORS.gas.sheen };
 const LIQUID_COLORS = { ins: HVAC_SERVICE_COLORS.liquid.insulation, core: HVAC_SERVICE_COLORS.liquid.core, sheen: HVAC_SERVICE_COLORS.liquid.sheen };
 /** An inline accessory's symbol: a white body inked in its line's colour (red, dashed, where it has no room). */
@@ -877,14 +880,15 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
   ): JSX.Element => (
     <>
       {tubes.map((t, i) => (
-        <path key={`${keyPrefix}-ins-${i}`} d={t.insulationD ?? t.d} fill="none" stroke={t.ins} strokeWidth={t.insW} strokeLinecap="butt" strokeLinejoin="round" />
+        <path key={`${keyPrefix}-ins-${i}`} d={t.insulationD ?? t.d} fill="none" stroke={t.ins} strokeWidth={Math.max(t.insW, hpx(PIPE_MIN_INSULATION_PX))} strokeLinecap="butt" strokeLinejoin="round" />
       ))}
       {tubes.map((t, i) => (
-        <path key={`${keyPrefix}-core-${i}`} d={t.copperD ?? t.d} fill="none" stroke={t.core} strokeWidth={t.coreW} strokeLinecap="butt" strokeLinejoin="round" />
+        <path key={`${keyPrefix}-core-${i}`} d={t.copperD ?? t.d} fill="none" stroke={t.core} strokeWidth={Math.max(t.coreW, hpx(PIPE_MIN_CORE_PX))} strokeLinecap="butt" strokeLinejoin="round" />
       ))}
-      {tubes.map((t, i) => (
+      {/* The sheen only where the copper is wide enough on screen to show it. */}
+      {tubes.map((t, i) => (t.coreW >= hpx(PIPE_MIN_CORE_PX * 2) ? (
         <path key={`${keyPrefix}-sheen-${i}`} d={t.copperD ?? t.d} fill="none" stroke={t.sheen} strokeWidth={t.sheenW} strokeLinecap="butt" strokeLinejoin="round" strokeOpacity={0.7} />
-      ))}
+      ) : null))}
       {tubes.flatMap((tube, i) => tube.fittings?.map((fitting, index) => <CopperSocketElbowPlan
         key={`${keyPrefix}-elbow-${i}-${index}`} fitting={fitting} insulated={fittingDisplay === 'insulated'}
         insulationThicknessMm={(tube.insW - tube.coreW) / 2} insulationColor={tube.ins} />) ?? [])}

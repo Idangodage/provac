@@ -63,7 +63,7 @@ import { domainOf, useDuctSegmentUiStore, type DuctSegmentFocus } from './ductSe
 import { ductSegmentOfMark, polygonHotspot, segmentEnds, segmentOutlines, stretchOutlines } from './ductSegments';
 import type { DuctDesignSettings } from './ductSettings';
 import { getDuctSupportPlan } from './ductSupports';
-import { estimateTagTextPx, layoutDuctTags, TAG_FONT_PX, type DuctTagSource, type PlacedDuctTag, type TagObstacle } from './ductTagLayout';
+import { estimateTagTextPx, FULL_TAG_MIN_K, layoutDuctTags, TAG_FONT_PX, type DuctTagSource, type PlacedDuctTag, type TagObstacle } from './ductTagLayout';
 import { ductTeeFigures, teeJointPoints } from './ductTee';
 import { isDuctTerminalElement, listTerminalPorts, readDuctTerminalSpec } from './ductTerminals';
 import { ductParentRunId, isDuctElement, readDuctRunSpec } from './ductTypes';
@@ -120,14 +120,20 @@ function measureTagText(text: string): number {
   return width;
 }
 
+/**
+ * Site detail (joint ticks, hangers) from the zoom at which a metre of duct is 80 px on screen, the full tags' zoom:
+ * farther out a duct is its outline and its size, so the whole-building view stays readable.
+ */
+export const DUCT_SITE_DETAIL_MIN_K = FULL_TAG_MIN_K;
+
 function markupStyle(k: number, settings: DuctDesignSettings): DuctMarkupStyle {
-  // Level of detail: joint ticks and tags need the duct to be a few pixels wide.
+  // Level of detail: tags need the duct to be a few pixels wide; joint ticks and hangers a readable close-up.
   return {
     k,
     showTags: settings.showSizeTags && k > 0.035,
-    showJointTicks: settings.showJointTicks && k > 0.03,
+    showJointTicks: settings.showJointTicks && k >= DUCT_SITE_DETAIL_MIN_K,
     showMarks: settings.showPieceMarks && k > 0.2,
-    showSupports: settings.showSupports && k > 0.03,
+    showSupports: settings.showSupports && k >= DUCT_SITE_DETAIL_MIN_K,
   };
 }
 

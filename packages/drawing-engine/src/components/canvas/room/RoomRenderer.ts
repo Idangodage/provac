@@ -57,6 +57,8 @@ interface AreaTagObstacle {
 
 const AREA_TAG_FONT_SIZE = 56;
 const LABEL_TARGET_SCREEN_SCALE = 1.2;
+/** The area label's text is never bigger than this on screen (px): a heading, not a poster over the services. */
+const LABEL_MAX_SCREEN_FONT_PX = 18;
 const LABEL_MIN_SCENE_SCALE = 0.1;
 const LABEL_MIN_FIT_RATIO = 0.72;
 const LABEL_FIT_STEPS = 12;
@@ -236,7 +238,8 @@ export class RoomRenderer {
 
   private getBaseLabelScale(): number {
     const safeZoom = Math.max(this.viewportZoom, 0.05);
-    return clamp(LABEL_TARGET_SCREEN_SCALE / safeZoom, LABEL_MIN_SCENE_SCALE, 10);
+    const screenScale = Math.min(LABEL_TARGET_SCREEN_SCALE, LABEL_MAX_SCREEN_FONT_PX / AREA_TAG_FONT_SIZE);
+    return clamp(screenScale / safeZoom, LABEL_MIN_SCENE_SCALE, 10);
   }
 
   private isRoomControlVisible(roomId: string): boolean {
