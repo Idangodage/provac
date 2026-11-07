@@ -1,0 +1,134 @@
+# Auto route progress bar
+
+## November 2026: a bar that tells the truth about the time
+
+**Request (6–7 November 2026):** "this progress bar is not accurate. need the accuracy atleast 90percent", then
+"make the accuracy exacly 100percent". Finished, at the user's word, with the targets below not all met (see
+"What is not met").
+
+### What it promises
+
+A progress bar shows how much of the waiting is over. It cannot be exactly right: to be, it would have to know when
+the run ends before it does, and nobody knows that, not even the program. Auto route decides as it goes how much work
+to do (it compares a second, drainage-first layout only when the first one's drains need hops or a unit is left out;
+it tries more refrigerant starts only when a unit is left out), and the computer's own speed changes during a run
+(other programs, heat, the battery: the same step has varied 12 % between two runs on the benchmark laptop, and on
+battery it runs 2.4 times slower).
+
+What the bar does promise:
+
+- **The words beside it are facts:** the step, the unit or tree being worked on as "n of m" (the count first, so a
+  narrow toolbar still shows it), and when extra work starts, what it is and why ("Comparing a drainage-first layout:
+  the drains needed 2 hops").
+- **It is full exactly when the answer is ready**, never before: it stays full for a moment (350 ms), then the review
+  and Apply show. It never parks near full, never goes back, and never stands still while work is left.
+- **Its position is as close to the share of the run's time gone as the run allows.** Targets set with the user:
+  worst moment within 5 points on runs where no extra work is decided late; within 10 points on every run; within 2
+  points on average.
+
+### Results
+
+Measured in Chrome on the benchmark laptop (Ryzen 7 7730U, on its charger), production-style bundles, the app's own
+requests. Each run's bar is judged at every 50 ms against the share of its time really gone; "worst moment" is the
+largest distance in a run, "average" its mean. Half the requests fitted the model; these are the other half (89 runs
+of 2 s or more):
+
+| | Before | Now |
+| --- | ---: | ---: |
+| Worst moment, typical run (median) | 39 points | 19 points |
+| Worst moment, typical run with no extra work decided late | 37 points | 15 points |
+| Average distance over a run | 18.6 points | 10.6 points |
+| Runs within 10 points at every moment | 0 of 89 | 1 of 89 |
+
+The user's building, every variant recorded (worst moment / average, points):
+
+| Run | Before | Now |
+| --- | ---: | ---: |
+| Put right, rectangular ducts (the app's default), 59 s | 35.8 / 15.0 | **8.5 / 2.0** |
+| Put right, optimal ducts, 34 s | 27.3 / 9.9 | 10.1 / 3.5 |
+| Put right, 2 workers / 1 worker | 29.2 / 10.9, 24.5 / 9.3 | 10.8 / 1.8, 14.2 / 3.7 |
+| As drawn, optimal, 62 s | 43.9 / 15.8 | 26.5 / 12.0 |
+| As drawn, rectangular, 107 s | 63.9 / 26.6 | 38.0 / 18.0 |
+
+Before, the bar stood at 0 % through a unit's whole duct design (one ducted unit: about 2 % for the whole run, then
+done), parked at 97 % through the drainage-first comparison (on 6 cassettes, from half time to the end), and counted
+refrigerant by units attached in a way that ran far ahead.
+
+**On the real canvas** (the app on its dev server, the user's building put right, the toolbar's defaults: rectangular
+ducts, every service): a 64 s run, the bar read five times a second, was 8.5 points from the truth at its worst
+moment and 2.7 on average (351 readings); full the moment the answer was there and never before; only forward; the
+time left shown from 2 s in; the words "Ducts: unit 1 of 3 · …", "Refrigerant: 0 of 7 units connected · comparing 3
+networks for …". Route again (3.2 s, the same answer), Apply, one Undo and Cancel (its workers stopped) behaved as
+before: 25 checks of 25 (`D:\claude-tmp-vrf-check\progress-live.mjs`).
+
+**No slower, the same answers.** The code before and after this work, bundled the same way, taking turns run by run
+on the user's building in Chrome: 34.5 s against 34.4 s (medians of 8 and 6 runs); every answer exactly the same
+(with the worker pool, 12 pairs here and 12 on three drawings before; the golden master 9 of 9, in checked mode too;
+the HVAC suite, 2,493 passed).
+
+**Found on the way: Auto route itself is slower than on 31 October.** The build of 31 October, in the same rotation
+on the same request, took 24.5 s (ducts 10.8 s, drains 3.7 s) against today's 34.5 s (ducts 17.4 s, drains 7.4 s), and
+its drains differ (63.5 against 78.1 m of pipe): the slowdown came with the duct and drain work merged after it, not
+with this work. Not traced further here.
+
+### What is not met, and why
+
+- **Pieces of work that take ten times their usual time, with nothing in the drawing to say so.** On the user's
+  building as drawn, one FDUM140 with 2 + 2 terminals takes 20–28 s to design (others with the same terminals take
+  1–4 s); its first 70 % passes before its candidate layouts are done. On another real drawing every refrigerant start
+  fails within 0.2 s. A bar that expected the usual is far off until the piece ends.
+- **Extra work decided late.** The drainage-first comparison ran in 34 of 64 recorded runs with both pipes and drains.
+  It is settled for certain when there is no gully or with Lowest cost (it always runs), and once the drains are
+  routed (it ran after 33 of 33 unclean drains and 1 of 31 clean ones). Before that, the bar counts it at a likelihood
+  (0.25; 0.9 with pipes already drawn). Its refrigerant takes from a quarter to twice the first's (once 48 times).
+- **The bar's own handling.** Even given every piece's true time in advance, it is still a median 13 points off at its
+  worst moment: some pieces are only said as they are reached (the drainage-first comparison's, the second refrigerant
+  network's), and a piece's word on how far it has got follows its time loosely.
+- **Runs under 2 s are not judged** (Route again with nothing changed: the bar is on screen for a moment).
+
+What would help next, most first: on Route again, expect each piece to take what it took last time on this drawing
+(the user routes the same drawing again often); have the engine say all its pieces when a step starts; an earlier
+word from the drains (a unit with no route after their assignment); a second recording with the duct design's new
+ticks (candidate layouts and seeds, added after this recording).
+
+### How it works
+
+1. **The run says its work** (`autoRouteWork.ts`). The worker posts `{ type: 'work', events }`: pieces as planned
+   (with the numbers their time is expected from: terminals, units, starts, workers), begun, ticked (0 to 1), ended,
+   or skipped (not needed, or reused by Route again), and facts that settle extra work (a unit left out, the drains'
+   hops). Where: `unifiedAutoRoute.ts` (the steps, from `runWorkOutline`, and the comparison's reason),
+   `duct/ductAutoRoute.ts` (each unit; the second pass), `duct/ductAutoLayout.ts` (ticks per service, router and
+   candidate set), `autoRouteNetwork.ts` (each outdoor unit's rounds of starts; each start's units, refining, end,
+   through the worker pool), `condensate/*` (surroundings, each pass, the build). Messages only: ticks at most every
+   50 ms, nothing reads them back. Answers checked identical: the golden master (9 of 9, and in checked mode), the
+   HVAC suite, and a test that runs a drawing heard and unheard (`autoRouteWork.test.ts`).
+2. **The time model** (`autoRouteWorkModel.ts`). Each piece's expected time from its numbers, fitted on 214 recorded
+   runs (medians of ratios: robust to the outliers above); work done again from what it took the first time (the
+   comparison's drains take 8 % of the first drains', its refrigerant 91 %); each piece's word turned into the share
+   of its time gone (`tickCurves`: a duct design says 15 % when 18 % of its time has gone, a refrigerant start's seed
+   takes 43 %); the likelihood of each piece that may not run, from the recordings and the facts.
+3. **The bar** (`autoRouteProgress.ts`). At the click the page works out the steps itself (`runWorkOutline`, the same
+   function the worker uses), so the bar moves from the first moment. The time left is each piece's expected time,
+   scaled by the pace learned so far (the computer's, slowly; each kind of work's on this drawing, faster), less what
+   it has done; a piece past its time is taken to need more in proportion to the time since its last word. The bar
+   moves toward where that puts it (time gone over time gone and left), catching up within a moment when behind and
+   going on at a quarter of its pace when ahead, about four times a second (`autoRouteController.ts`). The computer's
+   pace is kept between runs in the browser (`provacx.autoRoute.pace`, a convenience: without it a run starts from the
+   benchmark laptop's).
+
+### Measuring it again, and refitting
+
+The tools live outside the repo, in `D:\claude-perf\progress`:
+
+```bash
+node D:/claude-perf/browser/bundle.mjs <drawing-engine root> progress     # the worker, production-style
+BUNDLE=progress VARIANTS=base,rectangular CASES=all node record.mjs        # every message, stamped (also again, again-drains, pool1, pool2)
+node fit-model.mjs; node fit-ticks.mjs                                    # numbers for autoRouteWorkModel.ts
+node bundle-estimator.mjs && SPLIT=test ESTIMATORS=old,new node replay.mjs # the bar against the truth; the old one ported for comparison
+node trace.mjs <case.variant> [step]; node blame.mjs; ORACLE=1 node trace.mjs ...; node oracle-time.mjs
+```
+
+When the engine gets faster or slower, record again and refit: a uniform change is absorbed by the pace, a change in
+one kind of work is not. In the repo, `autoRouteProgress.replay.test.ts` replays six recorded runs (the user's building
+among them) and fails if the bar does worse than now; `autoRouteProgress.test.ts` holds its rules (never back, never
+still, full only at the end, a remembered pace, reused steps, extra work).
