@@ -168,6 +168,8 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
   const finish = (response: UnifiedAutoRouteResponse) => {
     const store = useCondensatePreviewStore.getState();
     if (response.type === 'progress') { store.setRunning({ ...response.progress, ...estimate(response.progress) }); return; }
+    // (The run's pieces of work: read by the progress bar that follows.)
+    if (response.type === 'work') return;
     if (response.type === 'partial') { store.setPartial(response.result); return; }
     activeWorker?.terminate();
     activeWorker = null;

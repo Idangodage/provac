@@ -25,6 +25,7 @@
  * Walls are routing obstacles and are checked again on the finished geometry.
  */
 import type { HvacElement, Point2D, RoomDesignCriteria } from '../../../../types';
+import { beginWork, declareWork, endWork, skipWork, workHeard } from '../autoRouteWork';
 import type { UnitKept, UnitTurn } from '../unitOrientation';
 
 import { assignmentOptions, assignmentProblemFromScene, solveAirSystemAssignment } from './airSystemAssignment';
@@ -209,6 +210,17 @@ export function ductWallCrossings(runs: readonly HvacElement[], walls: AutoRoute
   return out;
 }
 
+/** Codes of the duct shapes, as the progress bar's numbers carry them. */
+const DUCT_SHAPE_CODES: Record<string, number> = { rectangular: 1, rect: 2, round: 3, optimal: 4 };
+
+/** A unit as the progress line names it: its label, else its model without the maker's words ("FDUM140VH"). */
+function shortUnitName(unit: HvacElement): string {
+  if (unit.label) return unit.label;
+  const model = unit.modelLabel?.trim();
+  if (!model) return 'unit';
+  return model.split(/\s+/).find((word) => /\d/.test(word)) ?? model;
+}
+
 function sectionText(section: { widthMm: number; heightMm: number; diameterMm?: number } | undefined): string {
   if (!section) return '—';
   return section.diameterMm ? `Ø${section.diameterMm}` : `${section.widthMm}×${section.heightMm}`;
@@ -317,13 +329,27 @@ export function planAutoRouteDucts(
   const airflowOf = (unit: HvacElement) => basisAirflowM3h(unit, { airflowM3h: null, fanSpeed: options.fanSpeed }).airflowM3h ?? 0;
   const queue = units.filter((unit) => assigned.has(unit.id))
     .sort((a, b) => airflowOf(b) - airflowOf(a) || assigned.get(b.id)!.length - assigned.get(a.id)!.length || a.id.localeCompare(b.id));
-  /** Designs the units one after another in `order`, each around the ducts proposed before it. */
-  const designPass = (order: readonly HvacElement[], stage: string): DuctPass => {
+  // The progress bar's pieces: each unit of the pass, with what its design time is expected from.
+  const declareUnits = (order: readonly HvacElement[]) => order.map((unit, index) => {
+    if (!workHeard()) return null;
+    const group = assigned.get(unit.id)!;
+    const supply = group.filter((terminal) => terminalPorts.get(terminal.id)!.kind === 'supply').length;
+    return declareWork(`u:${unit.id}`, 'duct-unit', {
+      supply, return: group.length - supply, index, units: order.length, airflow: Math.round(airflowOf(unit)),
+      shape: DUCT_SHAPE_CODES[options.shape] ?? 0, exact: options.settings.autoExactTerminals, walls: options.walls?.length ?? 0,
+      rooms: options.rooms?.length ?? 0, elements: scene.length,
+    });
+  });
+  /** Designs the units one after another in `order`, each around the ducts proposed before it; `why` says why this pass. */
+  const designPass = (order: readonly HvacElement[], why: string, pieces: ReadonlyArray<string | null>): DuctPass => {
     const pass: DuctPass = { units: [], elementsToAdd: [], removeElementIds: [], terminalUpdates: [] };
     let working: HvacElement[] = [...scene];
     order.forEach((unit, index) => {
       const label = unit.label || unit.modelLabel || 'Unit';
-      onProgress({ stage: `${stage}${label} (${index + 1} of ${order.length})`, completed: index, total: order.length });
+      // The count first: a narrow progress line still shows it.
+      onProgress({ stage: `unit ${index + 1} of ${order.length} · ${shortUnitName(unit)}${why ? ` (${why})` : ''}`, completed: index, total: order.length });
+      const piece = pieces[index] ?? null;
+      if (piece) beginWork(piece);
       const group = assigned.get(unit.id)!;
       const kinds = new Set(group.map((terminal) => terminalPorts.get(terminal.id)!.kind));
       // The unit's own design criteria, else the strictest of the rooms its terminals are in, else the project's.
@@ -408,16 +434,22 @@ export function planAutoRouteDucts(
         unitResult.notes = [...advice.map((entry) => entry.message), ...unitResult.notes.filter((note) => !advice.some((entry) => entry.message === note))];
       }
       pass.units.push(unitResult);
+      if (piece) endWork(piece);
     });
     return pass;
   };
-  let chosen = designPass(queue, '');
+  // (A second pass may follow, below: it is part of the plan from the start.)
+  const secondPiece = workHeard() && queue.length > 1 ? declareWork('second', 'duct-pass', { units: queue.length }, { maybe: true }) : null;
+  let chosen = designPass(queue, '', declareUnits(queue));
   // A unit boxed in by the ducts proposed before it: once more, with such units first; the better pass is kept.
   const boxed = boxedInUnits(chosen.units);
+  if (!boxed.length && secondPiece) skipWork(secondPiece);
   if (boxed.length) {
     const byId = new Map(queue.map((unit) => [unit.id, unit]));
     const order = [...boxed, ...queue.map((unit) => unit.id).filter((id) => !boxed.includes(id))].map((id) => byId.get(id)!);
-    const second = designPass(order, 'Second pass, boxed-in units first: ');
+    if (secondPiece) beginWork(secondPiece);
+    const second = designPass(order, 'second pass, boxed-in units first', declareUnits(order));
+    if (secondPiece) endWork(secondPiece);
     if (betterDuctPass(second, chosen)) {
       for (const unit of second.units) {
         if (boxed.includes(unit.unitId)) unit.notes.unshift('Designed before the other units, on a second pass: on the first, the ducts proposed for units designed before it boxed it in.');

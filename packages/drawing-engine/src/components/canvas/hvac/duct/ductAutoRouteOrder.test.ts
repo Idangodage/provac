@@ -71,7 +71,7 @@ describe('Auto route: a unit boxed in by the ducts proposed before it', () => {
       settings, shape: 'optimal', fanSpeed: 'hi', rebuildExisting: false, scope: 'drawing', walls, rooms: [{ id: 'hall', vertices: corners }],
     }, (progress) => stages.push(progress.stage));
     // The first pass designed DU-1 and boxed DU-2 in; the second designs DU-2 first, then DU-1 around it.
-    expect(stages.some((stage) => stage.startsWith('Second pass, boxed-in units first: DU-2'))).toBe(true);
+    expect(stages.some((stage) => stage.startsWith('unit 1 of 2 · DU-2 (second pass, boxed-in units first)'))).toBe(true);
     expect(result.units.map((entry) => `${entry.tag}:${entry.status}`)).toEqual(['DU-2:designed', 'DU-1:designed']);
     expect(result.units[0]!.notes[0]).toMatch(/^Designed before the other units, on a second pass/);
     const served = new Set(result.elementsToAdd.flatMap((element) => {

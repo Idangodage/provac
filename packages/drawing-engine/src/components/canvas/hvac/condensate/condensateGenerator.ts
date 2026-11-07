@@ -3,6 +3,7 @@
  * result for the worker, the preview overlay and the apply command.
  */
 import type { HvacElement, Point2D } from '../../../../types';
+import { beginWork, declareWork, endWork, workHeard } from '../autoRouteWork';
 import { ductWallsFromWalls } from '../duct/ductBuilding';
 
 import { buildCondensateBom, type CondensateBomRow } from './condensateBom';
@@ -56,6 +57,15 @@ export interface CondensateGenerationResult {
 
 export function generateCondensateNetwork(scene: HvacElement[], options: CondensatePlanOptions): CondensateGenerationResult {
   const plan = planCondensateNetwork(scene, options);
+  // The progress bar's last piece of the drains: their elements and bill of materials (autoRouteWork.ts).
+  const buildPiece = workHeard() ? declareWork('build', 'cond-build', { units: plan.perUnit.length, networks: plan.networks.length }) : null;
+  if (buildPiece) beginWork(buildPiece);
+  const generated = buildGeneratedNetwork(scene, options, plan);
+  if (buildPiece) endWork(buildPiece);
+  return generated;
+}
+
+function buildGeneratedNetwork(scene: HvacElement[], options: CondensatePlanOptions, plan: ReturnType<typeof planCondensateNetwork>): CondensateGenerationResult {
   let counter = 0;
   const salt = Math.random().toString(36).slice(2, 8);
   const idFactory = options.idFactory ?? ((prefix: string) => `${prefix}-${salt}${(counter++).toString(36)}`);

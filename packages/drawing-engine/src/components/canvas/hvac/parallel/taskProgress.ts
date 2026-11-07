@@ -6,6 +6,10 @@
 export interface TaskProgress {
   completed: number;
   total: number;
+  /** Units tried so far, those tried again included (a refrigerant start). */
+  attempts?: number;
+  /** What the task is doing: attaching units (absent), refining what it attached, or done (`completed` then means nothing). */
+  phase?: 'refine' | 'done';
 }
 
 let reporter: ((progress: TaskProgress) => void) | null = null;

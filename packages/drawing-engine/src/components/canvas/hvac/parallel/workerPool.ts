@@ -114,8 +114,9 @@ export class WorkerPool implements TaskRunner {
       this.pump();
     }
     return {
-      want: () => {
+      want: (onProgress) => {
         job!.wanted = true;
+        if (onProgress) job!.onProgress = onProgress;
         // Still waiting for a free worker: now it goes first.
         const waiting = this.background.indexOf(job!);
         if (waiting >= 0) {

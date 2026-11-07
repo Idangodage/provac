@@ -18,6 +18,7 @@ scope.onmessage = async ({ data }) => {
     const result = await withTaskRunner(pool ?? inlineTaskRunner, () => planUnifiedAutoRoute(data.scene, {
       ...data.options,
       onProgress: (progress) => scope.postMessage({ type: 'progress', progress }),
+      onWork: (events) => scope.postMessage({ type: 'work', events }),
       onPartial: (partial) => scope.postMessage({ type: 'partial', result: partial }),
       onMemo: (steps) => { memo = steps; },
     }));

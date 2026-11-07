@@ -20,8 +20,8 @@ export interface ParallelTask<K extends AutoRouteTaskKind = AutoRouteTaskKind> {
 
 /** A task started in case its answer is wanted. */
 export interface SpeculativeTask<K extends AutoRouteTaskKind = AutoRouteTaskKind> {
-  /** Its answer is wanted now: it goes first if it has not started. */
-  want(): Promise<AutoRouteTaskOutput<K>>;
+  /** Its answer is wanted now: it goes first if it has not started (and its progress is heard from here on). */
+  want(onProgress?: (progress: TaskProgress) => void): Promise<AutoRouteTaskOutput<K>>;
   /** Its answer is not wanted: stop it. */
   cancel(): void;
 }

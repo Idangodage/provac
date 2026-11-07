@@ -3,6 +3,7 @@ import { buildVrfDocumentFromHvacElements } from '../../../vrf/domain';
 import { PROJECT_FALLBACK_RULE_PROFILE, type ManufacturerRuleProfile } from '../../../vrf/rules';
 
 import { effectiveAutoRouteSettings, evaluateAutoRouteNetwork, type AutoRouteCostRates } from './autoRouteEvaluation';
+import { beginWork, declareWork, endWork, factWork, skipWork, taskWork, workHeard } from './autoRouteWork';
 import { directBranchApproachStations } from './branchApproachStations';
 import { buildBranchKitInsertion, getBranchKitApproachRouteOptions, proposeBranchKit, type BranchKitProposal } from './branchKitProposal';
 import { buildingCeiling } from './buildingSection';
@@ -887,11 +888,14 @@ export function growNetwork(task: GrowNetworkTask): GrownNetwork {
     // on an unchanged network or weakening any fitting/clearance rule.
     let pending = ordered.filter(unit => unit.element.id !== seed.element.id);
     if (task.nearestFirst) pending.reverse();
+    /** Units tried so far, the deferred ones again included (only the progress bar reads it). */
+    let attempts = 0;
     while (pending.length) {
       const deferred: Unit[] = [];
       let topologyGrew = false;
       for (const unit of pending) {
-        reportTaskProgress({ completed: candidate.connected.length, total: ordered.length });
+        reportTaskProgress({ completed: candidate.connected.length, total: ordered.length, attempts });
+        attempts += 1;
         const attached = attachUnitWithCoordination(candidate, baselineIds, system, unit, allUnits, options, stats);
         if (attached) { candidate = attached; topologyGrew = true; }
         else deferred.push(unit);
@@ -899,6 +903,7 @@ export function growNetwork(task: GrowNetworkTask): GrownNetwork {
       if (!topologyGrew) break;
       pending = deferred;
     }
+    reportTaskProgress({ completed: candidate.connected.length, total: ordered.length, attempts, phase: 'refine' });
     const refined = refineCandidateRisers(candidate, baselineIds, system, allUnits, options, stats);
     if (!task.corridor || Math.abs(task.corridor.gas - task.corridor.liquid) > 0.5) return refined;
     // Side by side: now the tree stands, the liquid dips under the gas where they meet, and all of it is judged as built.
@@ -913,12 +918,16 @@ export function growNetwork(task: GrowNetworkTask): GrownNetwork {
     if (!rated.feasible) { recordRejections(stats, rated.hardIssues); return null; }
     return { ...refined, scene, evaluation: rated };
   };
+  let connectedAtEnd = 0;
   try {
     const grown = grow();
+    connectedAtEnd = grown?.connected.length ?? 0;
     return { stats, network: grown && { generated: grown.scene.filter(element => !baselineIds.has(element.id)), connected: grown.connected, evaluation: grown.evaluation } };
   } finally {
     setActivePipeRoutingSettings(previousRouting);
     setActiveDuctSettings(previousDucts);
+    // (The progress bar: this start is over, whether it grew a network or not.)
+    reportTaskProgress({ completed: connectedAtEnd, total: ordered.length, phase: 'done' });
   }
 }
 
@@ -957,7 +966,11 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
       const port = getRefrigerantPipeBundleSnapTargets([element])[0];
       return port && [port.point.x, port.point.y, port.gasElevationMm, port.liquidElevationMm].every(Number.isFinite) ? [{ element, port }] : [];
     });
-    for (const system of systems) {
+    for (const [systemIndex, system] of systems.entries()) {
+      // The progress bar's piece for this outdoor unit's network (autoRouteWork.ts); its rounds of starts are its pieces.
+      const systemPiece = declareWork(`s${systemIndex}`, 'ref-system', { units: system.indoors.length, systems: systems.length, index: systemIndex });
+      beginWork(systemPiece);
+      try {
       if (needsBranchSelector(system.outdoor.element)) {
         issues.push(`${system.outdoor.element.label || system.outdoor.element.id}: this heat-recovery or three-pipe system needs its manufacturer branch-selector arrangement; the two-pipe planner did not modify it.`);
         continue;
@@ -991,19 +1004,37 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
       const flatOptions = flat?.tall.length ? { ...startOptions, obstacles: [...(startOptions.obstacles ?? []), ...flat.tall] } : startOptions;
       const firstTask = (seed: Unit, seedIndex: number, nearestFirst: boolean) => (flat
         ? startTask(seed, seedIndex, nearestFirst, { gas: flat.level, liquid: flat.level }, flatOptions) : startTask(seed, seedIndex, nearestFirst));
-      /** Shows the furthest any running start has got. */
-      const reporter = (count: number, stage: string) => {
+      const runner = activeTaskRunner();
+      // The progress bar's pieces: the first round of starts, and the rounds that run only when a unit is left out.
+      const roundFeatures = (starts: number) => ({ units: ordered.length, starts, workers: runner.concurrency, sideBySide: flat ? 1 : 0,
+        speculative: runner.speculate ? 1 : 0, existing: baseline.length });
+      const spareStarts = Math.min(2, ordered.length - seeds.length);
+      const pieces = {
+        first: declareWork('first', 'ref-round', roundFeatures(seeds.length)),
+        leftOut: spareStarts > 0 ? declareWork('left-out', 'ref-round', roundFeatures(spareStarts), { maybe: true }) : null,
+        stacked: flat ? declareWork('stacked', 'ref-round', roundFeatures(seeds.length), { maybe: true }) : null,
+        stackedLeftOut: flat && spareStarts > 0 ? declareWork('stacked-left-out', 'ref-round', roundFeatures(spareStarts), { maybe: true }) : null,
+        under: declareWork('under', 'ref-round', roundFeatures(Math.min(2, ordered.length)), { maybe: true }),
+        finish: declareWork('finish', 'ref-finish', { units: ordered.length, existing: baseline.length }),
+      };
+      /** Shows the furthest any running start has got (and tells the progress bar how far each has). */
+      const reporter = (count: number, stage: string, piece: string | null) => {
         const reached = new Array<number>(count).fill(0);
         onProgress?.({ completed: result.connectedIndoorIds.length, total: requested.length, stage });
         return (index: number, progress: TaskProgress) => {
-          reached[index] = progress.completed;
+          // (A start that is over keeps what it reached: a failed one says nothing of the others.)
+          if (progress.phase !== 'done') reached[index] = progress.completed;
+          if (piece) taskWork(piece, index, progress.completed, progress.total, progress.phase, progress.attempts);
           onProgress?.({ completed: result.connectedIndoorIds.length + Math.max(...reached), total: requested.length, stage });
         };
       };
-      const runner = activeTaskRunner();
+      /** Only tells the progress bar (the rounds that showed nothing before). */
+      const quietReporter = (piece: string | null, offset = 0) => (piece && workHeard()
+        ? (index: number, progress: TaskProgress) => taskWork(piece, offset + index, progress.completed, progress.total, progress.phase, progress.attempts) : undefined);
+      beginWork(pieces.first);
       // The starts run at once; the answers are taken in their order, so ties are broken as one after another.
       const started = runner.all(seeds.map((seed, seedIndex) => firstTask(seed, seedIndex, seedIndex % 2 === 1)),
-        reporter(seeds.length, `Comparing ${seeds.length === 1 ? 'a network' : `${seeds.length} networks`} for ${system.outdoor.element.label || 'outdoor unit'}`));
+        reporter(seeds.length, `comparing ${seeds.length === 1 ? 'one network' : `${seeds.length} networks`} for ${system.outdoor.element.label || 'the outdoor unit'}`, pieces.first));
       // A spare worker meanwhile starts from the unit most often left out below (the furthest not started from), so
       // that start is already under way. Its answer is used only if the logic below asks for that very start; more
       // of them would only slow the others on the cores they share.
@@ -1014,51 +1045,75 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
         mergeSearchStats(searchStats, grown.stats);
         if (grown.network && better(grown.network, best)) best = grown.network;
       }
+      endWork(pieces.first);
       // A unit the bounded starts leave out (ducts or other units shaping the main past it) is often reached when the
       // main is laid out from it: one more start from each such unit, at most two. Nothing more runs when all are in.
       const chosen = best;
+      if (workHeard()) factWork('ref-first-left-out', ordered.filter(unit => !chosen?.connected.includes(unit.element.id)).length);
       const leftOut = ordered.filter(unit => !chosen?.connected.includes(unit.element.id) && !seeds.includes(unit)).slice(0, 2);
       if (leftOut[0] !== likely) ahead?.cancel();
+      if (pieces.leftOut) {
+        if (leftOut.length) beginWork(pieces.leftOut);
+        else skipWork(pieces.leftOut);
+      }
+      const againReport = quietReporter(leftOut.length ? pieces.leftOut : null);
       const again = leftOut.map((seed, index) => (index === 0 && ahead && seed === likely
-        ? ahead.want() : runner.all([firstTask(seed, seeds.length + index, false)]).then(([grown]) => grown!)));
+        ? ahead.want(againReport && ((progress) => againReport(index, progress)))
+        : runner.all([firstTask(seed, seeds.length + index, false)], againReport && ((_task, progress) => againReport(index, progress))).then(([grown]) => grown!)));
       if (leftOut.length) onProgress?.({ completed: result.connectedIndoorIds.length, total: requested.length,
-        stage: `Starting a network from ${leftOut.map(seed => seed.element.label || seed.element.id).join(' and ')}` });
+        stage: `starting again from ${leftOut.map(seed => seed.element.label || seed.element.id).join(' and ')}` });
       for (const grown of await Promise.all(again)) {
         mergeSearchStats(searchStats, grown.stats);
         if (grown.network && better(grown.network, best)) best = grown.network;
       }
+      if (pieces.leftOut && leftOut.length) endWork(pieces.leftOut);
       // A unit still left out, side by side: the pair stacked instead, at levels chosen from the units' (the same starts:
       // from the furthest units, then one from each unit they leave out).
       const flatReached = best;
       if (flat && ordered.some(unit => !flatReached?.connected.includes(unit.element.id))) {
+        if (pieces.stacked) beginWork(pieces.stacked);
         let stackedBest: GrownNetwork['network'] = null;
         for (const grown of await runner.all(seeds.map((seed, seedIndex) => startTask(seed, seeds.length + 4 + seedIndex, seedIndex % 2 === 1)),
-          reporter(seeds.length, 'Comparing the pair stacked'))) {
+          reporter(seeds.length, 'the pair stacked', pieces.stacked))) {
           mergeSearchStats(searchStats, grown.stats);
           if (grown.network && better(grown.network, stackedBest)) stackedBest = grown.network;
         }
+        if (pieces.stacked) endWork(pieces.stacked);
         const stackedReached = stackedBest;
         const stackedLeftOut = ordered.filter(unit => !stackedReached?.connected.includes(unit.element.id) && !seeds.includes(unit)).slice(0, 2);
-        for (const grown of await runner.all(stackedLeftOut.map((seed, index) => startTask(seed, seeds.length + 8 + index, false)))) {
+        if (pieces.stackedLeftOut) {
+          if (stackedLeftOut.length) beginWork(pieces.stackedLeftOut);
+          else skipWork(pieces.stackedLeftOut);
+        }
+        for (const grown of await runner.all(stackedLeftOut.map((seed, index) => startTask(seed, seeds.length + 8 + index, false)),
+          quietReporter(stackedLeftOut.length ? pieces.stackedLeftOut : null))) {
           mergeSearchStats(searchStats, grown.stats);
           if (grown.network && better(grown.network, stackedBest)) stackedBest = grown.network;
         }
+        if (pieces.stackedLeftOut && stackedLeftOut.length) endWork(pieces.stackedLeftOut);
         if (stackedBest && better(stackedBest, best)) best = stackedBest;
+      } else {
+        if (pieces.stacked) skipWork(pieces.stacked);
+        if (pieces.stackedLeftOut) skipWork(pieces.stackedLeftOut);
       }
       // The starts above choose the main's height from the units' without looking at the ducts, so it can stop at the
       // first duct across its way. With a unit still left out, two more starts lay it under them, at one height throughout.
       const reached = best;
       const boxes = ordered.some(unit => !reached?.connected.includes(unit.element.id)) ? ductBoxesInScene(baseline, getActiveDuctSettings()) : [];
       if (boxes.length) {
+        beginWork(pieces.under);
         const corridor = corridorUnder(Math.min(...boxes.map(box => box.bounds.minZ)), system.outdoor.port, ordered.map(unit => unit.port), options.settings);
         const underSeeds = [...new Map([ordered[0]!, ordered[1] ?? ordered[0]!].map(unit => [unit.element.id, unit])).values()];
         const under = await runner.all(underSeeds.map((seed, index) => startTask(seed, seeds.length + 2 + index, index === 1, corridor)),
-          reporter(underSeeds.length, 'Laying a main under the ducts'));
+          reporter(underSeeds.length, 'a main under the ducts', pieces.under));
         for (const grown of under) {
           mergeSearchStats(searchStats, grown.stats);
           if (grown.network && better(grown.network, best)) best = grown.network;
         }
-      }
+        endWork(pieces.under);
+      } else skipWork(pieces.under);
+      // (What follows, to the network's end, is the progress bar's last piece of this outdoor unit.)
+      beginWork(pieces.finish);
       const arrangements = new Set(best?.generated.map(element => record(element.properties.networkLevelPlan).arrangement) ?? []);
       if (flat && best && !arrangements.has('side-by-side')) {
         const stacked = arrangements.has('liquid-above') ? 'liquid over gas' : 'gas over liquid';
@@ -1102,6 +1157,9 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
       if (missingIndoorIds.length) issues.push(`${system.outdoor.element.label || system.outdoor.element.id}: routed the best feasible sealed subset (${best.connected.length} of ${requiredIndoorIds.length} indoor units). Remaining units need more clear port or branch approach space.`);
       issues.push(...committedEvaluation.advisoryIssues);
       workingScene = [...baseline, ...added];
+      } finally {
+        endWork(systemPiece);
+      }
     }
     result.unconnectedIndoorIds = requested.filter(id => !result.connectedIndoorIds.includes(id));
     result.complete = requested.length > 0 && result.unconnectedIndoorIds.length === 0;
@@ -1123,7 +1181,7 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
       issues.unshift(...ratios.map(connectionRatioMessage));
     }
     result.issues = [...new Set(issues)];
-    options.onProgress?.({ completed: result.connectedIndoorIds.length, total: requested.length, stage: 'Network evaluated' });
+    options.onProgress?.({ completed: result.connectedIndoorIds.length, total: requested.length, stage: 'done' });
     return result;
   } finally { setActivePipeRoutingSettings(previousSettings); }
 }

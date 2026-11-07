@@ -19,6 +19,7 @@
  * the design values are project settings labelled practice.
  */
 import type { HvacElement, Point2D } from '../../../../types';
+import { tickWork, workRange } from '../autoRouteWork';
 import { isCondensatePipe } from '../condensate/condensateTypes';
 import { listNetworkPipeLanes } from '../networkPipeClearance';
 import { findObstacleAwareOrthogonalRoute } from '../obstacleAwareOrthogonalRoute';
@@ -1480,10 +1481,24 @@ export function chooseRectangularDesign(rectangular: AutoDuctResult, alternative
  * why.
  */
 export function generateAutoDuctInShape(scene: readonly HvacElement[], request: AutoDuctRequest, settings: DuctDesignSettings): AutoDuctResult {
-  const result = generateAutoDuct(scene, request, settings);
-  if ((request.shape ?? DEFAULT_AUTO_DUCT_SHAPE) !== 'rectangular') return result;
-  return chooseRectangularDesign(result, generateAutoDuct(scene, { ...request, shape: 'rect' }, settings));
+  const rectangular = (request.shape ?? DEFAULT_AUTO_DUCT_SHAPE) === 'rectangular';
+  // (The progress bar's share of each design: the first has two routers, the second one.)
+  const result = workRange(0, rectangular ? RECTANGULAR_FIRST_SHARE : 1, () => generateAutoDuct(scene, request, settings));
+  if (!rectangular) return result;
+  return chooseRectangularDesign(result, workRange(RECTANGULAR_FIRST_SHARE, 1, () => generateAutoDuct(scene, { ...request, shape: 'rect' }, settings)));
 }
+
+/** Of a rectangular-throughout design, the share of its time the first of its two designs takes (for the progress bar). */
+const RECTANGULAR_FIRST_SHARE = 0.65;
+/** Of one design, the share of its time the whole designs take, after every service (for the progress bar). */
+const DESIGNS_SHARE = 0.05;
+/**
+ * Of a service, the shares of its time (for the progress bar): its candidate layouts, then those and their sizing as
+ * seeds, then its routers; the rest is the sizing after.
+ */
+const SERVICE_CANDIDATES_SHARE = 0.08;
+const SERVICE_SEEDS_SHARE = 0.15;
+const SERVICE_ROUTERS_SHARE = 0.75;
 
 /** The result with some designs replaced (by index), its picks found again and the shown one kept. */
 export function withAutoDuctDesigns(result: AutoDuctResult, replaced: ReadonlyMap<number, AutoDuctDesign>, sizing: AutoDuctSizingBases, terminalAirflowUpdates: HvacElement[]): AutoDuctResult {
@@ -1600,11 +1615,22 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
   let cutsLearnt = 0;
   let grouped = false;
   let timeLimited = false;
+  // The progress bar: each service's part of this design, by its terminals (autoRouteWork.ts; nothing reads it here).
+  const serviceTerminals = { supply: 0, return: 0 };
+  for (const element of requested) {
+    const service = readDuctTerminalSpec(element)?.service;
+    if ((service === 'supply' || service === 'return') && request.services[service]) serviceTerminals[service] += 1;
+  }
+  const servicePart = (service: 'supply' | 'return') => (serviceTerminals.supply + serviceTerminals.return
+    ? (1 - DESIGNS_SHARE) * serviceTerminals[service] / (serviceTerminals.supply + serviceTerminals.return) : 0);
+  const tickService = (service: 'supply' | 'return', fraction: number, mark: string) =>
+    tickWork((service === 'return' ? servicePart('supply') : 0) + servicePart(service) * fraction, mark);
 
   for (const service of ['supply', 'return'] as const) {
     if (!request.services[service]) continue;
     const group = requested.filter((element) => readDuctTerminalSpec(element)?.service === service);
     if (!group.length) continue;
+    tickService(service, 0, service);
     const serviceResult: AutoDuctServiceResult = {
       service, layout: null, airflowM3h: airflow, runs: [], removeIds: [], terminalUpdates: [], terminals: [], trunkSections: [], plans: [], pressure: null, issues: [], candidates: [],
       label: '', shape, cost: null,
@@ -1742,12 +1768,19 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       // Take-offs moved to the edge of an obstacle in their stub's way add options; the take-offs at their
       // terminals stay among them. The stub check is a heuristic: a station it calls blocked can still be built
       // from, and every option is sized and verified before one is chosen.
-      const moved = [...trunkCandidates(ctx), ...facingTrunkCandidates(ctx)];
+      // (Ticked between the four sets: the progress bar's points in what can be the longest part of a design.)
+      const trunks = trunkCandidates(ctx);
+      tickService(service, SERVICE_CANDIDATES_SHARE * 0.25, `${service} trunks`);
+      const moved = [...trunks, ...facingTrunkCandidates(ctx)];
+      tickService(service, SERVICE_CANDIDATES_SHARE * 0.5, `${service} facing trunks`);
       const atTerminalsCtx: ServiceCtx = { ...ctx, tapStations: 'at-terminals' };
-      const atTerminals = [...trunkCandidates(atTerminalsCtx), ...facingTrunkCandidates(atTerminalsCtx)];
+      const trunksAtTerminals = trunkCandidates(atTerminalsCtx);
+      tickService(service, SERVICE_CANDIDATES_SHARE * 0.75, `${service} trunks at terminals`);
+      const atTerminals = [...trunksAtTerminals, ...facingTrunkCandidates(atTerminalsCtx)];
       const keys = new Set(moved.map(candidateGeometryKey));
       candidates.push(...moved, ...atTerminals.filter((candidate) => !keys.has(candidateGeometryKey(candidate))));
     }
+    tickService(service, SERVICE_CANDIDATES_SHARE, `${service} candidates`);
     // The obstacle-aware router can find routes that the legacy rectangular
     // layouts cannot seed (including round mains in a shallow ceiling void).
     if (!candidates.length && request.layout === 'plenum') {
@@ -1757,13 +1790,15 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       continue;
     }
     const seeds: ServiceDesign[] = [];
-    for (const candidate of candidates) {
+    for (const [index, candidate] of candidates.entries()) {
+      tickService(service, SERVICE_CANDIDATES_SHARE + (SERVICE_SEEDS_SHARE - SERVICE_CANDIDATES_SHARE) * (index / candidates.length), `${service} seed`);
       const design = designFromRuns(candidate.terminals ? { ...ctx, terminals: candidate.terminals } : ctx, candidate.runs, AUTO_DUCT_LAYOUT_LABELS[candidate.layout], exitLengthMm(port), 0, candidate.notes);
       if (!design) continue;
       design.kind = candidate.layout;
       if (candidate.penalty) design.pressurePenaltyPa = fanOutletSystemEffectPa(port, total);
       seeds.push(design);
     }
+    tickService(service, SERVICE_SEEDS_SHARE, `${service} seeds`);
     // The tree router's own trees, at two prices of fan pressure (the sizing then prices it exactly).
     // Optimal routes with each shape's catalogue too, so it never does worse than either alone.
     const routers: Array<{ shape: 'rect' | 'round' | 'rectangular'; model: SizingModel; graph: ReturnType<typeof buildRoutingGraph>; turnOutletMm: number }> = [];
@@ -1896,6 +1931,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       } else {
         timeLimited = true;
       }
+      tickService(service, SERVICE_SEEDS_SHARE + SERVICE_ROUTERS_SHARE * (routers.indexOf(router) + 1) / routers.length, `${service} ${router.shape} router`);
     }
     if (routers.length && !firstTrees.length) exact = false;
     if (!routers.length) sizeTrees(seeds, allShapes);
@@ -1946,6 +1982,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     result.removeIds.push(...removeIds);
   }
 
+  tickWork(1 - DESIGNS_SHARE, 'services');
   if (!work.length && !result.staticServices.length) {
     result.issues.push({ code: 'DU_AUTO_NO_LAYOUT', severity: 'error', message: 'No terminals to serve: dedicate supply or return terminals to this unit (its air system), or select them with it.' });
   }

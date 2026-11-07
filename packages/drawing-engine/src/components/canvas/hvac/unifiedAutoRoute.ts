@@ -34,21 +34,24 @@ import { incompleteAutoRouteRefusal } from './autoRouteCommand';
 import { incompleteDuctRouteRefusal, incompleteServiceRouteRefusal } from './autoRouteCompleteness';
 import { effectiveAutoRouteSettings, evaluateAutoRouteNetwork } from './autoRouteEvaluation';
 import { aggregateAutoRouteMetrics, planAutoRouteNetwork, replaceableGeneratedRefrigerantIds, type AutoRouteNetworkOptions, type AutoRouteNetworkResult } from './autoRouteNetwork';
+import { beginWork, declareWork, endWork, factWork, skipWork, withWorkLog, workHeard, type WorkEvent, type WorkFeatures } from './autoRouteWork';
 import { buildingCeiling } from './buildingSection';
 import { incompleteCondensateRefusal } from './condensate/condensateCommand';
 import { reservedDrainDrops } from './condensate/condensateDropReservation';
 import { replaceableCondensatePipeIds } from './condensate/condensateEnvironment';
 import { generateCondensateNetwork, type CondensateGenerationResult } from './condensate/condensateGenerator';
 import type { CondensateDesignSettings } from './condensate/condensateSettings';
-import { isCondensatePipe } from './condensate/condensateTypes';
+import { isCondensateGully, isCondensatePipe } from './condensate/condensateTypes';
 import { findCondensateRefrigerantClashes } from './condensate/condensateValidation';
 import { buildRefrigerantHopUpdates } from './condensate/refrigerantHopProposal';
 import { terminalSpigotUpdates } from './duct/ductAutoLayout';
 import { applyDuctProposal, planAutoRouteDucts, type AutoRouteDuctOptions, type AutoRouteDuctResult } from './duct/ductAutoRoute';
 import { setActiveDuctSettings } from './duct/ductSettings';
+import { isDuctTerminalElement, readDuctTerminalSpec } from './duct/ductTerminals';
 import { isDuctElement, readDuctRunSpec } from './duct/ductTypes';
 import { findDuctClashes } from './duct/ductVolumes';
 import { findNewNetworkPipeClashes, listNetworkPipeLanes } from './networkPipeClearance';
+import { activeTaskRunner } from './parallel/taskRunner';
 import type { PoolReport } from './parallel/workerPool';
 import { getAutoRouteOwnership, retainGeneratedPipeEdit } from './pipeEditRetention';
 import { getActivePipeRoutingSettings, setActivePipeRoutingSettings } from './pipeRoutingSettings';
@@ -124,6 +127,8 @@ export interface UnifiedAutoRouteOptions {
   /** Auto-turn: 4-way cassettes turned for shorter runs before anything is routed (absent: none). */
   orientation?: AutoTurnSettings;
   onProgress?: (progress: UnifiedAutoRouteProgress) => void;
+  /** Hears the run's work as it is planned, begun, advanced and finished (autoRouteWork.ts), for the progress bar. */
+  onWork?: (events: WorkEvent[]) => void;
   /** Hears the proposal so far as each service finishes: to look at (only the run's final answer can be applied). */
   onPartial?: (result: UnifiedAutoRouteResult) => void;
   /** The last run's steps (onMemo): what has not changed is not worked out again. */
@@ -345,23 +350,33 @@ export function unitTurnCommandUpdates(orientation: UnifiedAutoRouteResult['orie
  * designed: a unit a turn does not help stays as placed, with the advice it had.
  */
 function withDuctedUnitsTurned(
-  scene: HvacElement[], asPlaced: AutoRouteDuctResult, design: (from: HvacElement[]) => AutoRouteDuctResult,
-  options: { walls: readonly Wall[]; replaceable: ReadonlySet<string> },
+  scene: HvacElement[], asPlaced: AutoRouteDuctResult, design: (from: HvacElement[], pass: DuctTurnPass) => AutoRouteDuctResult,
+  options: { walls: readonly Wall[]; replaceable: ReadonlySet<string>; skipPass: (pass: DuctTurnPass) => void },
 ): AutoRouteDuctResult {
   const planned = planDuctedUnitTurns(scene, asPlaced.units, options);
   const asPlacedWithKept = planned.kept.length ? { ...asPlaced, unitTurns: { turns: [], kept: planned.kept } } : asPlaced;
-  if (!planned.turns.length) return asPlacedWithKept;
+  if (!planned.turns.length) {
+    options.skipPass('turned');
+    options.skipPass('turned-again');
+    return asPlacedWithKept;
+  }
   const designedIn = (result: AutoRouteDuctResult) => result.units.filter((unit) => unit.status === 'designed').map((unit) => unit.unitId);
   let turns = planned.turns;
-  let turned = design(applyUnitTurns(scene, turns));
+  let turned = design(applyUnitTurns(scene, turns), 'turned');
   const helped = turns.filter((turn) => designedIn(turned).includes(turn.unitId));
-  if (!helped.length) return asPlacedWithKept;
+  if (!helped.length) {
+    options.skipPass('turned-again');
+    return asPlacedWithKept;
+  }
   if (helped.length < turns.length) {
     turns = helped;
-    turned = design(applyUnitTurns(scene, turns));
-  }
+    turned = design(applyUnitTurns(scene, turns), 'turned-again');
+  } else options.skipPass('turned-again');
   return designedIn(turned).length > designedIn(asPlaced).length ? { ...turned, unitTurns: { turns, kept: planned.kept } } : asPlacedWithKept;
 }
+
+/** The duct passes a turn may add: designed again with units turned (and once more, with only those it helped). */
+type DuctTurnPass = 'turned' | 'turned-again';
 
 /** Every run a turned cassette had is replaced (its ports moved: a run kept would no longer reach it). */
 function turnsHold(scene: readonly HvacElement[], result: UnifiedAutoRouteResult, turns: readonly UnitTurn[]): boolean {
@@ -431,7 +446,105 @@ function auditCandidateWithSettings(originalScene: HvacElement[], result: Unifie
 
 /** One Auto route run, in a routing session (routingSession.ts): what each step works out is reused by the next. */
 export async function planUnifiedAutoRoute(drawnScene: HvacElement[], options: UnifiedAutoRouteOptions): Promise<UnifiedAutoRouteResult> {
-  return inRoutingSession(() => planUnified(drawnScene, options));
+  return inRoutingSession(() => withWorkLog(options.onWork, () => planUnified(drawnScene, options)));
+}
+
+/** Codes of the duct shapes, as the progress bar's numbers carry them. */
+const DUCT_SHAPE_CODES: Record<string, number> = { rectangular: 1, rect: 2, round: 3, optimal: 4 };
+
+/** A step of a run as the progress bar is first told it. */
+export interface RunWorkStep {
+  id: 'turns' | 'ducts' | 'refrigerant' | 'condensate' | 'audit' | 'drainage-first' | 'unturned' | 'finish';
+  kind: string;
+  /** What its time is expected from. */
+  f: WorkFeatures;
+  /** Only some runs do it. */
+  maybe?: true;
+}
+
+/**
+ * The steps a run takes, each with the numbers its time is expected from: what the run's worker first tells the
+ * progress bar, and what the page works out for itself before the worker's first word (the same function, so the
+ * same plan). `workers`: the pool's size. Each step says more as it starts.
+ */
+export function runWorkOutline(scene: readonly HvacElement[], options: Pick<UnifiedAutoRouteOptions, 'services' | 'refrigerant' | 'condensate' | 'duct' | 'orientation'>,
+  workers: number): RunWorkStep[] {
+  const { services } = options;
+  const wantsRefrigerant = services.gas || services.liquid;
+  const routeDucts = wantsDucts(services) && Boolean(options.duct);
+  if (!wantsRefrigerant && !services.condensate && !routeDucts) return [];
+  const count = (test: (element: HvacElement) => boolean) => scene.filter(test).length;
+  const indoor = count((element) => element.category === 'indoor-unit' || element.type === 'ducted-ac' || element.type === 'ceiling-cassette-ac');
+  const ducted = count((element) => element.type === 'ducted-ac');
+  const cassettes = count((element) => element.type === 'ceiling-cassette-ac');
+  const terminals = scene.filter(isDuctTerminalElement);
+  const supply = terminals.filter((element) => readDuctTerminalSpec(element)?.service !== 'return').length;
+  const gullies = count(isCondensateGully);
+  const walls = options.refrigerant.walls?.length ?? options.condensate.walls?.length ?? 0;
+  const rooms = options.condensate.rooms?.length ?? 0;
+  const pipes = count((element) => element.type === 'refrigerant-pipe' || element.type === 'refrigerant-pipe-pair' || isCondensatePipe(element));
+  const ducts = count(isDuctElement);
+  const scope = options.refrigerant.selectedIds?.length ?? 0;
+  const common = { indoor, ducted, cassettes, walls, rooms, elements: scene.length, ...(scope ? { selected: scope } : {}) };
+  const steps: RunWorkStep[] = [];
+  if (options.orientation?.enabled && (wantsRefrigerant || services.condensate)) steps.push({ id: 'turns', kind: 'turns', f: { ...common } });
+  if (routeDucts) {
+    steps.push({ id: 'ducts', kind: 'ducts', f: { ...common, terminals: terminals.length, supply, return: terminals.length - supply,
+      shape: DUCT_SHAPE_CODES[options.duct?.shape ?? 'rectangular'] ?? 0, rebuild: options.duct?.rebuildExisting ? 1 : 0, existingDucts: ducts,
+      ...(options.duct?.unitIds ? { selectedUnits: options.duct.unitIds.length } : {}) } });
+  }
+  const ductsAfter = ducts + (routeDucts ? terminals.length : 0);
+  if (wantsRefrigerant) {
+    steps.push({ id: 'refrigerant', kind: 'refrigerant', f: { ...common, outdoor: count((element) => element.type === 'outdoor-unit'), workers, pipes,
+      ducts: ductsAfter, sideBySide: options.refrigerant.settings.pairArrangement === 'side-by-side' ? 1 : 0, line: services.gas && services.liquid ? 2 : 1 } });
+  }
+  if (services.condensate) steps.push({ id: 'condensate', kind: 'condensate', f: { ...common, gullies, pipes, ducts: ductsAfter } });
+  steps.push({ id: 'audit', kind: 'audit', f: { ...common, pipes, ducts } });
+  if (wantsRefrigerant && services.condensate) steps.push({ id: 'drainage-first', kind: 'drainage-first', f: { ...common, gullies, workers }, maybe: true });
+  if (options.orientation?.enabled) steps.push({ id: 'unturned', kind: 'unturned', f: { ...common }, maybe: true });
+  // The answer put together and handed over (it ends when the page has it).
+  steps.push({ id: 'finish', kind: 'finish', f: { ...common, pipes, ducts } });
+  return steps;
+}
+
+/**
+ * Tells the progress bar the run's steps (autoRouteWork.ts) and what settles its extra work before anything is
+ * routed; returns the steps' ids (null: a step this run does not take).
+ */
+function declareRunWork(scene: readonly HvacElement[], options: UnifiedAutoRouteOptions) {
+  const ids: Partial<Record<RunWorkStep['id'], string>> = {};
+  for (const step of runWorkOutline(scene, options, activeTaskRunner().concurrency)) {
+    ids[step.id] = declareWork(step.id, step.kind, step.f, step.maybe ? { maybe: true } : {});
+  }
+  factWork('objective-cost', options.refrigerant.objective === 'cost' ? 1 : 0);
+  factWork('gullies', scene.filter(isCondensateGully).length);
+  if (options.previous) factWork('previous-drainage-first', options.previous.alternateCondensate || options.previous.alternateRefrigerant ? 1 : 0);
+  return {
+    turns: ids.turns ?? null, ducts: ids.ducts ?? null, refrigerant: ids.refrigerant ?? null, condensate: ids.condensate ?? null,
+    audit: ids.audit ?? declareWork('audit', 'audit'), drainageFirst: ids['drainage-first'] ?? null, unturned: ids.unturned ?? null,
+    finish: ids.finish ?? declareWork('finish', 'finish'),
+  };
+}
+
+/**
+ * The progress line for refrigerant: the units the leading start has connected so far, first (a narrow line still
+ * shows them), then which starts these are.
+ */
+function refrigerantWords(prefix: string, step: { stage: string; completed: number; total: number }): string {
+  const count = step.total > 0 ? `${Math.min(step.completed, step.total)} of ${step.total} units connected` : '';
+  return `${prefix}: ${[count, step.stage].filter(Boolean).join(' · ')}`;
+}
+
+/** Why the drainage-first layout is compared, in a few words for the progress line (the first reason that holds). */
+function drainageFirstReason(facts: { objectiveCost: boolean; refrigerantLeftOut: number; drainsUnconnected: number; hops: number; clashes: number; blockers: number }): string {
+  const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  if (facts.refrigerantLeftOut) return `refrigerant left ${plural(facts.refrigerantLeftOut, 'unit', 'units')} out`;
+  if (facts.drainsUnconnected) return `${plural(facts.drainsUnconnected, 'drain', 'drains')} could not be connected`;
+  if (facts.hops) return `the drains needed ${plural(facts.hops, 'hop', 'hops')}`;
+  if (facts.clashes) return `${plural(facts.clashes, 'clash was', 'clashes were')} left`;
+  if (facts.blockers) return `${plural(facts.blockers, 'issue', 'issues')} would stop Apply`;
+  if (facts.objectiveCost) return 'Lowest cost compares both layouts';
+  return 'to compare';
 }
 
 async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteOptions): Promise<UnifiedAutoRouteResult> {
@@ -452,21 +565,37 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
     stepStarted = now;
   };
   const memo: AutoRouteStepMemo = {};
-  /** A service step: its answer from the last run when `inputs` (everything it reads) are what they were. */
-  const remembered = async <K extends keyof AutoRouteStepMemo, T extends NonNullable<AutoRouteStepMemo[K]>['value']>(name: K, inputs: unknown, work: () => T | Promise<T>): Promise<T> => {
-    if (!options.onMemo) return work();
-    const key = contentKey(inputs);
-    const earlier = options.previous?.[name];
-    const value = earlier?.key === key ? earlier.value as T : await work();
-    (memo as Record<string, { key: string; value: unknown }>)[name] = { key, value };
-    return value;
+  /**
+   * A service step: its answer from the last run when `inputs` (everything it reads) are what they were. `piece` is
+   * its piece of the progress bar's work: begun here, and said to be reused when the last run's answer is taken.
+   */
+  const remembered = async <K extends keyof AutoRouteStepMemo, T extends NonNullable<AutoRouteStepMemo[K]>['value']>(name: K, inputs: unknown, work: () => T | Promise<T>, piece: string | null): Promise<T> => {
+    if (piece) beginWork(piece);
+    try {
+      if (!options.onMemo) return await work();
+      const key = contentKey(inputs);
+      const earlier = options.previous?.[name];
+      let value: T;
+      if (earlier?.key === key) {
+        value = earlier.value as T;
+        if (piece) skipWork(piece, 'reused');
+      } else value = await work();
+      (memo as Record<string, { key: string; value: unknown }>)[name] = { key, value };
+      return value;
+    } finally {
+      if (piece) endWork(piece);
+    }
   };
+  const turnsFirst = Boolean(options.orientation?.enabled && (wantsRefrigerant || services.condensate));
+  // The run's steps, for the progress bar.
+  const work = declareRunWork(drawnScene, options);
 
   // First, the turns (see the module comment): every step below sees the cassettes turned.
   let originalScene = drawnScene;
   let orientation: UnifiedAutoRouteResult['orientation'];
-  if (options.orientation?.enabled && (wantsRefrigerant || services.condensate)) {
+  if (turnsFirst) {
     progress({ stage: 'Turning units for shorter runs', completed: 0, total: 0, step: 'turns' });
+    beginWork(work.turns!);
     const replaceable = new Set([
       ...(services.condensate ? replaceableCondensatePipeIds(drawnScene, options.condensate.settings, options.condensate) : []),
       ...(services.gas && services.liquid ? replaceableGeneratedRefrigerantIds(drawnScene, options.refrigerant) : []),
@@ -474,7 +603,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
     const scope = options.refrigerant.selectedIds ?? options.condensate.unitIds;
     const planned = planUnitOrientations(drawnScene, {
       refrigerant: wantsRefrigerant, condensate: services.condensate, walls: options.condensate.walls ?? [],
-      settings: options.orientation, condensateSettings: options.condensate.settings, routing: options.refrigerant.settings,
+      settings: options.orientation!, condensateSettings: options.condensate.settings, routing: options.refrigerant.settings,
       ...(scope ? { unitIds: scope } : {}), ...(options.condensate.gullyIds ? { gullyIds: options.condensate.gullyIds } : {}),
       replaceable,
     });
@@ -483,6 +612,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
       const turned = new Set(planned.turns.map((turn) => turn.unitId));
       orientation = { ...planned, units: originalScene.filter((element) => turned.has(element.id)) };
     } else if (planned.kept.length) orientation = { turns: [], kept: planned.kept, units: [] };
+    endWork(work.turns!);
     lap('turns');
   }
   // Pipes are clash-checked against duct bodies planned with the document's duct settings (also in the worker).
@@ -507,12 +637,29 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
     // What a turn would take with it: the runs this Auto route replaces anyway.
     const replaceable = options.orientation?.enabled ? [...replacedDrains, ...replaceableRefrigerant,
       ...(options.duct!.rebuildExisting ? ductScene.filter(isDuctElement).map((element) => element.id) : [])].sort() : null;
-    const designDucts = (from: HvacElement[]) => planAutoRouteDucts(from, wanted, options.duct!,
-      (step) => progress({ stage: `Ducts: ${step.stage}`, completed: step.completed, total: step.total, step: 'ducts' }));
     ducts = await remembered('ducts', [ductScene, wanted, options.duct, replaceable], () => {
-      const asPlaced = designDucts(ductScene);
-      return replaceable ? withDuctedUnitsTurned(ductScene, asPlaced, designDucts, { walls: options.condensate.walls ?? [], replaceable: new Set(replaceable) }) : asPlaced;
-    });
+      // The passes of the duct step: as placed, and (where units may turn) once or twice more with units turned.
+      const passes: Record<'as-placed' | DuctTurnPass, string | null> = {
+        'as-placed': declareWork('as-placed', 'duct-pass'),
+        turned: replaceable ? declareWork('turned', 'duct-pass', undefined, { maybe: true }) : null,
+        'turned-again': replaceable ? declareWork('turned-again', 'duct-pass', undefined, { maybe: true }) : null,
+      };
+      const designDucts = (from: HvacElement[], pass: 'as-placed' | DuctTurnPass) => {
+        const piece = passes[pass];
+        if (piece) beginWork(piece);
+        try {
+          return planAutoRouteDucts(from, wanted, options.duct!, (step) => progress({
+            stage: `${pass === 'as-placed' ? 'Ducts' : 'Ducts, units turned'}: ${step.stage}`, completed: step.completed, total: step.total, step: 'ducts' }));
+        } finally {
+          if (piece) endWork(piece);
+        }
+      };
+      const asPlaced = designDucts(ductScene, 'as-placed');
+      return replaceable ? withDuctedUnitsTurned(ductScene, asPlaced, designDucts, {
+        walls: options.condensate.walls ?? [], replaceable: new Set(replaceable),
+        skipPass: (pass) => { if (passes[pass]) skipWork(passes[pass]!); },
+      }) : asPlaced;
+    }, work.ducts);
     issues.push(...ducts.issues);
     if (ducts.unitTurns) {
       // They stay turned for every step below, and in what is applied.
@@ -535,8 +682,8 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
       ...(services.condensate ? reservedDrainDrops(scene, { ...options.condensate, topZ: options.refrigerant.settings.ceilingLimitMm }) : [])];
     const paired = await remembered('refrigerant', [refrigerantScene, options.refrigerant, options.duct?.settings], () => planAutoRouteNetwork(refrigerantScene, {
       ...options.refrigerant,
-      onProgress: (step) => progress({ stage: `Refrigerant: ${step.stage}`, completed: step.completed, total: step.total, step: 'refrigerant' }),
-    }));
+      onProgress: (step) => progress({ stage: refrigerantWords('Refrigerant', step), completed: step.completed, total: step.total, step: 'refrigerant' }),
+    }), work.refrigerant);
     refrigerant = services.gas && services.liquid
       ? paired
       : reduceRefrigerantResultToLine(paired, scene, services.gas ? 'gas' : 'liquid');
@@ -560,6 +707,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
       };
     }
     issues.push(...refrigerant.issues);
+    factWork('refrigerant-left-out', refrigerant.unconnectedIndoorIds.length);
     lap('refrigerant');
     if (services.condensate) options.onPartial?.({ services, ducts, refrigerant, condensate: null, clashes: [], issues: [...issues], ...(orientation ? { orientation } : {}) });
   }
@@ -575,14 +723,18 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
       rooms: options.condensate.rooms,
       unitIds: options.condensate.unitIds,
       gullyIds: options.condensate.gullyIds,
-      onProgress: (step) => progress({ stage: `Condensate: ${step.stage}`, completed: step.completed, total: step.total, step: 'condensate' }),
-    }));
+      onProgress: (step) => progress({ stage: `Drains: ${step.stage}`, completed: step.completed, total: step.total, step: 'condensate' }),
+    }), work.condensate);
     issues.push(...condensate.issues);
+    factWork('drains-unconnected', condensate.metrics.unitsTotal - condensate.metrics.unitsConnected);
+    factWork('drain-hops', condensate.hopProposals.length);
     lap('condensate');
   }
 
   progress({ stage: 'Checking clashes between services', completed: 0, total: 0, step: 'audit' });
+  beginWork(work.audit);
   const baseline = auditUnifiedCandidate(originalScene, { services, ducts, refrigerant, condensate, clashes: [], issues }, options);
+  endWork(work.audit);
   lap('audit');
   const candidates = [{ key: 'refrigerant-first', result: baseline }];
   // Ducts are the same in every candidate, so a unit with no duct layout blocks them all alike: it stays in each
@@ -596,16 +748,32 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
     || baseline.clashes.some(clash => !clash.resolvedByHop)
     || condensate.hopProposals.length || condensate.metrics.unitsConnected < condensate.metrics.unitsTotal
     || (refrigerant && !refrigerant.complete) || options.refrigerant.objective === 'cost');
+  // Why it would be compared: what the progress line says, and what the progress bar is told.
+  const retryFacts = {
+    objectiveCost: options.refrigerant.objective === 'cost',
+    refrigerantLeftOut: refrigerant && !refrigerant.complete ? refrigerant.unconnectedIndoorIds.length : 0,
+    drainsUnconnected: condensate ? condensate.metrics.unitsTotal - condensate.metrics.unitsConnected : 0,
+    hops: condensate?.hopProposals.length ?? 0,
+    clashes: baseline.clashes.filter((clash) => !clash.resolvedByHop).length,
+    blockers: blockersOf(baseline).length,
+  };
+  if (work.drainageFirst) {
+    factWork('baseline-clashes', retryFacts.clashes);
+    factWork('baseline-blockers', retryFacts.blockers);
+    factWork('drainage-first', retry ? 1 : 0);
+  }
   if (retry) {
     // (What is found so far can be looked at while the alternative is worked out.)
     options.onPartial?.({ ...baseline, ...(orientation ? { orientation } : {}) });
-    progress({ stage: 'Comparing a drainage-first layout', completed: 0, total: 1, step: 'drainage-first' });
+    progress({ stage: `Comparing a drainage-first layout: ${drainageFirstReason(retryFacts)}`, completed: 0, total: 1, step: 'drainage-first' });
+    const drainageFirst = work.drainageFirst ?? declareWork('drainage-first', 'drainage-first');
+    beginWork(drainageFirst);
     const replacedRefrigerant = new Set([...replaceableRefrigerant, ...(refrigerant?.removeElementIds ?? [])]);
     const drainBase = scene.filter((element) => !replacedDrains.has(element.id) && !replacedRefrigerant.has(element.id));
     const alternateDrains = await remembered('alternateCondensate', [drainBase, options.condensate, options.refrigerant.settings, options.duct?.settings], () => generateCondensateNetwork(drainBase, {
       ...options.condensate, routingSettings: options.refrigerant.settings,
-      onProgress: (step) => progress({ ...step, stage: `Drainage-first: ${step.stage}`, step: 'drainage-first' }),
-    }));
+      onProgress: (step) => progress({ ...step, stage: `Drainage-first drains: ${step.stage}`, step: 'drainage-first' }),
+    }), declareWork('condensate', 'condensate', { alternate: 1 }));
     // Preserve the original drain removal scope even though replaced drains
     // were excluded from the routing scene above.
     alternateDrains.removeElementIds = [...replacedDrains];
@@ -614,20 +782,24 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
     const stackedRefrigerant = { ...options.refrigerant, settings: { ...options.refrigerant.settings, pairArrangement: 'stacked' as const } };
     const paired = await remembered('alternateRefrigerant', [reservedScene, stackedRefrigerant, options.duct?.settings], () => planAutoRouteNetwork(reservedScene, {
       ...stackedRefrigerant,
-      onProgress: (step) => progress({ ...step, stage: `Drainage-first refrigerant: ${step.stage}`, step: 'drainage-first' }),
-    }));
+      onProgress: (step) => progress({ ...step, stage: refrigerantWords('Drainage-first refrigerant', step), step: 'drainage-first' }),
+    }), declareWork('refrigerant', 'refrigerant', { alternate: 1, stacked: 1 }));
     const alternateRefrigerant = services.gas && services.liquid ? paired
       : reduceRefrigerantResultToLine(paired, reservedScene, services.gas ? 'gas' : 'liquid');
     // Incomplete destructive rebuilds remain diagnostics; they cannot win or
     // replace the protected baseline network.
+    const auditPiece = declareWork('audit', 'audit', { alternate: 1 }, { maybe: true });
     if (!incompleteAutoRouteRefusal(alternateRefrigerant)) {
+      beginWork(auditPiece);
       candidates.push({ key: 'drainage-first', result: auditUnifiedCandidate(originalScene, {
         services, ducts, refrigerant: alternateRefrigerant, condensate: alternateDrains, clashes: [],
         issues: [...(ducts?.issues ?? []), ...alternateRefrigerant.issues, ...alternateDrains.issues],
       }, options) });
-    }
+      endWork(auditPiece);
+    } else skipWork(auditPiece);
+    endWork(drainageFirst);
     lap('drainage-first');
-  }
+  } else if (work.drainageFirst) skipWork(work.drainageFirst);
   const selected = selectServiceRouteCandidate(candidates, options.refrigerant.objective);
   const result: UnifiedAutoRouteResult = {
     ...selected.result, ...(orientation ? { orientation } : {}),
@@ -635,13 +807,29 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
   };
   // A turned cassette must lose every run it had: where a run of it is kept (its network kept as it is), route unturned.
   if (orientation?.turns.length && !turnsHold(drawnScene, result, orientation.turns)) {
+    // (Its steps are pieces of this one: the progress bar sees one run.)
+    const again = work.unturned ?? declareWork('unturned', 'unturned');
+    progress({ stage: 'Routing again with the units as placed: a run they keep would no longer reach them', completed: 0, total: 0, step: 'unturned' });
+    beginWork(again);
     const unturned = await planUnifiedAutoRoute(drawnScene, { ...options, orientation: { ...options.orientation!, enabled: false } });
+    endWork(again);
     steps.push({ step: 'unturned', ms: unturned.timings?.totalMs ?? 0 });
+    beginFinish(work.finish, unturned);
     return { ...unturned, issues: [...unturned.issues, 'Units were not turned: a run they keep would no longer reach them.'],
       timings: { totalMs: clockMs() - runStarted, steps } };
   }
+  if (work.unturned) skipWork(work.unturned);
   options.onMemo?.(memo);
+  beginFinish(work.finish, result);
   return { ...result, timings: { totalMs: clockMs() - runStarted, steps } };
+}
+
+/** The answer is put together and handed over: how big it is decides how long that takes. */
+function beginFinish(piece: string, result: UnifiedAutoRouteResult): void {
+  if (!workHeard()) return;
+  factWork('answer-elements', (result.ducts?.elementsToAdd.length ?? 0) + (result.refrigerant ? result.refrigerant.elementsToAdd.length + result.refrigerant.updates.length : 0)
+    + (result.condensate?.elementsToAdd.length ?? 0));
+  beginWork(piece);
 }
 
 /** What identifies a step's inputs: two hashes of their content, 106 bits together (never the same for different inputs in practice). */

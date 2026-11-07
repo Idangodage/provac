@@ -22,6 +22,7 @@
  * Pure and deterministic (injectable id factory); safe to run in a worker.
  */
 import type { HvacElement, Point2D } from '../../../../types';
+import { beginWork, declareWork, endWork, skipWork, tickWork, workHeard } from '../autoRouteWork';
 import { segmentBoxDistance } from '../duct/ductVolumes';
 import { getActivePipeRoutingSettings, resolvePipeRoutingSettings, setActivePipeRoutingSettings, type PipeRoutingSettings } from '../pipeRoutingSettings';
 
@@ -1296,13 +1297,33 @@ export function planCondensateNetwork(scene: HvacElement[], options: CondensateP
  * word on each crossing; where that leaves a unit out, the routes that keep round every body are tried too.
  */
 function planWithRouting(scene: HvacElement[], options: CondensatePlanOptions, routing: PipeRoutingSettings): CondensateNetworkPlan {
+  // The progress bar's pieces (autoRouteWork.ts): the drains' surroundings, the pass over low bodies, and the pass round
+  // them that runs only when the first leaves a unit out.
+  const heard = workHeard() && !options.fixedNetwork;
+  const environmentPiece = heard && !options.environment ? declareWork('env', 'cond-env', { elements: scene.length, walls: options.walls?.length ?? 0 }) : null;
+  if (environmentPiece) beginWork(environmentPiece);
   const environment = options.environment ?? buildCondensateEnvironment(scene, { ...options, routingSettings: routing });
+  if (environmentPiece) endWork(environmentPiece);
+  const passFeatures = heard ? { units: environment.sources.length, sinks: environment.sinks.length, candidates: options.settings.gullyCandidateCount,
+    services: environment.services.length, walls: options.walls?.length ?? 0 } : undefined;
+  const overPiece = heard ? declareWork('over', 'cond-pass', passFeatures) : null;
+  const roundPiece = heard ? declareWork('round', 'cond-pass', passFeatures, { maybe: true }) : null;
+  if (overPiece) beginWork(overPiece);
   const over = planNetworks(scene, options, routing, environment, true);
-  if (options.fixedNetwork || !over.perUnit.some((unit) => unit.status === 'infeasible')) return over;
+  if (overPiece) endWork(overPiece);
+  if (options.fixedNetwork || !over.perUnit.some((unit) => unit.status === 'infeasible')) {
+    if (roundPiece) skipWork(roundPiece);
+    return over;
+  }
+  if (roundPiece) beginWork(roundPiece);
   const round = planNetworks(scene, options, routing, environment, false);
+  if (roundPiece) endWork(roundPiece);
   const connected = (plan: CondensateNetworkPlan) => plan.perUnit.filter((unit) => unit.status === 'gravity' || unit.status === 'pumped').length;
   return connected(round) > connected(over) ? round : over;
 }
+
+/** Of a pass, the share of its time routing each unit to its gullies takes; the trees take the rest (for the progress bar). */
+const ROUTING_SHARE = 0.3;
 
 function planNetworks(scene: HvacElement[], options: CondensatePlanOptions, routing: PipeRoutingSettings, environment: CondensateEnvironment, overLowBodies: boolean): CondensateNetworkPlan {
   const settings = options.settings;
@@ -1359,14 +1380,16 @@ function planNetworks(scene: HvacElement[], options: CondensatePlanOptions, rout
   if (options.fixedNetwork) {
     planFixedNetwork(options.fixedNetwork);
     plan.perUnit.sort((a, b) => a.label.localeCompare(b.label) || a.unitId.localeCompare(b.unitId));
-    progress({ stage: 'Done', completed: 1, total: 1 });
+    progress({ stage: 'done', completed: 1, total: 1 });
     return plan;
   }
 
   // ---- 1. Candidate terminations per unit --------------------------------
   const candidates = new Map<string, CandidateRoute[]>();
   unitPlans.forEach((unitPlan, index) => {
-    progress({ stage: 'Routing units to terminations', completed: index, total: unitPlans.length });
+    // The count first: a narrow progress line still shows it.
+    progress({ stage: `${overLowBodies ? '' : 'second try, '}unit ${index + 1} of ${unitPlans.length} to a gully`, completed: index, total: unitPlans.length });
+    tickWork(ROUTING_SHARE * index / unitPlans.length, 'route');
     if (unitPlan.failureReason) { candidates.set(unitPlan.source.unitId, []); return; }
     const ranked = [...environment.sinks]
       .sort((a, b) => (Math.abs(a.point.x - unitPlan.stubEnd.x) + Math.abs(a.point.y - unitPlan.stubEnd.y))
@@ -1404,6 +1427,8 @@ function planNetworks(scene: HvacElement[], options: CondensatePlanOptions, rout
     list.sort((a, b) => a.cost - b.cost || a.sink.gullyId.localeCompare(b.sink.gullyId));
     candidates.set(unitPlan.source.unitId, list);
   });
+
+  tickWork(ROUTING_SHARE, 'routed');
 
   // ---- 2. Assignment (greedy by regret, capacity-aware) -------------------
   const remainingCapacity = new Map(environment.sinks.map((sink) => [sink.gullyId, sink.maxConnectedCapacityKw ?? Number.POSITIVE_INFINITY]));
@@ -1468,7 +1493,7 @@ function planNetworks(scene: HvacElement[], options: CondensatePlanOptions, rout
   }
   const groupKeys = [...groups.keys()].sort();
   groupKeys.forEach((key, groupIndex) => {
-    progress({ stage: 'Growing drainage trees', completed: groupIndex, total: groupKeys.length });
+    progress({ stage: `${overLowBodies ? '' : 'second try, '}tree ${groupIndex + 1} of ${groupKeys.length}`, completed: groupIndex, total: groupKeys.length });
     const unitEnvironment = plan.networks.length ? { ...environment, services: coordinatedServices } : environment;
     const members = groups.get(key)!.map((member) => plan.networks.length ? makeUnitPlan(member.source, unitEnvironment, defaultRadius) : member);
     const sink = assignment.get(members[0]!.source.unitId)!.sink;
@@ -1483,6 +1508,7 @@ function planNetworks(scene: HvacElement[], options: CondensatePlanOptions, rout
     const networkId = idFactory('cdn');
     let best: { net: NetBuilder; failed: Map<string, { points: Point2D[]; shortfallMm: number | null; reason: string }> } | null = null;
     for (const unitOrder of orders) {
+      tickWork(ROUTING_SHARE + (1 - ROUTING_SHARE) * (groupIndex + orders.indexOf(unitOrder) / orders.length) / groupKeys.length, 'tree');
       const attempt = growTree(networkId, sink, unitOrder, exposed, unitEnvironment);
       if (!best
         || attempt.net.units.length > best.net.units.length
@@ -1516,7 +1542,7 @@ function planNetworks(scene: HvacElement[], options: CondensatePlanOptions, rout
   if (connected < environment.sources.length) {
     issues.push(`${environment.sources.length - connected} of ${environment.sources.length} indoor unit drains could not be connected.`);
   }
-  progress({ stage: 'Done', completed: 1, total: 1 });
+  progress({ stage: 'done', completed: 1, total: 1 });
   return plan;
 
   // -------------------------------------------------------------------------
