@@ -15,10 +15,11 @@ import { useEffect, useRef, useCallback, useMemo, useState } from "react";
 import { Box3 } from "three";
 import { shallow } from "zustand/shallow";
 
+import { updatePartCommand } from "../building/buildingCommands";
 import type { ArchitecturalObjectDefinition } from "../data";
 import { useSmartDrawingStore } from "../store";
 import { useDrawingInteractionStore } from "../store/interactionStore";
-import type { HvacElement, Point2D, SymbolInstance2D, Wall } from "../types";
+import type { BuildingPart, HvacElement, Point2D, SymbolInstance2D, Wall } from "../types";
 import { generateId } from "../utils/geometry";
 import type { InteractionViewMode } from "../vrf/interaction/view-manipulation-policy";
 import type { VrfValidationIssue } from "../vrf/rules";
@@ -73,8 +74,9 @@ import {
   cycleBoardUnit,
   type BoardUnit,
 } from "./canvas/board";
+import { BuildingDrawBar } from "./canvas/building/BuildingDrawBar";
 import { BuildingOverlay, type BuildingOverlayHandle } from "./canvas/building/BuildingOverlay";
-import { useBuildingDrawStore } from "./canvas/building/buildingDrawStore";
+import { RoofLookButton } from "./canvas/building/RoofLookButton";
 import { clientPointToWorldFromFabricViewport, worldToScreenFromFabricViewport, type FabricViewportMatrix } from "./canvas/coordinateTransform";
 import { useCondensateLiveValidation } from "./canvas/hooks/useCondensateLiveValidation";
 import { useDuctLiveValidation } from "./canvas/hooks/useDuctLiveValidation";
@@ -2138,6 +2140,11 @@ export function DrawingCanvas({
   // Slabs, roofs and ceilings in 3D, as the Layers menu shows them (the ceilings open for every unit and terminal).
   const hybridBuilding = useMemo(() => ({
     parts: buildingParts, hvacElements, showRoof: planLayers.roof, roofLook, showCeiling: planLayers.ceiling,
+    // A part's handle dragged in 3D: one undo, walls following a new slab soffit or wall plate.
+    onCommit: (partId: string, updates: Partial<BuildingPart>, label: string) => {
+      const state = useSmartDrawingStore.getState();
+      state.commitBuildingCommand(label, updatePartCommand(partId, updates, state.buildingParts, state.walls, state.rooms));
+    },
   }), [buildingParts, hvacElements, planLayers.roof, planLayers.ceiling, roofLook]);
   const [layersOpen, setLayersOpen] = useState(false);
   const ductSettingsShown = useMemo(() => (planLayers.tags ? ductSettings : { ...ductSettings, showSizeTags: false }), [planLayers.tags, ductSettings]);
@@ -2186,11 +2193,6 @@ export function DrawingCanvas({
   useEffect(() => {
     if (drainToolArmed && projectionViewOnly) setCameraView("plan");
   }, [drainToolArmed]);
-  // Slabs, roofs and ceiling zones are drawn on the plan: a drawing started in a 3D view turns it back to the plan.
-  const buildingDrawKind = useBuildingDrawStore((state) => state.kind);
-  useEffect(() => {
-    if (buildingDrawKind && projectionViewOnly) setCameraView("plan");
-  }, [buildingDrawKind]);
   const fitCameraContent = useCallback(() => {
     hybridControllerRef.current?.fitContent(undefined, true);
   }, []);
@@ -2658,6 +2660,11 @@ export function DrawingCanvas({
   const moveHostRef = useRef<HvacMoveSessionHost | null>(null);
   /** Items being dragged (their design-check markers wait until the move is stored). */
   const [movingIds, setMovingIds] = useState<ReadonlySet<string> | null>(null);
+  // A solid roof turns see-through while services under it are moved or drawn (back to solid on release).
+  const hybridBuildingShown = useMemo(() => {
+    const busy = Boolean(movingIds) || tool === "refrigerant-pipe" || tool === "duct" || drainDrawing;
+    return busy && hybridBuilding.roofLook === "solid" ? { ...hybridBuilding, roofLook: "see-through" as const } : hybridBuilding;
+  }, [hybridBuilding, movingIds, tool, drainDrawing]);
   /** The 3D scene shows the move being made (a 3D view). */
   const movePreview3DRef = useRef(false);
   /** The move as last previewed (its ghosts: where the moved units and terminals were). */
@@ -4152,7 +4159,7 @@ export function DrawingCanvas({
           symbols={symbols}
           objectDefinitions={objectDefinitions}
           hvacElements={hvac3DElements}
-          building={hybridBuilding}
+          building={hybridBuildingShown}
           pipeEditPreviewElements={hybridEditPreviewElements}
           fadedRunIds={turnRedesignRunIds}
           activePipeWorkplane={activePipeWorkplane}
@@ -4392,6 +4399,9 @@ export function DrawingCanvas({
         />
       </div>
 
+      {/* Drawing a slab, roof or ceiling zone (plan or 3D): how, and what next. */}
+      <BuildingDrawBar threeD={projectionViewOnly} />
+
       {/* SketchUp-style explicit view toggle: camera-only SmoothDamp tween via
           camera-controls — the model never moves. RMB tilt remains available. */}
       <div
@@ -4446,6 +4456,7 @@ export function DrawingCanvas({
         >
           {viewStyle}
         </button>
+        <RoofLookButton viewStyle={viewStyle} />
         <button
             type="button"
             data-plan-layers-button

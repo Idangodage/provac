@@ -18,8 +18,15 @@ import {
   resolveWallVisualStyle,
   type WallVisualStyle,
 } from "../../../attributes";
+import { newPart } from "../../../building/buildingCommands";
+import { applyHandleDrag, buildingHandles, snapLevels, type BuildingHandle, type DragResult as BuildingDragResult } from "../../../building/buildingDrag";
 import { drainControlSide } from "../../../building/buildingHvac";
-import { resolveBuilding } from "../../../building/buildingModel";
+import { envelopeAt, resolveBuilding } from "../../../building/buildingModel";
+import { normalizeBuildingPart } from "../../../building/buildingNormalize";
+import { roomPolygon } from "../../../building/buildingOutline";
+import { buildingSnapPoints, rectangleCorners, snapCorner } from "../../../building/buildingSnap";
+import { pointInPolygon } from "../../../building/polygon2d";
+import { planeZ, roofGeometry } from "../../../building/roofGeometry";
 import type { ArchitecturalObjectDefinition } from "../../../data";
 import { useSmartDrawingStore } from "../../../store";
 import type {
@@ -46,7 +53,9 @@ import {
 import { resolveViewManipulationPolicy, type InteractionViewMode } from "../../../vrf/interaction/view-manipulation-policy";
 import { solveWallList } from "../../../wallcore/solvedWalls";
 import { computeBoardGridSteps } from "../board/boardGridMath";
-import { buildBuildingCeilings, buildBuildingCover, type RoofLook } from "../building3d/buildingMeshes";
+import { buildingDrawLevel, finishBuildingDraw, finishBuildingDrawShape } from "../building/buildingDrawActions";
+import { useBuildingDrawStore } from "../building/buildingDrawStore";
+import { applyBuildingLook, buildBuildingCeilings, buildBuildingCover, type RoofLook } from "../building3d/buildingMeshes";
 import { useDuctNetworkFocusStore, type DuctNetworkFocus } from "../hvac/duct/ductNetworkFocusStore";
 import { domainOf, focusId, useDuctSegmentUiStore, type DuctSegmentFocus } from "../hvac/duct/ductSegmentUiStore";
 import type { DuctDesignSettings } from "../hvac/duct/ductSettings";
@@ -227,7 +236,15 @@ export interface HybridProjectionLayerProps {
    * here is the whole drawing's (the ceilings' openings and access panels follow
    * every unit and terminal, whatever the HVAC layers show).
    */
-  building?: { parts: BuildingPart[]; hvacElements: HvacElement[]; showRoof: boolean; roofLook: RoofLook; showCeiling: boolean };
+  building?: {
+    parts: BuildingPart[];
+    hvacElements: HvacElement[];
+    showRoof: boolean;
+    roofLook: RoofLook;
+    showCeiling: boolean;
+    /** A part's handle dragged and let go: its changes, as one undo (walls follow). */
+    onCommit?: (partId: string, updates: Partial<BuildingPart>, label: string) => void;
+  };
   onWebglUnavailable?: () => void;
   /** Called each time the renderer is created and drawing again: on mount, and after a lost WebGL context is restored. */
   onWebglAvailable?: () => void;
@@ -1245,6 +1262,11 @@ export function HybridProjectionLayer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pipeDiagnosticRef = useRef<HTMLPreElement | null>(null);
   const smartDraftingHudRef = useRef<HTMLDivElement | null>(null);
+  /** The readout by the pointer while a slab's, roof's or ceiling's handle is dragged. */
+  const buildingReadoutRef = useRef<HTMLDivElement | null>(null);
+  const rebuildBuildingCoverRef = useRef<((parts: readonly BuildingPart[] | undefined) => void) | null>(null);
+  const rebuildBuildingCeilingsRef = useRef<((parts: readonly BuildingPart[] | undefined) => void) | null>(null);
+  const buildingHandleDefsRef = useRef<((parts: readonly BuildingPart[], partIds: readonly string[]) => HandleDef3D[]) | null>(null);
   const smartDraftingLabelRef = useRef<HTMLDivElement | null>(null);
   const smartDraftingMetricsRef = useRef<HTMLDivElement | null>(null);
   const smartDraftingHintRef = useRef<HTMLDivElement | null>(null);
@@ -1362,6 +1384,14 @@ export function HybridProjectionLayer({
   applyDerivedViewRef.current = applyDerivedView;
   const wallsRef = useRef(walls);
   wallsRef.current = walls;
+  const roomsRef = useRef(rooms);
+  roomsRef.current = rooms;
+  const buildingPartsRef = useRef<readonly BuildingPart[]>(building?.parts ?? []);
+  buildingPartsRef.current = building?.parts ?? [];
+  const buildingHvacRef = useRef<readonly HvacElement[]>(building?.hvacElements ?? []);
+  buildingHvacRef.current = building?.hvacElements ?? [];
+  const onCommitBuildingEditRef = useRef(building?.onCommit);
+  onCommitBuildingEditRef.current = building?.onCommit;
   const selectedIdsRef = useRef(selectedIds ?? []);
   selectedIdsRef.current = selectedIds ?? [];
   const hoveredRef = useRef(hoveredElementId ?? null);
@@ -1536,6 +1566,8 @@ export function HybridProjectionLayer({
       equipmentPressed: string | null;
       /** A press on a slab, roof or ceiling (nothing else under the pointer): a click selects it. */
       buildingPressed: string | null;
+      /** A slab's, roof's or ceiling's handle being dragged (its level, pitch, overhang, a corner, an edge, the whole part). */
+      buildingDrag: { drag: FrozenDragContext; handle: BuildingHandle; part: BuildingPart; result: BuildingDragResult | null } | null;
       lastModel: { x: number; y: number } | null;
       ghost: THREE.LineSegments | null;
       ghostBody: THREE.Object3D | null;
@@ -1555,6 +1587,7 @@ export function HybridProjectionLayer({
       ductPressed: null,
       equipmentPressed: null,
       buildingPressed: null,
+      buildingDrag: null,
       lastModel: null,
       ghost: null,
       ghostBody: null,
@@ -2536,8 +2569,291 @@ export function HybridProjectionLayer({
       ));
     };
 
+    /** The readout by the pointer while a building handle is dragged ("Pitch 32.5°", "Ceiling 2650 · void 285 mm"). */
+    const showBuildingReadout = (text: string | null, clientX = 0, clientY = 0): void => {
+      const readout = buildingReadoutRef.current;
+      if (!readout) return;
+      if (!text) {
+        readout.style.display = "none";
+        return;
+      }
+      const rect = interactionElement.getBoundingClientRect();
+      readout.textContent = text;
+      readout.style.display = "block";
+      readout.style.left = `${clientX - rect.left + 16}px`;
+      readout.style.top = `${clientY - rect.top + 16}px`;
+    };
+    /** The handles of the parts selected, as the handle layer draws them (a part being dragged: as dragged). */
+    const buildingHandleDefs = (parts: readonly BuildingPart[], partIds: readonly string[]): HandleDef3D[] => {
+      const selectedParts = parts.filter((part) => partIds.includes(part.id));
+      if (selectedParts.length !== 1) return [];
+      const resolved = resolveBuilding(parts, wallsRef.current, roomsRef.current);
+      return buildingHandles(selectedParts[0]!, resolved).map((handle): HandleDef3D => ({
+        id: `bld:${handle.id}`,
+        kind: handle.kind === "corner" ? "endpoint" : handle.kind === "edge" ? "midpointInsert" : handle.kind === "move" ? "pipeVertex" : "level",
+        p: [handle.point.x, handle.point.y, handle.point.z],
+        entityId: handle.partId,
+        editTarget: { kind: "building", handleId: handle.id },
+      }));
+    };
+    /** Arm a building handle's drag: on the view's own surface for a corner, edge, move or overhang; up and down for a level or pitch. */
+    const beginBuildingHandleDrag = (definition: HandleDef3D, e: PointerEvent): boolean => {
+      const target = definition.editTarget;
+      if (target?.kind !== "building") return false;
+      const parts = buildingPartsRef.current;
+      const part = parts.find((candidate) => candidate.id === definition.entityId);
+      if (!part) return false;
+      const spec = buildingHandles(part, resolveBuilding(parts, wallsRef.current, roomsRef.current)).find((handle) => handle.id === target.handleId);
+      if (!spec) return false;
+      const anchorWorld = modelToWorldPoint([spec.point.x, spec.point.y, spec.point.z]);
+      const policy = resolveViewManipulationPolicy(interactionViewModeRef.current);
+      const surface: HybridPipeConstraintKey = policy.defaultDragPlane === "xz" || policy.defaultDragPlane === "yz" ? policy.defaultDragPlane : "xy";
+      const constraint: TransformConstraint = spec.motion === "vertical"
+        ? { kind: "axis", origin: anchorWorld.clone(), direction: new THREE.Vector3(0, 0, 1) }
+        : pipeTransformConstraint(surface, anchorWorld);
+      const rect = interactionElement.getBoundingClientRect();
+      const drag = beginDrag(
+        { clientX: e.clientX, clientY: e.clientY, pointerId: e.pointerId },
+        { camera: controller.camera, viewport: { left: rect.left, top: rect.top, width: rect.width, height: rect.height }, viewMode: interactionViewModeRef.current },
+        { anchorWorld, constraint },
+      );
+      if (!drag) return false;
+      pickState.buildingDrag = { drag, handle: spec, part, result: null };
+      return true;
+    };
+    const updateBuildingHandleDrag = (e: PointerEvent): void => {
+      const current = pickState.buildingDrag;
+      if (!current) return;
+      const solved = updateDrag(current.drag, { clientX: e.clientX, clientY: e.clientY, pointerId: e.pointerId });
+      if (!solved) return;
+      const now = worldPointToModel(solved.worldPoint);
+      const parts = buildingPartsRef.current;
+      const walls = wallsRef.current;
+      const rooms = roomsRef.current;
+      const result = applyHandleDrag(current.part, current.handle, {
+        start: current.handle.point, now: { x: now.x, y: now.y, z: now.z }, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey,
+      }, {
+        snapPoints: buildingSnapPoints(walls, rooms),
+        snapMm: 12 / Math.max(controller.camera.zoom, 1e-9),
+        levels: snapLevels({
+          wallTops: walls.map((wall) => (wall.properties3D?.baseElevation ?? 0) + (wall.properties3D?.height ?? 0)),
+          faces: buildingHvacRef.current.filter((element) => element.type === "ceiling-cassette-ac" || element.type === "diffuser" || element.type === "return-grille").map((element) => element.elevation),
+          parts: parts.filter((part) => part.id !== current.part.id),
+        }),
+      });
+      if (!result) return;
+      current.result = result;
+      const draft = parts.map((part) => (part.id === current.part.id ? (normalizeBuildingPart({ ...part, ...result.updates, id: part.id, kind: part.kind }) ?? part) : part));
+      if (current.part.kind === "ceiling") rebuildBuildingCeilingsRef.current?.(draft);
+      else rebuildBuildingCoverRef.current?.(draft);
+      // The void under the part as dragged, where a level changes it.
+      let readout = result.readout;
+      if (current.handle.kind === "level" && current.part.kind !== "roof") {
+        const at = envelopeAt(resolveBuilding(draft, walls, rooms), { x: current.handle.point.x, y: current.handle.point.y });
+        if (at.ceilingTopMm !== null && at.structureMm !== null) readout += ` · void ${Math.round(at.structureMm - at.ceilingTopMm)} mm`;
+      }
+      showBuildingReadout(readout, e.clientX, e.clientY);
+      const s = sceneStateRef.current;
+      if (s) {
+        const others = s.handleLayer.getDefs().filter((definition) => definition.editTarget?.kind !== "building");
+        const moved = buildingHandleDefs(draft, [current.part.id]).map((definition) => (definition.id === `bld:${current.handle.id}` ? { ...definition, state: "active" as const } : definition));
+        s.handleLayer.setDefs([...others, ...moved]);
+      }
+      request();
+    };
+    /** Let go: the change as one undo (walls follow), or (cancelled) the part as it was. */
+    const finishBuildingHandleDrag = (commit: boolean): void => {
+      const current = pickState.buildingDrag;
+      if (!current) return;
+      pickState.buildingDrag = null;
+      showBuildingReadout(null);
+      const s = sceneStateRef.current;
+      if (commit && current.result) {
+        onCommitBuildingEditRef.current?.(current.part.id, current.result.updates, current.result.label);
+      } else {
+        const parts = buildingPartsRef.current;
+        if (current.part.kind === "ceiling") rebuildBuildingCeilingsRef.current?.(parts);
+        else rebuildBuildingCoverRef.current?.(parts);
+        if (s) {
+          const others = s.handleLayer.getDefs().filter((definition) => definition.editTarget?.kind !== "building");
+          s.handleLayer.setDefs([...others, ...buildingHandleDefs(parts, selectedIdsRef.current)]);
+        }
+      }
+      s?.handleLayer.setState("", "idle");
+      request();
+    };
+    buildingHandleDefsRef.current = buildingHandleDefs;
+
+    // ---- Drawing a slab, roof or ceiling zone in 3D, on the level it will sit at ----
+    let buildingDrawCursor: { point: Point2D; snapped: boolean } | null = null;
+    const buildingDraftGroup = (): THREE.Group | null => {
+      const s = sceneStateRef.current;
+      if (!s) return null;
+      let group = s.revealLayer.getObjectByName("hybrid-building-draft") as THREE.Group | undefined;
+      if (!group) {
+        group = new THREE.Group();
+        group.name = "hybrid-building-draft";
+        group.renderOrder = 890;
+        s.revealLayer.add(group);
+      }
+      return group;
+    };
+    const clearBuildingDraft = (): void => {
+      const group = sceneStateRef.current?.revealLayer.getObjectByName("hybrid-building-draft");
+      if (!group) return;
+      [...group.children].forEach((child) => {
+        group.remove(child);
+        disposeObject(child);
+      });
+    };
+    /** The pointer on the drawing's level, snapped to a building corner within 12 px (Shift: square). */
+    const buildingDrawPoint = (e: PointerEvent): { point: Point2D; snapped: boolean } | null => {
+      const draw = useBuildingDrawStore.getState();
+      if (!draw.kind) return null;
+      const level = buildingDrawLevel(draw.kind);
+      const rect = interactionElement.getBoundingClientRect();
+      raycaster.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, 1 - ((e.clientY - rect.top) / rect.height) * 2), controller.camera);
+      const hit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -level), new THREE.Vector3());
+      if (!hit) return null;
+      const model = worldPointToModel(hit);
+      const host = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      let best: { point: Point2D; d: number } | null = null;
+      for (const candidate of buildingSnapPoints(wallsRef.current, roomsRef.current)) {
+        const screen = worldToHostScreen(modelToWorldPoint([candidate.x, candidate.y, level]));
+        const d = Math.hypot(screen.x - host.x, screen.y - host.y);
+        if (d <= 12 && (!best || d < best.d)) best = { point: { x: candidate.x, y: candidate.y }, d };
+      }
+      if (best) return { point: best.point, snapped: true };
+      const previous = draw.points[draw.points.length - 1] ?? null;
+      const square = snapCorner({ x: model.x, y: model.y }, [], 0, previous, e.shiftKey);
+      return { point: square.point, snapped: false };
+    };
+    const paintBuildingDraft = (): void => {
+      const draw = useBuildingDrawStore.getState();
+      const group = buildingDraftGroup();
+      clearBuildingDraft();
+      if (!draw.kind || !group) {
+        request();
+        return;
+      }
+      const level = buildingDrawLevel(draw.kind) + 5;
+      const color = draw.kind === "roof" ? 0xb5532e : draw.kind === "slab" ? 0x57534e : 0x0284c7;
+      const material = new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 });
+      const lines = (points: number[], name: string) => {
+        if (points.length < 6) return;
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+        const segments = new THREE.LineSegments(geometry, material);
+        segments.name = name;
+        segments.renderOrder = 890;
+        group.add(segments);
+      };
+      const ringSegments = (ring: readonly Point2D[], z: number, closed: boolean): number[] => {
+        const out: number[] = [];
+        for (let i = 0; i + 1 < ring.length + (closed ? 1 : 0); i += 1) {
+          const a = ring[i]!;
+          const b = ring[(i + 1) % ring.length]!;
+          out.push(a.x, a.y, z, b.x, b.y, z);
+        }
+        return out;
+      };
+      if (draw.shape === "rooms") {
+        const chosen = roomsRef.current.filter((room) => draw.roomIds.includes(room.id));
+        lines(chosen.flatMap((room) => ringSegments(room.vertices, level, true)), "building-draft-rooms");
+      } else {
+        const cursor = buildingDrawCursor?.point ?? null;
+        const ring = draw.shape === "rect"
+          ? (draw.points.length && cursor ? rectangleCorners(draw.points[0]!, cursor) : [])
+          : (cursor ? [...draw.points, cursor] : [...draw.points]);
+        lines(ringSegments(ring, level, ring.length >= 3), "building-draft-outline");
+        // A roof forms as it is drawn: its ridges and hips at their heights.
+        if (draw.kind === "roof" && ring.length >= 3) {
+          const parts = buildingPartsRef.current;
+          const part = newPart("roof", { kind: "drawn", points: ring }, parts, wallsRef.current, roomsRef.current);
+          if (part.kind === "roof") {
+            const roof = roofGeometry({ ...part, wallPlateMm: level - 5 }, [ring]);
+            const top = roof.verticalDepthMm;
+            const points: number[] = [];
+            for (const line of roof.lines) {
+              const face = roof.faces[line.faces[0] ?? -1];
+              if (!face) continue;
+              points.push(line.a.x, line.a.y, planeZ(face.plane, line.a) + top, line.b.x, line.b.y, planeZ(face.plane, line.b) + top);
+            }
+            lines(points, "building-draft-roof");
+          }
+        }
+        // The cursor: a ring, white-filled when it sits on a building corner.
+        if (cursor) {
+          const r = 9 / Math.max(controller.camera.zoom, 1e-9);
+          const circle: number[] = [];
+          for (let k = 0; k < 16; k += 1) {
+            const a0 = (k / 16) * Math.PI * 2;
+            const a1 = ((k + 1) / 16) * Math.PI * 2;
+            circle.push(cursor.x + r * Math.cos(a0), cursor.y + r * Math.sin(a0), level, cursor.x + r * Math.cos(a1), cursor.y + r * Math.sin(a1), level);
+          }
+          if (buildingDrawCursor?.snapped) circle.push(cursor.x - r * 0.6, cursor.y, level, cursor.x + r * 0.6, cursor.y, level, cursor.x, cursor.y - r * 0.6, level, cursor.x, cursor.y + r * 0.6, level);
+          lines(circle, "building-draft-cursor");
+        }
+      }
+      request();
+    };
+    const handleBuildingDrawDown = (e: PointerEvent): void => {
+      const draw = useBuildingDrawStore.getState();
+      if (!draw.kind) return;
+      const at = buildingDrawPoint(e);
+      if (!at) return;
+      if (draw.shape === "rooms") {
+        const room = roomsRef.current.find((candidate) => candidate.vertices.length >= 3 && pointInPolygon(at.point, roomPolygon(candidate)));
+        if (room) draw.toggleRoom(room.id);
+        return;
+      }
+      if (draw.shape === "rect") {
+        if (!draw.points.length) draw.setPoints([at.point]);
+        else {
+          const a = draw.points[0]!;
+          if (Math.abs(at.point.x - a.x) < 50 || Math.abs(at.point.y - a.y) < 50) return;
+          buildingDrawCursor = null;
+          finishBuildingDraw({ kind: "drawn", points: rectangleCorners(a, at.point) });
+        }
+        return;
+      }
+      const first = draw.points[0];
+      if (first && draw.points.length >= 3) {
+        const level = buildingDrawLevel(draw.kind);
+        const a = worldToHostScreen(modelToWorldPoint([first.x, first.y, level]));
+        const b = worldToHostScreen(modelToWorldPoint([at.point.x, at.point.y, level]));
+        if (Math.hypot(a.x - b.x, a.y - b.y) <= 12) {
+          buildingDrawCursor = null;
+          finishBuildingDraw({ kind: "drawn", points: draw.points });
+          return;
+        }
+      }
+      const last = draw.points[draw.points.length - 1];
+      if (last && Math.hypot(at.point.x - last.x, at.point.y - last.y) < 20) return;
+      draw.setPoints([...draw.points, at.point]);
+    };
+    const unsubscribeBuildingDraw = useBuildingDrawStore.subscribe((state, previous) => {
+      if (!state.kind) {
+        buildingDrawCursor = null;
+        if (previous.kind) {
+          clearBuildingDraft();
+          request();
+        }
+        return;
+      }
+      if (state.points !== previous.points || state.roomIds !== previous.roomIds || state.shape !== previous.shape || state.kind !== previous.kind) paintBuildingDraft();
+    });
+    const handleBuildingDrawDoubleClick = (): void => {
+      if (useBuildingDrawStore.getState().kind && !controller.isFlatView(FLAT_SHEET_POLAR)) finishBuildingDrawShape();
+    };
+    interactionElement.addEventListener("dblclick", handleBuildingDrawDoubleClick);
+
     const processPointerMove3D = (e: PointerEvent): void => {
       if (pickState.pointerId !== null && pickState.pointerId !== e.pointerId) return;
+      if (pickState.buildingDrag) {
+        updateBuildingHandleDrag(e);
+        return;
+      }
       const s = sceneStateRef.current;
       if (!s || controller.isTransitioning
         || (controller.isFlatView(FLAT_SHEET_POLAR)
@@ -2548,6 +2864,13 @@ export function HybridProjectionLayer({
       if (pickState.pipeDrag) {
         updatePipeVertexDrag(e);
         request();
+        return;
+      }
+      if (useBuildingDrawStore.getState().kind) {
+        // MMB/RMB still turn and pan the view; the pointer otherwise shows the next corner.
+        if ((e.buttons & 6) !== 0) return;
+        buildingDrawCursor = buildingDrawPoint(e);
+        paintBuildingDraft();
         return;
       }
       if (pipeToolActiveRef.current) {
@@ -2678,6 +3001,13 @@ export function HybridProjectionLayer({
         request();
         return;
       }
+      // Drawing a slab, roof or ceiling zone: the click is a corner (or a room), on the level it will sit at.
+      if (useBuildingDrawStore.getState().kind) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleBuildingDrawDown(e);
+        return;
+      }
       const point = hostPoint(e);
       if (!point) return;
       pickState.downX = e.clientX;
@@ -2694,6 +3024,15 @@ export function HybridProjectionLayer({
         pickState.downHandled = true;
         e.preventDefault();
         e.stopPropagation();
+        if (handle.editTarget?.kind === "building") {
+          if (beginBuildingHandleDrag(handle, e)) {
+            pickState.pointerId = e.pointerId;
+            s.handleLayer.setState(handle.id, "active");
+            interactionElement.setPointerCapture?.(e.pointerId);
+            request();
+          }
+          return;
+        }
         if (beginPipeVertexDrag(handle, e)) {
           pickState.pointerId = e.pointerId;
           s.handleLayer.setState(handle.id, "active");
@@ -2816,7 +3155,7 @@ export function HybridProjectionLayer({
       if (pickState.pointerId !== null && pickState.pointerId !== e.pointerId) return;
       if (pipePlacementState.pointerId !== null && pipePlacementState.pointerId !== e.pointerId) return;
       if (pickState.pointerId === null && isPipeEditorTarget(e.target)) return;
-      if (pickState.pipeDrag || pickState.drag || pickState.bodyDrag) pointerMoves.finish(e);
+      if (pickState.pipeDrag || pickState.drag || pickState.bodyDrag || pickState.buildingDrag) pointerMoves.finish(e);
       else pointerMoves.cancel();
       // Clear ownership before releasePointerCapture can dispatch lostcapture.
       pickState.pointerId = null;
@@ -2828,6 +3167,11 @@ export function HybridProjectionLayer({
           /* pointer already released */
         }
       };
+      if (pickState.buildingDrag) {
+        releaseCapture();
+        finishBuildingHandleDrag(true);
+        return;
+      }
       if (pipeToolActiveRef.current && e.button === 0) {
         releaseCapture();
         pipePlacementState.pointerId = null;
@@ -3018,6 +3362,14 @@ export function HybridProjectionLayer({
       pointerMoves.cancel();
       const pointerId = pickState.pointerId;
       pickState.pointerId = null;
+      if (pickState.buildingDrag) {
+        finishBuildingHandleDrag(false);
+        if (pointerId !== null) {
+          try {
+            interactionElement.releasePointerCapture?.(pointerId);
+          } catch { /* pointer already released */ }
+        }
+      }
       if (pickState.pipeDrag || pickState.pipePressedId || pickState.ductPressed || pickState.drag || pickState.bodyDrag) {
         const cancelledDrag = pickState.pipeDrag;
         if (cancelledDrag) restorePipeDragHandle(cancelledDrag);
@@ -3210,6 +3562,7 @@ export function HybridProjectionLayer({
       s.revealLayer.scale.z = rise;
       // Handles stay ~10px on screen at any zoom (reference practice).
       s.handleLayer.updateScale(1 / Math.max(controller.camera.zoom, 1e-9));
+      s.handleLayer.updateFacing(controller.camera.quaternion, s.viewBasis.matrixWorld);
       s.handleLayer.group.visible = !isFlat && rise === 1 && !controller.isTransitioning;
       paintWorkplaneGuide();
       // Paper bond through the transition: tilt the ENTIRE 2D sheet (Fabric +
@@ -3322,6 +3675,9 @@ export function HybridProjectionLayer({
       interactionElement.removeEventListener("pointerup", handlePointerUp3D, true);
       interactionElement.removeEventListener("pointercancel", handlePointerCancel3D);
       interactionElement.removeEventListener("lostpointercapture", handleLostPointerCapture);
+      interactionElement.removeEventListener("dblclick", handleBuildingDrawDoubleClick);
+      unsubscribeBuildingDraw();
+      clearBuildingDraft();
       window.removeEventListener("blur", handleWindowBlur);
       window.removeEventListener("pointermove", handleWindowPipeMove);
       window.removeEventListener("keydown", handlePipeConstraintKeyDown, true);
@@ -3425,17 +3781,21 @@ export function HybridProjectionLayer({
   ]);
 
   // Slabs, roofs and ceilings: slabs and roofs rebuilt when the parts, the walls and rooms they follow, the selected
-  // parts or the Layers menu change; the ceilings also when the units and terminals they open for do.
+  // parts or the Layers menu change; the ceilings also when the units and terminals they open for do. A drag of a
+  // part's handle rebuilds them imperatively with the part as dragged (no React render per frame).
   const buildingParts = building?.parts;
   const buildingHvac = building?.hvacElements;
   const showRoof = building?.showRoof ?? true;
-  const roofLook = building?.roofLook ?? "see-through";
   const showCeiling = building?.showCeiling ?? true;
+  // The look: the Roof choice in the Solid view style; X-ray ghosts the roof with the walls, Wire draws its lines.
+  const effectiveRoofLook: RoofLook = viewStyle === "xray" ? "see-through" : viewStyle === "wire" ? "wire" : (building?.roofLook ?? "solid");
   const selectedPartKey = useMemo(() => {
     const ids = new Set((buildingParts ?? []).map((part) => part.id));
     return (selectedIds ?? []).filter((id) => ids.has(id)).join("|");
   }, [buildingParts, selectedIds]);
-  const rebuildBuildingGroup = useCallback((name: string, build: (sceneState: SceneState) => THREE.Group | null) => {
+  const buildingViewRef = useRef({ walls, rooms, hvac: buildingHvac ?? [], showRoof, showCeiling, look: effectiveRoofLook, selectedPartKey });
+  buildingViewRef.current = { walls, rooms, hvac: buildingHvac ?? [], showRoof, showCeiling, look: effectiveRoofLook, selectedPartKey };
+  const rebuildBuildingGroup = useCallback((name: string, build: () => THREE.Group | null) => {
     const sceneState = sceneStateRef.current;
     if (!sceneState) return;
     const old = sceneState.buildingLayer.getObjectByName(name);
@@ -3443,7 +3803,7 @@ export function HybridProjectionLayer({
       sceneState.buildingLayer.remove(old);
       disposeObject(old);
     }
-    const built = build(sceneState);
+    const built = build();
     if (built) {
       built.name = name;
       sceneState.buildingLayer.add(built);
@@ -3452,17 +3812,37 @@ export function HybridProjectionLayer({
     controllerRef.current?.setContentBounds(sceneState.contentBounds);
     requestFrameRef.current?.();
   }, []);
-  useEffect(() => {
-    rebuildBuildingGroup("hybrid-building-cover", () => (buildingParts?.length ? buildBuildingCover(resolveBuilding(buildingParts, walls, rooms), {
-      showRoof, roofLook, showCeiling, hvacElements: [], selectedIds: new Set(selectedPartKey ? selectedPartKey.split("|") : []),
+  /** The slabs and roofs of `parts` (committed, or as a drag has them now). */
+  const rebuildBuildingCover = useCallback((parts: readonly BuildingPart[] | undefined) => {
+    const view = buildingViewRef.current;
+    rebuildBuildingGroup("hybrid-building-cover", () => (parts?.length ? buildBuildingCover(resolveBuilding(parts, view.walls, view.rooms), {
+      showRoof: view.showRoof, roofLook: view.look, showCeiling: view.showCeiling, hvacElements: [],
+      selectedIds: new Set(view.selectedPartKey ? view.selectedPartKey.split("|") : []),
     }) : null));
-  }, [interactionElement, rendererRevision, rebuildBuildingGroup, buildingParts, showRoof, roofLook, showCeiling, walls, rooms, selectedPartKey]);
-  useEffect(() => {
-    rebuildBuildingGroup("hybrid-building-ceilings", () => (buildingParts?.length ? buildBuildingCeilings(resolveBuilding(buildingParts, walls, rooms), {
-      showRoof, roofLook, showCeiling, hvacElements: buildingHvac ?? [], selectedIds: new Set(selectedPartKey ? selectedPartKey.split("|") : []),
-      controlSide: drainControlSide,
+  }, [rebuildBuildingGroup]);
+  const rebuildBuildingCeilings = useCallback((parts: readonly BuildingPart[] | undefined) => {
+    const view = buildingViewRef.current;
+    rebuildBuildingGroup("hybrid-building-ceilings", () => (parts?.length ? buildBuildingCeilings(resolveBuilding(parts, view.walls, view.rooms), {
+      showRoof: view.showRoof, roofLook: view.look, showCeiling: view.showCeiling, hvacElements: view.hvac,
+      selectedIds: new Set(view.selectedPartKey ? view.selectedPartKey.split("|") : []), controlSide: drainControlSide,
     }) : null));
-  }, [interactionElement, rendererRevision, rebuildBuildingGroup, buildingParts, buildingHvac, showRoof, roofLook, showCeiling, walls, rooms, selectedPartKey]);
+  }, [rebuildBuildingGroup]);
+  rebuildBuildingCoverRef.current = rebuildBuildingCover;
+  rebuildBuildingCeilingsRef.current = rebuildBuildingCeilings;
+  useEffect(() => {
+    rebuildBuildingCover(buildingParts);
+  }, [interactionElement, rendererRevision, rebuildBuildingCover, buildingParts, showRoof, showCeiling, walls, rooms, selectedPartKey]);
+  useEffect(() => {
+    rebuildBuildingCeilings(buildingParts);
+  }, [interactionElement, rendererRevision, rebuildBuildingCeilings, buildingParts, buildingHvac, showRoof, showCeiling, walls, rooms, selectedPartKey]);
+  // A new look switches the built roofs and slabs in place.
+  useEffect(() => {
+    const sceneState = sceneStateRef.current;
+    const cover = sceneState?.buildingLayer.getObjectByName("hybrid-building-cover");
+    if (!cover) return;
+    applyBuildingLook(cover, effectiveRoofLook);
+    requestFrameRef.current?.();
+  }, [effectiveRoofLook]);
 
   useEffect(() => {
     const sceneState = sceneStateRef.current;
@@ -3568,9 +3948,12 @@ export function HybridProjectionLayer({
         editTarget: { kind: "wallEdge" },
       });
     }
+    // A selected slab, roof or ceiling: its handles at its real height (level, pitch, overhang; corners, edges and move
+    // when drawn).
+    defs.push(...(buildingHandleDefsRef.current?.(building?.parts ?? [], selectedIds ?? []) ?? []));
     sceneState.handleLayer.setDefs(defs);
     requestFrameRef.current?.();
-  }, [hvacElements, selectedIds, walls, showPipeEditHandles, interactionElement, rendererRevision]);
+  }, [hvacElements, selectedIds, walls, rooms, building?.parts, showPipeEditHandles, interactionElement, rendererRevision]);
 
   // View style: Solid → X-ray → Wire (reference applyStyles).
   useEffect(() => {
@@ -3633,6 +4016,12 @@ export function HybridProjectionLayer({
         <text data-guide-label="v" fill="#059669" fontSize="11" fontWeight="600">V</text>
         <text data-guide-label="n" fill="#2563eb" fontSize="11" fontWeight="600">N</text>
       </svg>
+      <div
+        ref={buildingReadoutRef}
+        aria-hidden="true"
+        data-testid="building-drag-readout"
+        className="pointer-events-none absolute z-[26] hidden whitespace-nowrap rounded-md border border-slate-200 bg-white/95 px-2 py-1 text-[11.5px] font-semibold text-slate-800 shadow"
+      />
       <div
         ref={smartDraftingHudRef}
         aria-hidden="true"

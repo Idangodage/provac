@@ -5,8 +5,12 @@
  * terminals sit in, and access panels. Built in model millimetres (plan x, y;
  * z up) under the hybrid view's model basis, like the walls.
  *
- * Roofs and slabs are see-through by default so the services in the void stay
- * in view; a ceiling is solid (the services lie on it, as in a real void).
+ * Roofs and slabs are solid by default; see-through keeps the services in the
+ * void in view, wire draws only their lines (the X-ray and Wire view styles).
+ * Every roof and slab mesh carries both its solid and its see-through
+ * material, so a change of look (the Roof button, the view style, a service
+ * being dragged under it) switches at once, with nothing rebuilt. A ceiling is
+ * solid (the services lie on it, as in a real void).
  */
 import * as THREE from 'three';
 
@@ -19,7 +23,7 @@ import type { HvacElement, Point2D } from '../../../types';
 
 import { coveringTexture } from './buildingTextures';
 
-export type RoofLook = 'see-through' | 'solid';
+export type RoofLook = 'see-through' | 'solid' | 'wire';
 
 export interface BuildingSceneOptions {
   /** Roofs and slabs. */
@@ -74,6 +78,45 @@ function lineMaterial(color: THREE.ColorRepresentation, opacity = 1): THREE.Line
 const look = (seeThrough: boolean, opacity = SEE_THROUGH_OPACITY) => (seeThrough
   ? { transparent: true, opacity, depthWrite: false }
   : { transparent: false, opacity: 1, depthWrite: true });
+
+interface LookMaterials {
+  solid: THREE.Material;
+  'see-through': THREE.Material;
+}
+
+/** A material in both looks (cached), the see-through one at `opacity`. */
+function lookMaterials(key: string, opacity: number, make: () => THREE.MeshStandardMaterialParameters): LookMaterials {
+  return {
+    solid: standard(`${key}|solid`, () => ({ ...make(), ...look(false) })),
+    'see-through': standard(`${key}|see-through`, () => ({ ...make(), ...look(true, opacity) })),
+  };
+}
+
+/** A roof or slab mesh that can switch looks (its materials kept on it). */
+function lookMesh(geometry: THREE.BufferGeometry, materials: LookMaterials, lookNow: RoofLook, name: string): THREE.Mesh {
+  const mesh = new THREE.Mesh(geometry, lookNow === 'see-through' ? materials['see-through'] : materials.solid);
+  mesh.userData.lookMaterials = materials;
+  mesh.visible = lookNow !== 'wire';
+  mesh.name = name;
+  return mesh;
+}
+
+/**
+ * Switches a built roof/slab group to a look: solid or see-through materials, or (wire) only its lines. A roof's own
+ * lines show when it is see-through, wire or selected.
+ */
+export function applyBuildingLook(root: THREE.Object3D, lookNow: RoofLook): void {
+  root.traverse((node) => {
+    const materials = node.userData.lookMaterials as LookMaterials | undefined;
+    if (materials && node instanceof THREE.Mesh) {
+      node.visible = lookNow !== 'wire';
+      const next = lookNow === 'see-through' ? materials['see-through'] : materials.solid;
+      if (node.material !== next) node.material = next;
+    } else if (node.userData.lookLines) {
+      node.visible = lookNow !== 'solid' || Boolean(node.userData.selected);
+    }
+  });
+}
 
 /** Positions, UVs and triangles collected for one mesh. */
 class MeshBuilder {
@@ -148,31 +191,29 @@ function outlineOf(polygons: readonly Polygon[], z: number, color: THREE.ColorRe
   return new THREE.LineSegments(geometry, lineMaterial(color));
 }
 
-function slabGroup(slab: ResolvedSlab, seeThrough: boolean, selected: boolean): THREE.Group {
+function slabGroup(slab: ResolvedSlab, lookNow: RoofLook, selected: boolean): THREE.Group {
   const group = new THREE.Group();
   group.name = `building-slab-${slab.part.id}`;
-  const face = standard(`slab|${seeThrough}`, () => ({ color: SLAB_COLORS.face, roughness: 0.92, metalness: 0, side: THREE.DoubleSide, ...look(seeThrough, 0.4) }));
+  const face = lookMaterials('slab', 0.4, () => ({ color: SLAB_COLORS.face, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }));
   for (const polygon of slab.polygons) {
     const shape = shapeOf(polygon);
     if (!shape) continue;
     const geometry = new THREE.ExtrudeGeometry(shape, { depth: slab.part.thicknessMm, bevelEnabled: false });
-    const mesh = new THREE.Mesh(geometry, face);
+    const mesh = lookMesh(geometry, face, lookNow, 'building-slab-body');
     mesh.position.z = slab.soffitMm;
-    mesh.name = 'building-slab-body';
     group.add(mesh);
     const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 25), lineMaterial(selected ? SELECTED_COLOR : '#6b6a64'));
     edges.position.z = slab.soffitMm;
     group.add(edges);
   }
-  const beam = standard(`beam|${seeThrough}`, () => ({ color: SLAB_COLORS.beam, roughness: 0.9, side: THREE.DoubleSide, ...look(seeThrough, 0.5) }));
+  const beam = lookMaterials('beam', 0.5, () => ({ color: SLAB_COLORS.beam, roughness: 0.9, side: THREE.DoubleSide }));
   for (const entry of slab.beams) {
     const length = Math.hypot(entry.b.x - entry.a.x, entry.b.y - entry.a.y);
     const height = entry.topMm - entry.bottomMm;
     if (length < 1 || height < 1) continue;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(length, entry.widthMm, height), beam);
+    const mesh = lookMesh(new THREE.BoxGeometry(length, entry.widthMm, height), beam, lookNow, 'building-beam');
     mesh.position.set((entry.a.x + entry.b.x) / 2, (entry.a.y + entry.b.y) / 2, entry.bottomMm + height / 2);
     mesh.rotation.z = Math.atan2(entry.b.y - entry.a.y, entry.b.x - entry.a.x);
-    mesh.name = 'building-beam';
     group.add(mesh);
   }
   return tag(group, slab.part.id) as THREE.Group;
@@ -188,7 +229,7 @@ function slopeUv(face: RoofFace): (point: Point2D) => [number, number] {
   return (point) => [point.x * along.x + point.y * along.y, -(point.x * d.x + point.y * d.y) * stretch];
 }
 
-function roofGroup(roof: ResolvedRoof, seeThrough: boolean, selected: boolean): THREE.Group {
+function roofGroup(roof: ResolvedRoof, lookNow: RoofLook, selected: boolean): THREE.Group {
   const group = new THREE.Group();
   group.name = `building-roof-${roof.part.id}`;
   const { geometry } = roof;
@@ -210,21 +251,18 @@ function roofGroup(roof: ResolvedRoof, seeThrough: boolean, selected: boolean): 
     fascia.wall(line.a, line.b, za, za + depth, zb, zb + depth);
   }
   const map = coveringTexture(roof.part.covering);
-  const covering = standard(`roof|${roof.part.covering}|${seeThrough}|${map ? 'map' : 'plain'}`, () => ({
+  const covering = lookMaterials(`roof|${roof.part.covering}|${map ? 'map' : 'plain'}`, SEE_THROUGH_OPACITY, () => ({
     color: map ? '#ffffff' : info.color, map, roughness: roof.part.covering === 'metal-sheet' ? 0.45 : 0.85,
-    metalness: roof.part.covering === 'metal-sheet' ? 0.35 : 0, side: THREE.DoubleSide, ...look(seeThrough),
+    metalness: roof.part.covering === 'metal-sheet' ? 0.35 : 0, side: THREE.DoubleSide,
   }));
-  const underside = standard(`roof-under|${roof.part.structure}|${seeThrough}`, () => ({
-    color: UNDERSIDE_COLORS[roof.part.structure] ?? '#8d9399', roughness: 0.9, side: THREE.DoubleSide, ...look(seeThrough, SEE_THROUGH_OPACITY * 0.5),
+  const underside = lookMaterials(`roof-under|${roof.part.structure}`, SEE_THROUGH_OPACITY * 0.5, () => ({
+    color: UNDERSIDE_COLORS[roof.part.structure] ?? '#8d9399', roughness: 0.9, side: THREE.DoubleSide,
   }));
-  const edge = standard(`roof-edge|${roof.part.covering}|${seeThrough}`, () => ({ color: info.edgeColor, roughness: 0.8, side: THREE.DoubleSide, ...look(seeThrough, 0.55) }));
-  const parts: Array<[MeshBuilder, THREE.Material, string]> = [[top, covering, 'building-roof-covering'], [under, underside, 'building-roof-underside'], [fascia, edge, 'building-roof-fascia']];
-  for (const [builder, material, name] of parts) {
+  const edge = lookMaterials(`roof-edge|${roof.part.covering}`, 0.55, () => ({ color: info.edgeColor, roughness: 0.8, side: THREE.DoubleSide }));
+  const parts: Array<[MeshBuilder, LookMaterials, string]> = [[top, covering, 'building-roof-covering'], [under, underside, 'building-roof-underside'], [fascia, edge, 'building-roof-fascia']];
+  for (const [builder, materials, name] of parts) {
     const built = builder.build();
-    if (!built) continue;
-    const mesh = new THREE.Mesh(built, material);
-    mesh.name = name;
-    group.add(mesh);
+    if (built) group.add(lookMesh(built, materials, lookNow, name));
   }
   // Ridge and hip caps along the top.
   const cap = edge;
@@ -237,16 +275,16 @@ function roofGroup(roof: ResolvedRoof, seeThrough: boolean, selected: boolean): 
     const length = a.distanceTo(b);
     if (length < 50) continue;
     const radius = roof.part.covering === 'metal-sheet' || roof.part.covering === 'fibre-cement-sheet' ? 70 : 110;
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 10, 1, false, 0, Math.PI), cap);
+    const mesh = lookMesh(new THREE.CylinderGeometry(radius, radius, length, 10, 1, false, 0, Math.PI), cap, lookNow, 'building-roof-cap');
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
     // Open side down, so the half-round sits on the ridge.
-    mesh.rotateY(Math.PI / 2);
+    mesh.rotateY(-Math.PI / 2);
     mesh.position.copy(a.clone().add(b).multiplyScalar(0.5));
-    mesh.name = 'building-roof-cap';
     group.add(mesh);
   }
-  // The roof's lines on its top (eaves, verges, ridges, hips, valleys): crisp when the roof is see-through.
-  if (seeThrough || selected) {
+  // The roof's lines on its top (eaves, verges, ridges, hips, valleys): shown when the roof is see-through, wire or
+  // selected (applyBuildingLook).
+  {
     const points: number[] = [];
     for (const line of geometry.lines) {
       const face = geometry.faces[line.faces[0] ?? -1];
@@ -258,11 +296,14 @@ function roofGroup(roof: ResolvedRoof, seeThrough: boolean, selected: boolean): 
       lines.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
       const drawn = new THREE.LineSegments(lines, lineMaterial(selected ? SELECTED_COLOR : info.edgeColor, selected ? 1 : 0.85));
       drawn.name = 'building-roof-lines';
+      drawn.userData.lookLines = true;
+      drawn.userData.selected = selected;
+      drawn.visible = lookNow !== 'solid' || selected;
       group.add(drawn);
     }
   }
   // Gable-end walls from the wall plate up to the underside.
-  const gable = standard(`gable|${seeThrough}`, () => ({ color: GABLE_WALL_COLOR, roughness: 0.9, side: THREE.DoubleSide, ...look(seeThrough, 0.55) }));
+  const gable = lookMaterials('gable', 0.55, () => ({ color: GABLE_WALL_COLOR, roughness: 0.9, side: THREE.DoubleSide }));
   for (const wall of geometry.gableWalls) {
     const dx = wall.b.x - wall.a.x;
     const dy = wall.b.y - wall.a.y;
@@ -284,9 +325,7 @@ function roofGroup(roof: ResolvedRoof, seeThrough: boolean, selected: boolean): 
     prism.translate(0, 0, inwardSign);
     prism.applyMatrix4(basis);
     prism.translate(wall.a.x, wall.a.y, 0);
-    const mesh = new THREE.Mesh(prism, gable);
-    mesh.name = 'building-gable-wall';
-    group.add(mesh);
+    group.add(lookMesh(prism, gable, lookNow, 'building-gable-wall'));
   }
   const outline = outlineOf(geometry.eaveOutlines, roof.part.wallPlateMm - roof.part.overhangMm * Math.tan((roof.part.pitchDeg * Math.PI) / 180), selected ? SELECTED_COLOR : info.edgeColor);
   if (outline && selected) group.add(outline);
@@ -364,9 +403,8 @@ export function buildBuildingCover(building: ResolvedBuilding, options: Building
   const root = new THREE.Group();
   root.name = 'building-cover';
   if (building.empty || !options.showRoof) return root;
-  const seeThrough = options.roofLook === 'see-through';
-  for (const slab of building.slabs) root.add(slabGroup(slab, seeThrough, options.selectedIds.has(slab.part.id)));
-  for (const roof of building.roofs) root.add(roofGroup(roof, seeThrough, options.selectedIds.has(roof.part.id)));
+  for (const slab of building.slabs) root.add(slabGroup(slab, options.roofLook, options.selectedIds.has(slab.part.id)));
+  for (const roof of building.roofs) root.add(roofGroup(roof, options.roofLook, options.selectedIds.has(roof.part.id)));
   return root;
 }
 

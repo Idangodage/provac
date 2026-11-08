@@ -15,10 +15,12 @@
  */
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
-import { newPart, partWallLevel, roomCeilingUpdates, wallsToLevel } from '../../../building/buildingCommands';
+import { newPart, updatePartCommand } from '../../../building/buildingCommands';
+import { applyHandleDrag, buildingHandles, type BuildingHandle, type DragResult } from '../../../building/buildingDrag';
 import { drainControlSide } from '../../../building/buildingHvac';
 import { envelopeAt, resolveBuilding, voidGrid, type ResolvedBuilding } from '../../../building/buildingModel';
-import { roomPolygon, roomRef } from '../../../building/buildingOutline';
+import { normalizeBuildingPart } from '../../../building/buildingNormalize';
+import { roomPolygon } from '../../../building/buildingOutline';
 import { buildingSnapPoints, rectangleCorners, snapCorner } from '../../../building/buildingSnap';
 import { pointInPolygon } from '../../../building/polygon2d';
 import { roofGeometry } from '../../../building/roofGeometry';
@@ -33,7 +35,8 @@ import {
 } from '../coordinateTransform';
 import { MM_TO_PX } from '../scale';
 
-import { useBuildingDrawStore, type BuildingDrawShape } from './buildingDrawStore';
+import { finishBuildingDraw, finishBuildingDrawShape } from './buildingDrawActions';
+import { useBuildingDrawStore } from './buildingDrawStore';
 import { ceilingPlanMarkup, polygonsPath, roofPlanMarkup, slabPlanMarkup, tagPoint, voidColor, voidMapMarkup } from './buildingPlanMarkup';
 
 export interface BuildingOverlayHandle {
@@ -114,16 +117,6 @@ function picks(building: ResolvedBuilding, options: { roof: boolean; ceiling: bo
   return out.filter((pick) => pick.lines.length > 0 || pick.tag !== null);
 }
 
-const KIND_LABEL = { slab: 'slab', roof: 'roof', ceiling: 'ceiling zone' } as const;
-const SHAPE_HINT: Record<BuildingDrawShape, string> = {
-  rect: 'Click two opposite corners.',
-  polygon: 'Click each corner; click the first again, double-click or press Enter to close.',
-  rooms: 'Click the rooms it covers, then Done.',
-};
-
-const typing = (target: EventTarget | null) => target instanceof HTMLElement
-  && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
-
 export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlayProps>(function BuildingOverlay(props, ref) {
   const { width, height, viewportZoom, panOffset, walls, rooms, parts, hvacElements, selectedIds, showRoof, showCeiling, showVoidMap, showTags, interactive, canDraw, onSelect } = props;
   const groupRef = useRef<SVGGElement | null>(null);
@@ -136,12 +129,15 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
   const commit = useSmartDrawingStore((state) => state.commitBuildingCommand);
   const draw = useBuildingDrawStore();
   const [cursor, setCursor] = useState<{ point: Point2D; snapped: boolean } | null>(null);
-  const [gripDraft, setGripDraft] = useState<{ partId: string; points: Point2D[] } | null>(null);
-  const gripDrag = useRef<{ partId: string; index: number; edge: boolean; start: Point2D; original: Point2D[]; pointerId: number } | null>(null);
+  /** A grip being dragged: the part as it is now, the readout and where it shows. */
+  const [gripDraft, setGripDraft] = useState<{ part: BuildingPart; readout: string; at: Point2D } | null>(null);
+  const gripDrag = useRef<{ part: BuildingPart; handle: BuildingHandle; start: Point2D; pointerId: number; result: DragResult | null } | null>(null);
 
   const view = getCanvasTransform(viewportZoom, panOffset);
   const k = MM_TO_PX * view.zoom;
-  const building = useMemo(() => resolveBuilding(parts, walls, rooms), [parts, walls, rooms]);
+  // The parts as drawn now: a grip's drag shows live, on the plan, before it is let go.
+  const shownParts = useMemo(() => (gripDraft ? parts.map((part) => (part.id === gripDraft.part.id ? gripDraft.part : part)) : parts), [parts, gripDraft]);
+  const building = useMemo(() => resolveBuilding(shownParts, walls, rooms), [shownParts, walls, rooms]);
   const grid = useMemo(() => (showVoidMap ? voidGrid(building, 250, 30_000) : null), [building, showVoidMap]);
   const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
   const snapPoints = useMemo(() => buildingSnapPoints(walls, rooms), [walls, rooms]);
@@ -246,61 +242,14 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
     return { point: result.point, snapped: result.kind === 'corner' };
   }, [toWorld, draw.points, snapPoints, pxToMm]);
 
+  // The same finish from the plan and from 3D (buildingDrawActions.ts); the keys and the bar are BuildingDrawBar's.
   const finish = useCallback((source: BuildingPart['source']) => {
-    const kind = draw.kind;
-    if (!kind) return;
-    const part = newPart(kind, source, parts, walls, rooms);
-    const next = [...parts, part];
-    const resolved = resolveBuilding(next, walls, rooms);
-    const polygons = part.kind === 'slab' ? resolved.slabs.find((slab) => slab.part.id === part.id)?.outline ?? []
-      : part.kind === 'roof' ? (resolved.roofs.find((roof) => roof.part.id === part.id)?.geometry.outlines ?? []).map((ring) => [ring]) : [];
-    commit(`Draw ${KIND_LABEL[kind]}`, {
-      add: [part],
-      wallUpdates: part.kind !== 'ceiling' && polygons.length ? wallsToLevel(walls, polygons, partWallLevel(part)) : [],
-      roomUpdates: part.kind === 'ceiling' ? roomCeilingUpdates(next, walls, rooms) : [],
-      selectedIds: [part.id],
-    });
-    draw.cancel();
+    finishBuildingDraw(source);
     setCursor(null);
-  }, [draw, parts, walls, rooms, commit]);
-
+  }, []);
   const finishPolygon = useCallback(() => {
-    if (draw.shape === 'polygon' && draw.points.length >= 3) finish({ kind: 'drawn', points: draw.points });
-    if (draw.shape === 'rooms' && draw.roomIds.length) {
-      const refs = rooms.filter((room) => draw.roomIds.includes(room.id)).map(roomRef);
-      finish({ kind: 'rooms', rooms: refs });
-    }
-  }, [draw.shape, draw.points, draw.roomIds, rooms, finish]);
-
-  useEffect(() => {
-    if (!draw.kind) return undefined;
-    const onKey = (event: KeyboardEvent) => {
-      if (typing(event.target)) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        if (draw.points.length) draw.setPoints([]);
-        else draw.cancel();
-      } else if (event.key === 'Enter') {
-        event.preventDefault();
-        event.stopPropagation();
-        finishPolygon();
-      } else if (event.key === 'Backspace' || event.key === 'Delete') {
-        event.preventDefault();
-        event.stopPropagation();
-        draw.setPoints(draw.points.slice(0, -1));
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [draw, finishPolygon]);
-
-  // Leaving the plan while drawing ends the drawing (one started in 3D waits for the view to turn to the plan).
-  const couldDraw = useRef(canDraw);
-  useEffect(() => {
-    if (couldDraw.current && !canDraw && draw.kind) draw.cancel();
-    couldDraw.current = canDraw;
-  }, [canDraw, draw]);
+    if (finishBuildingDrawShape()) setCursor(null);
+  }, []);
 
   const onDrawDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.button !== 0 || !draw.kind) return;
@@ -349,23 +298,25 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
     return part.kind === 'roof' ? roofGeometry(part, [draftRing]) : null;
   }, [draw.kind, draftRing, parts, walls, rooms]);
 
-  // ---- Grips on a selected drawn part ----
+  // ---- Grips on a selected part: corners, edges and move (drawn parts), a roof's overhang (any roof) ----
+  // The same drags as the 3D handles (building/buildingDrag.ts); the levels and the pitch are dragged in 3D.
   const gripPart = useMemo(() => {
     if (!interactive || draw.kind || selectedIds.length !== 1) return null;
-    const part = parts.find((candidate) => candidate.id === selectedIds[0]);
-    return part && part.source.kind === 'drawn' ? part : null;
+    return parts.find((candidate) => candidate.id === selectedIds[0]) ?? null;
   }, [interactive, draw.kind, selectedIds, parts]);
-  const gripPoints = gripDraft && gripPart && gripDraft.partId === gripPart.id ? gripDraft.points : gripPart?.source.kind === 'drawn' ? gripPart.source.points : [];
+  const shownGripPart = gripPart && gripDraft && gripDraft.part.id === gripPart.id ? gripDraft.part : gripPart;
+  const gripHandles = useMemo(() => (shownGripPart ? buildingHandles(shownGripPart, building).filter((handle) => handle.motion === 'plane') : []), [shownGripPart, building]);
+  const gripPoints = shownGripPart?.source.kind === 'drawn' ? shownGripPart.source.points : [];
 
   const commitPoints = (part: BuildingPart, points: Point2D[], label: string) => {
     commit(label, { updates: [{ id: part.id, updates: { source: { kind: 'drawn', points } } }] });
   };
-  const onGripDown = (event: ReactPointerEvent<SVGElement>, index: number, edge: boolean) => {
-    if (!gripPart || gripPart.source.kind !== 'drawn') return;
-    if (event.button === 2 && !edge) {
+  const onGripDown = (event: ReactPointerEvent<SVGElement>, handle: BuildingHandle) => {
+    if (!gripPart) return;
+    if (event.button === 2 && handle.kind === 'corner' && gripPart.source.kind === 'drawn') {
       event.preventDefault();
       event.stopPropagation();
-      if (gripPart.source.points.length > 3) commitPoints(gripPart, gripPart.source.points.filter((_, i) => i !== index), 'Remove a corner');
+      if (gripPart.source.points.length > 3) commitPoints(gripPart, gripPart.source.points.filter((_, i) => i !== handle.index), 'Remove a corner');
       return;
     }
     if (event.button !== 0) return;
@@ -374,40 +325,30 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
     const start = toWorld(event.clientX, event.clientY);
     if (!start) return;
     (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
-    gripDrag.current = { partId: gripPart.id, index, edge, start, original: gripPart.source.points.map((point) => ({ ...point })), pointerId: event.pointerId };
+    gripDrag.current = { part: gripPart, handle, start, pointerId: event.pointerId, result: null };
   };
   const onGripMove = (event: ReactPointerEvent<SVGElement>) => {
     const drag = gripDrag.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const world = toWorld(event.clientX, event.clientY);
-    if (!world) return;
-    const points = drag.original.map((point) => ({ ...point }));
-    if (!drag.edge) {
-      const neighbours = snapPoints.filter((point) => !drag.original.some((own, i) => i === drag.index && own.x === point.x && own.y === point.y));
-      const previous = drag.original[(drag.index - 1 + drag.original.length) % drag.original.length] ?? null;
-      points[drag.index] = snapCorner(world, neighbours, pxToMm(12), previous, event.shiftKey).point;
-    } else {
-      // Move the edge from corner `index` to the next one along its normal.
-      const a = drag.original[drag.index]!;
-      const b = drag.original[(drag.index + 1) % drag.original.length]!;
-      const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      const n = { x: -(b.y - a.y) / length, y: (b.x - a.x) / length };
-      const offset = Math.round(((world.x - drag.start.x) * n.x + (world.y - drag.start.y) * n.y) / 10) * 10;
-      points[drag.index] = { x: a.x + n.x * offset, y: a.y + n.y * offset };
-      points[(drag.index + 1) % points.length] = { x: b.x + n.x * offset, y: b.y + n.y * offset };
-    }
-    setGripDraft({ partId: drag.partId, points });
+    const svg = svgRef.current;
+    if (!world || !svg) return;
+    const z = drag.handle.point.z;
+    const result = applyHandleDrag(drag.part, drag.handle, {
+      start: { x: drag.start.x, y: drag.start.y, z }, now: { x: world.x, y: world.y, z }, shift: event.shiftKey, ctrl: event.ctrlKey || event.metaKey,
+    }, { snapPoints, snapMm: pxToMm(12), levels: [] });
+    if (!result) return;
+    drag.result = result;
+    const rect = svg.getBoundingClientRect();
+    const next = normalizeBuildingPart({ ...drag.part, ...result.updates, id: drag.part.id, kind: drag.part.kind }) ?? drag.part;
+    setGripDraft({ part: next, readout: result.readout, at: { x: event.clientX - rect.left + 16, y: event.clientY - rect.top + 16 } });
   };
   const onGripUp = (event: ReactPointerEvent<SVGElement>) => {
     const drag = gripDrag.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     gripDrag.current = null;
-    const part = parts.find((candidate) => candidate.id === drag.partId);
-    const draft = gripDraft;
     setGripDraft(null);
-    if (!part || !draft) return;
-    const moved = draft.points.some((point, i) => Math.hypot(point.x - drag.original[i]!.x, point.y - drag.original[i]!.y) > 1);
-    if (moved) commitPoints(part, draft.points, drag.edge ? 'Move an edge' : 'Move a corner');
+    if (drag.result) commit(drag.result.label, updatePartCommand(drag.part.id, drag.result.updates, parts, walls, rooms));
   };
   const onEdgeDoubleClick = (event: { stopPropagation: () => void }, index: number) => {
     if (!gripPart || gripPart.source.kind !== 'drawn') return;
@@ -462,33 +403,69 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
           </g>
         </svg>
       </div>
-      {gripPart && gripPoints.length >= 3 ? (
+      {shownGripPart && gripHandles.length ? (
         // Above the services' lines, so a grip is always reachable.
         <div className="absolute left-0 top-0 z-[27]" style={{ width, height, pointerEvents: 'none' }} data-testid="building-grips">
           <svg width={width} height={height} style={{ display: 'block', pointerEvents: 'none' }} onContextMenu={(event) => event.preventDefault()}>
             <g ref={gripGroupRef} transform={matrix}>
-              <path d={polygonsPath([[gripPoints]])} fill="#0284c7" fillOpacity={0.06} stroke="#0284c7" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-              {gripPoints.map((point, index) => {
-                const next = gripPoints[(index + 1) % gripPoints.length]!;
-                const mid = { x: (point.x + next.x) / 2, y: (point.y + next.y) / 2 };
+              {gripPoints.length >= 3 ? <path d={polygonsPath([[gripPoints]])} fill="#0284c7" fillOpacity={0.06} stroke="#0284c7" strokeWidth={1.5} vectorEffect="non-scaling-stroke" /> : null}
+              {gripHandles.map((handle) => {
+                const { x, y } = handle.point;
                 const r = 5.5 * unit;
-                return (
-                  <g key={index}>
-                    <path d={`M${mid.x} ${mid.y - r} L${mid.x + r} ${mid.y} L${mid.x} ${mid.y + r} L${mid.x - r} ${mid.y} Z`} fill="#ffffff" stroke="#0284c7" strokeWidth={1.4}
-                      vectorEffect="non-scaling-stroke" data-building-edge-grip={index} style={{ pointerEvents: 'all', cursor: 'move' }}
-                      onPointerDown={(event) => onGripDown(event, index, true)} onPointerMove={onGripMove} onPointerUp={onGripUp} onDoubleClick={(event) => onEdgeDoubleClick(event, index)}>
+                const common = {
+                  vectorEffect: 'non-scaling-stroke' as const,
+                  onPointerDown: (event: ReactPointerEvent<SVGElement>) => onGripDown(event, handle),
+                  onPointerMove: onGripMove,
+                  onPointerUp: onGripUp,
+                };
+                if (handle.kind === 'corner') {
+                  return (
+                    <rect key={handle.id} x={x - r} y={y - r} width={2 * r} height={2 * r} fill="#0284c7" stroke="#ffffff" strokeWidth={1.4}
+                      data-building-corner-grip={handle.index} style={{ pointerEvents: 'all', cursor: 'grab' }} {...common}>
+                      <title>Drag to move this corner (Shift: square, Ctrl: no snap) · right-click to remove it</title>
+                    </rect>
+                  );
+                }
+                if (handle.kind === 'edge') {
+                  return (
+                    <path key={handle.id} d={`M${x} ${y - r} L${x + r} ${y} L${x} ${y + r} L${x - r} ${y} Z`} fill="#ffffff" stroke="#0284c7" strokeWidth={1.4}
+                      data-building-edge-grip={handle.index} style={{ pointerEvents: 'all', cursor: 'move' }} {...common}
+                      onDoubleClick={(event) => onEdgeDoubleClick(event, handle.index ?? 0)}>
                       <title>Drag to move this edge · double-click to add a corner</title>
                     </path>
-                    <rect x={point.x - r} y={point.y - r} width={2 * r} height={2 * r} fill="#0284c7" stroke="#ffffff" strokeWidth={1.4}
-                      vectorEffect="non-scaling-stroke" data-building-corner-grip={index} style={{ pointerEvents: 'all', cursor: 'grab' }}
-                      onPointerDown={(event) => onGripDown(event, index, false)} onPointerMove={onGripMove} onPointerUp={onGripUp}>
-                      <title>Drag to move this corner (Shift: square) · right-click to remove it</title>
-                    </rect>
-                  </g>
+                  );
+                }
+                if (handle.kind === 'move') {
+                  const a = r * 1.6;
+                  return (
+                    <g key={handle.id} data-building-move-grip="" style={{ pointerEvents: 'all', cursor: 'move' }} {...common}>
+                      <circle cx={x} cy={y} r={a} fill="#0284c7" stroke="#ffffff" strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
+                      <path d={`M${x - a * 0.6} ${y} H${x + a * 0.6} M${x} ${y - a * 0.6} V${y + a * 0.6}`} stroke="#ffffff" strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
+                      <title>Drag to move the whole part (Shift: along one axis)</title>
+                    </g>
+                  );
+                }
+                // The overhang: an orange triangle pointing out of the eave.
+                const out = handle.outward ?? { x: 0, y: -1 };
+                const side = { x: -out.y, y: out.x };
+                const tip = { x: x + out.x * r * 1.4, y: y + out.y * r * 1.4 };
+                const left = { x: x - out.x * r * 0.6 + side.x * r, y: y - out.y * r * 0.6 + side.y * r };
+                const right = { x: x - out.x * r * 0.6 - side.x * r, y: y - out.y * r * 0.6 - side.y * r };
+                return (
+                  <path key={handle.id} d={`M${tip.x} ${tip.y} L${left.x} ${left.y} L${right.x} ${right.y} Z`} fill="#f59e0b" stroke="#ffffff" strokeWidth={1.4}
+                    data-building-overhang-grip="" style={{ pointerEvents: 'all', cursor: 'ew-resize' }} {...common}>
+                    <title>Drag out or in to change the overhang</title>
+                  </path>
                 );
               })}
             </g>
           </svg>
+        </div>
+      ) : null}
+      {gripDraft ? (
+        <div className="pointer-events-none absolute left-0 top-0 z-[31]" style={{ width, height }}>
+          <div className="absolute whitespace-nowrap rounded-md border border-slate-200 bg-white/95 px-2 py-1 text-[11.5px] font-semibold text-slate-800 shadow"
+            style={{ left: gripDraft.at.x, top: gripDraft.at.y }} data-testid="building-grip-readout">{gripDraft.readout}</div>
         </div>
       ) : null}
       {draw.kind && canDraw ? (
@@ -527,23 +504,6 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
               })() : null}
             </g>
           </svg>
-          {/* Top left, clear of the view buttons (top right) and the key (bottom left). */}
-          <div className="pointer-events-auto absolute left-10 top-8 flex max-w-[min(560px,calc(100%-260px))] flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-slate-200 bg-white/95 px-3 py-1.5 text-[11.5px] text-slate-700 shadow-lg" data-testid="building-draw-bar">
-            <span className="font-semibold">Draw a {KIND_LABEL[draw.kind]}</span>
-            <span className="inline-flex rounded-md border border-slate-200 p-0.5" role="radiogroup" aria-label="How to draw">
-              {(draw.kind === 'ceiling' ? ['rooms', 'rect', 'polygon'] as const : ['rect', 'polygon'] as const).map((shape) => (
-                <button key={shape} type="button" role="radio" aria-checked={draw.shape === shape} onClick={() => draw.setShape(shape)}
-                  className={`rounded px-1.5 py-0.5 text-[11px] ${draw.shape === shape ? 'bg-sky-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
-                  {shape === 'rect' ? 'Rectangle' : shape === 'polygon' ? 'Polygon' : 'Rooms'}
-                </button>
-              ))}
-            </span>
-            <span className="text-slate-500">{SHAPE_HINT[draw.shape]} {draw.shape !== 'rooms' ? 'Shift keeps it square.' : ''}</span>
-            {(draw.shape === 'polygon' && draw.points.length >= 3) || (draw.shape === 'rooms' && draw.roomIds.length) ? (
-              <button type="button" onClick={finishPolygon} className="rounded-md bg-sky-700 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-sky-800">Done</button>
-            ) : null}
-            <button type="button" onClick={() => draw.cancel()} className="rounded-md px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100">Cancel</button>
-          </div>
         </div>
       ) : null}
       {probe ? (

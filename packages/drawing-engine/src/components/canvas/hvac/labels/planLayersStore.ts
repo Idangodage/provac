@@ -8,11 +8,14 @@
 import { create } from 'zustand';
 
 export type PlanLayer = 'ducts' | 'refrigerant' | 'drains' | 'tags' | 'roof' | 'ceiling';
-/** How roofs and slabs draw in 3D: see-through (the services in the void stay in view) or solid. */
+/** How roofs and slabs draw in 3D: solid (the default) or see-through (the services in the void stay in view). */
 export type RoofLook = 'see-through' | 'solid';
+/** The Roof button's three choices: the look, or the roof and slab hidden (the Roof & slab layer off). */
+export type RoofShow = 'solid' | 'see-through' | 'hidden';
 
 const KEY = 'provacx.planLayers';
-const LOOK_KEY = 'provacx.roofLook';
+// (A new key: the look was see-through by default before 8 November 2026; everyone starts from solid now.)
+const LOOK_KEY = 'provacx.roofLook.v2';
 const ALL_ON: Record<PlanLayer, boolean> = { ducts: true, refrigerant: true, drains: true, tags: true, roof: true, ceiling: true };
 
 function read(): Record<PlanLayer, boolean> {
@@ -35,9 +38,9 @@ function read(): Record<PlanLayer, boolean> {
 
 function readLook(): RoofLook {
   try {
-    return typeof window !== 'undefined' && window.localStorage.getItem(LOOK_KEY) === 'solid' ? 'solid' : 'see-through';
+    return typeof window !== 'undefined' && window.localStorage.getItem(LOOK_KEY) === 'see-through' ? 'see-through' : 'solid';
   } catch {
-    return 'see-through';
+    return 'solid';
   }
 }
 
@@ -49,7 +52,14 @@ interface PlanLayersState {
   toggle: (layer: PlanLayer) => void;
   showAll: () => void;
   setRoofLook: (look: RoofLook) => void;
+  /** The Roof button: solid, see-through, or hidden (one choice for the look and the Roof & slab layer). */
+  setRoofShow: (show: RoofShow) => void;
   setVoidMap: (on: boolean) => void;
+}
+
+/** What the Roof button shows as chosen. */
+export function roofShowOf(state: Pick<PlanLayersState, 'layers' | 'roofLook'>): RoofShow {
+  return state.layers.roof ? state.roofLook : 'hidden';
 }
 
 export const usePlanLayersStore = create<PlanLayersState>((set, get) => {
@@ -75,6 +85,14 @@ export const usePlanLayersStore = create<PlanLayersState>((set, get) => {
       } catch {
         // A convenience only.
       }
+    },
+    setRoofShow: (show) => {
+      if (show === 'hidden') {
+        if (get().layers.roof) save({ ...get().layers, roof: false });
+        return;
+      }
+      if (!get().layers.roof) save({ ...get().layers, roof: true });
+      get().setRoofLook(show);
     },
   };
 });

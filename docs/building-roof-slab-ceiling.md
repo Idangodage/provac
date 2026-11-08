@@ -62,6 +62,34 @@ room heights). In the app on the user's building, drivers in `D:\claude-tmp-vrf-
 beams, void map and probe), `building-draw.mjs` (draw a roof, slab and ceiling, drag a corner and an edge, undo),
 `building-pick3d.mjs` (a roof picked in 3D).
 
+## Roof look and drag editing (8 November, second request)
+
+"Make the roof solid as an option, it is every time transparent; dragging should work nicely in 2D, 3D or any view
+between." Plan `roof-look-and-drag-editing.md`, approved as recommended.
+
+- **Roof look:** a **Roof** button in the view toolbar (once there is a slab or roof): Solid (the default now; a new
+  browser key so everyone starts solid), See-through, Hidden; the Layers menu shows the same. The view style takes the
+  roof along: X-ray see-through, Wire its lines only. Every roof and slab mesh keeps both materials, so a change of look
+  switches in place (`applyBuildingLook`). While services are moved or drawn (a move, the pipe, duct or drain tools),
+  a solid roof is shown see-through, and solid again after.
+- **Drag editing** (`building/buildingDrag.ts`, one module for every view): a selected part's handles at its real
+  height: corners, edge middles and a move handle (drawn parts), the level (slab soffit, ceiling, roof wall plate),
+  the pitch (the ridge, apex or high edge dragged up or down) and the overhang (an eave dragged out or in). In 3D and
+  every tilted view they are 3D handles (`handleLayer3D.ts`: the up/down ones are orange arrows that face the camera)
+  dragged through the camera-frozen drag service on the view's own plane, or up and down; on the flat plan the plan's
+  grips (corners, edges, move, overhang) use the same maths. Snaps: building corners (Shift square, Ctrl none),
+  levels to the walls' tops, the units' faces and the parts' own levels, pitch to 0.5° and the covering's marks,
+  overhang to 50 mm. A readout by the pointer ("Pitch 35°", "Ceiling 2400 mm · void 300 mm"); Esc cancels; release is
+  one undo, walls following a new soffit or wall plate.
+- **Drawing in 3D:** Draw slab / roof / ceiling zone works in every view: in 3D on the level the part sits at (the
+  walls' top, or the ceiling), corners snapping to the building's within 12 px, the outline and the roof's ridges and
+  hips drawn in 3D as it is drawn. The draw bar sits over the canvas (`BuildingDrawBar.tsx`) and the finish is shared
+  (`buildingDrawActions.ts`).
+
+Checked: `building/buildingDrag.test.ts` (handles; corner, edge and move snaps; soffit, wall plate and ceiling level
+snaps and Ctrl; pitch from the ridge and its marks; overhang), the building tests 49 pass, lint clean, no type errors
+in the edited files. Not yet seen in the app: the dev server ran out of memory and stayed stuck.
+
 ## Known limits (now)
 
 - Auto route does not read the parts yet: it still uses one soffit (the routing ceiling limit) and the ceiling the

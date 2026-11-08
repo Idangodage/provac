@@ -86,7 +86,7 @@ export function PlanLayersMenu({ onClose }: { onClose: () => void }) {
       {buildingRows.map((row) => <Row key={row.layer} label={row.label} hint={row.hint} icon={row.icon} checked={layers[row.layer]} onChange={() => toggle(row.layer)} />)}
       {buildingRows.length && layers.roof ? (
         <div className="flex items-center gap-1 px-2 pb-1 pl-[42px]" role="radiogroup" aria-label="Roof and slab in 3D">
-          {(['see-through', 'solid'] as const).map((value) => (
+          {(['solid', 'see-through'] as const).map((value) => (
             <button key={value} type="button" role="radio" aria-checked={roofLook === value} onClick={() => setRoofLook(value)}
               className={`rounded px-1.5 py-0.5 text-[10.5px] ${roofLook === value ? 'bg-sky-600 text-white' : 'text-slate-500 hover:bg-slate-100'}`}>
               {value === 'see-through' ? 'See-through' : 'Solid'}

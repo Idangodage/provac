@@ -7,13 +7,19 @@
  */
 import * as THREE from "three";
 
-export type HandleKind3D = "endpoint" | "midpointInsert" | "pipeVertex";
+/**
+ * `level`: a slab's, ceiling's or roof's up/down handle (its level, pitch or overhang), an orange arrowhead that
+ * always faces the camera, so it reads in front and side views as well as from above.
+ */
+export type HandleKind3D = "endpoint" | "midpointInsert" | "pipeVertex" | "level";
 export type HandleState3D = "idle" | "hover" | "active";
 
 export type HandleEditTarget3D =
   | { kind: "pipeVertex"; nodeIndex: number }
   | { kind: "wallNode" }
-  | { kind: "wallEdge" };
+  | { kind: "wallEdge" }
+  /** A slab's, roof's or ceiling's handle (building/buildingDrag.ts). */
+  | { kind: "building"; handleId: string };
 
 export interface HandleDef3D {
   id: string;
@@ -36,6 +42,29 @@ const HANDLE_COLORS: Record<HandleState3D, number> = {
   hover: 0x4f8cff,
   active: 0x2f6fe0,
 };
+/** The building's up/down handles read apart from the wall and pipe grips. */
+const LEVEL_COLORS: Record<HandleState3D, number> = {
+  idle: 0xf59e0b,
+  hover: 0xfb923c,
+  active: 0xea580c,
+};
+
+/** A double arrowhead (up and down) in the XY plane, about 1 unit tall. */
+function levelArrowGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0.62);
+  shape.lineTo(0.42, 0.12);
+  shape.lineTo(0.14, 0.12);
+  shape.lineTo(0.14, -0.12);
+  shape.lineTo(0.42, -0.12);
+  shape.lineTo(0, -0.62);
+  shape.lineTo(-0.42, -0.12);
+  shape.lineTo(-0.14, -0.12);
+  shape.lineTo(-0.14, 0.12);
+  shape.lineTo(-0.42, 0.12);
+  shape.closePath();
+  return new THREE.ShapeGeometry(shape);
+}
 
 function makePool(geometry: THREE.BufferGeometry): THREE.InstancedMesh {
   const material = new THREE.MeshBasicMaterial({
@@ -55,6 +84,8 @@ export class HandleLayer3D {
   private readonly pools: Record<HandleKind3D, THREE.InstancedMesh>;
   private defs: HandleDef3D[] = [];
   private unitsPerPixel = 1;
+  /** The layer-space turn that makes `level` handles face the camera (identity until the camera is known). */
+  private readonly facing = new THREE.Matrix4();
 
   constructor() {
     this.group.name = "hybrid-handle-layer";
@@ -67,8 +98,22 @@ export class HandleLayer3D {
       endpoint: makePool(square),
       midpointInsert: makePool(diamond),
       pipeVertex: makePool(pipeVertex),
+      level: makePool(levelArrowGeometry()),
     };
-    this.group.add(this.pools.endpoint, this.pools.midpointInsert, this.pools.pipeVertex);
+    this.group.add(this.pools.endpoint, this.pools.midpointInsert, this.pools.pipeVertex, this.pools.level);
+  }
+
+  /**
+   * Turns the `level` handles to face the camera: `cameraWorld` is the camera's world quaternion, `parentWorld` the
+   * layer's parent world matrix (the mirrored model basis), so each handle's world turn is the camera's.
+   */
+  updateFacing(cameraWorld: THREE.Quaternion, parentWorld: THREE.Matrix4): void {
+    const inverse = parentWorld.clone().invert();
+    inverse.setPosition(0, 0, 0);
+    const next = inverse.multiply(new THREE.Matrix4().makeRotationFromQuaternion(cameraWorld));
+    if (next.equals(this.facing)) return;
+    this.facing.copy(next);
+    if (this.defs.some((def) => def.kind === "level")) this.sync();
   }
 
   setDefs(defs: HandleDef3D[]): void {
@@ -139,16 +184,24 @@ export class HandleLayer3D {
       endpoint: 0,
       midpointInsert: 0,
       pipeVertex: 0,
+      level: 0,
     };
+    const scaling = new THREE.Matrix4();
 
     for (const def of this.defs) {
       const pool = this.pools[def.kind];
       const i = counts[def.kind];
       if (i >= HANDLE_CAP) continue;
-      matrix.makeScale(scale, scale, 1);
+      if (def.kind === "level") {
+        // Larger, and turned to the camera.
+        scaling.makeScale(scale * 1.5, scale * 1.5, 1);
+        matrix.copy(this.facing).multiply(scaling);
+      } else {
+        matrix.makeScale(scale, scale, 1);
+      }
       matrix.setPosition(def.p[0], def.p[1], def.p[2]);
       pool.setMatrixAt(i, matrix);
-      pool.setColorAt(i, color.setHex(HANDLE_COLORS[def.state ?? "idle"]));
+      pool.setColorAt(i, color.setHex((def.kind === "level" ? LEVEL_COLORS : HANDLE_COLORS)[def.state ?? "idle"]));
       counts[def.kind] = i + 1;
     }
     for (const kind of Object.keys(this.pools) as HandleKind3D[]) {
