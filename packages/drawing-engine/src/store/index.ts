@@ -25,6 +25,8 @@ import {
   validateRoom3DAttributes,
   validateWall3DAttributes,
 } from '../attributes';
+import type { BuildingCommand } from '../building/buildingCommands';
+import { DEFAULT_BUILDING_SETTINGS, normalizeBuildingPart, normalizeBuildingParts, normalizeBuildingSettings } from '../building/buildingNormalize';
 import {
   createStandardElevationViews,
   regenerateElevationViews,
@@ -107,6 +109,8 @@ import type {
   RoomConfig,
   HvacElement,
   EditorViewMode,
+  BuildingPart,
+  BuildingSettings,
 } from '../types';
 import { DEFAULT_DIMENSION_SETTINGS } from '../types';
 import {
@@ -1872,6 +1876,9 @@ export interface DrawingState {
   activeElevationViewId: string | null;
   elevationSettings: ElevationSettings;
   hvacElements: HvacElement[];
+  /** Slabs, roofs and ceilings (src/building). */
+  buildingParts: BuildingPart[];
+  buildingSettings: BuildingSettings;
   editorViewMode: EditorViewMode;
 
   // Import State
@@ -2120,6 +2127,9 @@ export interface DrawingState {
    * step the caller saves itself (e.g. drains following an equipment move).
    */
   commitHvacElementCommand: (action: string, command: HvacElementCommand, options?: { skipHistory?: boolean }) => string[];
+  /** Building parts added, changed or removed with the walls and rooms that follow them, as one undo step. */
+  commitBuildingCommand: (action: string, command: BuildingCommand, options?: { skipHistory?: boolean }) => void;
+  setBuildingSettings: (settings: Partial<BuildingSettings>) => void;
   setPipeRegenerationPolicy: (ids: string[], policy: PipeRegenerationPolicy) => void;
   updateHvacElement: (id: string, updates: Partial<HvacElement>, options?: { skipHistory?: boolean }) => void;
   deleteHvacElement: (id: string, options?: { skipHistory?: boolean }) => void;
@@ -2460,6 +2470,8 @@ export const useDrawingStore = create<DrawingState>()(
       activeElevationViewId: INITIAL_ELEVATION_VIEWS[0]?.id ?? null,
       elevationSettings: { ...DEFAULT_ELEVATION_SETTINGS },
       hvacElements: [],
+      buildingParts: [],
+      buildingSettings: { ...DEFAULT_BUILDING_SETTINGS },
       editorViewMode: 'plan' as EditorViewMode,
       importedDrawing: null,
       importProgress: 0,
@@ -4621,6 +4633,47 @@ export const useDrawingStore = create<DrawingState>()(
         return additions.map((element) => element.id);
       },
 
+      commitBuildingCommand: (action, command, options) => {
+        const additions = (command.add ?? []).map((part) => normalizeBuildingPart(part)).filter((part): part is BuildingPart => part !== null);
+        const additionIds = new Set(additions.map((part) => part.id));
+        const removeIds = new Set(command.removeIds ?? []);
+        const updatesById = new Map((command.updates ?? []).map((entry) => [entry.id, entry.updates]));
+        const roomHeights = new Map((command.roomUpdates ?? []).map((entry) => [entry.id, entry.ceilingHeight]));
+        set((state) => {
+          const nextParts = state.buildingParts
+            .filter((part) => !removeIds.has(part.id) && !additionIds.has(part.id))
+            .map((part) => {
+              const updates = updatesById.get(part.id);
+              if (!updates) return part;
+              return normalizeBuildingPart({ ...part, ...updates, id: part.id, kind: part.kind }) ?? part;
+            });
+          nextParts.push(...additions);
+          const available = new Set(nextParts.map((part) => part.id));
+          const keep = (id: string) => available.has(id) || !state.buildingParts.some((part) => part.id === id);
+          const selected = command.selectedIds ?? state.selectedElementIds.filter(keep);
+          return {
+            buildingParts: nextParts,
+            rooms: roomHeights.size
+              ? state.rooms.map((room) => {
+                const height = roomHeights.get(room.id);
+                if (height === undefined) return room;
+                return bindRoomAttributes({ ...room, properties3D: { ...room.properties3D, ceilingHeight: height } }, { ...room.properties3D, ceilingHeight: height });
+              })
+              : state.rooms,
+            selectedElementIds: selected,
+            selectedIds: selected,
+          };
+        });
+        if (command.wallUpdates?.length) {
+          get().updateWalls(command.wallUpdates, { skipHistory: true, skipRoomDetection: true, skipElevationRegeneration: true });
+        }
+        if (!options?.skipHistory) get().saveToHistory(action);
+      },
+
+      setBuildingSettings: (settings) => set((state) => ({
+        buildingSettings: normalizeBuildingSettings({ ...state.buildingSettings, ...settings }),
+      })),
+
       setPipeRegenerationPolicy: (ids, policy) => {
         // Replacement is circuit-wide. Release or retain both services and fittings
         // together, preserving every component until an actual reroute is accepted.
@@ -4895,6 +4948,7 @@ export const useDrawingStore = create<DrawingState>()(
           ...state.walls.map((w) => w.id),
           ...state.rooms.map((room) => room.id),
           ...state.sectionLines.map((line) => line.id),
+          ...state.buildingParts.map((part) => part.id),
         ],
         selectedIds: [
           ...state.dimensions.map((d) => d.id),
@@ -4905,6 +4959,7 @@ export const useDrawingStore = create<DrawingState>()(
           ...state.walls.map((w) => w.id),
           ...state.rooms.map((room) => room.id),
           ...state.sectionLines.map((line) => line.id),
+          ...state.buildingParts.map((part) => part.id),
         ],
       })),
 
@@ -4927,6 +4982,7 @@ export const useDrawingStore = create<DrawingState>()(
           sectionLines,
           elevationViews,
           activeElevationViewId,
+          buildingParts,
         } = get();
         const selectedSet = new Set(selectedElementIds);
         const selectedRoomCount = rooms.filter((room) => selectedSet.has(room.id)).length;
@@ -4985,6 +5041,9 @@ export const useDrawingStore = create<DrawingState>()(
           sectionLines: nextSectionLines,
           elevationViews: nextElevationViews,
           activeElevationViewId: nextActiveElevationViewId,
+          buildingParts: buildingParts.some((part) => selectedSet.has(part.id))
+            ? buildingParts.filter((part) => !selectedSet.has(part.id))
+            : buildingParts,
           selectedElementIds: [],
           selectedIds: [],
         });
@@ -5276,6 +5335,7 @@ export const useDrawingStore = create<DrawingState>()(
             sketches: deepClone(prevEntry.snapshot.sketches),
             symbols: deepClone(prevEntry.snapshot.symbols),
             hvacElements: deepClone(prevEntry.snapshot.hvacElements ?? []),
+            buildingParts: deepClone(prevEntry.snapshot.buildingParts ?? []),
             walls: deepClone(prevEntry.snapshot.walls ?? []),
             rooms: deepClone(prevEntry.snapshot.rooms ?? []),
             sectionLines: deepClone(prevEntry.snapshot.sectionLines ?? []),
@@ -5311,6 +5371,7 @@ export const useDrawingStore = create<DrawingState>()(
             sketches: deepClone(nextEntry.snapshot.sketches),
             symbols: deepClone(nextEntry.snapshot.symbols),
             hvacElements: deepClone(nextEntry.snapshot.hvacElements ?? []),
+            buildingParts: deepClone(nextEntry.snapshot.buildingParts ?? []),
             walls: deepClone(nextEntry.snapshot.walls ?? []),
             rooms: deepClone(nextEntry.snapshot.rooms ?? []),
             sectionLines: deepClone(nextEntry.snapshot.sectionLines ?? []),
@@ -5361,6 +5422,8 @@ export const useDrawingStore = create<DrawingState>()(
           condensateSettings,
           ductSettings,
           materialLibrary,
+          buildingParts,
+          buildingSettings,
           boardSettings,
           pageConfig,
           displayUnit,
@@ -5393,6 +5456,8 @@ export const useDrawingStore = create<DrawingState>()(
           condensateSettings,
           ductSettings,
           materialLibrary,
+          buildingParts,
+          buildingSettings,
           attributeEnvelope,
           boardSettings,
           pageConfig,
@@ -5665,6 +5730,8 @@ export const useDrawingStore = create<DrawingState>()(
             guides: Array.isArray(data.guides) ? data.guides : [],
             symbols: Array.isArray(data.symbols) ? data.symbols : [],
             hvacElements: importedHvacElements,
+            buildingParts: normalizeBuildingParts(data.buildingParts),
+            buildingSettings: normalizeBuildingSettings(data.buildingSettings),
             drawingImportSerial: get().drawingImportSerial + 1,
             // Normalize through the wall-graph mirror: stamps graph identity (one-time
             // migration for legacy docs) and turns walls that only touch into real

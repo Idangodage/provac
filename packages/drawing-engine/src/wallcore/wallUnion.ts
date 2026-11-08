@@ -15,8 +15,9 @@
 import type { IntPoint } from 'js-angusj-clipper/web/IntPoint';
 import type { PolyNode } from 'js-angusj-clipper/web/PolyNode';
 import { clipToPolyTree } from 'js-angusj-clipper/web/clipFunctions.js';
-import { ClipType, PolyFillType } from 'js-angusj-clipper/web/enums.js';
+import { ClipType, EndType, JoinType, PolyFillType } from 'js-angusj-clipper/web/enums.js';
 import type { NativeClipperLibInstance } from 'js-angusj-clipper/web/native/NativeClipperLibInstance';
+import { offsetToPolyTree } from 'js-angusj-clipper/web/offsetFunctions.js';
 import createClipperModule from 'js-angusj-clipper/web/wasm/clipper.js';
 
 import { CLIP_GRID_PER_MM, MIN_CLIP_RING_WIDTH_MM } from './tolerances';
@@ -176,4 +177,51 @@ export function wallPolygonsArea(polygons: readonly WallPolygon[]): number {
     });
   }
   return total;
+}
+
+/** `subject` intersected with `clip` (the building parts' faces and ceiling zones). */
+export function intersectWallPolygons(
+  subject: readonly WallPolygon[],
+  clip: readonly WallPolygon[],
+): WallPolygonSet {
+  const paths = (polygons: readonly WallPolygon[]) =>
+    polygons.flat().map(toPath).filter((path) => path.length >= 3 && pathArea(path) !== 0);
+  const polygons = runClipper(ClipType.Intersection, paths(subject), paths(clip));
+  return polygons
+    ? { polygons, exact: true }
+    : { polygons: subject.map((polygon) => polygon.map((ring) => [...ring])), exact: false };
+}
+
+/**
+ * Polygons grown (positive delta) or shrunk (negative) by `deltaMm`, with mitred
+ * corners (a roof's overhang, a slab's projection); a sharp corner is squared
+ * off past `miterLimit` × delta.
+ */
+export function offsetWallPolygons(
+  polygons: readonly WallPolygon[],
+  deltaMm: number,
+  miterLimit = 4,
+): WallPolygonSet {
+  if (!clipperReady || Math.abs(deltaMm) < 1e-9) {
+    return { polygons: polygons.map((polygon) => polygon.map((ring) => [...ring])), exact: clipperReady };
+  }
+  try {
+    const data = polygons.flatMap((polygon) => polygon.map((ring, index) => {
+      const path = toPath(ring);
+      // Outer rings positive, holes negative, as the offset expects.
+      const positive = pathArea(path) > 0;
+      return (index === 0) === positive ? path : path.reverse();
+    })).filter((path) => path.length >= 3);
+    const tree = offsetToPolyTree(clipper, {
+      delta: deltaMm * CLIP_GRID_PER_MM,
+      miterLimit: Math.max(2, miterLimit),
+      offsetInputs: [{ data, joinType: JoinType.Miter, endType: EndType.ClosedPolygon }],
+    });
+    if (!tree) throw new Error('no offset');
+    const out: WallPolygon[] = [];
+    collectPolygons(tree.childs, out);
+    return { polygons: out, exact: true };
+  } catch {
+    return { polygons: polygons.map((polygon) => polygon.map((ring) => [...ring])), exact: false };
+  }
 }

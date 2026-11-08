@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 export * from "./wall";
 export * from "./grips";
 export * from "./room";
+export * from "./building";
 
 // =============================================================================
 // Geometry Types
@@ -346,6 +347,7 @@ export interface PageLayout {
 // History Types
 // =============================================================================
 
+import type { BuildingPart } from "./building";
 import type {
   ElevationView,
   HvacElement,
@@ -366,6 +368,8 @@ export interface HistorySnapshot {
   elevationViews: ElevationView[];
   activeElevationViewId: string | null;
   hvacElements: HvacElement[];
+  /** Slabs, roofs and ceilings (absent in snapshots made before they existed). */
+  buildingParts?: BuildingPart[];
 }
 
 export interface HistoryEntry {

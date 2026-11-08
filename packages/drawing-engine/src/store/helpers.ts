@@ -6,6 +6,7 @@
  */
 
 import type {
+    BuildingPart,
     DetectedElement,
     Dimension2D,
     Annotation2D,
@@ -31,6 +32,7 @@ type HistorySnapshotSourceRefs = {
     sectionLines: SectionLine[];
     elevationViews: ElevationView[];
     hvacElements: HvacElement[];
+    buildingParts: BuildingPart[];
 };
 
 // Only the newest snapshot needs source references for structural sharing.
@@ -75,6 +77,7 @@ export function createEmptyHistorySnapshot(): HistoryEntry['snapshot'] {
         elevationViews: [],
         activeElevationViewId: null,
         hvacElements: [],
+        buildingParts: [],
     };
     rememberSnapshotSources(snapshot, {
         detectedElements: snapshot.detectedElements,
@@ -87,6 +90,7 @@ export function createEmptyHistorySnapshot(): HistoryEntry['snapshot'] {
         sectionLines: snapshot.sectionLines,
         elevationViews: snapshot.elevationViews,
         hvacElements: snapshot.hvacElements,
+        buildingParts: snapshot.buildingParts,
     });
     return snapshot;
 }
@@ -101,7 +105,7 @@ export function selectionInSnapshot(snapshot: HistoryEntry['snapshot'], ids: rea
     const present = new Set<string>();
     const lists: ReadonlyArray<ReadonlyArray<{ id: string }> | undefined> = [
         snapshot.hvacElements, snapshot.walls, snapshot.rooms, snapshot.detectedElements, snapshot.dimensions,
-        snapshot.annotations, snapshot.sketches, snapshot.symbols, snapshot.sectionLines,
+        snapshot.annotations, snapshot.sketches, snapshot.symbols, snapshot.sectionLines, snapshot.buildingParts,
     ];
     for (const list of lists) for (const item of list ?? []) present.add(item.id);
     return ids.filter((id) => present.has(id));
@@ -128,7 +132,9 @@ export function createHistorySnapshot(state: {
     elevationViews: ElevationView[];
     activeElevationViewId: string | null;
     hvacElements: HvacElement[];
+    buildingParts?: BuildingPart[];
 }, previousSnapshot?: HistoryEntry['snapshot']): HistoryEntry['snapshot'] {
+    const buildingParts = state.buildingParts ?? [];
     const previousRefs = previousSnapshot === latestHistorySnapshot
         ? latestHistorySourceRefs ?? undefined
         : undefined;
@@ -174,6 +180,10 @@ export function createHistorySnapshot(state: {
             previousSnapshot && previousRefs?.hvacElements === state.hvacElements
                 ? previousSnapshot.hvacElements
                 : deepClone(state.hvacElements),
+        buildingParts:
+            previousSnapshot?.buildingParts && previousRefs?.buildingParts === buildingParts
+                ? previousSnapshot.buildingParts
+                : deepClone(buildingParts),
     };
     rememberSnapshotSources(snapshot, {
         detectedElements: state.detectedElements,
@@ -186,6 +196,7 @@ export function createHistorySnapshot(state: {
         sectionLines: state.sectionLines,
         elevationViews: state.elevationViews,
         hvacElements: state.hvacElements,
+        buildingParts,
     });
     return snapshot;
 }
