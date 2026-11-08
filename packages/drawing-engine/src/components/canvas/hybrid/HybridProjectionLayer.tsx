@@ -46,7 +46,7 @@ import {
 import { resolveViewManipulationPolicy, type InteractionViewMode } from "../../../vrf/interaction/view-manipulation-policy";
 import { solveWallList } from "../../../wallcore/solvedWalls";
 import { computeBoardGridSteps } from "../board/boardGridMath";
-import { buildBuildingScene, type RoofLook } from "../building3d/buildingMeshes";
+import { buildBuildingCeilings, buildBuildingCover, type RoofLook } from "../building3d/buildingMeshes";
 import { useDuctNetworkFocusStore, type DuctNetworkFocus } from "../hvac/duct/ductNetworkFocusStore";
 import { domainOf, focusId, useDuctSegmentUiStore, type DuctSegmentFocus } from "../hvac/duct/ductSegmentUiStore";
 import type { DuctDesignSettings } from "../hvac/duct/ductSettings";
@@ -3424,30 +3424,45 @@ export function HybridProjectionLayer({
     schedulePreviewRebuild,
   ]);
 
-  // Slabs, roofs and ceilings: rebuilt when the parts, the walls and rooms they follow, the units their ceilings
-  // open for, the selection or the Layers menu change.
+  // Slabs, roofs and ceilings: slabs and roofs rebuilt when the parts, the walls and rooms they follow, the selected
+  // parts or the Layers menu change; the ceilings also when the units and terminals they open for do.
   const buildingParts = building?.parts;
   const buildingHvac = building?.hvacElements;
   const showRoof = building?.showRoof ?? true;
   const roofLook = building?.roofLook ?? "see-through";
   const showCeiling = building?.showCeiling ?? true;
-  useEffect(() => {
+  const selectedPartKey = useMemo(() => {
+    const ids = new Set((buildingParts ?? []).map((part) => part.id));
+    return (selectedIds ?? []).filter((id) => ids.has(id)).join("|");
+  }, [buildingParts, selectedIds]);
+  const rebuildBuildingGroup = useCallback((name: string, build: (sceneState: SceneState) => THREE.Group | null) => {
     const sceneState = sceneStateRef.current;
     if (!sceneState) return;
-    clearGroup(sceneState.buildingLayer);
-    if (buildingParts?.length) {
-      const resolved = resolveBuilding(buildingParts, walls, rooms);
-      sceneState.buildingLayer.add(buildBuildingScene(resolved, {
-        showRoof, roofLook, showCeiling,
-        hvacElements: buildingHvac ?? [],
-        selectedIds: new Set(selectedIds ?? []),
-        controlSide: drainControlSide,
-      }));
+    const old = sceneState.buildingLayer.getObjectByName(name);
+    if (old) {
+      sceneState.buildingLayer.remove(old);
+      disposeObject(old);
+    }
+    const built = build(sceneState);
+    if (built) {
+      built.name = name;
+      sceneState.buildingLayer.add(built);
     }
     refreshSceneContentBounds(sceneState, true);
     controllerRef.current?.setContentBounds(sceneState.contentBounds);
     requestFrameRef.current?.();
-  }, [interactionElement, rendererRevision, buildingParts, buildingHvac, showRoof, roofLook, showCeiling, walls, rooms, selectedIds]);
+  }, []);
+  useEffect(() => {
+    rebuildBuildingGroup("hybrid-building-cover", () => (buildingParts?.length ? buildBuildingCover(resolveBuilding(buildingParts, walls, rooms), {
+      showRoof, roofLook, showCeiling, hvacElements: [], selectedIds: new Set(selectedPartKey ? selectedPartKey.split("|") : []),
+    }) : null));
+  }, [interactionElement, rendererRevision, rebuildBuildingGroup, buildingParts, showRoof, roofLook, showCeiling, walls, rooms, selectedPartKey]);
+  useEffect(() => {
+    rebuildBuildingGroup("hybrid-building-ceilings", () => (buildingParts?.length ? buildBuildingCeilings(resolveBuilding(buildingParts, walls, rooms), {
+      showRoof, roofLook, showCeiling, hvacElements: buildingHvac ?? [], selectedIds: new Set(selectedPartKey ? selectedPartKey.split("|") : []),
+      controlSide: drainControlSide,
+    }) : null));
+  }, [interactionElement, rendererRevision, rebuildBuildingGroup, buildingParts, buildingHvac, showRoof, roofLook, showCeiling, walls, rooms, selectedPartKey]);
 
   useEffect(() => {
     const sceneState = sceneStateRef.current;

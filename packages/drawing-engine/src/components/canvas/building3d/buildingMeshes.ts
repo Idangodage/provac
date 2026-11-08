@@ -359,18 +359,30 @@ function ceilingGroup(ceiling: ResolvedCeiling, options: BuildingSceneOptions, s
   return tag(group, ceiling.part.id) as THREE.Group;
 }
 
+/** Slabs and roofs as one group (they do not follow the HVAC, so units moving do not rebuild them). */
+export function buildBuildingCover(building: ResolvedBuilding, options: BuildingSceneOptions): THREE.Group {
+  const root = new THREE.Group();
+  root.name = 'building-cover';
+  if (building.empty || !options.showRoof) return root;
+  const seeThrough = options.roofLook === 'see-through';
+  for (const slab of building.slabs) root.add(slabGroup(slab, seeThrough, options.selectedIds.has(slab.part.id)));
+  for (const roof of building.roofs) root.add(roofGroup(roof, seeThrough, options.selectedIds.has(roof.part.id)));
+  return root;
+}
+
+/** The ceilings as one group (they open for the cassettes and terminals and give units their access panels). */
+export function buildBuildingCeilings(building: ResolvedBuilding, options: BuildingSceneOptions): THREE.Group {
+  const root = new THREE.Group();
+  root.name = 'building-ceilings';
+  if (building.empty || !options.showCeiling) return root;
+  for (const ceiling of building.ceilings) root.add(ceilingGroup(ceiling, options, options.selectedIds.has(ceiling.part.id)));
+  return root;
+}
+
 /** The building's top as one group (empty when there is nothing to show). */
 export function buildBuildingScene(building: ResolvedBuilding, options: BuildingSceneOptions): THREE.Group {
   const root = new THREE.Group();
   root.name = 'building-parts';
-  if (building.empty) return root;
-  const seeThrough = options.roofLook === 'see-through';
-  if (options.showRoof) {
-    for (const slab of building.slabs) root.add(slabGroup(slab, seeThrough, options.selectedIds.has(slab.part.id)));
-    for (const roof of building.roofs) root.add(roofGroup(roof, seeThrough, options.selectedIds.has(roof.part.id)));
-  }
-  if (options.showCeiling) {
-    for (const ceiling of building.ceilings) root.add(ceilingGroup(ceiling, options, options.selectedIds.has(ceiling.part.id)));
-  }
+  root.add(buildBuildingCover(building, options), buildBuildingCeilings(building, options));
   return root;
 }

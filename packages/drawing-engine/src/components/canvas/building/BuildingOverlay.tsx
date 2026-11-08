@@ -18,9 +18,9 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { newPart, partWallLevel, roomCeilingUpdates, wallsToLevel } from '../../../building/buildingCommands';
 import { drainControlSide } from '../../../building/buildingHvac';
 import { envelopeAt, resolveBuilding, voidGrid, type ResolvedBuilding } from '../../../building/buildingModel';
-import { labelPoint, roomPolygon, roomRef } from '../../../building/buildingOutline';
+import { roomPolygon, roomRef } from '../../../building/buildingOutline';
 import { buildingSnapPoints, rectangleCorners, snapCorner } from '../../../building/buildingSnap';
-import { interiorPoint, pointInPolygon } from '../../../building/polygon2d';
+import { pointInPolygon } from '../../../building/polygon2d';
 import { roofGeometry } from '../../../building/roofGeometry';
 import { useSmartDrawingStore } from '../../../store';
 import type { BuildingPart, HvacElement, Point2D, Room, Wall } from '../../../types';
@@ -34,7 +34,7 @@ import {
 import { MM_TO_PX } from '../scale';
 
 import { useBuildingDrawStore, type BuildingDrawShape } from './buildingDrawStore';
-import { ceilingPlanMarkup, polygonsPath, roofPlanMarkup, slabPlanMarkup, voidColor, voidMapMarkup } from './buildingPlanMarkup';
+import { ceilingPlanMarkup, polygonsPath, roofPlanMarkup, slabPlanMarkup, tagPoint, voidColor, voidMapMarkup } from './buildingPlanMarkup';
 
 export interface BuildingOverlayHandle {
   syncViewTransform: (vpt: readonly number[]) => void;
@@ -69,32 +69,49 @@ interface Pick {
   tag: { at: Point2D; text: string } | null;
 }
 
-function picks(building: ResolvedBuilding, options: { roof: boolean; ceiling: boolean }): Pick[] {
-  const out: Pick[] = [];
-  if (options.roof) {
-    for (const roof of building.roofs) {
-      out.push({
-        id: roof.part.id,
-        lines: roof.geometry.lines.filter((line) => line.kind === 'ridge' || line.kind === 'hip' || line.kind === 'valley').map((line) => [line.a, line.b]),
-        tag: roof.geometry.lines.some((line) => line.kind === 'ridge' || line.kind === 'hip') ? null : (() => {
-          const at = labelPoint(roof.geometry.eaveOutlines);
-          return at ? { at, text: roof.part.name } : null;
-        })(),
-      });
-    }
-    for (const slab of building.slabs) {
-      const at = labelPoint(slab.polygons);
-      if (at) out.push({ id: slab.part.id, lines: [], tag: { at, text: 'Slab' } });
-    }
+/**
+ * Where each part's tag is drawn and picked by: inside it, clear of the units and terminals (the same point the
+ * ceiling's level tag takes), so an invisible pick target never sits on a unit.
+ */
+function partTagPoints(building: ResolvedBuilding, elements: readonly HvacElement[], k: number): Map<string, Point2D> {
+  const out = new Map<string, Point2D>();
+  const half = (px: number) => px / Math.max(k, 1e-9);
+  for (const roof of building.roofs) {
+    const outline = roof.geometry.eaveOutlines[0];
+    if (outline) out.set(roof.part.id, tagPoint(outline, elements, half(70)));
   }
-  if (options.ceiling) {
-    for (const ceiling of building.ceilings) {
-      if (ceiling.part.system === 'open') continue;
-      const zone = ceiling.zones[0];
-      if (zone) out.push({ id: ceiling.part.id, lines: [], tag: { at: interiorPoint(zone), text: 'CL' } });
-    }
+  for (const slab of building.slabs) {
+    const outline = slab.polygons[0];
+    if (outline) out.set(slab.part.id, tagPoint(outline, elements, half(60)));
+  }
+  for (const ceiling of building.ceilings) {
+    const zone = ceiling.zones[0];
+    if (zone) out.set(ceiling.part.id, tagPoint(zone, elements, half(60)));
   }
   return out;
+}
+
+function picks(building: ResolvedBuilding, options: { roof: boolean; ceiling: boolean; tags: boolean }, tagAt: ReadonlyMap<string, Point2D>): Pick[] {
+  const out: Pick[] = [];
+  const tag = (id: string, text: string) => {
+    const at = tagAt.get(id);
+    return at ? { at, text } : null;
+  };
+  if (options.roof) {
+    for (const roof of building.roofs) {
+      const lines = roof.geometry.lines.filter((line) => line.kind === 'ridge' || line.kind === 'hip' || line.kind === 'valley').map((line): [Point2D, Point2D] => [line.a, line.b]);
+      // A roof with no ridge or hip (flat, lean-to) always shows its tag, so it is always pickable by it.
+      out.push({ id: roof.part.id, lines, tag: roof.geometry.lines.some((line) => line.kind === 'ridge' || line.kind === 'hip') ? null : tag(roof.part.id, roof.part.name) });
+    }
+    // A slab's tag shows with the plan's tags; without them it is picked from the Building panel's list.
+    if (options.tags) for (const slab of building.slabs) out.push({ id: slab.part.id, lines: [], tag: tag(slab.part.id, 'Slab') });
+  }
+  if (options.ceiling && options.tags) {
+    for (const ceiling of building.ceilings) {
+      if (ceiling.part.system !== 'open') out.push({ id: ceiling.part.id, lines: [], tag: tag(ceiling.part.id, 'Ceiling') });
+    }
+  }
+  return out.filter((pick) => pick.lines.length > 0 || pick.tag !== null);
 }
 
 const KIND_LABEL = { slab: 'slab', roof: 'roof', ceiling: 'ceiling zone' } as const;
@@ -144,21 +161,24 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
 
   // Markup per zoom band (text and arrows keep their screen size; recomputed as the zoom settles).
   const kBand = Math.round(Math.log(Math.max(k, 1e-6)) * 8) / 8;
+  const tagsShown = showTags && Math.exp(kBand) >= 0.03;
+  const tagAt = useMemo(() => partTagPoints(building, hvacElements, Math.exp(kBand)), [building, hvacElements, kBand]);
   const markup = useMemo(() => {
     if (building.empty) return '';
     const kk = Math.exp(kBand);
     let out = '';
     if (showCeiling) {
-      for (const ceiling of building.ceilings) out += ceilingPlanMarkup(ceiling, { k: kk, selected: selected.has(ceiling.part.id) }, { hvacElements, controlSide: drainControlSide, tags: showTags && kk >= 0.03 });
+      for (const ceiling of building.ceilings) out += ceilingPlanMarkup(ceiling, { k: kk, selected: selected.has(ceiling.part.id) }, { hvacElements, controlSide: drainControlSide, tags: tagsShown });
     }
     if (showRoof) {
-      for (const slab of building.slabs) out += slabPlanMarkup(slab, { k: kk, selected: selected.has(slab.part.id) });
-      for (const roof of building.roofs) out += roofPlanMarkup(roof, { k: kk, selected: selected.has(roof.part.id) });
+      for (const slab of building.slabs) out += slabPlanMarkup(slab, { k: kk, selected: selected.has(slab.part.id) }, tagAt.get(slab.part.id) ?? null, tagsShown);
+      for (const roof of building.roofs) out += roofPlanMarkup(roof, { k: kk, selected: selected.has(roof.part.id) }, tagAt.get(roof.part.id) ?? null);
     }
     return out;
-  }, [building, hvacElements, selected, showCeiling, showRoof, showTags, kBand]);
+  }, [building, hvacElements, selected, showCeiling, showRoof, tagsShown, tagAt, kBand]);
   const mapMarkup = useMemo(() => (grid ? voidMapMarkup(grid) : ''), [grid]);
-  const pickList = useMemo(() => (interactive && !draw.kind ? picks(building, { roof: showRoof, ceiling: showCeiling }) : []), [building, interactive, showRoof, showCeiling, draw.kind]);
+  const pickList = useMemo(() => (interactive && !draw.kind ? picks(building, { roof: showRoof, ceiling: showCeiling, tags: tagsShown }, tagAt) : []),
+    [building, interactive, showRoof, showCeiling, tagsShown, tagAt, draw.kind]);
 
   const matrixNow = useCallback(() => {
     const live = liveViewportRef.current;

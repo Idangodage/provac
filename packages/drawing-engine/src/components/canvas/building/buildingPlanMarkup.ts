@@ -52,7 +52,7 @@ function line(a: Point2D, b: Point2D, stroke: string, width: number, dash: strin
 }
 
 /** A roof on the plan: the eaves dashed, ridges/hips/valleys dash-dotted, a slope arrow with the pitch on each face. */
-export function roofPlanMarkup(roof: ResolvedRoof, style: BuildingPlanStyle): string {
+export function roofPlanMarkup(roof: ResolvedRoof, style: BuildingPlanStyle, tagAt: Point2D | null = null): string {
   const info = roofCovering(roof.part.covering);
   const color = style.selected ? SELECTED : info.edgeColor;
   const k = style.k;
@@ -84,13 +84,15 @@ export function roofPlanMarkup(roof: ResolvedRoof, style: BuildingPlanStyle): st
       out += text(labelAt, `${Math.round(roof.part.pitchDeg * 10) / 10}°`, k, { size: 9.5, color, rotateDeg: angle });
     }
   }
-  const at = labelPoint(roof.geometry.eaveOutlines);
-  if (at && style.selected) out += text({ x: at.x, y: at.y + 16 / k }, `${roof.part.name} · ${roof.part.form === 'flat' ? 'flat' : `${roof.part.pitchDeg}°`}`, k, { size: 10.5, color, weight: 600 });
+  // The name where it is picked by (a roof with no ridge or hip has only its tag), or when selected.
+  const flat = !roof.geometry.lines.some((roofLine) => roofLine.kind === 'ridge' || roofLine.kind === 'hip');
+  const at = tagAt ?? labelPoint(roof.geometry.eaveOutlines);
+  if (at && (style.selected || flat)) out += text(at, `${roof.part.name} · ${roof.part.form === 'flat' ? 'flat' : `${roof.part.pitchDeg}°`}`, k, { size: 10, color, weight: 600 });
   return `${out}</g>`;
 }
 
 /** A slab on the plan: its edge dashed, beams as dashed double lines along the walls. */
-export function slabPlanMarkup(slab: ResolvedSlab, style: BuildingPlanStyle): string {
+export function slabPlanMarkup(slab: ResolvedSlab, style: BuildingPlanStyle, tagAt: Point2D | null = null, showTag = false): string {
   const color = style.selected ? SELECTED : SLAB_COLORS.edge;
   let out = `<g data-building-slab="${slab.part.id}">`;
   out += `<path d="${polygonsPath(slab.polygons)}" fill="none" stroke="${color}" stroke-width="${style.selected ? 2 : 1.3}" stroke-dasharray="10 5" opacity="0.9" vector-effect="non-scaling-stroke"/>`;
@@ -101,8 +103,9 @@ export function slabPlanMarkup(slab: ResolvedSlab, style: BuildingPlanStyle): st
       out += line({ x: beam.a.x + n.x * sign, y: beam.a.y + n.y * sign }, { x: beam.b.x + n.x * sign, y: beam.b.y + n.y * sign }, color, 0.9, '6 4', 0.75);
     }
   }
-  const at = labelPoint(slab.polygons);
-  if (at && style.selected) out += text(at, `${slab.part.name} · soffit ${Math.round(slab.soffitMm)}`, style.k, { size: 10.5, color, weight: 600 });
+  // Its tag: what it is picked by on the plan.
+  const at = tagAt ?? labelPoint(slab.polygons);
+  if (at && (style.selected || showTag)) out += text(at, `Slab · soffit ${Math.round(slab.soffitMm)}`, style.k, { size: 9, color: style.selected ? color : '#57534e', weight: style.selected ? 600 : 500 });
   return `${out}</g>`;
 }
 
