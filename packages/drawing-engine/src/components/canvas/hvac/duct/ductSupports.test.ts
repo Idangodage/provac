@@ -113,6 +113,25 @@ describe('duct supports', () => {
     expect(result.supports.issues).toEqual([]);
   });
 
+  it('warns of an elbow only when neither side has a support within 610 mm (S4.1 asks for one; both sides is practice)', () => {
+    // A jog: two elbows a short leg apart, too short to hang; each elbow keeps its outer side.
+    const oneSided = [250, 400, 550, 700, 900].map((jog) => {
+      const result = supported(buildDuctRunDraftElement({ port: supply, points: [along(3000), along(3000, jog), along(6000, jog)] }, `jog-${jog}`));
+      const elbows = result.plan.pieces.filter((piece) => piece.kind === 'elbow' && !piece.frame);
+      const sides = elbows.map((elbow) => ({
+        elbow,
+        before: result.supports.hangers.some((hanger) => hanger.stationMm <= elbow.stationStartMm && hanger.stationMm >= elbow.stationStartMm - 610),
+        after: result.supports.hangers.some((hanger) => hanger.stationMm >= elbow.stationEndMm && hanger.stationMm <= elbow.stationEndMm + 610),
+      }));
+      return { result, sides };
+    }).find(({ sides }) => sides.some((side) => side.before !== side.after));
+    expect(oneSided, 'a jog short enough that an elbow can be hung on one side only').toBeDefined();
+    const { result, sides } = oneSided!;
+    for (const side of sides.filter((entry) => entry.before || entry.after)) {
+      expect(result.supports.issues.some((issue) => issue.code === 'DU_SUPPORT_RULE' && issue.message.includes(`elbow ${side.elbow.mark}`))).toBe(false);
+    }
+  });
+
   it('puts a hanger on the parent within 1220 mm of a take-off', () => {
     const main = buildDuctRunDraftElement({ port: supply, points: [along(7000)] }, 'main');
     const origin = tapOrigin(main, settings, { legIndex: 0, stationMm: 3500, side: 1, style: 'shoe-45', vcd: true }, { widthMm: 300, heightMm: 150 })!;

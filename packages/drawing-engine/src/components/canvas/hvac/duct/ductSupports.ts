@@ -122,6 +122,11 @@ interface Requirement {
   windows: Array<{ from: number; to: number; target: number }>;
   reason: DuctSupportReason;
   label: string;
+  /**
+   * Requirements that together meet one rule: an elbow's two sides (S4.1 asks for one support within 610 mm of each
+   * elbow; practice adds the other side where a seat is free). The rule is short only when every one of them is.
+   */
+  group?: string;
 }
 
 function isBreak(piece: DuctPiece): boolean {
@@ -259,9 +264,10 @@ export function planDuctSupports(
     const a = piece.stationStartMm;
     const b = piece.stationEndMm;
     if (piece.kind === 'elbow' && !piece.frame) {
-      // S4.1 asks for one support within 610 mm of each elbow; practice supports both sides.
-      requirements.push({ reason: 'elbow', label: `elbow ${piece.mark}`, windows: [within(a - elbowReach, a, a - 300)] });
-      requirements.push({ reason: 'elbow', label: `elbow ${piece.mark}`, windows: [within(b, b + elbowReach, b + 300)] });
+      // S4.1 asks for one support within 610 mm of each elbow; practice supports both sides, where a seat is free.
+      const group = `elbow:${piece.mark}`;
+      requirements.push({ reason: 'elbow', label: `elbow ${piece.mark}`, windows: [within(a - elbowReach, a, a - 300)], group });
+      requirements.push({ reason: 'elbow', label: `elbow ${piece.mark}`, windows: [within(b, b + elbowReach, b + 300)], group });
     } else if (piece.kind === 'elbow' && piece.frame && piece.elbow) {
       // At a riser only the level side can take a hanger.
       const levelStart = Math.abs(piece.elbow.inDirection.x) > 0.5;
@@ -296,10 +302,15 @@ export function planDuctSupports(
   }
 
   const chosen: Array<{ station: number; reasons: Set<DuctSupportReason> }> = [];
+  // A grouped requirement met by any of its members meets its rule; the members with no seat are reported only when
+  // none of the group has one (an elbow hung on one side is S4.1-compliant).
+  const metGroups = new Set<string>();
+  const unseated: Requirement[] = [];
   for (const requirement of requirements) {
     const existing = chosen.find((support) => requirement.windows.some((window) => support.station >= window.from - EPSILON && support.station <= window.to + EPSILON));
     if (existing) {
       existing.reasons.add(requirement.reason);
+      if (requirement.group) metGroups.add(requirement.group);
       continue;
     }
     let best: number | null = null;
@@ -312,12 +323,24 @@ export function planDuctSupports(
       }
     }
     if (best === null) {
+      if (requirement.group) {
+        unseated.push(requirement);
+        continue;
+      }
       const reach = requirement.reason === 'branch' ? branchReach : elbowReach;
       issues.push({ code: 'DU_SUPPORT_RULE', severity: 'warning',
         message: `No clear support position within ${reach} mm of the ${requirement.label}; check straight length, joints and take-offs (${requirement.reason === 'unit' || requirement.reason === 'end' ? 'project practice' : 'SMACNA S4.1'}).` });
       continue;
     }
     chosen.push({ station: best, reasons: new Set([requirement.reason]) });
+    if (requirement.group) metGroups.add(requirement.group);
+  }
+  const reportedGroups = new Set<string>();
+  for (const requirement of unseated) {
+    if (metGroups.has(requirement.group!) || reportedGroups.has(requirement.group!)) continue;
+    reportedGroups.add(requirement.group!);
+    issues.push({ code: 'DU_SUPPORT_RULE', severity: 'warning',
+      message: `No clear support position within ${elbowReach} mm of the ${requirement.label}, on either side; check straight length, joints and take-offs (SMACNA S4.1).` });
   }
 
   // ---- Spacing: fill every gap along each level stretch (risers break the stretches). ----
