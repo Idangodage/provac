@@ -83,9 +83,13 @@ the ducts and Show all brought them back; no page errors, the drawing restored. 
 `checks/designCheckMarkers.test.ts`, `checks/designCheckGroups.test.ts`, `labels/planLabelLayout.test.ts`, the elbow rule
 in `duct/ductSupports.test.ts`. The HVAC suite, type-check and lint.
 
-## Not done, and why
+## Follow-ups (8 November)
 
-- Duct size tags are drawn under the pipes (their layer is below), so a pipe can still cross one where no other place
-  was free.
-- The review panel takes the right panel's width (320 px); the tiles are compact at that width.
-- The Layers apply to the plan only; 3D shows every service.
+- **Duct size tags above the pipes:** drawn in their own layer over the refrigerant lines (with their white halo), so a
+  pipe never crosses their words; they still prefer places clear of the pipes and drains.
+- **A wider, resizable review panel:** the right panel is 400 px while it shows the review (320 px for Properties);
+  drag its left edge, or focus it and use the arrow keys, to resize it; a double click puts the default back; each
+  width is kept in the browser (`useRightPanelWidth.ts`).
+- **Layers in 3D too:** ducts (with their terminals), refrigerant lines and drains follow the Layers menu in the 3D
+  views as on the plan (the 3D scene gets the very same elements while every layer is on, so it is not rebuilt); the
+  tags and the check signs are the plan's.
