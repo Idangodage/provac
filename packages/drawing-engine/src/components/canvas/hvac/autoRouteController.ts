@@ -376,5 +376,6 @@ export function applyAutoRoutePreview(options: { completeOnly?: boolean } = {}):
   previewProfile = undefined;
   preview.clear();
   preview.setMessage(message);
+  preview.setApplied({ at: Date.now(), parts: parts as string[], leftOut: without ? without.replace(/^ without /, '') : null });
   return message;
 }

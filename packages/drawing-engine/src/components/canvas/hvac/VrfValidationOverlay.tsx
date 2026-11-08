@@ -177,7 +177,8 @@ export function VrfValidationOverlay({
   onBeginMove,
   hiddenIds,
 }: VrfValidationOverlayProps): JSX.Element | null {
-  const [expanded, setExpanded] = useState(false);
+  const expanded = useDesignCheckUiStore((state) => state.panelOpen);
+  const setExpanded = useDesignCheckUiStore((state) => state.setPanelOpen);
   // The checks' figures in the document's unit system (in IP each with its IP value).
   const system = useHvacUnitSystem();
   const text = (message: string) => toDisplayText(message, system);
@@ -235,11 +236,12 @@ export function VrfValidationOverlay({
     const timer = window.setTimeout(() => setPulseShown(null), 1800);
     return () => window.clearTimeout(timer);
   }, [pulseRequest]);
+  // (Only the layer that shows the summary closes the panel: the marker layer has none.)
   useEffect(() => {
-    if (!enabled || !showSummary || total === 0 || paused) {
+    if (showSummary && (!enabled || total === 0 || paused)) {
       setExpanded(false);
     }
-  }, [enabled, showSummary, total, paused]);
+  }, [enabled, showSummary, total, paused, setExpanded]);
 
   const goTo = (marker: ScreenMarker) => goToElement(marker.element, GO_TO_MIN_SPAN_MM);
 

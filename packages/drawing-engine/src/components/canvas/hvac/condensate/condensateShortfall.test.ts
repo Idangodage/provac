@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { DEFAULT_AC_EQUIPMENT_LIBRARY } from '../../../../data/ac-equipment-library';
 import type { HvacElement, Point2D } from '../../../../types';
-import { buildAutoRouteReview } from '../autoRouteReview';
+import { buildAutoRouteReview } from '../autoRouteReviewModel';
 import { DEFAULT_PIPE_ROUTING_SETTINGS, setActivePipeRoutingSettings } from '../pipeRoutingSettings';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 

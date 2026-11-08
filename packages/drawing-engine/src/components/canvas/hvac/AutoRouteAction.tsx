@@ -7,18 +7,18 @@
  * condensate), previews the result with a cross-service clash list, and Apply
  * commits everything as a single undo step.
  */
-import { AlertTriangle, Check, ChevronDown, Loader2, SlidersHorizontal, Wand2, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ChevronRight, Loader2, SlidersHorizontal, Wand2, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useSmartDrawingStore } from '../../../store';
 import type { ManufacturerRuleProfile } from '../../../vrf/rules';
 
-import { AutoRouteResultPanel } from './AutoRouteResultPanel';
+import { AUTO_ROUTE_AGAIN_EVENT, openAutoRouteReview, useAutoRouteReviewHostStore } from './AutoRouteReviewPanel';
 import { applyAutoRoutePreview, cancelAutoRoute, discardAutoRoutePreview, runAutoRoute } from './autoRouteController';
 import { autoRouteDuctFeedback } from './autoRouteDuctFeedback';
 import type { AutoRouteCostRates } from './autoRouteEvaluation';
 import { formatAutoRouteTimeLeft } from './autoRouteProgress';
-import { buildAutoRouteReview } from './autoRouteReview';
+import { buildAutoRouteReview } from './autoRouteReviewModel';
 import {
   readStoredAutoRouteServices,
   storeAutoRouteServices,
@@ -118,7 +118,9 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
   const message = useCondensatePreviewStore((state) => state.message);
   const setMessage = useCondensatePreviewStore((state) => state.setMessage);
   const approved = useCondensatePreviewStore((state) => state.approvedHopKeys);
-  const toggleHop = useCondensatePreviewStore((state) => state.toggleHop);
+  // An editor shows the review in its side panel: the docked toolbar keeps to one row (the panel has Apply, Discard and
+  // the result; the run's progress and messages float on the plan), so the drawing never moves.
+  const sidePanel = useAutoRouteReviewHostStore((state) => state.hosted) && docked;
   const condensateSettings = useSmartDrawingStore((state) => state.condensateSettings);
   const ductSettings = useSmartDrawingStore((state) => state.ductSettings);
   const setDuctSettings = useSmartDrawingStore((state) => state.setDuctSettings);
@@ -133,7 +135,6 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
   const [useRates, setUseRates] = useState(false);
   const [rateDraft, setRateDraft] = useState<RateDraft>(EMPTY_RATES);
   const [showOptions, setShowOptions] = useState(false);
-  const [showDetails, setShowDetails] = useState(false);
   const units = useHvacUnits();
   const ip = units.system === 'ip';
   const anchorRef = useRef<HTMLDivElement | null>(null);
@@ -152,7 +153,7 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
     place();
     window.addEventListener('resize', place);
     return () => window.removeEventListener('resize', place);
-  }, [docked, showOptions, showDetails, unified]);
+  }, [docked, showOptions, unified]);
 
   const toggleService = (key: ServiceKey) => {
     const next = { ...services, [key]: !services[key] };
@@ -183,9 +184,16 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
       };
     }
     setShowOptions(false);
-    setShowDetails(false);
     runAutoRoute({ services, scope, profile, objective, rates, rebuildExisting, duct: { shape: ductShape, fanSpeed: ductFanSpeed, rebuildExisting: ductRebuild } });
   };
+  // The review panel's Route again runs with these options.
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  useEffect(() => {
+    const again = () => routeRef.current();
+    window.addEventListener(AUTO_ROUTE_AGAIN_EVENT, again);
+    return () => window.removeEventListener(AUTO_ROUTE_AGAIN_EVENT, again);
+  }, []);
 
   const ducts = unified?.ducts ?? null;
   const refrigerant = unified?.refrigerant ?? null;
@@ -210,12 +218,14 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
   // A message (e.g. why Apply was refused) outranks the preview summary until the next run.
   const status = running ? progress?.stage ?? 'Calculating…' : message ?? summary;
 
-  useEffect(() => {
-    if (!unified) { setShowDetails(false); return; }
-    if (running || (!ductsNeedAttention && !applyReason)) return;
-    setShowOptions(false);
-    setShowDetails(true);
-  }, [unified, running, ductsNeedAttention, applyReason]);
+  // The review shows in the editor's side panel (AutoRouteReviewPanel.tsx), opened as the preview is ready.
+  const refrigerantShown = refrigerant ? (refrigerantChanges ? `${refrigerant.connectedIndoorIds.length}/${refrigerant.connectedIndoorIds.length + refrigerant.unconnectedIndoorIds.length}` : 'unchanged') : null;
+  const chips = unified && !running && !message ? [
+    ducts ? { key: 'ducts', label: 'Ducts', value: `${ducts.units.filter((unit) => unit.status === 'designed').length}/${ducts.units.length}`, warn: ductsNeedAttention } : null,
+    refrigerantShown ? { key: 'refrigerant', label: 'Refrigerant', value: refrigerantShown, warn: Boolean(refrigerant?.unconnectedIndoorIds.length) } : null,
+    condensate ? { key: 'drains', label: 'Drains', value: `${condensate.metrics.unitsConnected}/${condensate.metrics.unitsTotal}`, warn: condensate.metrics.unitsConnected < condensate.metrics.unitsTotal } : null,
+    pendingHops ? { key: 'hops', label: 'Hops to approve', value: String(pendingHops), warn: true } : null,
+  ].filter((chip): chip is { key: string; label: string; value: string; warn: boolean } => chip !== null) : null;
 
   return (
     // Docked controls share the routing row; expanded panels take its full width.
@@ -225,7 +235,7 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
         event.preventDefault();
         event.stopPropagation();
         if (running) cancelAutoRoute();
-        else { setShowOptions(false); setShowDetails(false); }
+        else setShowOptions(false);
       }}>
       <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1" role="group" aria-label="Services to route">
         <span className="flex min-w-0 max-w-full flex-wrap items-center gap-0.5 rounded-md bg-slate-50" role="group" aria-label="Ducts">
@@ -247,7 +257,7 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
         {running ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
         {running ? 'Cancel' : unified ? 'Route again' : 'Auto route'}
       </button>
-      {unified && !running ? (
+      {unified && !running && !sidePanel ? (
         <>
           <button type="button" onClick={() => applyAutoRoutePreview()} disabled={!hasChanges || Boolean(applyReason)}
             title={applyReason ?? (hasChanges ? 'Commit every ticked service (and the approved hops) as one undo step' : 'Nothing to apply — open the status for the reason')}
@@ -261,29 +271,49 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
         </>
       ) : null}
       <button type="button" aria-label="Auto route options" aria-expanded={showOptions} disabled={running}
-        onClick={() => { setShowOptions(!showOptions); setShowDetails(false); }} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 disabled:opacity-40">
+        onClick={() => setShowOptions(!showOptions)} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 disabled:opacity-40">
         <SlidersHorizontal size={14} />
       </button>
-      {running && progress ? <AutoRouteProgressBar progress={progress} /> : null}
-      {status ? (
+      {running && progress && !sidePanel ? <AutoRouteProgressBar progress={progress} /> : null}
+      {sidePanel ? null : chips ? (
+        // The preview at a glance; Review opens the side panel (AutoRouteReviewPanel.tsx).
+        <span role="status" aria-live="polite" aria-label={status ?? undefined} data-testid="auto-route-status-chips"
+          className={`flex min-w-0 flex-wrap items-center gap-1 ${docked ? 'flex-1 basis-8' : 'max-w-[32rem]'}`}>
+          <span className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold ${applyReason
+            ? 'bg-amber-100 text-amber-900' : review?.state === 'ready' ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
+            {applyReason ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
+            {applyReason ? 'Needs review' : review?.state === 'ready' ? 'Ready' : 'No new routes'}
+          </span>
+          {chips.map((chip) => (
+            <span key={chip.key} className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] ${chip.warn
+              ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-600'}`}>
+              {chip.label} <span className="font-semibold tabular-nums text-slate-800">{chip.value}</span>
+            </span>
+          ))}
+          <button type="button" onClick={() => { setShowOptions(false); openAutoRouteReview(); }} data-testid="auto-route-open-review"
+            className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-full px-2 text-[11px] font-medium text-sky-800 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
+            Review <ChevronRight size={12} aria-hidden="true" />
+          </button>
+        </span>
+      ) : status ? (
         <span role="status" aria-live="polite" className={docked ? 'min-w-0 flex-1 basis-8' : 'min-w-0 max-w-[24rem]'}>
-          {unified ? <button type="button" onClick={() => { setShowOptions(false); setShowDetails(!showDetails); }} aria-expanded={showDetails}
+          {unified && !running ? <button type="button" onClick={() => { setShowOptions(false); openAutoRouteReview(); }}
             className={`flex min-h-7 w-full min-w-0 items-center gap-1 rounded px-1 text-left text-xs hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${applyReason || ductsNeedAttention ? 'text-amber-800' : 'text-slate-600'}`} title={status}>
-            {!running && (applyReason || ductsNeedAttention) ? <AlertTriangle size={13} className="shrink-0" aria-hidden="true" /> : null}
+            {applyReason || ductsNeedAttention ? <AlertTriangle size={13} className="shrink-0" aria-hidden="true" /> : null}
             <span className="truncate">{status}</span>
-            {unified && !running ? <ChevronDown size={13} className="shrink-0" aria-hidden="true" /> : null}
+            <ChevronRight size={13} className="shrink-0" aria-hidden="true" />
           </button> : <span className="block truncate px-1 text-xs leading-7 text-slate-600" title={status}>{status}</span>}
         </span>
       ) : null}
 
-      {showOptions || showDetails ? (
+      {showOptions ? (
         <div ref={panelRef} style={docked ? undefined : { left: panelLeft }}
           className={docked
             ? 'relative mt-1 w-full max-w-4xl basis-full rounded-lg border border-slate-200 bg-slate-50/60 p-3 text-xs'
             : 'absolute top-full z-30 mt-2 max-h-[min(78vh,720px)] w-[400px] max-w-[calc(100vw-24px)] space-y-3 overflow-auto rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-lg'}>
           <div className="sticky -top-3 z-10 -mx-3 -mt-3 flex items-center justify-between border-b border-slate-100 bg-white px-3 py-2 font-semibold text-slate-800">
-            {showOptions ? 'Auto route options' : 'Auto route result'}
-            <button type="button" aria-label="Close" onClick={() => { setShowOptions(false); setShowDetails(false); }} className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"><X size={14} /></button>
+            Auto route options
+            <button type="button" aria-label="Close" onClick={() => setShowOptions(false)} className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"><X size={14} /></button>
           </div>
           {showOptions ? (
             <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] items-start gap-x-4 gap-y-3 [&_fieldset]:min-w-0 [&_select]:max-w-full [&_select]:min-w-0">
@@ -405,8 +435,6 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
               </fieldset>
               <button type="button" onClick={route} disabled={nothingTicked} className="col-span-full h-7 w-full rounded-md bg-teal-700 font-medium text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 disabled:opacity-40">Auto route</button>
             </div>
-          ) : unified ? (
-            <AutoRouteResultPanel result={unified} approved={approved} toggleHop={toggleHop} onRouteAgain={route} />
           ) : null}
         </div>
       ) : null}

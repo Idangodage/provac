@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildAutoRouteReview, ductUnitReview } from './autoRouteReview';
+import { buildAutoRouteReview, ductUnitReview } from './autoRouteReviewModel';
 import type { CondensateGenerationResult } from './condensate/condensateGenerator';
 import type { AutoRouteDuctUnit } from './duct/ductAutoRoute';
 import type { UnifiedAutoRouteResult } from './unifiedAutoRoute';

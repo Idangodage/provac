@@ -44,6 +44,7 @@ import {
   CoordinatesDisplay,
   AcEquipmentPanel,
 } from './components';
+import { AutoRouteReview, OPEN_AUTO_ROUTE_REVIEW_EVENT, useAutoRouteReviewHostStore, useAutoRouteReviewOpen } from './components/canvas/hvac/AutoRouteReviewPanel';
 import { useAirSystemUiStore } from './components/canvas/hvac/duct/airSystemUiStore';
 import { UnitDesignPanel } from './components/canvas/hvac/unit/UnitDesignPanel';
 import {
@@ -633,6 +634,37 @@ export function SmartDrawingEditor({
   ];
   const [showLeftPanel, setShowLeftPanel] = useState(true);
   const [showRightPanel, setShowRightPanel] = useState(true);
+  // While an Auto route preview is open the right panel shows its review, a tab beside Properties: the panel opens for
+  // it (the drawing keeps its place) and goes back as it was when the preview closes.
+  const autoRouteReviewOpen = useAutoRouteReviewOpen();
+  const [rightTab, setRightTab] = useState<'properties' | 'auto-route'>('properties');
+  const panelBeforeReview = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (autoRouteReviewOpen) {
+      setShowRightPanel((current) => {
+        if (panelBeforeReview.current === null) panelBeforeReview.current = current;
+        return true;
+      });
+      setRightTab('auto-route');
+      return;
+    }
+    setRightTab('properties');
+    if (panelBeforeReview.current === false) setShowRightPanel(false);
+    panelBeforeReview.current = null;
+  }, [autoRouteReviewOpen]);
+  // This editor shows the review in its side panel: the Auto route toolbar keeps to one row.
+  useEffect(() => {
+    useAutoRouteReviewHostStore.getState().setHosted(true);
+    return () => useAutoRouteReviewHostStore.getState().setHosted(false);
+  }, []);
+  useEffect(() => {
+    const openReview = () => {
+      setShowRightPanel(true);
+      setRightTab('auto-route');
+    };
+    window.addEventListener(OPEN_AUTO_ROUTE_REVIEW_EVENT, openReview);
+    return () => window.removeEventListener(OPEN_AUTO_ROUTE_REVIEW_EVENT, openReview);
+  }, []);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [fabricCanvas, setFabricCanvas] = useState<fabric.Canvas | null>(null);
@@ -980,6 +1012,7 @@ export function SmartDrawingEditor({
     };
     const handleOpenPropertiesPanel = () => {
       setShowRightPanel(true);
+      setRightTab('properties');
     };
 
     window.addEventListener(
@@ -1651,7 +1684,21 @@ export function SmartDrawingEditor({
 
         {showRightPanel && (
           <aside aria-label="Drawing properties" className="flex min-h-0 w-80 shrink-0 flex-col overflow-hidden border-l border-slate-200 bg-slate-50">
-            <PropertiesPanel className="w-full" onClose={() => setShowRightPanel(false)} vrfRuleProfile={vrfRuleProfile} />
+            {autoRouteReviewOpen ? (
+              <div className="flex shrink-0 items-center gap-1 border-b border-slate-200 bg-white p-1.5" role="tablist" aria-label="Right panel">
+                {(['auto-route', 'properties'] as const).map((tab) => (
+                  <button key={tab} type="button" role="tab" aria-selected={rightTab === tab} onClick={() => setRightTab(tab)}
+                    data-testid={`right-panel-tab-${tab}`}
+                    className={`inline-flex h-7 flex-1 items-center justify-center rounded-md text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${rightTab === tab
+                      ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+                    {tab === 'auto-route' ? 'Auto route review' : 'Properties'}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {autoRouteReviewOpen && rightTab === 'auto-route'
+              ? <AutoRouteReview />
+              : <PropertiesPanel className="w-full" onClose={() => setShowRightPanel(false)} vrfRuleProfile={vrfRuleProfile} />}
           </aside>
         )}
       </div>

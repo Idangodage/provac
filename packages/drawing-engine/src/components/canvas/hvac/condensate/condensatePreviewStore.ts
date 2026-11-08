@@ -29,6 +29,14 @@ export interface AutoRouteSignatures {
   ducts: string | null;
 }
 
+/** What the last Apply did, for the toast that offers Undo (the parts in words: "32 duct runs for 3 units"). */
+export interface AutoRouteApplied {
+  at: number;
+  parts: string[];
+  /** The parts left out, in words, when only the complete ones were applied. */
+  leftOut: string | null;
+}
+
 export interface CondensatePreviewState {
   /** The whole Auto route proposal (every ticked service). */
   unified: UnifiedAutoRouteResult | null;
@@ -41,6 +49,8 @@ export interface CondensatePreviewState {
   /** Refrigerant hop proposals the user approved (by proposal key). */
   approvedHopKeys: string[];
   highlightUnitId: string | null;
+  /** The last Apply (kept after the preview is cleared, until the next run starts). */
+  applied: AutoRouteApplied | null;
   setRunning: (progress: CondensateProgress | null) => void;
   setUnified: (unified: UnifiedAutoRouteResult | null, signatures: AutoRouteSignatures | null) => void;
   /** The proposal so far, while the run goes on: the overlays show it; Apply waits for setUnified. */
@@ -48,6 +58,7 @@ export interface CondensatePreviewState {
   setMessage: (message: string | null) => void;
   toggleHop: (key: string) => void;
   setHighlightUnit: (unitId: string | null) => void;
+  setApplied: (applied: AutoRouteApplied | null) => void;
   clear: () => void;
 }
 
@@ -60,7 +71,9 @@ export const useCondensatePreviewStore = create<CondensatePreviewState>((set) =>
   message: null,
   approvedHopKeys: [],
   highlightUnitId: null,
-  setRunning: (progress) => set({ running: progress !== null, progress }),
+  applied: null,
+  // A new run puts the last Apply's toast away.
+  setRunning: (progress) => set(progress !== null ? { running: true, progress, applied: null } : { running: false, progress }),
   setUnified: (unified, signatures) => set({
     unified,
     result: unified?.condensate ?? null,
@@ -77,6 +90,7 @@ export const useCondensatePreviewStore = create<CondensatePreviewState>((set) =>
       : [...state.approvedHopKeys, key],
   })),
   setHighlightUnit: (unitId) => set({ highlightUnitId: unitId }),
+  setApplied: (applied) => set({ applied }),
   clear: () => set({
     unified: null, result: null, signatures: null, running: false, progress: null, message: null, approvedHopKeys: [], highlightUnitId: null,
   }),

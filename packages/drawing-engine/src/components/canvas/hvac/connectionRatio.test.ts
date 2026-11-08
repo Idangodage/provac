@@ -4,7 +4,7 @@ import { DEFAULT_AC_EQUIPMENT_LIBRARY } from '../../../data/ac-equipment-library
 import type { HvacElement } from '../../../types';
 import { validateHvacElementsAsVrf } from '../hooks/useVrfLiveValidation';
 
-import { buildAutoRouteReview } from './autoRouteReview';
+import { buildAutoRouteReview } from './autoRouteReviewModel';
 import { connectionRatioMessage, connectionRatioProblems, connectionRatios } from './connectionRatio';
 import { DEFAULT_PIPE_ROUTING_SETTINGS } from './pipeRoutingSettings';
 import type { UnifiedAutoRouteResult } from './unifiedAutoRoute';

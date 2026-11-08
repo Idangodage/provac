@@ -19,10 +19,13 @@ export interface DesignCheckUiState {
   levels: Record<MarkerLevel, boolean>;
   /** The element just gone to (the marker layer pulses it for a moment). */
   pulse: { elementId: string; at: number } | null;
+  /** The Design checks panel is open (else its pill shows); anything may open it (the applied toast's Review checks). */
+  panelOpen: boolean;
   setShowNotes: (value: boolean) => void;
   setShowOnDrawing: (value: boolean) => void;
   toggleLevel: (level: MarkerLevel) => void;
   requestPulse: (elementId: string) => void;
+  setPanelOpen: (open: boolean) => void;
 }
 
 type Stored = Pick<DesignCheckUiState, 'showNotes' | 'showOnDrawing' | 'levels'>;
@@ -60,10 +63,12 @@ export const useDesignCheckUiStore = create<DesignCheckUiState>((set, get) => {
   return {
     ...read(),
     pulse: null,
+    panelOpen: false,
     setShowNotes: (value) => save({ showNotes: value }),
     setShowOnDrawing: (value) => save({ showOnDrawing: value }),
     toggleLevel: (level) => save({ levels: { ...get().levels, [level]: !get().levels[level] } }),
     requestPulse: (elementId) => set({ pulse: { elementId, at: Date.now() } }),
+    setPanelOpen: (open) => set({ panelOpen: open }),
   };
 });
 

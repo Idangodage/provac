@@ -86,13 +86,15 @@ export interface CondensateOverlayProps {
   interactive?: boolean;
   /** Live re-solved network while a handle is dragged (for the 3D preview). */
   onEditPreviewChange?: (elements: HvacElement[] | null, removeIds: string[]) => void;
+  /** The plan's Tags layer is off: no fall, level, gully or preview tags. */
+  hideLabels?: boolean;
 }
 
 /** The plan's top-right corner (screen px) holds the view buttons and the Design checks pill: no label goes under it. */
 const TOP_RIGHT_CLEAR = { width: 290, height: 104 };
 
 export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateOverlayProps>(function CondensateOverlay(props, ref) {
-  const { enabled, width, height, viewportZoom, panOffset, hvacElements, selectedIds, settings, interactive = false, onEditPreviewChange } = props;
+  const { enabled, width, height, viewportZoom, panOffset, hvacElements, selectedIds, settings, interactive = false, onEditPreviewChange, hideLabels = false } = props;
   const gRef = useRef<SVGGElement | null>(null);
   // The drain tool's own layer (above the other overlays' hit targets), in the same frame.
   const toolGRef = useRef<SVGGElement | null>(null);
@@ -302,7 +304,7 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
   }), [turnPreview]);
   const labels = useMemo(() => {
     const placed = new Map<string, PlacedPlanLabel>();
-    if (!enabled || width <= 0 || height <= 0) return placed;
+    if (!enabled || hideLabels || width <= 0 || height <= 0) return placed;
     // Screen pixels to model millimetres (screen = (model × MM_TO_PX − pan) × zoom).
     const toModel = (x: number, y: number) => ({ x: (x / viewportZoom + panOffset.x) / MM_TO_PX, y: (y / viewportZoom + panOffset.y) / MM_TO_PX });
     const topLeft = toModel(4, 4);
@@ -338,8 +340,10 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
       placed.set(label.id, label);
     }
     return placed;
-  }, [enabled, width, height, viewportZoom, panOffset.x, panOffset.y, k, showDetail, ductTagBoxes, markerSpots, footprints, gullies, settings.showFallTags,
+  }, [enabled, hideLabels, width, height, viewportZoom, panOffset.x, panOffset.y, k, showDetail, ductTagBoxes, markerSpots, footprints, gullies, settings.showFallTags,
     settings.showLevelTags, committed, editIds, preview, replaced, selectedSet, editViews, previewViews, previewUnitTags, turnTags, refrigerantLines]);
+  const highlightUnit = useMemo(() => (highlightUnitId ? hvacElements.find((element) => element.id === highlightUnitId)
+    ?? turnPreview?.units.find((element) => element.id === highlightUnitId) ?? null : null), [highlightUnitId, hvacElements, turnPreview]);
   const unitTones = useMemo(() => new Map(previewUnitTags.map((unit) => [unit.unitId, unit.status === 'pumped' ? 'pump' as const : 'bad' as const])), [previewUnitTags]);
   const toneOf = (id: string): 'info' | 'ok' | 'pump' | 'bad' => (id.startsWith('turn:') ? 'ok'
     : id.startsWith('unit:') ? unitTones.get(id.slice(5)) ?? 'bad' : 'info');
@@ -417,12 +421,25 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
         </svg>
         {editPipe && edit.model ? <CondensateEditBar pipe={editPipe} api={edit} /> : null}
       </div>
-      {labels.size ? (
+      {labels.size || highlightUnit ? (
         // Every tag above the pipes (z 8) and under the check signs (z 12); each unit's preview tag (pump, short, skipped:
         // the usual gravity drain has none) dims with the rest when another unit is picked out.
         <div className="absolute left-0 top-0 z-[9]" style={{ width, height, pointerEvents: 'none' }} data-testid="plan-label-layer">
           <svg width={width} height={height} style={{ display: 'block', pointerEvents: 'none' }}>
             <g ref={labelGRef} transform={matrix}>
+              {highlightUnit ? (() => {
+                // A soft pulsing ring round the unit (with room round it), the review row's unit on the plan.
+                const margin = hpx(10);
+                const centre = { x: highlightUnit.position.x + highlightUnit.width / 2, y: highlightUnit.position.y + highlightUnit.depth / 2 };
+                return (
+                  <g transform={`translate(${centre.x} ${centre.y}) rotate(${highlightUnit.rotation ?? 0})`} data-testid="plan-unit-highlight">
+                    <rect x={-highlightUnit.width / 2 - margin} y={-highlightUnit.depth / 2 - margin} width={highlightUnit.width + 2 * margin} height={highlightUnit.depth + 2 * margin}
+                      rx={hpx(8)} fill="rgba(14,165,233,0.08)" stroke="#0ea5e9" strokeWidth={hpx(2.5)}>
+                      <animate attributeName="stroke-opacity" values="1;0.35;1" dur="1.4s" repeatCount="indefinite" />
+                    </rect>
+                  </g>
+                );
+              })() : null}
               {[...labels.values()].map((label) => (
                 <g key={label.id} opacity={label.id.startsWith('unit:') && highlightUnitId && label.id !== `unit:${highlightUnitId}` ? 0.45 : 1}>
                   <Tag x={label.point.x} y={label.point.y} angle={label.angleDeg} text={label.text} hpx={hpx} tone={toneOf(label.id)} />

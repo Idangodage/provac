@@ -77,6 +77,8 @@ import { clientPointToWorldFromFabricViewport, worldToScreenFromFabricViewport, 
 import { useCondensateLiveValidation } from "./canvas/hooks/useCondensateLiveValidation";
 import { useDuctLiveValidation } from "./canvas/hooks/useDuctLiveValidation";
 import { useVrfLiveValidation } from "./canvas/hooks/useVrfLiveValidation";
+import { AutoRouteAppliedToast } from "./canvas/hvac/AutoRouteAppliedToast";
+import { AutoRouteStatusPill } from "./canvas/hvac/AutoRouteStatusPill";
 import { PipeBranchKitProposalCard } from "./canvas/hvac/PipeBranchKitProposalCard";
 import { PipeClashOverlay } from "./canvas/hvac/PipeClashOverlay";
 import { PipeEditingTools } from "./canvas/hvac/PipeEditingTools";
@@ -88,6 +90,7 @@ import {
 import { selectionAfterMarkerClick, VrfValidationOverlay } from "./canvas/hvac/VrfValidationOverlay";
 import { applyAutoRoutePreview, discardAutoRoutePreview, runAutoRoute } from "./canvas/hvac/autoRouteController";
 import { raisedWallUpdates } from "./canvas/hvac/buildingSection";
+import { useDesignCheckUiStore } from "./canvas/hvac/checks/designCheckUiStore";
 import { CondensateEditGizmo3D } from "./canvas/hvac/condensate/CondensateEditGizmo3D";
 import { CondensateOverlay, type CondensateOverlayHandle } from "./canvas/hvac/condensate/CondensateOverlay";
 import { createCondensateSegmentProvider } from "./canvas/hvac/condensate/CondensateSegmentCard";
@@ -128,7 +131,9 @@ import { isDuctTerminalElement, listTerminalPorts, readDuctTerminalSpec } from "
 import { isDuctElement, readDuctRunSpec, roundLeg, type DuctPoint3 } from "./canvas/hvac/duct/ductTypes";
 import { useTerminalProposalStore } from "./canvas/hvac/duct/terminalProposalStore";
 import { useDuctBuilding } from "./canvas/hvac/duct/useDuctBuilding";
+import { PlanLayersMenu } from "./canvas/hvac/labels/PlanLayersMenu";
 import { PlanLegend } from "./canvas/hvac/labels/PlanLegend";
+import { allLayersOn, usePlanLayersStore } from "./canvas/hvac/labels/planLayersStore";
 import { DuctResizeGrips } from "./canvas/hvac/move/DuctResizeGrips";
 import { DuctResizeGrips3D } from "./canvas/hvac/move/DuctResizeGrips3D";
 import { HvacMoveGizmo3D } from "./canvas/hvac/move/HvacMoveGizmo3D";
@@ -937,6 +942,8 @@ export function DrawingCanvas({
         return { hvacElements: elements, walls, rooms, pipeRoutingSettings, ductSettings, condensateSettings };
       },
       loadScene: (scene: Record<string, unknown>) => useSmartDrawingStore.setState(scene as never),
+      /** Records the drawing as it is now as an undo step (after loadScene, so an Undo test goes back to the scene loaded). */
+      saveHistory: (label: string) => useSmartDrawingStore.getState().saveToHistory(label),
       approveAllHops: () => {
         const store = useCondensatePreviewStore.getState();
         for (const hop of store.unified?.condensate?.hopProposals ?? []) if (!store.approvedHopKeys.includes(hop.key)) store.toggleHop(hop.key);
@@ -2120,6 +2127,10 @@ export function DrawingCanvas({
     [pipeEditPreview, autoRoutePreviewElements],
   );
   const [activePipeWorkplane, setActivePipeWorkplane] = useState<PipeDrawingPlane | null>(null);
+  // The plan's layers (the Layers menu): a service off is not drawn on the plan (its own tool still shows it).
+  const planLayers = usePlanLayersStore((state) => state.layers);
+  const [layersOpen, setLayersOpen] = useState(false);
+  const ductSettingsShown = useMemo(() => (planLayers.tags ? ductSettings : { ...ductSettings, showSizeTags: false }), [planLayers.tags, ductSettings]);
   const pipeDisplayElements = useMemo(() => {
     // The plan pipe studio paints the refrigerant part of an Auto route preview.
     const base = refrigerantPreview ? applyRefrigerantProposal(hvacElements, refrigerantPreview) : hvacElements;
@@ -2129,6 +2140,9 @@ export function DrawingCanvas({
     const shown = base.filter(element => !removed.has(element.id)).map(element => replacements.get(element.id) ?? element);
     return refrigerantCardPreview?.add?.length ? [...shown, ...refrigerantCardPreview.add] : shown;
   }, [hvacElements, pipeEditPreview, refrigerantPreview, refrigerantCardPreview]);
+  const pipeLayerElements = useMemo(() => (planLayers.refrigerant || tool === "refrigerant-pipe" ? pipeDisplayElements
+    : pipeDisplayElements.filter((element) => !isRefrigerantPipeElementType(element.type) && element.type !== "refrigerant-branch-kit")),
+  [planLayers.refrigerant, tool, pipeDisplayElements]);
   const handleHybridControllerReady = useCallback(
     (controller: HybridViewportController | null) => {
       hybridControllerRef.current = controller;
@@ -3893,14 +3907,14 @@ export function DrawingCanvas({
           />
           <DuctOverlay
             ref={ductOverlayRef}
-            enabled
+            enabled={planLayers.ducts || tool === "duct"}
             width={hostWidth}
             height={hostHeight}
             viewportZoom={viewportZoom}
             panOffset={panOffset}
             hvacElements={hvacElements}
             selectedIds={selectedIds}
-            settings={ductSettings}
+            settings={ductSettingsShown}
             walls={walls}
             rooms={rooms}
             showPorts={tool === "duct" && !projectionViewOnly}
@@ -3915,7 +3929,8 @@ export function DrawingCanvas({
           </div>
           <CondensateOverlay
             ref={condensateOverlayRef}
-            enabled
+            enabled={planLayers.drains || drainDrawing}
+            hideLabels={!planLayers.tags}
             width={hostWidth}
             height={hostHeight}
             viewportZoom={viewportZoom}
@@ -3949,7 +3964,7 @@ export function DrawingCanvas({
             routingToolbarHost={routingToolbarHost}
             pipeToolActive={tool === "refrigerant-pipe"}
             pipeLineMode={refrigerantPipeLineMode}
-            hvacElements={pipeDisplayElements}
+            hvacElements={pipeLayerElements}
             selectedIds={selectedIds}
             setSelectedIds={setSelectedIds}
             commitHvacElementCommand={commitHvacElementCommand}
@@ -3973,6 +3988,10 @@ export function DrawingCanvas({
           />
           {/* The plan's colour key (and, in an Auto route preview, what its look means). */}
           {!projectionViewOnly ? <PlanLegend hvacElements={hvacElements} /> : null}
+          {/* The moment an Auto route is applied: what it did, Undo, Review checks. */}
+          <AutoRouteAppliedToast />
+          {/* A run's progress (and Auto route's messages) floating on the plan, so the toolbar keeps to one row. */}
+          <AutoRouteStatusPill />
           <DuctLegDimension enabled={!projectionViewOnly && tool === "select"} hidden={Boolean(movingIds)}
             width={hostWidth} height={hostHeight} viewportZoom={viewportZoom} panOffset={panOffset} hvacElements={hvacElements} />
           <DuctResizeGrips enabled={!projectionViewOnly && tool === "select" && !isSpacePressed}
@@ -3983,7 +4002,7 @@ export function DrawingCanvas({
             hvacElements={hvacElements} selectedIds={selectedIds} onBeginRotate={beginHvacRotate} />
           <HvacMoveHud ref={moveHudRef} />
           <PipeClashOverlay
-            enabled={!projectionViewOnly}
+            enabled={!projectionViewOnly && planLayers.refrigerant}
             width={hostWidth}
             height={hostHeight}
             viewportZoom={viewportZoom}
@@ -4377,7 +4396,22 @@ export function DrawingCanvas({
         >
           {viewStyle}
         </button>
+        {!projectionViewOnly ? (
+          <button
+            type="button"
+            data-plan-layers-button
+            aria-expanded={layersOpen}
+            aria-haspopup="menu"
+            title="Show or hide the services on the plan"
+            onClick={() => { useDesignCheckUiStore.getState().setPanelOpen(false); setLayersOpen((open) => !open); }}
+            className={`relative shrink-0 border-l border-slate-300 px-2.5 py-1 transition-colors ${layersOpen ? "bg-slate-100" : "hover:bg-slate-100"}`}
+          >
+            Layers
+            {!allLayersOn(planLayers) ? <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-sky-500" aria-label="Some layers are hidden" /> : null}
+          </button>
+        ) : null}
       </div>
+      {layersOpen && !projectionViewOnly ? <PlanLayersMenu onClose={() => setLayersOpen(false)} /> : null}
 
       {developerDiagnosticsEnabled && tiltDebug && (
         <div

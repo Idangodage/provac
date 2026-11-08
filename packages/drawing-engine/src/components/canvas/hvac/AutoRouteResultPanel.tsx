@@ -1,7 +1,12 @@
 'use client';
 
-import { AlertTriangle, Check, CheckCircle2, Circle, Droplets, Focus, Info, LayoutGrid, Network, RotateCw, Shuffle, Wind, X } from 'lucide-react';
-import { useMemo } from 'react';
+/**
+ * The Auto route review, as the side panel shows it (AutoRouteReviewPanel.tsx): one headline, the three services as
+ * tiles, the totals, then what needs the user first (each with its one-click action), then folded sections. A unit's
+ * row lights the unit up on the drawing while hovered, and a click takes the plan to it.
+ */
+import { AlertTriangle, Check, CheckCircle2, ChevronRight, Circle, Droplets, Focus, Info, LayoutGrid, Network, RotateCw, Shuffle, Wind, X } from 'lucide-react';
+import { useMemo, type ReactNode } from 'react';
 import { shallow } from 'zustand/shallow';
 
 import { useSmartDrawingStore } from '../../../store';
@@ -9,7 +14,8 @@ import { generateId } from '../../../utils/geometry';
 
 import { applyAutoRoutePreview } from './autoRouteController';
 import { autoRouteDuctFeedback } from './autoRouteDuctFeedback';
-import { buildAutoRouteReview, ductUnitReview } from './autoRouteReview';
+import { buildAutoRouteReview, ductUnitReview } from './autoRouteReviewModel';
+import { goToElement } from './checks/designCheckUiStore';
 import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
 import { farAssignments } from './duct/airSystemAssignment';
 import { assignmentWallsOf, reassignToNearestUnits } from './duct/airSystemController';
@@ -17,6 +23,7 @@ import type { AutoRouteDuctAdvice, AutoRouteDuctUnit } from './duct/ductAutoRout
 import { formatCost } from './duct/ductEconomics';
 import { proposeTerminals } from './duct/ductUnitAdvice';
 import { useTerminalProposalStore } from './duct/terminalProposalStore';
+import { HVAC_SERVICE_COLORS } from './hvacServiceColors';
 import { requestHvacRotate } from './move/hvacMoveBus';
 import type { UnifiedAutoRouteResult } from './unifiedAutoRoute';
 import { unitTurnText } from './unitOrientation';
@@ -34,13 +41,48 @@ function inspect(ids: readonly string[]): void {
   window.dispatchEvent(new Event('smart-drawing:open-properties-panel'));
 }
 
-function ServiceCard({ label, value, detail, blocked, icon: Icon }: {
-  label: string; value: string; detail: string; blocked: boolean; icon: typeof Wind;
+/** Lights a unit up on the drawing while its row is hovered (the drain overlay draws the halo). */
+const highlight = (unitId: string | null) => useCondensatePreviewStore.getState().setHighlightUnit(unitId);
+/** Takes the plan to an element of the drawing (a unit, a terminal). */
+function showOnPlan(id: string): void {
+  const element = useSmartDrawingStore.getState().hvacElements.find(candidate => candidate.id === id);
+  if (element) goToElement(element, 4000);
+}
+
+function ServiceTile({ label, done, total, detail, blocked, icon: Icon, color }: {
+  label: string; done: number; total: number; detail: string; blocked: boolean; icon: typeof Wind; color: string;
 }) {
-  return <div className={`min-w-0 rounded-lg border p-2 ${blocked ? 'border-amber-200 bg-amber-50' : 'border-slate-200 bg-slate-50'}`}>
-    <div className="flex items-center gap-1 text-[11px] font-medium text-slate-600"><Icon size={13} aria-hidden="true" />{label}</div>
-    <div className={`mt-1 text-lg font-semibold tabular-nums ${blocked ? 'text-amber-900' : 'text-slate-800'}`}>{value}</div>
-    <p className="text-[10px] leading-4 text-slate-600">{detail}</p>
+  const share = total > 0 ? Math.min(1, done / total) : 1;
+  return <div className={`min-w-0 rounded-xl border p-2.5 ${blocked ? 'border-amber-200 bg-amber-50/70' : 'border-slate-200 bg-white'}`} data-testid="auto-route-service-tile">
+    <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500"><Icon size={13} style={{ color }} aria-hidden="true" />{label}</div>
+    <div className={`mt-1 text-[18px] font-semibold leading-6 tabular-nums ${blocked ? 'text-amber-900' : 'text-slate-900'}`}>
+      {done}<span className="text-[13px] font-medium text-slate-400">/{total}</span>
+    </div>
+    <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+      <div className="h-full rounded-full" style={{ width: `${share * 100}%`, background: blocked ? '#f59e0b' : color }} />
+    </div>
+    <p className="mt-1 truncate text-[10.5px] text-slate-500">{detail}</p>
+  </div>;
+}
+
+/** A section that folds: its title, a count, and its rows. */
+function Fold({ title, count, badge, open, children, testId }: { title: string; count?: number; badge?: string; open?: boolean; children: ReactNode; testId?: string }) {
+  return <details open={open} className="group rounded-xl border border-slate-200 bg-white [&_summary::-webkit-details-marker]:hidden" data-testid={testId}>
+    <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[12px] font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500">
+      <ChevronRight size={13} className="shrink-0 text-slate-400 transition-transform group-open:rotate-90" aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate">{title}</span>
+      {badge ? <span className="rounded-full bg-amber-100 px-2 text-[10.5px] font-semibold leading-[18px] text-amber-900">{badge}</span> : null}
+      {count !== undefined ? <span className="rounded-full bg-slate-100 px-2 text-[10.5px] font-semibold leading-[18px] tabular-nums text-slate-600">{count}</span> : null}
+    </summary>
+    <div className="space-y-2 border-t border-slate-100 px-3 py-2.5">{children}</div>
+  </details>;
+}
+
+/** Something that needs the user, with its action. */
+function Attention({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
+  return <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-[11.5px] leading-[17px] text-amber-950" role="note" data-testid={testId}>
+    <p className="flex items-start gap-1.5 font-semibold"><AlertTriangle size={13} className="mt-[2px] shrink-0 text-amber-600" aria-hidden="true" />{title}</p>
+    <div className="mt-1 pl-[19px]">{children}</div>
   </div>;
 }
 
@@ -61,15 +103,14 @@ function FarTerminalsBanner({ result, onRouteAgain }: { result: UnifiedAutoRoute
     return farAssignments(hvacElements, rooms, assignmentWallsOf(walls), ductSettings).filter(entry => !entry.ducted && routed.has(entry.terminalId));
   }, [result, hvacElements, rooms, walls, ductSettings]);
   if (!far.length) return null;
-  return <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-amber-900" data-testid="auto-route-far-terminals" role="note">
-    <p className="font-semibold">{far.length} terminal{far.length === 1 ? ' is' : 's are'} served by far units</p>
-    <p className="mt-0.5 text-[11px]">{far.map(entry => `${entry.tag}: ${entry.unitTag} ${metres(entry.distanceMm)} m, ${entry.nearestTag} ${metres(entry.nearestDistanceMm)} m`).join(' · ')}.
+  return <Attention title={`${far.length} terminal${far.length === 1 ? ' is' : 's are'} served by far units`} testId="auto-route-far-terminals">
+    <p>{far.map(entry => `${entry.tag}: ${entry.unitTag} ${metres(entry.distanceMm)} m, ${entry.nearestTag} ${metres(entry.nearestDistanceMm)} m`).join(' · ')}.
       {' '}Their ducts cross the room and box in the other units' ducts.</p>
     <button type="button" onClick={() => { reassignToNearestUnits(far.map(entry => entry.terminalId)); onRouteAgain?.(); }}
       title="Give them to the nearest units in their room, balanced by airflow (one undo), then run Auto route again with the same options"
       className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-amber-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-amber-700">
       <Shuffle size={12} aria-hidden="true" /> Reassign and route again</button>
-  </div>;
+  </Attention>;
 }
 
 /**
@@ -78,7 +119,7 @@ function FarTerminalsBanner({ result, onRouteAgain }: { result: UnifiedAutoRoute
  * main Apply keeps refusing an incomplete preview.
  */
 function PartialApply({ leftOut, reason }: { leftOut: readonly string[]; reason: string | null }) {
-  return <div className="ml-[25px] mt-2 border-t border-amber-200 pt-2">
+  return <div className="mt-2 border-t border-amber-200 pt-2">
     <button type="button" data-testid="auto-route-apply-complete" disabled={Boolean(reason)} onClick={() => applyAutoRoutePreview({ completeOnly: true })}
       title={reason ?? 'Apply every part that is complete as one undo step; the parts left out stay as they are, flagged'}
       className="inline-flex items-center gap-1 rounded-md bg-sky-700 px-2 py-1 text-[11px] font-medium text-white hover:bg-sky-800 disabled:opacity-40">
@@ -138,7 +179,7 @@ function UnitAdvice({ unit, onRouteAgain }: { unit: AutoRouteDuctUnit; onRouteAg
   return <div className="space-y-1.5" data-testid="auto-route-unit-advice">
     {unit.advice.map(advice => {
       const open = advice.kind === 'add-terminals' && proposal?.unitId === unit.unitId && proposal.service === advice.service ? proposal : null;
-      return <div key={advice.kind === 'turn-unit' ? 'turn' : advice.service} className="rounded-md border border-amber-300 bg-amber-50 p-2 text-[11px] text-amber-900">
+      return <div key={advice.kind === 'turn-unit' ? 'turn' : advice.service} className="rounded-lg border border-amber-200 bg-amber-50/70 p-2 text-[11px] text-amber-950">
         <p className="break-words">{units.text(advice.message)}</p>
         {advice.kind === 'turn-unit'
           ? <button type="button" onClick={() => turnUnit(unit.unitId, advice.angleDeg, onRouteAgain)} data-testid="auto-route-turn-unit"
@@ -173,120 +214,132 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
   const { ducts, refrigerant, condensate } = result;
   const equipmentToReview = refrigerant?.connectedIndoorIds.find(id => existingIds.has(id));
   const feedback = autoRouteDuctFeedback(ducts);
-  const activeCount = [ducts, refrigerant, condensate].filter(Boolean).length;
   // Engine sentences in the display system (their SI figures with the IP ones beside them in IP).
   const units = useHvacUnits();
   const StatusIcon = review.state === 'blocked' ? AlertTriangle : review.state === 'ready' ? CheckCircle2 : Circle;
-  return <div className="space-y-3 leading-4 text-slate-600" data-testid="auto-route-review">
-    <div className={`rounded-lg border p-2.5 ${review.state === 'blocked'
-      ? 'border-amber-200 bg-amber-50 text-amber-900' : review.state === 'ready'
-        ? 'border-teal-200 bg-teal-50 text-teal-900' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+  const attentionCount = review.capacityWarnings.length + review.issues.length + (feedback?.additionalIssues.length ? 1 : 0);
+  const turns = result.orientation?.turns ?? [];
+  const kept = result.orientation?.kept ?? [];
+  const designed = ducts?.units.filter(unit => unit.status === 'designed').length ?? 0;
+  const headline = review.state === 'blocked' ? 'Resolve before applying'
+    : review.state === 'ready' ? (attentionCount ? `Ready · ${attentionCount} thing${attentionCount === 1 ? '' : 's'} to look at` : 'Ready to apply')
+      : 'No changes proposed';
+  const subline = review.state === 'blocked' ? 'The drawing has not changed. Fix what is listed under Needs attention.'
+    : review.state === 'ready' ? 'Every service checked together, clash-free. Apply saves it as one undo step.'
+      : 'The existing layout is already the best found for the units chosen.';
+  return <div className="space-y-3 text-[12px] leading-[18px] text-slate-600" data-testid="auto-route-review">
+    <div className={`rounded-xl border p-3 ${review.state === 'blocked'
+      ? 'border-amber-200 bg-amber-50 text-amber-950' : review.state === 'ready'
+        ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
       <div className="flex items-start gap-2" role="status">
-        <StatusIcon size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
-        <div><p className="font-semibold">{review.state === 'blocked' ? 'Resolve before applying' : review.state === 'ready' ? 'Preview ready' : 'No changes proposed'}</p>
-          <p className="mt-0.5 text-[11px]">{review.state === 'blocked' ? 'Review the highlighted constraints below. The drawing has not changed.'
-            : review.state === 'ready' ? 'Routes checked together. Apply saves the preview as one undo step.' : 'Check the selected units and routing options.'}</p></div>
+        <StatusIcon size={18} className={`mt-[1px] shrink-0 ${review.state === 'blocked' ? 'text-amber-600' : review.state === 'ready' ? 'text-emerald-600' : 'text-slate-400'}`} aria-hidden="true" />
+        <div><p className="text-[13px] font-semibold">{headline}</p>
+          <p className="mt-0.5 text-[11.5px] opacity-80">{subline}</p></div>
       </div>
       {review.partialApply ? <PartialApply {...review.partialApply} /> : null}
     </div>
 
-    {review.capacityWarnings.map(message => <div key={message} role="note" data-testid="auto-route-capacity"
-      className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-[11px] text-amber-900">
-      <p className="font-semibold"><AlertTriangle size={12} className="mr-1 inline" aria-hidden="true" />Outdoor unit capacity</p>
-      <p className="mt-0.5 break-words">{units.text(message)}</p>
-    </div>)}
-
-    {ducts && <FarTerminalsBanner result={result} onRouteAgain={onRouteAgain} />}
-
-    <div className={`grid gap-2 ${activeCount === 3 ? 'grid-cols-3' : activeCount === 2 ? 'grid-cols-2' : 'grid-cols-1'}`} aria-label="Proposed service coverage">
-      {ducts && <ServiceCard label="Ducts" icon={Wind} value={`${ducts.units.filter(unit => unit.status === 'designed').length}/${ducts.units.length}`}
-        detail={ducts.unservedTerminalIds?.length ? `${ducts.unservedTerminalIds.length} unserved terminals`
-          : ducts.units.length ? 'unit layouts proposed' : 'no units to route'} blocked={review.failedDuctUnits.length > 0 || Boolean(ducts.unservedTerminalIds?.length)} />}
-      {refrigerant && <ServiceCard label="Refrigerant" icon={Network} value={`${refrigerant.connectedIndoorIds.length}/${refrigerant.connectedIndoorIds.length + refrigerant.unconnectedIndoorIds.length}`}
-        detail="connections proposed" blocked={refrigerant.unconnectedIndoorIds.length > 0} />}
-      {condensate && <ServiceCard label="Drains" icon={Droplets} value={`${condensate.metrics.unitsConnected}/${condensate.metrics.unitsTotal}`}
-        detail="connections proposed" blocked={condensate.metrics.unitsConnected < condensate.metrics.unitsTotal} />}
+    <div className="grid grid-cols-3 gap-2" aria-label="Proposed service coverage">
+      {ducts ? <ServiceTile label="Ducts" icon={Wind} done={designed} total={ducts.units.length} color={HVAC_SERVICE_COLORS.supply.stroke}
+        detail={ducts.unservedTerminalIds?.length ? `${ducts.unservedTerminalIds.length} terminals unserved` : 'units laid out'}
+        blocked={review.failedDuctUnits.length > 0 || Boolean(ducts.unservedTerminalIds?.length)} /> : null}
+      {refrigerant ? <ServiceTile label="Refrigerant" icon={Network} done={refrigerant.connectedIndoorIds.length}
+        total={refrigerant.connectedIndoorIds.length + refrigerant.unconnectedIndoorIds.length} color={HVAC_SERVICE_COLORS.gas.core}
+        detail="units connected" blocked={refrigerant.unconnectedIndoorIds.length > 0} /> : null}
+      {condensate ? <ServiceTile label="Drains" icon={Droplets} done={condensate.metrics.unitsConnected} total={condensate.metrics.unitsTotal}
+        color={HVAC_SERVICE_COLORS.drain.dot} detail="units drained" blocked={condensate.metrics.unitsConnected < condensate.metrics.unitsTotal} /> : null}
     </div>
 
-    {result.orientation?.turns.length ? <section aria-label="Units turned" data-testid="auto-route-turns" className="space-y-1 rounded-lg border border-teal-200 bg-teal-50/50 p-2">
-      <p className="flex items-center gap-1 font-semibold text-teal-900"><RotateCw size={12} aria-hidden="true" />Units turned
-        <span className="ml-auto rounded-full bg-teal-100 px-2 text-[11px]">{result.orientation.turns.length}</span></p>
-      {result.orientation.turns.map(turn => <p key={turn.unitId} className="text-[11px]" data-testid="auto-route-turn">{units.text(unitTurnText(turn))}</p>)}
-      {result.orientation.kept.length ? <p className="text-[11px] text-slate-500">Kept as placed: {result.orientation.kept.map(entry => `${entry.label} (${entry.reason})`).join('; ')}.</p> : null}
-      <p className="text-[10px] text-slate-400">Turned with the routes (one undo). A 4-way cassette throws the same air at every quarter turn; a ducted unit's collars then face its terminals.</p>
-    </section> : result.orientation?.kept.length ? <p className="text-[11px] text-slate-500" data-testid="auto-route-kept">
-      <RotateCw size={11} className="mr-1 inline" aria-hidden="true" />Not turned: {result.orientation.kept.map(entry => `${entry.label} (${entry.reason})`).join('; ')}.</p> : null}
+    {(refrigerant?.metrics || condensate || turns.length) ? <dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3 py-2 text-[11.5px]" data-testid="auto-route-totals">
+      {refrigerant?.metrics ? <><dt className="text-slate-500">Refrigerant pipe</dt><dd className="text-right font-medium tabular-nums text-slate-800">{units.fmt('length', refrigerant.metrics.pipeLengthMm / 1000, 1)}</dd>
+        <dt className="text-slate-500">Branch pairs</dt><dd className="text-right font-medium tabular-nums text-slate-800">{refrigerant.metrics.branchPairCount}</dd></> : null}
+      {condensate ? <><dt className="text-slate-500">Drain pipe</dt><dd className="text-right font-medium tabular-nums text-slate-800">{units.fmt('length', condensate.metrics.pipeLengthMm / 1000, 1)}</dd>
+        <dt className="text-slate-500">Drains pumped</dt><dd className="text-right font-medium tabular-nums text-slate-800">{condensate.metrics.pumpedUnits} of {condensate.metrics.unitsConnected}</dd></> : null}
+      {turns.length ? <><dt className="text-slate-500">Units turned</dt><dd className="text-right font-medium tabular-nums text-slate-800">{turns.length}</dd></> : null}
+    </dl> : null}
 
-    {review.issues.length > 0 && <section aria-label="Routing constraints" className="space-y-1.5">
-      <p className="flex items-center justify-between font-semibold text-slate-800">Routing constraints <span className="rounded-full bg-amber-100 px-2 text-[11px] text-amber-900">{review.issues.length}</span></p>
-      {review.issues.map(issue => <details key={issue.key} open={issue.action ? true : undefined} className="rounded-lg border border-amber-200 bg-amber-50/40 p-2">
-        <summary className="cursor-pointer font-medium text-amber-900">{issue.title}</summary>
-        <p className="mt-1.5 break-words">{units.text(issue.message)}</p>
-        {issue.action?.kind === 'fit-pump' ? <button type="button" onClick={() => fitPump(issue.action!.unitId, onRouteAgain)} data-testid="auto-route-fit-pump"
-          title="Give the unit a condensate pump (its Drain pump setting; one undo), then run Auto route again"
-          className={`${adviceButton} mr-1.5 bg-amber-600 text-white hover:bg-amber-700`}><Droplets size={12} aria-hidden="true" /> Fit a condensate pump and route again</button> : null}
-        {issue.elementIds.some(id => existingIds.has(id)) ? <button type="button" onClick={() => inspect(issue.elementIds)} className="mt-2 inline-flex items-center gap-1 rounded border border-amber-300 bg-white px-2 py-1 text-teal-800">
-          <Focus size={12} aria-hidden="true" /> Inspect objects</button>
-          : issue.elementIds.length > 0 ? <p className="mt-2 text-[11px] text-slate-500">Review these proposed routes in the drawing preview.</p> : null}
-      </details>)}
-    </section>}
+    {attentionCount || ducts ? <section aria-label="Needs attention" className="space-y-2">
+      {attentionCount ? <h3 className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-500">Needs attention
+        <span className="rounded-full bg-amber-100 px-2 text-[10.5px] leading-[18px] text-amber-900">{attentionCount}</span></h3> : null}
+      {review.capacityWarnings.map(message => <Attention key={message} title="Outdoor unit capacity" testId="auto-route-capacity">
+        <p className="break-words">{units.text(message)}</p>
+      </Attention>)}
+      {ducts ? <FarTerminalsBanner result={result} onRouteAgain={onRouteAgain} /> : null}
+      {review.issues.map(issue => <Attention key={issue.key} title={issue.title}>
+        <p className="break-words">{units.text(issue.message)}</p>
+        <div className="flex flex-wrap gap-1.5">
+          {issue.action?.kind === 'fit-pump' ? <button type="button" onClick={() => fitPump(issue.action!.unitId, onRouteAgain)} data-testid="auto-route-fit-pump"
+            title="Give the unit a condensate pump (its Drain pump setting; one undo), then run Auto route again"
+            className={`${adviceButton} bg-amber-600 text-white hover:bg-amber-700`}><Droplets size={12} aria-hidden="true" /> Fit a condensate pump and route again</button> : null}
+          {issue.elementIds.some(id => existingIds.has(id)) ? <button type="button" onClick={() => inspect(issue.elementIds)}
+            className={`${adviceButton} border border-amber-300 bg-white text-amber-900 hover:bg-amber-100`}>
+            <Focus size={12} aria-hidden="true" /> Inspect</button>
+            : issue.elementIds.length > 0 ? <p className="mt-1.5 text-[11px] text-amber-800">Shown on the drawing's preview.</p> : null}
+        </div>
+      </Attention>)}
+      {feedback?.additionalIssues.length ? <Attention title="Ducts">{feedback.additionalIssues.map(message => <p key={message}>{units.text(message)}</p>)}</Attention> : null}
+    </section> : null}
 
-    {ducts && <section data-testid="auto-route-ducts" className="space-y-1.5" aria-label="Duct layout review">
-      {feedback?.additionalIssues.length ? <div className="rounded-md bg-amber-50 p-2 text-amber-900">{feedback.additionalIssues.map(message => <p key={message}>{units.text(message)}</p>)}</div> : null}
+    {turns.length || kept.length ? <Fold title="Units turned" count={turns.length} testId="auto-route-turns">
+      {turns.map(turn => <button key={turn.unitId} type="button" className="block w-full rounded-md px-1.5 py-1 text-left text-[11.5px] hover:bg-slate-50"
+        data-testid="auto-route-turn" onPointerEnter={() => highlight(turn.unitId)} onPointerLeave={() => highlight(null)} onClick={() => showOnPlan(turn.unitId)}>
+        {units.text(unitTurnText(turn))}</button>)}
+      {kept.length ? <p className="text-[11px] text-slate-500" data-testid={turns.length ? undefined : 'auto-route-kept'}>Kept as placed: {kept.map(entry => `${entry.label} (${entry.reason})`).join('; ')}.</p> : null}
+      <p className="text-[10.5px] text-slate-400">Turned with the routes (one undo). A 4-way cassette throws the same air at every quarter turn; a ducted unit's collars then face its terminals.</p>
+    </Fold> : null}
+
+    {ducts?.units.length ? <Fold title="Ducts by unit" count={ducts.units.length} open={ducts.units.some(unit => unit.status !== 'designed')} testId="auto-route-ducts">
       {ducts.units.map(unit => {
-        const designed = unit.status === 'designed';
+        const isDesigned = unit.status === 'designed';
         const details = ductUnitReview(unit);
-        return <details key={unit.unitId} open={!designed} className={`rounded-lg border p-2 ${designed ? 'border-slate-200' : 'border-amber-200'}`}>
-          <summary className="cursor-pointer text-slate-800"><span className="font-medium">{unit.tag ?? unit.unitLabel}</span>
-            {unit.supplyTerminals !== undefined ? <span className="ml-1 text-[11px] text-slate-500" data-testid="auto-route-unit-terminals">· supply {unit.supplyTerminals} · return {unit.returnTerminals}</span> : null}
-            <span className={`ml-1.5 inline-block rounded px-1.5 text-[10px] ${designed ? 'bg-teal-50 text-teal-800' : 'bg-amber-100 text-amber-900'}`}>{designed ? 'Proposed' : 'Needs layout'}</span></summary>
-          <div className="mt-2 space-y-2">
+        return <div key={unit.unitId} className={`rounded-lg border p-2 ${isDesigned ? 'border-slate-200' : 'border-amber-200 bg-amber-50/40'}`}
+          onPointerEnter={() => highlight(unit.unitId)} onPointerLeave={() => highlight(null)}>
+          <button type="button" onClick={() => showOnPlan(unit.unitId)} className="flex w-full items-center gap-1.5 text-left" title="Show it on the plan">
+            <span className="min-w-0 flex-1 truncate font-medium text-slate-800">{unit.tag ?? unit.unitLabel}</span>
+            {unit.supplyTerminals !== undefined ? <span className="shrink-0 text-[11px] text-slate-500" data-testid="auto-route-unit-terminals">supply {unit.supplyTerminals} · return {unit.returnTerminals}</span> : null}
+            <span className={`shrink-0 rounded px-1.5 text-[10px] font-medium ${isDesigned ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>{isDesigned ? 'Proposed' : 'Needs layout'}</span>
+          </button>
+          <div className="mt-1.5 space-y-1.5">
             <UnitAdvice unit={unit} onRouteAgain={onRouteAgain} />
-            {designed && unit.services.map(service => <div key={service.service} className="flex items-start gap-2 text-[11px]">
-              <span className={`mt-1 h-2 w-3 shrink-0 rounded-sm border ${service.service === 'supply' ? 'border-blue-600 bg-blue-50' : 'border-teal-600 bg-teal-50'}`} aria-hidden="true" />
+            {isDesigned && unit.services.map(service => <div key={service.service} className="flex items-start gap-2 text-[11px]">
+              <span className="mt-1 h-2 w-3 shrink-0 rounded-sm border" style={{ borderColor: HVAC_SERVICE_COLORS[service.service === 'supply' ? 'supply' : 'return'].stroke,
+                background: HVAC_SERVICE_COLORS[service.service === 'supply' ? 'supply' : 'return'].fill }} aria-hidden="true" />
               <span><span className="font-medium capitalize">{service.service}</span> · {sizesText(service.trunk, units.system)} · {service.terminals} terminals<br /><span className="text-slate-500">{service.layout}</span></span>
             </div>)}
-            {!designed && <p className="text-[11px] text-amber-900">No valid layout found for {unit.terminalIds?.length ?? 'the selected'} terminals. Existing ducts are retained.</p>}
+            {!isDesigned && <p className="text-[11px] text-amber-900">No valid layout found for {unit.terminalIds?.length ?? 'the selected'} terminals. Existing ducts are retained.</p>}
             {details.details.map(issue => <details key={issue.key} className="rounded-md bg-amber-50 p-2">
               <summary className="cursor-pointer font-medium text-amber-900">{issue.title}</summary><p className="mt-1.5 break-words">{units.text(issue.message)}</p>
             </details>)}
-            {details.notes.length > 0 && <details className="text-[11px]"><summary className="cursor-pointer text-slate-600">{designed ? 'Design notes' : 'Layout guidance'} ({details.notes.length})</summary>
+            {details.notes.length > 0 && <details className="text-[11px]"><summary className="cursor-pointer text-slate-600">{isDesigned ? 'Design notes' : 'Layout guidance'} ({details.notes.length})</summary>
               {details.notes.map(note => <p key={note} className="mt-1.5 break-words">{units.text(note)}</p>)}</details>}
-            {designed && (unit.requiredEspPa !== null || unit.firstCost !== null) && <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] tabular-nums text-slate-500">
+            {isDesigned && (unit.requiredEspPa !== null || unit.firstCost !== null) && <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] tabular-nums text-slate-500">
               {unit.requiredEspPa !== null && <span>Pressure {units.num('pressure', unit.requiredEspPa)}{unit.maxEspPa !== null ? ` / ${units.num('pressure', unit.maxEspPa)}` : ''} {units.unit('pressure')}</span>}
               {unit.firstCost !== null && <span>Installed {formatCost(unit.firstCost, unit.currency)}</span>}
               {unit.lifeCycleCost !== null && <span>Life cycle {formatCost(unit.lifeCycleCost, unit.currency)}</span>}
             </div>}
             <button type="button" onClick={() => inspect([unit.unitId])} className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-teal-800 hover:bg-teal-50">
-              <Focus size={12} aria-hidden="true" /> Review unit settings</button>
+              <Focus size={12} aria-hidden="true" /> Unit settings</button>
           </div>
-        </details>;
+        </div>;
       })}
-    </section>}
+    </Fold> : null}
 
-    {(refrigerant?.metrics || condensate) && <div className="rounded-lg bg-slate-50 px-2.5 py-2 text-[11px]">
-      {refrigerant?.metrics && <div className="flex flex-wrap justify-between gap-x-3"><span>Refrigerant</span><span className="tabular-nums">{(refrigerant.metrics.pipeLengthMm / 1000).toFixed(1)} m · {refrigerant.metrics.branchPairCount} branch pairs</span></div>}
-      {condensate && <div className="mt-1 flex flex-wrap justify-between gap-x-3"><span>Drainage</span><span className="tabular-nums">{(condensate.metrics.pipeLengthMm / 1000).toFixed(1)} m · {condensate.metrics.unitsConnected - condensate.metrics.pumpedUnits} gravity · {condensate.metrics.pumpedUnits} pumped</span></div>}
-    </div>}
-
-    {condensate?.hopProposals.length ? <section className="space-y-2 rounded-lg border border-fuchsia-200 bg-fuchsia-50 p-2 text-fuchsia-900" aria-label="Pipe hop approvals">
-      <p className="font-medium">Pipe hops · {review.pendingHops.length} awaiting approval</p>
-      {condensate.hopProposals.map(hop => <label key={hop.key} className="flex items-start gap-2">
+    {condensate?.hopProposals.length ? <Fold title="Pipe hops" count={condensate.hopProposals.length} open={review.pendingHops.length > 0}
+      badge={review.pendingHops.length ? `${review.pendingHops.length} to approve` : undefined}>
+      {condensate.hopProposals.map(hop => <label key={hop.key} className="flex items-start gap-2 text-[11.5px]">
         <input type="checkbox" className="mt-0.5" checked={approved.includes(hop.key)} disabled={!hop.withinSoffit} onChange={() => toggleHop(hop.key)} />
         <span>Raise pipe {hop.refrigerantElementId.slice(-6)} to ≥ {Math.round(hop.requiredCentrelineZ)} mm{hop.withinSoffit ? '' : ' — insufficient soffit clearance'}</span>
       </label>)}
-    </section> : null}
+    </Fold> : null}
 
-    {review.manufacturerNotes.length > 0 && <details className="rounded-lg border border-sky-100 bg-sky-50/50 p-2">
-      <summary className="cursor-pointer font-medium text-sky-900"><Info size={13} className="mr-1 inline" aria-hidden="true" /> Manufacturer verification ({review.manufacturerNotes.length})</summary>
-      <p className="mt-1.5 text-[11px] font-medium">Preliminary sizing — model data is still required.</p>
-      {review.manufacturerNotes.map(note => <p key={note} className="mt-1.5 break-words text-[11px]">{units.text(note)}</p>)}
-      {equipmentToReview && <button type="button" onClick={() => inspect([equipmentToReview])} className="mt-2 inline-flex items-center gap-1 rounded border border-sky-200 bg-white px-2 py-1 text-teal-800">
-        <Focus size={12} aria-hidden="true" /> Review equipment data</button>}
-    </details>}
-    {review.installationNotes.length > 0 && <details className="rounded-lg border border-slate-200 p-2">
-      <summary className="cursor-pointer font-medium text-slate-700">Installation checks ({review.installationNotes.length})</summary>
-      {review.installationNotes.map(note => <p key={note} className="mt-1.5 break-words text-[11px]">{note}</p>)}
-    </details>}
+    {review.manufacturerNotes.length > 0 ? <Fold title="Maker data to confirm" count={review.manufacturerNotes.length}>
+      <p className="flex items-start gap-1.5 text-[11px] font-medium text-sky-900"><Info size={13} className="mt-[2px] shrink-0" aria-hidden="true" />Preliminary sizing: the model data is still needed.</p>
+      {review.manufacturerNotes.map(note => <p key={note} className="break-words text-[11px]">{units.text(note)}</p>)}
+      {equipmentToReview ? <button type="button" onClick={() => inspect([equipmentToReview])} className="inline-flex items-center gap-1 rounded border border-sky-200 bg-white px-2 py-1 text-[11px] text-teal-800">
+        <Focus size={12} aria-hidden="true" /> Equipment data</button> : null}
+    </Fold> : null}
+    {review.installationNotes.length > 0 ? <Fold title="Installation checks" count={review.installationNotes.length}>
+      {review.installationNotes.map(note => <p key={note} className="break-words text-[11px]">{note}</p>)}
+    </Fold> : null}
   </div>;
 }
