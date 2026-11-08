@@ -1,7 +1,7 @@
 /**
- * Which services the plan shows, to read one at a time in a dense building: ducts (with their terminals),
- * refrigerant lines, drains, and the tags (duct sizes, drain falls, levels). The design-check signs have their own
- * switch (designCheckUiStore: showOnDrawing), which the Layers menu shows too. The plan only: 3D shows everything.
+ * Which services the drawing shows, to read one at a time in a dense building: ducts (with their terminals),
+ * refrigerant lines and drains, on the plan and in 3D, and the plan's tags (duct sizes, drain falls, levels). The
+ * design-check signs have their own switch (designCheckUiStore: showOnDrawing), which the Layers menu shows too.
  * Kept in the browser as a convenience (a private window starts with every layer on).
  */
 import { create } from 'zustand';

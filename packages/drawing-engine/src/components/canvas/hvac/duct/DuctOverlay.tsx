@@ -191,6 +191,8 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
   const targetRef = useRef<SVGGElement | null>(null);
   /** Committed runs only — the draft layer draws the re-planned parent with the same run id. */
   const runsRef = useRef<SVGGElement | null>(null);
+  /** The size tags' own layer, above the refrigerant lines (so no pipe crosses their words), in the same frame. */
+  const tagLayerRef = useRef<SVGGElement | null>(null);
   /** Committed runs the draft re-draws (a branch's parent, or runs being moved), hidden meanwhile. */
   const hiddenRunsRef = useRef<ReadonlySet<string>>(new Set());
   /** Committed runs drawn faded: a turned unit's ducts, waiting for the release (a move preview), then being designed (the prop). */
@@ -251,7 +253,9 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
     if (!live.every(Number.isFinite)) return;
     liveViewportRef.current = live;
     const value = affineMatrixToSvg(fabricViewportToWorldSvgMatrix(live));
-    if (gRef.current && gRef.current.getAttribute('transform') !== value) gRef.current.setAttribute('transform', value);
+    for (const target of [gRef.current, tagLayerRef.current]) {
+      if (target && target.getAttribute('transform') !== value) target.setAttribute('transform', value);
+    }
   }, []);
 
   const ports = useMemo(() => (showPorts ? [...listAirPorts(hvacElements), ...listTerminalPorts(hvacElements)] : []), [showPorts, hvacElements]);
@@ -278,26 +282,26 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
   }, [paintPorts]);
 
   const applyHiddenRun = useCallback(() => {
-    const root = runsRef.current;
-    if (!root) return;
-    root.querySelectorAll<SVGGElement>('[data-duct-run], [data-duct-supports], [data-duct-tags]').forEach((node) => {
-      const id = node.getAttribute('data-duct-run') ?? node.getAttribute('data-duct-supports') ?? node.getAttribute('data-duct-tags') ?? '';
-      const hide = hiddenRunsRef.current.has(id) || previewHiddenRef.current.has(id);
-      if ((node.style.display === 'none') !== hide) node.style.display = hide ? 'none' : '';
-    });
+    for (const root of [runsRef.current, tagLayerRef.current]) {
+      root?.querySelectorAll<SVGGElement>('[data-duct-run], [data-duct-supports], [data-duct-tags]').forEach((node) => {
+        const id = node.getAttribute('data-duct-run') ?? node.getAttribute('data-duct-supports') ?? node.getAttribute('data-duct-tags') ?? '';
+        const hide = hiddenRunsRef.current.has(id) || previewHiddenRef.current.has(id);
+        if ((node.style.display === 'none') !== hide) node.style.display = hide ? 'none' : '';
+      });
+    }
   }, []);
 
   const applyFadedRuns = useCallback(() => {
-    const root = runsRef.current;
-    if (!root) return;
     const faded = new Set([...fadedPreviewRef.current, ...fadedPropRef.current]);
-    root.querySelectorAll<SVGGElement>('[data-duct-run], [data-duct-supports], [data-duct-tags]').forEach((node) => {
-      const id = node.getAttribute('data-duct-run') ?? node.getAttribute('data-duct-supports') ?? node.getAttribute('data-duct-tags') ?? '';
-      const opacity = faded.has(id) ? String(FADED_RUN_OPACITY) : '';
-      if (node.style.opacity === opacity) return;
-      node.style.transition = 'opacity 160ms ease-out';
-      node.style.opacity = opacity;
-    });
+    for (const root of [runsRef.current, tagLayerRef.current]) {
+      root?.querySelectorAll<SVGGElement>('[data-duct-run], [data-duct-supports], [data-duct-tags]').forEach((node) => {
+        const id = node.getAttribute('data-duct-run') ?? node.getAttribute('data-duct-supports') ?? node.getAttribute('data-duct-tags') ?? '';
+        const opacity = faded.has(id) ? String(FADED_RUN_OPACITY) : '';
+        if (node.style.opacity === opacity) return;
+        node.style.transition = 'opacity 160ms ease-out';
+        node.style.opacity = opacity;
+      });
+    }
   }, []);
 
   const setDraft = useCallback((draft: DuctOverlayDraft | null) => {
@@ -864,6 +868,16 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
     : canvasTransformToSvgMatrix(view);
 
   return (
+    <>
+    {/* The size tags above the refrigerant lines (z 8), so no pipe crosses their words; under the check signs (z 12). */}
+    <div className="absolute left-0 top-0 z-[9]" style={{ width, height, pointerEvents: 'none' }} data-testid="duct-tag-layer">
+      <svg width={width} height={height} style={{ display: 'block', pointerEvents: 'none' }}>
+        <g ref={tagLayerRef} transform={matrix}>
+          <g data-testid="duct-tags" dangerouslySetInnerHTML={{ __html: tagMarkup.committed }} />
+          <g data-testid="duct-auto-preview-tags" dangerouslySetInnerHTML={{ __html: tagMarkup.preview }} />
+        </g>
+      </svg>
+    </div>
     <div className="absolute left-0 top-0 z-[6]" style={{ width, height, pointerEvents: 'none' }} data-testid="duct-overlay">
       <svg width={width} height={height} style={{ display: 'block', pointerEvents: 'none' }}>
         <g ref={gRef} transform={matrix}>
@@ -883,12 +897,11 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
                 }}
               />
             ))}
-            <g data-testid="duct-tags" dangerouslySetInnerHTML={{ __html: tagMarkup.committed }} />
           </g>
           <AirSystemLayer analysis={airSystems} hvacElements={hvacElements} k={k} focusUnitIds={focusUnitIds}
             showAll={settings.showAirSystems} showTags={style.showTags} />
           {openEndMarkup ? <g data-testid="duct-open-ends" style={{ pointerEvents: 'none' }} dangerouslySetInnerHTML={{ __html: openEndMarkup }} /> : null}
-          <g data-testid="duct-auto-preview" dangerouslySetInnerHTML={{ __html: previewMarkup + tagMarkup.preview }} />
+          <g data-testid="duct-auto-preview" dangerouslySetInnerHTML={{ __html: previewMarkup }} />
           <g ref={networkRef} data-testid="duct-network-focus" style={{ pointerEvents: 'none' }} />
           <g ref={optionPreviewRef} data-testid="duct-option-preview" style={{ pointerEvents: 'none' }} />
           <g ref={gapWayRef} data-testid="duct-gap-way" style={{ pointerEvents: 'none' }} />
@@ -944,5 +957,6 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
         </g>
       </svg>
     </div>
+    </>
   );
 });

@@ -1,9 +1,9 @@
 'use client';
 
 /**
- * The plan's Layers menu (under the view buttons): a switch per service to read one at a time in a dense building —
- * ducts and their terminals, refrigerant lines, drains, the tags, and the design-check signs (the same switch as the
- * Design checks panel's). The plan only; Show all puts every layer back. Esc or a click outside closes it.
+ * The Layers menu (under the view buttons): a switch per service to read one at a time in a dense building — ducts and
+ * their terminals, refrigerant lines and drains (on the plan and in 3D), the tags and the design-check signs (the plan;
+ * the signs' switch is the Design checks panel's). Show all puts every layer back. Esc or a click outside closes it.
  */
 import { Type } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
@@ -43,12 +43,13 @@ export function PlanLayersMenu({ onClose }: { onClose: () => void }) {
     const away = (event: PointerEvent) => {
       if (ref.current && !ref.current.contains(event.target as Node) && !(event.target as HTMLElement)?.closest?.('[data-plan-layers-button]')) onClose();
     };
+    // (In the capture phase: the 3D view takes Esc for itself.)
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
     window.addEventListener('pointerdown', away, true);
-    window.addEventListener('keydown', escape);
+    window.addEventListener('keydown', escape, true);
     return () => {
       window.removeEventListener('pointerdown', away, true);
-      window.removeEventListener('keydown', escape);
+      window.removeEventListener('keydown', escape, true);
     };
   }, [onClose]);
   const rows: Array<{ layer: PlanLayer; label: string; hint: string; icon: ReactNode }> = [
@@ -60,17 +61,17 @@ export function PlanLayersMenu({ onClose }: { onClose: () => void }) {
     { layer: 'refrigerant', label: 'Refrigerant', hint: 'Gas and liquid lines, branch kits', icon: (
       <span className="flex flex-col gap-0.5">{line(HVAC_SERVICE_COLORS.gas.core)}{line(HVAC_SERVICE_COLORS.liquid.core)}</span>) },
     { layer: 'drains', label: 'Drains', hint: 'Condensate pipes and gullies', icon: line(HVAC_SERVICE_COLORS.drain.dot) },
-    { layer: 'tags', label: 'Tags', hint: 'Duct sizes, drain falls, levels', icon: <Type size={14} className="text-slate-500" /> },
+    { layer: 'tags', label: 'Tags', hint: 'Duct sizes, drain falls, levels (plan)', icon: <Type size={14} className="text-slate-500" /> },
   ];
   return (
     <div ref={ref} role="menu" aria-label="Plan layers" data-testid="plan-layers-menu"
       className="pointer-events-auto absolute right-3 top-[62px] z-[31] w-64 rounded-xl border border-slate-200 bg-white p-1.5 text-slate-700 shadow-xl"
       onPointerDown={(event) => event.stopPropagation()}>
-      <p className="px-2 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">Show on the plan</p>
+      <p className="px-2 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">Show</p>
       {rows.map((row) => <Row key={row.layer} label={row.label} hint={row.hint} icon={row.icon} checked={layers[row.layer]} onChange={() => toggle(row.layer)} />)}
-      <Row label="Check signs" hint="Design-check signs on the drawing" icon={<CheckGlyph level="warning" size={15} />} checked={showSigns} onChange={() => setShowSigns(!showSigns)} />
+      <Row label="Check signs" hint="Design-check signs (plan)" icon={<CheckGlyph level="warning" size={15} />} checked={showSigns} onChange={() => setShowSigns(!showSigns)} />
       <div className="mt-1 flex items-center justify-between border-t border-slate-100 px-2 pt-1.5">
-        <span className="text-[10.5px] text-slate-400">The plan only; 3D shows all.</span>
+        <span className="text-[10.5px] text-slate-400">Plan and 3D.</span>
         <button type="button" onClick={() => { showAll(); setShowSigns(true); }} disabled={allLayersOn(layers) && showSigns}
           className="rounded px-1.5 py-0.5 text-[11px] font-medium text-sky-700 hover:bg-sky-50 disabled:text-slate-300 disabled:hover:bg-transparent">Show all</button>
       </div>

@@ -2140,6 +2140,19 @@ export function DrawingCanvas({
     const shown = base.filter(element => !removed.has(element.id)).map(element => replacements.get(element.id) ?? element);
     return refrigerantCardPreview?.add?.length ? [...shown, ...refrigerantCardPreview.add] : shown;
   }, [hvacElements, pipeEditPreview, refrigerantPreview, refrigerantCardPreview]);
+  // The 3D view shows the same services (the very array while every layer is on, so the scene is not rebuilt).
+  const hvac3DElements = useMemo(() => {
+    const showDucts = planLayers.ducts || tool === "duct";
+    const showPipes = planLayers.refrigerant || tool === "refrigerant-pipe";
+    const showDrains = planLayers.drains || drainDrawing;
+    if (showDucts && showPipes && showDrains) return hvacElements;
+    return hvacElements.filter((element) => {
+      if (isDuctElement(element) || element.type === "diffuser" || element.type === "return-grille") return showDucts;
+      if (isRefrigerantPipeElementType(element.type) || element.type === "refrigerant-branch-kit") return showPipes;
+      if (isCondensatePipe(element) || element.type === "condensate-gully") return showDrains;
+      return true;
+    });
+  }, [hvacElements, planLayers.ducts, planLayers.refrigerant, planLayers.drains, tool, drainDrawing]);
   const pipeLayerElements = useMemo(() => (planLayers.refrigerant || tool === "refrigerant-pipe" ? pipeDisplayElements
     : pipeDisplayElements.filter((element) => !isRefrigerantPipeElementType(element.type) && element.type !== "refrigerant-branch-kit")),
   [planLayers.refrigerant, tool, pipeDisplayElements]);
@@ -4102,7 +4115,7 @@ export function DrawingCanvas({
           rooms={rooms}
           symbols={symbols}
           objectDefinitions={objectDefinitions}
-          hvacElements={hvacElements}
+          hvacElements={hvac3DElements}
           pipeEditPreviewElements={hybridEditPreviewElements}
           fadedRunIds={turnRedesignRunIds}
           activePipeWorkplane={activePipeWorkplane}
@@ -4396,22 +4409,20 @@ export function DrawingCanvas({
         >
           {viewStyle}
         </button>
-        {!projectionViewOnly ? (
-          <button
+        <button
             type="button"
             data-plan-layers-button
             aria-expanded={layersOpen}
             aria-haspopup="menu"
-            title="Show or hide the services on the plan"
+            title="Show or hide the services (plan and 3D)"
             onClick={() => { useDesignCheckUiStore.getState().setPanelOpen(false); setLayersOpen((open) => !open); }}
             className={`relative shrink-0 border-l border-slate-300 px-2.5 py-1 transition-colors ${layersOpen ? "bg-slate-100" : "hover:bg-slate-100"}`}
           >
             Layers
             {!allLayersOn(planLayers) ? <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-sky-500" aria-label="Some layers are hidden" /> : null}
           </button>
-        ) : null}
       </div>
-      {layersOpen && !projectionViewOnly ? <PlanLayersMenu onClose={() => setLayersOpen(false)} /> : null}
+      {layersOpen ? <PlanLayersMenu onClose={() => setLayersOpen(false)} /> : null}
 
       {developerDiagnosticsEnabled && tiltDebug && (
         <div

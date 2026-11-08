@@ -65,6 +65,7 @@ import type { SymbolDefinition } from './data/symbol-library';
 import { useSmartDrawingStore } from './store';
 import { useDrawingInteractionStore } from './store/interactionStore';
 import type { DisplayUnit, DrawingTool, PageLayout } from './types';
+import { useRightPanelWidth } from './useRightPanelWidth';
 import { safeSetLocalStorageJson } from './utils/safeBrowserStorage';
 import type { ManufacturerRuleProfile } from './vrf/rules';
 
@@ -638,6 +639,8 @@ export function SmartDrawingEditor({
   // it (the drawing keeps its place) and goes back as it was when the preview closes.
   const autoRouteReviewOpen = useAutoRouteReviewOpen();
   const [rightTab, setRightTab] = useState<'properties' | 'auto-route'>('properties');
+  // Its width: resizable by its left edge, one for Properties and one, wider, for the review (useRightPanelWidth.ts).
+  const rightPanel = useRightPanelWidth(autoRouteReviewOpen ? 'review' : 'properties');
   const panelBeforeReview = useRef<boolean | null>(null);
   useEffect(() => {
     if (autoRouteReviewOpen) {
@@ -1683,7 +1686,12 @@ export function SmartDrawingEditor({
         </button>
 
         {showRightPanel && (
-          <aside aria-label="Drawing properties" className="flex min-h-0 w-80 shrink-0 flex-col overflow-hidden border-l border-slate-200 bg-slate-50">
+          <aside aria-label="Drawing properties" className="relative flex min-h-0 shrink-0 flex-col overflow-hidden border-l border-slate-200 bg-slate-50"
+            style={{ width: rightPanel.width }} data-testid="right-panel">
+            <div role="separator" aria-orientation="vertical" aria-label="Resize the panel" aria-valuenow={rightPanel.width} tabIndex={0}
+              title="Drag to resize · double-click for the default width" data-testid="right-panel-resizer"
+              onPointerDown={rightPanel.startResize} onDoubleClick={rightPanel.reset} onKeyDown={rightPanel.onKeyDown}
+              className="absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize transition-colors hover:bg-sky-400/40 focus-visible:bg-sky-500/50 focus-visible:outline-none" />
             {autoRouteReviewOpen ? (
               <div className="flex shrink-0 items-center gap-1 border-b border-slate-200 bg-white p-1.5" role="tablist" aria-label="Right panel">
                 {(['auto-route', 'properties'] as const).map((tab) => (
