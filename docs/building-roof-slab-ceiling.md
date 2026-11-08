@@ -89,8 +89,17 @@ between." Plan `roof-look-and-drag-editing.md`, approved as recommended.
   (`buildingDrawActions.ts`).
 
 Checked: `building/buildingDrag.test.ts` (handles; corner, edge and move snaps; soffit, wall plate and ceiling level
-snaps and Ctrl; pitch from the ridge and its marks; overhang), the building tests 49 pass, lint clean, no type errors
-in the edited files. Not yet seen in the app: the dev server ran out of memory and stayed stuck.
+snaps and Ctrl; pitch from the ridge and its marks; overhang; a jitter is no edit). In the app on the user's building
+(drivers in `D:\claude-tmp-vrf-check`, the drawing put back exactly): `roof-look-peek.mjs` (the button without a roof
+and its note, the panel's choice reaching the toolbar and the 3D, 6/6) and `building-drag.mjs` (22/22: plan overhang
+600→900 with its readout and undo; a drawn slab's grips, move 1.00 m, Esc mid-drag, a click no undo step; in Iso the
+ridge 30°→45° with "Pitch 45°", Esc, undo; the wall plate down with 13 walls following; the overhang; the ceiling
+down with "void" in the readout; in a tilted view a corner on the slab's plane; a roof drawn in 3D by two corners on
+the walls' top). `building-pitch-look.mjs`: the live roof while dragging matches the roof after letting go. The dev
+hook `getBuildingHandles(partId)` gives the drivers the handles.
+
+Seen while checking: at a 30° pitch the Iso camera (about 35° up) sees the far slopes almost edge-on, as thin dark
+strips over the ridge; they are slopes, not walls (the roof has no gable walls there; from 36° up they turn away).
 
 ## Known limits (now)
 

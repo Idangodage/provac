@@ -16,6 +16,8 @@ import { Box3 } from "three";
 import { shallow } from "zustand/shallow";
 
 import { updatePartCommand } from "../building/buildingCommands";
+import { buildingHandles } from "../building/buildingDrag";
+import { resolveBuilding } from "../building/buildingModel";
 import type { ArchitecturalObjectDefinition } from "../data";
 import { useSmartDrawingStore } from "../store";
 import { useDrawingInteractionStore } from "../store/interactionStore";
@@ -1293,6 +1295,13 @@ export function DrawingCanvas({
         const clip = modelPointToWorld({ x: point.x, y: point.y }, point.z).project(camera);
         const rect = host.getBoundingClientRect();
         return { x: rect.left + ((clip.x + 1) / 2) * rect.width, y: rect.top + ((1 - clip.y) / 2) * rect.height };
+      },
+      /** A slab's, roof's or ceiling's drag handles (model mm, z up) as the plan grips and the 3D handles place them. */
+      getBuildingHandles: (partId: string) => {
+        const state = useSmartDrawingStore.getState();
+        const part = state.buildingParts.find((candidate) => candidate.id === partId);
+        return part ? buildingHandles(part, resolveBuilding(state.buildingParts, state.walls, state.rooms))
+          .map((handle) => ({ id: handle.id, kind: handle.kind, index: handle.index ?? null, motion: handle.motion, point: handle.point, outward: handle.outward ?? null })) : null;
       },
       /** Frame a model box (mm, z up) in the current 3D view, as a Fit to it would; until the scene changes, Fit keeps this box. */
       frame3D: (min: { x: number; y: number; z: number }, max: { x: number; y: number; z: number }) => {
