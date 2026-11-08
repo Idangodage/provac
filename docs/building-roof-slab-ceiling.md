@@ -67,8 +67,10 @@ beams, void map and probe), `building-draw.mjs` (draw a roof, slab and ceiling, 
 "Make the roof solid as an option, it is every time transparent; dragging should work nicely in 2D, 3D or any view
 between." Plan `roof-look-and-drag-editing.md`, approved as recommended.
 
-- **Roof look:** a **Roof** button in the view toolbar (once there is a slab or roof): Solid (the default now; a new
-  browser key so everyone starts solid), See-through, Hidden; the Layers menu shows the same. The view style takes the
+- **Roof look:** a **Roof** button in the view toolbar, always there and saying what it shows ("Roof: Solid"): Solid
+  (the default now; a new browser key so everyone starts solid), See-through, Hidden. Without a slab or roof yet, its
+  menu says where to make one (the user could not find it while the button waited for a roof). The Building panel
+  shows the same choice under its section picture ("Show the roof"), and so does the Layers menu. The view style takes the
   roof along: X-ray see-through, Wire its lines only. Every roof and slab mesh keeps both materials, so a change of look
   switches in place (`applyBuildingLook`). While services are moved or drawn (a move, the pipe, duct or drain tools),
   a solid roof is shown see-through, and solid again after.
