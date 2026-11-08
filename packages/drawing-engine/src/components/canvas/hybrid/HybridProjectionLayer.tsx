@@ -1534,6 +1534,8 @@ export function HybridProjectionLayer({
       ductPressed: DuctHit3D | null;
       /** A Shift-press on a unit or terminal: a click adds it to the selection or takes it out. */
       equipmentPressed: string | null;
+      /** A press on a slab, roof or ceiling (nothing else under the pointer): a click selects it. */
+      buildingPressed: string | null;
       lastModel: { x: number; y: number } | null;
       ghost: THREE.LineSegments | null;
       ghostBody: THREE.Object3D | null;
@@ -1552,6 +1554,7 @@ export function HybridProjectionLayer({
       pipePressedModel: null,
       ductPressed: null,
       equipmentPressed: null,
+      buildingPressed: null,
       lastModel: null,
       ghost: null,
       ghostBody: null,
@@ -2171,6 +2174,20 @@ export function HybridProjectionLayer({
       };
     };
 
+    /** The slab, roof or ceiling under the pointer (its meshes, not its lines), nearest first. */
+    const raycastBuildingPart = (point: { x: number; y: number }): string | null => {
+      const s = sceneStateRef.current;
+      if (!s || !s.buildingLayer.children.length) return null;
+      const { width: w, height: h } = viewportSize();
+      raycaster.setFromCamera(new THREE.Vector2((point.x / w) * 2 - 1, 1 - (point.y / h) * 2), controller.camera);
+      for (const hit of raycaster.intersectObject(s.buildingLayer, true)) {
+        if (!(hit.object instanceof THREE.Mesh) || !hit.object.visible) continue;
+        const id = hit.object.userData.buildingPartId as string | undefined;
+        if (id) return id;
+      }
+      return null;
+    };
+
     const raycastWallId = (point: { x: number; y: number }): string | null => {
       const s = sceneStateRef.current;
       if (!s?.wallChunk) return null;
@@ -2671,6 +2688,7 @@ export function HybridProjectionLayer({
       pickState.pipePressedModel = null;
       pickState.ductPressed = null;
       pickState.equipmentPressed = null;
+      pickState.buildingPressed = null;
       const handle = s.handleLayer.hitTest(point.x, point.y, worldToHostScreen, modelToWorldPoint);
       if (handle) {
         pickState.downHandled = true;
@@ -2744,7 +2762,18 @@ export function HybridProjectionLayer({
         return;
       }
       const wallId = raycastWallId(point);
-      if (!wallId) return; // empty space; up() clears selection
+      if (!wallId) {
+        // A slab, roof or ceiling, when nothing else is under the pointer: a click selects it.
+        const partId = raycastBuildingPart(point);
+        if (!partId) return; // empty space; up() clears selection
+        pickState.downHandled = true;
+        pickState.buildingPressed = partId;
+        pickState.pointerId = e.pointerId;
+        e.preventDefault();
+        e.stopPropagation();
+        interactionElement.setPointerCapture?.(e.pointerId);
+        return;
+      }
       pickState.downHandled = true;
       e.preventDefault();
       e.stopPropagation();
@@ -2865,6 +2894,14 @@ export function HybridProjectionLayer({
       if (pickState.equipmentPressed) {
         const pressedId = pickState.equipmentPressed;
         pickState.equipmentPressed = null;
+        releaseCapture();
+        if (Math.hypot(e.clientX - pickState.downX, e.clientY - pickState.downY) <= 4) selectWall(pressedId, e.shiftKey);
+        request();
+        return;
+      }
+      if (pickState.buildingPressed) {
+        const pressedId = pickState.buildingPressed;
+        pickState.buildingPressed = null;
         releaseCapture();
         if (Math.hypot(e.clientX - pickState.downX, e.clientY - pickState.downY) <= 4) selectWall(pressedId, e.shiftKey);
         request();

@@ -4,7 +4,7 @@
 
 "use client";
 
-import { AlignHorizontalJustifyCenter, Box, BrickWall, ChevronDown, Droplets, Fan, Layers, LayoutGrid, Move, MousePointer2, Network, RotateCw, Route, Ruler, SlidersHorizontal, Thermometer, Wind, X, type LucideIcon } from "lucide-react";
+import { AlignHorizontalJustifyCenter, Box, BrickWall, ChevronDown, Droplets, Fan, Grid3x3, Home, Layers, LayoutGrid, Move, MousePointer2, Network, RotateCw, Route, Ruler, SlidersHorizontal, Thermometer, Wind, X, type LucideIcon } from "lucide-react";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { shallow } from "zustand/shallow";
 
@@ -41,6 +41,8 @@ import {
 } from "../types/wall";
 import type { ManufacturerRuleProfile } from "../vrf/rules";
 
+import { BuildingPartEditor } from "./canvas/building/BuildingPartEditor";
+import { RoomCeilingSection } from "./canvas/building/RoomCeilingSection";
 import { AutoTurnNote } from "./canvas/hvac/AutoTurnNote";
 import { NetworkRiserUpgradeAction } from "./canvas/hvac/NetworkRiserUpgradeAction";
 import { CondensateDrainageSection } from "./canvas/hvac/condensate/CondensateDrainageSection";
@@ -4191,6 +4193,7 @@ export function PropertiesPanel({
     hvacElements,
     dimensions,
     activeTool,
+    buildingParts,
   } = useSmartDrawingStore(
     (state) => ({
       selectedElementIds: state.selectedElementIds,
@@ -4201,6 +4204,7 @@ export function PropertiesPanel({
       hvacElements: state.hvacElements,
       dimensions: state.dimensions,
       activeTool: state.activeTool,
+      buildingParts: state.buildingParts,
     }),
     shallow,
   );
@@ -4258,6 +4262,8 @@ export function PropertiesPanel({
 
   const selectedHvac = hvacElements.find((element) => selectedLookup.has(element.id));
   const selectedRoom = rooms.find((room) => selectedLookup.has(room.id));
+  const selectedBuildingPart = buildingParts.find((part) => selectedLookup.has(part.id)) ?? null;
+  const buildingTitle = selectedBuildingPart?.kind === "slab" ? "Concrete slab" : selectedBuildingPart?.kind === "roof" ? "Roof" : "Ceiling";
   const selectedWallCount = walls.filter((wall) => selectedLookup.has(wall.id)).length;
   const hvacTitle = selectedHvac?.type === "duct" ? "Duct"
     : selectedHvac?.type === "diffuser" ? "Supply terminal"
@@ -4270,11 +4276,11 @@ export function PropertiesPanel({
       : selectedHvac && ["duct", "diffuser", "return-grille"].includes(selectedHvac.type) ? Wind : Fan;
   const SelectionIcon = hasSelectedHvac ? HvacIcon
     : hasSelectedWall ? BrickWall : hasSelectedRoom ? LayoutGrid : hasSelectedObject ? Box
-      : hasSelectedDimension ? Ruler : MousePointer2;
+      : hasSelectedDimension ? Ruler : selectedBuildingPart ? (selectedBuildingPart.kind === "ceiling" ? Grid3x3 : Home) : MousePointer2;
   const selectionTitle = selectedElementIds.length > 1 ? `${selectedElementIds.length} elements selected`
     : hasSelectedHvac ? hvacTitle : hasSelectedWall ? "Wall" : hasSelectedRoom ? "Room"
-      : hasSelectedObject ? "Object" : hasSelectedDimension ? "Dimension" : "Drawing overview";
-  const hasInspector = hasSelectedWall || hasSelectedRoom || hasSelectedObject || hasSelectedHvac || hasSelectedDimension;
+      : hasSelectedObject ? "Object" : hasSelectedDimension ? "Dimension" : selectedBuildingPart ? buildingTitle : "Drawing overview";
+  const hasInspector = hasSelectedWall || hasSelectedRoom || hasSelectedObject || hasSelectedHvac || hasSelectedDimension || Boolean(selectedBuildingPart);
   const hasTool = ["wall", "partition-wall", "refrigerant-pipe", "duct", "dimension"].includes(activeTool);
   const systemItems = [
     { id: "ducts", label: "Ducts", icon: Wind, count: hvacElements.filter((element) => element.type === "duct").length, description: "Duct defaults, sizing and quantities" },
@@ -4302,7 +4308,7 @@ export function PropertiesPanel({
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700"><SelectionIcon size={18} aria-hidden="true" /></div>
         <div className="min-w-0 flex-1">
           <p className="truncate text-xs font-semibold" title={selectionTitle}>{selectionTitle}</p>
-          <p className="mt-0.5 truncate text-[11px] text-slate-500">{selectedElementIds.length ? selectedHvac?.label || selectedRoom?.name || "Canvas selection" : "No element selected"}</p>
+          <p className="mt-0.5 truncate text-[11px] text-slate-500">{selectedElementIds.length ? selectedHvac?.label || selectedRoom?.name || selectedBuildingPart?.name || "Canvas selection" : "No element selected"}</p>
         </div>
         {selectedElementIds.length > 0 && <button type="button" onClick={clearSelection} aria-label="Clear selection" title="Clear selection"
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"><X size={14} aria-hidden="true" /></button>}
@@ -4326,6 +4332,8 @@ export function PropertiesPanel({
             {hasSelectedHvac && <CollapsibleSection title="Move by" icon={Move} defaultOpen={false}><HvacMoveSection unit={propertyUnit} /></CollapsibleSection>}
             {hasTurnableHvac && <CollapsibleSection title="Rotate" icon={RotateCw} defaultOpen={false}><HvacRotateSection /></CollapsibleSection>}
             {hasSelectedRoom && <CollapsibleSection title="Room properties" icon={LayoutGrid}><RoomSection propertyUnit={propertyUnit} /></CollapsibleSection>}
+            {selectedRoom && selectedElementIds.length === 1 && <CollapsibleSection title="Ceiling" icon={Grid3x3}><RoomCeilingSection roomId={selectedRoom.id} /></CollapsibleSection>}
+            {selectedBuildingPart && <CollapsibleSection title={`${buildingTitle} properties`} icon={selectedBuildingPart.kind === "ceiling" ? Grid3x3 : Home}><BuildingPartEditor part={selectedBuildingPart} showHeader={false} /></CollapsibleSection>}
             {(hasSelectedDimension || activeTool === "dimension") && <CollapsibleSection title={hasSelectedDimension ? "Dimension properties" : "Dimension tool"} icon={Ruler}><DimensionSection /></CollapsibleSection>}
             {selectedWallCount > 1 && <CollapsibleSection title="Align selected walls" icon={AlignHorizontalJustifyCenter}><SelectionAlignSection /></CollapsibleSection>}
             {(activeTool === "wall" || activeTool === "partition-wall") && <CollapsibleSection title="Wall tool" icon={BrickWall}><WallToolSection /></CollapsibleSection>}

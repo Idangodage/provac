@@ -74,6 +74,7 @@ import {
   type BoardUnit,
 } from "./canvas/board";
 import { BuildingOverlay, type BuildingOverlayHandle } from "./canvas/building/BuildingOverlay";
+import { useBuildingDrawStore } from "./canvas/building/buildingDrawStore";
 import { clientPointToWorldFromFabricViewport, worldToScreenFromFabricViewport, type FabricViewportMatrix } from "./canvas/coordinateTransform";
 import { useCondensateLiveValidation } from "./canvas/hooks/useCondensateLiveValidation";
 import { useDuctLiveValidation } from "./canvas/hooks/useDuctLiveValidation";
@@ -2185,6 +2186,11 @@ export function DrawingCanvas({
   useEffect(() => {
     if (drainToolArmed && projectionViewOnly) setCameraView("plan");
   }, [drainToolArmed]);
+  // Slabs, roofs and ceiling zones are drawn on the plan: a drawing started in a 3D view turns it back to the plan.
+  const buildingDrawKind = useBuildingDrawStore((state) => state.kind);
+  useEffect(() => {
+    if (buildingDrawKind && projectionViewOnly) setCameraView("plan");
+  }, [buildingDrawKind]);
   const fitCameraContent = useCallback(() => {
     hybridControllerRef.current?.fitContent(undefined, true);
   }, []);
@@ -3945,6 +3951,7 @@ export function DrawingCanvas({
             showVoidMap={showVoidMap}
             showTags={planLayers.tags}
             interactive={tool === "select" && !projectionViewOnly && !isSpacePressed}
+            canDraw={!projectionViewOnly}
             onSelect={setSelectedIds}
           />
           <DuctOverlay
