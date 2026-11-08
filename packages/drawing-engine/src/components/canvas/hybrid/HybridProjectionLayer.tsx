@@ -18,9 +18,12 @@ import {
   resolveWallVisualStyle,
   type WallVisualStyle,
 } from "../../../attributes";
+import { drainControlSide } from "../../../building/buildingHvac";
+import { resolveBuilding } from "../../../building/buildingModel";
 import type { ArchitecturalObjectDefinition } from "../../../data";
 import { useSmartDrawingStore } from "../../../store";
 import type {
+  BuildingPart,
   HvacElement,
   Point2D,
   Room,
@@ -43,6 +46,7 @@ import {
 import { resolveViewManipulationPolicy, type InteractionViewMode } from "../../../vrf/interaction/view-manipulation-policy";
 import { solveWallList } from "../../../wallcore/solvedWalls";
 import { computeBoardGridSteps } from "../board/boardGridMath";
+import { buildBuildingScene, type RoofLook } from "../building3d/buildingMeshes";
 import { useDuctNetworkFocusStore, type DuctNetworkFocus } from "../hvac/duct/ductNetworkFocusStore";
 import { domainOf, focusId, useDuctSegmentUiStore, type DuctSegmentFocus } from "../hvac/duct/ductSegmentUiStore";
 import type { DuctDesignSettings } from "../hvac/duct/ductSettings";
@@ -218,6 +222,12 @@ export interface HybridProjectionLayerProps {
   fadedRunIds?: readonly string[];
   /** Disable legacy mesh grips when the shared pipe gizmo owns editing. */
   showPipeEditHandles?: boolean;
+  /**
+   * Slabs, roofs and ceilings, with what the Layers menu shows of them. The HVAC
+   * here is the whole drawing's (the ceilings' openings and access panels follow
+   * every unit and terminal, whatever the HVAC layers show).
+   */
+  building?: { parts: BuildingPart[]; hvacElements: HvacElement[]; showRoof: boolean; roofLook: RoofLook; showCeiling: boolean };
   onWebglUnavailable?: () => void;
   /** Called each time the renderer is created and drawing again: on mount, and after a lost WebGL context is restored. */
   onWebglAvailable?: () => void;
@@ -276,6 +286,8 @@ type SceneState = {
   surfaceLayer: THREE.Group;
   root: THREE.Group;
   architectureLayer: THREE.Group;
+  /** Slabs, roofs and ceilings (rises with the walls). */
+  buildingLayer: THREE.Group;
   hvacScene: ReturnType<typeof createHybridHvacScene<THREE.Group>>;
   /** Tight world-space bounds for camera depth clipping (ground grid excluded). */
   contentBounds: THREE.Box3;
@@ -876,6 +888,9 @@ function createSceneState(canvas: HTMLCanvasElement): SceneState {
   const architectureLayer = new THREE.Group();
   architectureLayer.name = "hybrid-architecture";
   root.add(architectureLayer);
+  const buildingLayer = new THREE.Group();
+  buildingLayer.name = "hybrid-building-parts";
+  root.add(buildingLayer);
   const hvacScene = createHybridHvacScene<THREE.Group>({
     build: (element, context) => {
       const mesh = buildHvacElementMesh(element, context);
@@ -923,6 +938,7 @@ function createSceneState(canvas: HTMLCanvasElement): SceneState {
     surfaceLayer,
     root,
     architectureLayer,
+    buildingLayer,
     hvacScene,
     contentBounds: new THREE.Box3(),
     committedContentBounds: new THREE.Box3(),
@@ -1203,6 +1219,7 @@ export function HybridProjectionLayer({
   pipeEditPreviewElements = null,
   fadedRunIds = NO_FADED_RUNS,
   showPipeEditHandles = true,
+  building,
   onWebglUnavailable,
   onWebglAvailable,
   selectedIds,
@@ -3369,6 +3386,31 @@ export function HybridProjectionLayer({
     walls,
     schedulePreviewRebuild,
   ]);
+
+  // Slabs, roofs and ceilings: rebuilt when the parts, the walls and rooms they follow, the units their ceilings
+  // open for, the selection or the Layers menu change.
+  const buildingParts = building?.parts;
+  const buildingHvac = building?.hvacElements;
+  const showRoof = building?.showRoof ?? true;
+  const roofLook = building?.roofLook ?? "see-through";
+  const showCeiling = building?.showCeiling ?? true;
+  useEffect(() => {
+    const sceneState = sceneStateRef.current;
+    if (!sceneState) return;
+    clearGroup(sceneState.buildingLayer);
+    if (buildingParts?.length) {
+      const resolved = resolveBuilding(buildingParts, walls, rooms);
+      sceneState.buildingLayer.add(buildBuildingScene(resolved, {
+        showRoof, roofLook, showCeiling,
+        hvacElements: buildingHvac ?? [],
+        selectedIds: new Set(selectedIds ?? []),
+        controlSide: drainControlSide,
+      }));
+    }
+    refreshSceneContentBounds(sceneState, true);
+    controllerRef.current?.setContentBounds(sceneState.contentBounds);
+    requestFrameRef.current?.();
+  }, [interactionElement, rendererRevision, buildingParts, buildingHvac, showRoof, roofLook, showCeiling, walls, rooms, selectedIds]);
 
   useEffect(() => {
     const sceneState = sceneStateRef.current;

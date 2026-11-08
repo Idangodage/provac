@@ -94,11 +94,11 @@ export interface CeilingSystemInfo {
 
 export const CEILING_SYSTEMS: readonly CeilingSystemInfo[] = [
   {
-    id: 'tile-600', label: 'Lay-in tiles 600 × 600 (2 ft)', short: 'Tiles 600 × 600', depthMm: 40, clearAboveMm: 75,
+    id: 'tile-600', label: 'Lay-in tiles 600 × 600 (2 ft)', short: 'Tiles 600', depthMm: 40, clearAboveMm: 75,
     moduleMm: [600, 600], needsAccessPanels: false, color: '#f4f4f1', lineColor: '#9aa3ad',
   },
   {
-    id: 'tile-600x1200', label: 'Lay-in tiles 600 × 1200 (2 × 4 ft)', short: 'Tiles 600 × 1200', depthMm: 40, clearAboveMm: 75,
+    id: 'tile-600x1200', label: 'Lay-in tiles 600 × 1200 (2 × 4 ft)', short: 'Tiles 600×1200', depthMm: 40, clearAboveMm: 75,
     moduleMm: [1200, 600], needsAccessPanels: false, color: '#f4f4f1', lineColor: '#9aa3ad',
   },
   {
@@ -106,7 +106,7 @@ export const CEILING_SYSTEMS: readonly CeilingSystemInfo[] = [
     moduleMm: [200, 0], needsAccessPanels: true, color: '#f7f7f5', lineColor: '#b6bcc3',
   },
   {
-    id: 'board', label: 'Ceiling board, flush, painted white', short: 'Board (flush)', depthMm: 65, clearAboveMm: 50,
+    id: 'board', label: 'Ceiling board, flush, painted white', short: 'Board', depthMm: 65, clearAboveMm: 50,
     moduleMm: [1200, 2400], needsAccessPanels: true, color: '#fbfbfa', lineColor: '#d5d9de',
   },
   {
@@ -140,6 +140,8 @@ export const BUILDING_DEFAULTS = {
 export interface BuildingScenario {
   id: BuildingScenarioId;
   title: string;
+  /** The card's short name. */
+  short: string;
   hint: string;
   /** What covers the building. */
   cover: 'slab' | 'roof' | 'slab-and-roof' | 'none';
@@ -148,14 +150,14 @@ export interface BuildingScenario {
 }
 
 export const BUILDING_SCENARIOS: readonly BuildingScenario[] = [
-  { id: 'slab-tiles', title: 'Concrete slab + tile ceiling', hint: 'Offices: services between 600 × 600 tiles and the slab', cover: 'slab', ceiling: 'tile-600' },
-  { id: 'slab-board', title: 'Concrete slab + board ceiling', hint: 'Flush painted ceiling, access panels under the units', cover: 'slab', ceiling: 'board' },
-  { id: 'slab-exposed', title: 'Concrete slab, no ceiling', hint: 'Services exposed under the slab', cover: 'slab', ceiling: 'open' },
-  { id: 'clay-roof-board', title: 'Clay tile roof + board ceiling', hint: 'Houses: hip roof at 30°, painted board ceiling', cover: 'roof', roof: { covering: 'clay-tile', form: 'hip' }, ceiling: 'board' },
-  { id: 'metal-roof-tiles', title: 'Metal sheet roof + tile ceiling', hint: 'Gable metal roof at 10° on purlins, 600 × 600 tiles', cover: 'roof', roof: { covering: 'metal-sheet', form: 'gable' }, ceiling: 'tile-600' },
-  { id: 'fibre-roof-strips', title: 'Fibre-cement roof + strip ceiling', hint: 'Asbestos-cement sheet gable at 18°, strip ceiling', cover: 'roof', roof: { covering: 'fibre-cement-sheet', form: 'gable' }, ceiling: 'strip' },
-  { id: 'slab-under-roof', title: 'Slab with a roof over it', hint: 'Concrete slab, a clay tile roof above it', cover: 'slab-and-roof', roof: { covering: 'clay-tile', form: 'hip' }, ceiling: 'board' },
-  { id: 'custom', title: 'Custom', hint: 'Draw slabs, roofs and ceiling zones yourself', cover: 'none', ceiling: 'board' },
+  { id: 'slab-tiles', short: 'Slab + tiles', title: 'Concrete slab + tile ceiling', hint: 'Offices: services between 600 × 600 tiles and the slab', cover: 'slab', ceiling: 'tile-600' },
+  { id: 'slab-board', short: 'Slab + board', title: 'Concrete slab + board ceiling', hint: 'Flush painted ceiling, access panels under the units', cover: 'slab', ceiling: 'board' },
+  { id: 'slab-exposed', short: 'Slab, exposed', title: 'Concrete slab, no ceiling', hint: 'Services exposed under the slab', cover: 'slab', ceiling: 'open' },
+  { id: 'clay-roof-board', short: 'Clay roof + board', title: 'Clay tile roof + board ceiling', hint: 'Houses: hip roof at 30°, painted board ceiling', cover: 'roof', roof: { covering: 'clay-tile', form: 'hip' }, ceiling: 'board' },
+  { id: 'metal-roof-tiles', short: 'Metal roof + tiles', title: 'Metal sheet roof + tile ceiling', hint: 'Gable metal roof at 10° on purlins, 600 × 600 tiles', cover: 'roof', roof: { covering: 'metal-sheet', form: 'gable' }, ceiling: 'tile-600' },
+  { id: 'fibre-roof-strips', short: 'Fibre-cement + strips', title: 'Fibre-cement roof + strip ceiling', hint: 'Asbestos-cement sheet gable at 18°, strip ceiling', cover: 'roof', roof: { covering: 'fibre-cement-sheet', form: 'gable' }, ceiling: 'strip' },
+  { id: 'slab-under-roof', short: 'Slab + roof over', title: 'Slab with a roof over it', hint: 'Concrete slab, a clay tile roof above it', cover: 'slab-and-roof', roof: { covering: 'clay-tile', form: 'hip' }, ceiling: 'board' },
+  { id: 'custom', short: 'Custom', title: 'Custom', hint: 'Draw slabs, roofs and ceiling zones yourself', cover: 'none', ceiling: 'board' },
 ];
 
 export function buildingScenario(id: BuildingScenarioId): BuildingScenario {

@@ -34,14 +34,15 @@ describe('a gable roof', () => {
     expect(g.ridgeMm).toBeCloseTo(3000 + 3000 * T30, 3);
   });
 
-  it('has two faces, one ridge along its length, two eaves and two verges', () => {
+  it('has two faces, one ridge along its length, two eaves and four verges', () => {
     expect(g.faces).toHaveLength(2);
     expect(count(g, 'ridge')).toBe(1);
     const ridge = g.lines.find((line) => line.kind === 'ridge')!;
     expect(Math.abs(ridge.a.y - 3000)).toBeLessThan(1);
     expect(Math.abs(ridge.b.x - ridge.a.x)).toBeCloseTo(10000, 0);
     expect(count(g, 'eave')).toBe(2);
-    expect(count(g, 'verge')).toBe(2);
+    expect(count(g, 'verge')).toBe(4);
+    expect(g.lines.find((line) => line.kind === 'ridge')!.faces.sort()).toEqual([0, 1]);
     expect(count(g, 'hip')).toBe(0);
   });
 

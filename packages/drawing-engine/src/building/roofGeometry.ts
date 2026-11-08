@@ -57,6 +57,8 @@ export interface RoofLine {
   a: Point2D;
   b: Point2D;
   kind: RoofLineKind;
+  /** The faces it bounds (indices into the roof's faces): two for a ridge, hip or valley, one for an eave or verge. */
+  faces: number[];
 }
 
 /** A gable-end wall: along the outline edge a→b, from the wall plate up to the roof's underside. */
@@ -315,7 +317,7 @@ function roofLines(faces: readonly RoofFace[]): RoofLine[] {
       const into = { x: mid.x - dir.y * 50, y: mid.y + dir.x * 50 };
       const rise = z(e.face, into) - z(e.face, mid);
       const level = Math.abs(z(e.face, pa) - z(e.face, pb)) < 1;
-      lines.push({ a: pa, b: pb, kind: rise < -1e-6 ? (level ? 'ridge' : 'hip') : 'valley' });
+      lines.push({ a: pa, b: pb, kind: rise < -1e-6 ? (level ? 'ridge' : 'hip') : 'valley', faces: [e.face, other] });
     }
     // Free stretches: eaves (level) or verges (sloping).
     let cursor = 0;
@@ -328,15 +330,15 @@ function roofLines(faces: readonly RoofFace[]): RoofLine[] {
     for (const [lo, hi] of free) {
       const pa = { x: e.a.x + dir.x * lo, y: e.a.y + dir.y * lo };
       const pb = { x: e.a.x + dir.x * hi, y: e.a.y + dir.y * hi };
-      lines.push({ a: pa, b: pb, kind: Math.abs(z(e.face, pa) - z(e.face, pb)) < 1 ? 'eave' : 'verge' });
+      lines.push({ a: pa, b: pb, kind: Math.abs(z(e.face, pa) - z(e.face, pb)) < 1 ? 'eave' : 'verge', faces: [e.face] });
     }
   }
   return mergeLines(lines);
 }
 
 /**
- * Joins collinear touching eaves, verges and ridges (a face split by a seam leaves its eave in pieces). Hips and
- * valleys stay apart: a pyramid's opposite hips are collinear but two lines.
+ * Joins collinear touching eaves and ridges (a face split by a seam leaves its eave in pieces). Hips, valleys and
+ * verges stay apart: a pyramid's opposite hips are collinear but two lines, a gable's verges rise and fall.
  */
 function mergeLines(lines: RoofLine[]): RoofLine[] {
   const out: RoofLine[] = [];
@@ -345,7 +347,8 @@ function mergeLines(lines: RoofLine[]): RoofLine[] {
     if (used.has(i)) continue;
     let { a, b } = lines[i]!;
     const kind = lines[i]!.kind;
-    let grown = kind !== 'hip' && kind !== 'valley';
+    const faces = new Set(lines[i]!.faces);
+    let grown = kind === 'eave' || kind === 'ridge';
     while (grown) {
       grown = false;
       for (let j = 0; j < lines.length; j += 1) {
@@ -359,11 +362,12 @@ function mergeLines(lines: RoofLine[]): RoofLine[] {
         else if (near(l.a, a)) a = l.b;
         else continue;
         used.add(j);
+        l.faces.forEach((face) => faces.add(face));
         grown = true;
       }
     }
     used.add(i);
-    out.push({ a, b, kind });
+    out.push({ a, b, kind, faces: [...faces] });
   }
   return out;
 }

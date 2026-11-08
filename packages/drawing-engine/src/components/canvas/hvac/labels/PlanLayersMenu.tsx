@@ -3,11 +3,13 @@
 /**
  * The Layers menu (under the view buttons): a switch per service to read one at a time in a dense building — ducts and
  * their terminals, refrigerant lines and drains (on the plan and in 3D), the tags and the design-check signs (the plan;
- * the signs' switch is the Design checks panel's). Show all puts every layer back. Esc or a click outside closes it.
+ * the signs' switch is the Design checks panel's); with slabs, roofs or ceilings drawn, the roof and slab (see-through
+ * or solid in 3D) and the ceilings. Show all puts every layer back. Esc or a click outside closes it.
  */
 import { Type } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 
+import { useSmartDrawingStore } from '../../../../store';
 import { CheckGlyph } from '../checks/CheckGlyph';
 import { useDesignCheckUiStore } from '../checks/designCheckUiStore';
 import { HVAC_SERVICE_COLORS } from '../hvacServiceColors';
@@ -36,6 +38,11 @@ export function PlanLayersMenu({ onClose }: { onClose: () => void }) {
   const layers = usePlanLayersStore((state) => state.layers);
   const toggle = usePlanLayersStore((state) => state.toggle);
   const showAll = usePlanLayersStore((state) => state.showAll);
+  const roofLook = usePlanLayersStore((state) => state.roofLook);
+  const setRoofLook = usePlanLayersStore((state) => state.setRoofLook);
+  const voidMap = usePlanLayersStore((state) => state.voidMap);
+  const setVoidMap = usePlanLayersStore((state) => state.setVoidMap);
+  const hasBuilding = useSmartDrawingStore((state) => state.buildingParts.length > 0);
   const showSigns = useDesignCheckUiStore((state) => state.showOnDrawing);
   const setShowSigns = useDesignCheckUiStore((state) => state.setShowOnDrawing);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -63,12 +70,35 @@ export function PlanLayersMenu({ onClose }: { onClose: () => void }) {
     { layer: 'drains', label: 'Drains', hint: 'Condensate pipes and gullies', icon: line(HVAC_SERVICE_COLORS.drain.dot) },
     { layer: 'tags', label: 'Tags', hint: 'Duct sizes, drain falls, levels (plan)', icon: <Type size={14} className="text-slate-500" /> },
   ];
+  const buildingRows: Array<{ layer: PlanLayer; label: string; hint: string; icon: ReactNode }> = hasBuilding ? [
+    { layer: 'roof', label: 'Roof & slab', hint: 'Roofs, slabs and beams', icon: (
+      <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true"><path d="M2 8 L10 2 L18 8" fill="none" stroke="#b5532e" strokeWidth="2" strokeLinejoin="round" /><rect x="4" y="8" width="12" height="5" fill="#c9c8c3" /></svg>) },
+    { layer: 'ceiling', label: 'Ceiling', hint: 'Grid, strips, access panels', icon: (
+      <svg width="18" height="14" viewBox="0 0 18 14" aria-hidden="true"><rect x="1" y="1" width="16" height="12" fill="#f4f4f1" stroke="#9aa3ad" /><path d="M7 1 V13 M12 1 V13 M1 7 H17" stroke="#9aa3ad" /></svg>) },
+  ] : [];
   return (
     <div ref={ref} role="menu" aria-label="Plan layers" data-testid="plan-layers-menu"
       className="pointer-events-auto absolute right-3 top-[62px] z-[31] w-64 rounded-xl border border-slate-200 bg-white p-1.5 text-slate-700 shadow-xl"
       onPointerDown={(event) => event.stopPropagation()}>
       <p className="px-2 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">Show</p>
       {rows.map((row) => <Row key={row.layer} label={row.label} hint={row.hint} icon={row.icon} checked={layers[row.layer]} onChange={() => toggle(row.layer)} />)}
+      {buildingRows.length ? <p className="mt-1 border-t border-slate-100 px-2 pb-1 pt-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">Building</p> : null}
+      {buildingRows.map((row) => <Row key={row.layer} label={row.label} hint={row.hint} icon={row.icon} checked={layers[row.layer]} onChange={() => toggle(row.layer)} />)}
+      {buildingRows.length && layers.roof ? (
+        <div className="flex items-center gap-1 px-2 pb-1 pl-[42px]" role="radiogroup" aria-label="Roof and slab in 3D">
+          {(['see-through', 'solid'] as const).map((value) => (
+            <button key={value} type="button" role="radio" aria-checked={roofLook === value} onClick={() => setRoofLook(value)}
+              className={`rounded px-1.5 py-0.5 text-[10.5px] ${roofLook === value ? 'bg-sky-600 text-white' : 'text-slate-500 hover:bg-slate-100'}`}>
+              {value === 'see-through' ? 'See-through' : 'Solid'}
+            </button>
+          ))}
+          <span className="text-[10px] text-slate-400">in 3D</span>
+        </div>
+      ) : null}
+      {buildingRows.length ? (
+        <Row label="Void depth map" hint="Usable depth over the ceilings (plan)" checked={voidMap} onChange={() => setVoidMap(!voidMap)}
+          icon={<span className="flex gap-px" aria-hidden="true"><span className="h-3 w-1.5 rounded-sm bg-red-500" /><span className="h-3 w-1.5 rounded-sm bg-amber-500" /><span className="h-3 w-1.5 rounded-sm bg-green-500" /></span>} />
+      ) : null}
       <Row label="Check signs" hint="Design-check signs (plan)" icon={<CheckGlyph level="warning" size={15} />} checked={showSigns} onChange={() => setShowSigns(!showSigns)} />
       <div className="mt-1 flex items-center justify-between border-t border-slate-100 px-2 pt-1.5">
         <span className="text-[10.5px] text-slate-400">Plan and 3D.</span>

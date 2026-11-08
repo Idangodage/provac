@@ -44,6 +44,7 @@ import {
   CoordinatesDisplay,
   AcEquipmentPanel,
 } from './components';
+import { BuildingPanel } from './components/canvas/building/BuildingPanel';
 import { AutoRouteReview, OPEN_AUTO_ROUTE_REVIEW_EVENT, useAutoRouteReviewHostStore, useAutoRouteReviewOpen } from './components/canvas/hvac/AutoRouteReviewPanel';
 import { useAirSystemUiStore } from './components/canvas/hvac/duct/airSystemUiStore';
 import { UnitDesignPanel } from './components/canvas/hvac/unit/UnitDesignPanel';
@@ -1530,6 +1531,8 @@ export function SmartDrawingEditor({
                           ))}
                         </div>
                       </div>
+
+                      <BuildingPanel readOnly={readOnly} />
 
                       <div className="rounded-xl border border-amber-200/80 bg-white/80 p-2.5">
                         <div className="mb-2 flex items-center justify-between">

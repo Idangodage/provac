@@ -73,6 +73,7 @@ import {
   cycleBoardUnit,
   type BoardUnit,
 } from "./canvas/board";
+import { BuildingOverlay, type BuildingOverlayHandle } from "./canvas/building/BuildingOverlay";
 import { clientPointToWorldFromFabricViewport, worldToScreenFromFabricViewport, type FabricViewportMatrix } from "./canvas/coordinateTransform";
 import { useCondensateLiveValidation } from "./canvas/hooks/useCondensateLiveValidation";
 import { useDuctLiveValidation } from "./canvas/hooks/useDuctLiveValidation";
@@ -433,6 +434,7 @@ export function DrawingCanvas({
   const sectionLineRendererRef = useRef<SectionLineRenderer | null>(null);
   const hvacRendererRef = useRef<HvacPlanRenderer | null>(null);
   const ductOverlayRef = useRef<DuctOverlayHandle | null>(null);
+  const buildingOverlayRef = useRef<BuildingOverlayHandle | null>(null);
   const zoomRef = useRef(1);
   const panOffsetRef = useRef<Point2D>({ x: 0, y: 0 });
   // Smooth view transform sync: one store update per frame for zoom/pan.
@@ -938,8 +940,8 @@ export function DrawingCanvas({
       },
       /** Speed checks: a scene and its settings as saved, put in as they are (not undoable: a driver puts back what it read). */
       readScene: () => {
-        const { hvacElements: elements, walls, rooms, pipeRoutingSettings, ductSettings, condensateSettings } = useSmartDrawingStore.getState();
-        return { hvacElements: elements, walls, rooms, pipeRoutingSettings, ductSettings, condensateSettings };
+        const { hvacElements: elements, walls, rooms, pipeRoutingSettings, ductSettings, condensateSettings, buildingParts: parts, buildingSettings } = useSmartDrawingStore.getState();
+        return { hvacElements: elements, walls, rooms, pipeRoutingSettings, ductSettings, condensateSettings, buildingParts: parts, buildingSettings };
       },
       loadScene: (scene: Record<string, unknown>) => useSmartDrawingStore.setState(scene as never),
       /** Records the drawing as it is now as an undo step (after loadScene, so an Undo test goes back to the scene loaded). */
@@ -2129,6 +2131,13 @@ export function DrawingCanvas({
   const [activePipeWorkplane, setActivePipeWorkplane] = useState<PipeDrawingPlane | null>(null);
   // The plan's layers (the Layers menu): a service off is not drawn on the plan (its own tool still shows it).
   const planLayers = usePlanLayersStore((state) => state.layers);
+  const roofLook = usePlanLayersStore((state) => state.roofLook);
+  const showVoidMap = usePlanLayersStore((state) => state.voidMap);
+  const buildingParts = useSmartDrawingStore((state) => state.buildingParts);
+  // Slabs, roofs and ceilings in 3D, as the Layers menu shows them (the ceilings open for every unit and terminal).
+  const hybridBuilding = useMemo(() => ({
+    parts: buildingParts, hvacElements, showRoof: planLayers.roof, roofLook, showCeiling: planLayers.ceiling,
+  }), [buildingParts, hvacElements, planLayers.roof, planLayers.ceiling, roofLook]);
   const [layersOpen, setLayersOpen] = useState(false);
   const ductSettingsShown = useMemo(() => (planLayers.tags ? ductSettings : { ...ductSettings, showSizeTags: false }), [planLayers.tags, ductSettings]);
   const pipeDisplayElements = useMemo(() => {
@@ -2257,6 +2266,7 @@ export function DrawingCanvas({
         pipeStudioOverlayRef.current?.syncViewTransform(nextViewport);
         condensateOverlayRef.current?.syncViewTransform(nextViewport);
         ductOverlayRef.current?.syncViewTransform(nextViewport);
+        buildingOverlayRef.current?.syncViewTransform(nextViewport);
         if (synchronousPaint) canvas.renderAll();
         else {
           hybridPlanPaintPendingRef.current = true;
@@ -3400,6 +3410,7 @@ export function DrawingCanvas({
         pipeStudioOverlayRef.current?.syncViewTransform(vpt);
         condensateOverlayRef.current?.syncViewTransform(vpt);
         ductOverlayRef.current?.syncViewTransform(vpt);
+        buildingOverlayRef.current?.syncViewTransform(vpt);
       }
     };
     canvas.on("after:render", syncOverlayViewTransform);
@@ -3918,6 +3929,24 @@ export function DrawingCanvas({
             setProcessingStatus={setProcessingStatus}
             setSelectedIds={setSelectedIds}
           />
+          <BuildingOverlay
+            ref={buildingOverlayRef}
+            width={hostWidth}
+            height={hostHeight}
+            viewportZoom={viewportZoom}
+            panOffset={panOffset}
+            walls={walls}
+            rooms={rooms}
+            parts={buildingParts}
+            hvacElements={hvacElements}
+            selectedIds={selectedIds}
+            showRoof={planLayers.roof}
+            showCeiling={planLayers.ceiling}
+            showVoidMap={showVoidMap}
+            showTags={planLayers.tags}
+            interactive={tool === "select" && !projectionViewOnly && !isSpacePressed}
+            onSelect={setSelectedIds}
+          />
           <DuctOverlay
             ref={ductOverlayRef}
             enabled={planLayers.ducts || tool === "duct"}
@@ -4116,6 +4145,7 @@ export function DrawingCanvas({
           symbols={symbols}
           objectDefinitions={objectDefinitions}
           hvacElements={hvac3DElements}
+          building={hybridBuilding}
           pipeEditPreviewElements={hybridEditPreviewElements}
           fadedRunIds={turnRedesignRunIds}
           activePipeWorkplane={activePipeWorkplane}
