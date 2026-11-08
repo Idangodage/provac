@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { BuildingPart, Room, Wall } from '../types';
 
 import { defaultCeiling, defaultRoof, defaultSlab } from './buildingCatalog';
-import { applyHandleDrag, buildingHandles, snapLevels, type BuildingHandle, type DragContext } from './buildingDrag';
+import { applyHandleDrag, buildingHandles, changesPart, snapLevels, type BuildingHandle, type DragContext } from './buildingDrag';
 import { resolveBuilding } from './buildingModel';
 
 const rect = (x0: number, y0: number, x1: number, y1: number) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
@@ -102,5 +102,17 @@ describe('snap levels', () => {
   it('the walls\' tops, the faces and the parts\' own levels, once each', () => {
     const slab: BuildingPart = { ...defaultSlab('roof'), id: 's', name: 's', source: { kind: 'building' } };
     expect(snapLevels({ wallTops: [3000, 3000.2], faces: [2400], parts: [slab] })).toEqual([2400, 3000]);
+  });
+});
+
+describe('an edit or not', () => {
+  const slab: BuildingPart = { ...defaultSlab('roof'), edgeMm: 0, id: 's', name: 'Slab', source: drawn(9800, 5900) };
+
+  it('a jitter that snaps back to where the corner was is not an edit; a real move is', () => {
+    const corner = handle(slab, 'corner', 2);
+    const back = applyHandleDrag(slab, corner, drag(corner, 3, -2, 0), ctx({ snapPoints: [{ x: 9800, y: 5900 }] }))!;
+    expect(changesPart(slab, back.updates)).toBe(false);
+    const moved = applyHandleDrag(slab, corner, drag(corner, 120, 80, 0), ctx())!;
+    expect(changesPart(slab, moved.updates)).toBe(true);
   });
 });

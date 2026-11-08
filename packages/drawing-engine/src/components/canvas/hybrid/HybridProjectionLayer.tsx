@@ -19,7 +19,7 @@ import {
   type WallVisualStyle,
 } from "../../../attributes";
 import { newPart } from "../../../building/buildingCommands";
-import { applyHandleDrag, buildingHandles, snapLevels, type BuildingHandle, type DragResult as BuildingDragResult } from "../../../building/buildingDrag";
+import { applyHandleDrag, buildingHandles, changesPart, snapLevels, type BuildingHandle, type DragResult as BuildingDragResult } from "../../../building/buildingDrag";
 import { drainControlSide } from "../../../building/buildingHvac";
 import { envelopeAt, resolveBuilding } from "../../../building/buildingModel";
 import { normalizeBuildingPart } from "../../../building/buildingNormalize";
@@ -2668,7 +2668,7 @@ export function HybridProjectionLayer({
       pickState.buildingDrag = null;
       showBuildingReadout(null);
       const s = sceneStateRef.current;
-      if (commit && current.result) {
+      if (commit && current.result && changesPart(current.part, current.result.updates)) {
         onCommitBuildingEditRef.current?.(current.part.id, current.result.updates, current.result.label);
       } else {
         const parts = buildingPartsRef.current;
@@ -2706,8 +2706,8 @@ export function HybridProjectionLayer({
         disposeObject(child);
       });
     };
-    /** The pointer on the drawing's level, snapped to a building corner within 12 px (Shift: square). */
-    const buildingDrawPoint = (e: PointerEvent): { point: Point2D; snapped: boolean } | null => {
+    /** The pointer on the drawing's level (raw), and snapped to a building corner within 12 px (Shift: square). */
+    const buildingDrawPoint = (e: PointerEvent): { point: Point2D; snapped: boolean; raw: Point2D } | null => {
       const draw = useBuildingDrawStore.getState();
       if (!draw.kind) return null;
       const level = buildingDrawLevel(draw.kind);
@@ -2723,10 +2723,11 @@ export function HybridProjectionLayer({
         const d = Math.hypot(screen.x - host.x, screen.y - host.y);
         if (d <= 12 && (!best || d < best.d)) best = { point: { x: candidate.x, y: candidate.y }, d };
       }
-      if (best) return { point: best.point, snapped: true };
+      const raw = { x: model.x, y: model.y };
+      if (best) return { point: best.point, snapped: true, raw };
       const previous = draw.points[draw.points.length - 1] ?? null;
-      const square = snapCorner({ x: model.x, y: model.y }, [], 0, previous, e.shiftKey);
-      return { point: square.point, snapped: false };
+      const square = snapCorner(raw, [], 0, previous, e.shiftKey);
+      return { point: square.point, snapped: false, raw };
     };
     const paintBuildingDraft = (): void => {
       const draw = useBuildingDrawStore.getState();
@@ -2803,7 +2804,8 @@ export function HybridProjectionLayer({
       const at = buildingDrawPoint(e);
       if (!at) return;
       if (draw.shape === "rooms") {
-        const room = roomsRef.current.find((candidate) => candidate.vertices.length >= 3 && pointInPolygon(at.point, roomPolygon(candidate)));
+        // The room under the pointer itself (a corner snap would sit on a room's edge).
+        const room = roomsRef.current.find((candidate) => candidate.vertices.length >= 3 && pointInPolygon(at.raw, roomPolygon(candidate)));
         if (room) draw.toggleRoom(room.id);
         return;
       }

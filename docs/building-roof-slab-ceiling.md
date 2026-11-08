@@ -26,8 +26,8 @@ review.
 - **Walls follow**: a wall under a slab reaches its soffit; under a roof, its wall plate; the roof's gable ends fill
   above it (in 3D). Partitions that are low by design are left alone. Room ceiling heights follow the ceilings.
 - **3D**: slabs and beams; roofs with procedural coverings at real size, fascia, ridge and hip caps, gable walls;
-  ceilings (white, grid/strips/joints, cassette and terminal openings, access panels). Roof and slab see-through by
-  default, solid on request (Layers menu).
+  ceilings (white, grid/strips/joints, cassette and terminal openings, access panels). Roof and slab solid by
+  default; see-through or hidden from the Roof button (below).
 - **Plan**: roofs as overhead lines (eaves dashed, ridges/hips/valleys dash-dotted, a slope arrow and pitch per
   face), slab edges and beams dashed, the reflected ceiling plan (grid, openings, access panels, ceiling level tags
   placed clear of equipment), and the void depth map with a probe (Layers menu).

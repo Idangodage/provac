@@ -305,6 +305,12 @@ export function snapLevels(input: { wallTops: readonly number[]; faces: readonly
   return [...levels].sort((a, b) => a - b);
 }
 
+/** Whether a drag's updates change the part at all: a click on a handle, or a jitter that snapped back, is not an edit. */
+export function changesPart(part: BuildingPart, updates: Partial<BuildingPart>): boolean {
+  const current = part as unknown as Record<string, unknown>;
+  return Object.entries(updates).some(([key, value]) => JSON.stringify(current[key]) !== JSON.stringify(value));
+}
+
 /** The middle of a part on the plan (for a readout or a tag), or null. */
 export function partMiddle(part: BuildingPart, building: ResolvedBuilding): Point2D | null {
   const polygons = part.kind === 'slab' ? building.slabs.find((slab) => slab.part.id === part.id)?.outline

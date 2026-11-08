@@ -16,7 +16,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
 import { newPart, updatePartCommand } from '../../../building/buildingCommands';
-import { applyHandleDrag, buildingHandles, type BuildingHandle, type DragResult } from '../../../building/buildingDrag';
+import { applyHandleDrag, buildingHandles, changesPart, type BuildingHandle, type DragResult } from '../../../building/buildingDrag';
 import { drainControlSide } from '../../../building/buildingHvac';
 import { envelopeAt, resolveBuilding, voidGrid, type ResolvedBuilding } from '../../../building/buildingModel';
 import { normalizeBuildingPart } from '../../../building/buildingNormalize';
@@ -348,8 +348,28 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
     if (!drag || drag.pointerId !== event.pointerId) return;
     gripDrag.current = null;
     setGripDraft(null);
-    if (drag.result) commit(drag.result.label, updatePartCommand(drag.part.id, drag.result.updates, parts, walls, rooms));
+    if (drag.result && changesPart(drag.part, drag.result.updates)) commit(drag.result.label, updatePartCommand(drag.part.id, drag.result.updates, parts, walls, rooms));
   };
+  /** The drag dropped, the part as it was (Esc, or the browser took the pointer). */
+  const cancelGrip = () => {
+    if (!gripDrag.current) return;
+    gripDrag.current = null;
+    setGripDraft(null);
+  };
+  const gripDragging = gripDraft !== null;
+  useEffect(() => {
+    if (!gripDragging) return undefined;
+    // (Capture: the canvas below takes Esc for itself.)
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !gripDrag.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      gripDrag.current = null;
+      setGripDraft(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [gripDragging]);
   const onEdgeDoubleClick = (event: { stopPropagation: () => void }, index: number) => {
     if (!gripPart || gripPart.source.kind !== 'drawn') return;
     event.stopPropagation();
@@ -417,6 +437,7 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
                   onPointerDown: (event: ReactPointerEvent<SVGElement>) => onGripDown(event, handle),
                   onPointerMove: onGripMove,
                   onPointerUp: onGripUp,
+                  onPointerCancel: cancelGrip,
                 };
                 if (handle.kind === 'corner') {
                   return (
