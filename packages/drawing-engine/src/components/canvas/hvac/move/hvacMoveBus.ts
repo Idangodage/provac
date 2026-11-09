@@ -6,7 +6,9 @@
 import type { Vec3 } from './ductElasticMove';
 import type { HvacRotation } from './hvacMoveModel';
 
-type HvacMoveHandler = (delta: Vec3) => boolean;
+/** `seat`: the ceiling's own units (cassettes, terminals) move up or down too (otherwise they keep their level). */
+type HvacMoveOptions = { seat?: boolean };
+type HvacMoveHandler = (delta: Vec3, options?: HvacMoveOptions) => boolean;
 type HvacRotateHandler = (rotation: HvacRotation) => boolean;
 
 let handler: HvacMoveHandler | null = null;
@@ -18,8 +20,8 @@ export function setHvacMoveHandler(next: HvacMoveHandler | null): void {
 }
 
 /** Move the selection by `delta` (mm); false when no canvas took it or nothing moved. */
-export function requestHvacMove(delta: Vec3): boolean {
-  return handler ? handler(delta) : false;
+export function requestHvacMove(delta: Vec3, options?: HvacMoveOptions): boolean {
+  return handler ? handler(delta, options) : false;
 }
 
 /** The canvas takes (or, with null, gives up) the turns asked for elsewhere. */

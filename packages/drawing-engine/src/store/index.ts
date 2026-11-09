@@ -4667,6 +4667,10 @@ export const useDrawingStore = create<DrawingState>()(
         if (command.wallUpdates?.length) {
           get().updateWalls(command.wallUpdates, { skipHistory: true, skipRoomDetection: true, skipElevationRegeneration: true });
         }
+        // What goes with it (units, ducts, pipes, drains): in the same step, the selection kept as the command set it.
+        if (command.hvac && (command.hvac.add?.length || command.hvac.removeIds?.length || command.hvac.updates?.length)) {
+          get().commitHvacElementCommand(action, { ...command.hvac, selectedIds: get().selectedElementIds }, { skipHistory: true });
+        }
         if (!options?.skipHistory) get().saveToHistory(action);
       },
 

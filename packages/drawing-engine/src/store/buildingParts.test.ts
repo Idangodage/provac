@@ -37,6 +37,20 @@ describe('building parts in the store', () => {
     expect(state().buildingParts.map((part) => part.id)).toEqual(['slab', 'ceiling']);
   });
 
+  it('a ceiling change and the units that go with it are one undo step', () => {
+    state().commitBuildingCommand('Add', { add: [ceiling] });
+    state().commitHvacElementCommand('Place', { add: [{ id: 'c1', type: 'ceiling-cassette-ac', label: 'C1', position: { x: 0, y: 0 }, rotation: 0, elevation: 2700, width: 840, depth: 840, height: 250, properties: {} } as never] });
+    state().commitBuildingCommand('Raise the ceiling', {
+      updates: [{ id: 'ceiling', updates: { levelMm: 2750 } }],
+      hvac: { updates: [{ id: 'c1', updates: { elevation: 2750 } }] },
+    });
+    expect(state().buildingParts[0]).toMatchObject({ levelMm: 2750 });
+    expect(state().hvacElements.find((element) => element.id === 'c1')?.elevation).toBe(2750);
+    state().undo();
+    expect(state().buildingParts[0]).toMatchObject({ levelMm: 2700 });
+    expect(state().hvacElements.find((element) => element.id === 'c1')?.elevation).toBe(2700);
+  });
+
   it('bad values are clamped; a change keeps the part\'s kind and id', () => {
     state().commitBuildingCommand('Add', { add: [roof] });
     state().commitBuildingCommand('Change', { updates: [{ id: 'roof', updates: { pitchDeg: 400, id: 'other', kind: 'slab' } as never }] });

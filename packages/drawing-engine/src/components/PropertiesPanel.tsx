@@ -70,6 +70,7 @@ import {
 } from "./canvas/hvac/duct/ductDesignCriteria";
 import { readRoomCriteria } from "./canvas/hvac/duct/unitCriteria";
 import { HVAC_SERVICE_COLORS } from "./canvas/hvac/hvacServiceColors";
+import { HvacHeightField } from "./canvas/hvac/move/HvacHeightField";
 import { HvacMoveSection } from "./canvas/hvac/move/HvacMoveSection";
 import { HvacRotateSection, HvacRotationField } from "./canvas/hvac/move/HvacRotateSection";
 import { isTurnableElement } from "./canvas/hvac/move/hvacMoveModel";
@@ -1934,25 +1935,15 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
       </PropertyRow>
       <AutoTurnNote element={selectedEquipment} />
       <PropertyRow label="Elevation">
-        <input
-          type="number"
+        {/* Through the move model: a ducted unit's ducts, pipes and drains follow; a cassette goes with its ceiling. */}
+        <HvacHeightField
+          element={selectedEquipment}
+          toDisplay={(mm) => fromMm(mm, propertyUnit)}
+          fromDisplay={(value) => toMm(value, propertyUnit)}
           step={propertyUnit === "mm" ? 1 : 0.01}
-          value={fromMm(selectedEquipment.elevation, propertyUnit).toFixed(2)}
-          onChange={(e) => {
-            const parsed = Number.parseFloat(e.target.value);
-            if (!Number.isFinite(parsed)) return;
-            updateHvacElement(selectedEquipment.id, {
-              elevation: Math.max(0, toMm(parsed, propertyUnit)),
-              ...(selectedEquipment.type === "refrigerant-branch-kit"
-                ? { properties: { ...selectedEquipment.properties, networkLevelLocked: true } }
-                : {}),
-            });
-          }}
-          className="w-24 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400"
+          unitLabel={formatUnit(propertyUnit)}
+          onDirect={(elevationMm) => updateHvacElement(selectedEquipment.id, { elevation: elevationMm })}
         />
-        <span className="text-xs text-slate-500">
-          {formatUnit(propertyUnit)}
-        </span>
       </PropertyRow>
       <PropertyRow label="Plan Size">
         <span className="text-sm text-slate-700">

@@ -2610,12 +2610,12 @@ export function DrawingCanvas({
   // Arrow keys (Alt + Up / Down, or Up / Down in Front and Side: up and down) move the selection through the one
   // move model every input shares: rules hold for the whole selection, what is attached follows, one undo.
   const nudgeSelectedEntities = useCallback(
-    (dxMm: number, dyMm: number, dzMm = 0) => {
+    (dxMm: number, dyMm: number, dzMm = 0, seat = false) => {
       const movedObjects = dzMm === 0
         ? nudgeSelectedObjects(dxMm, dyMm)
         : false;
       const state = useSmartDrawingStore.getState();
-      const plan = planHvacMove(hvacElements, { ids: selectedIds, delta: { x: dxMm, y: dyMm, z: dzMm } }, {
+      const plan = planHvacMove(hvacElements, { ids: selectedIds, delta: { x: dxMm, y: dyMm, z: dzMm }, seat }, {
         ductSettings: state.ductSettings,
         place: computeHvacPlacement,
         condensate: condensateEditContext(),
@@ -2638,7 +2638,7 @@ export function DrawingCanvas({
 
   // "Move by" in the Properties panel runs the same move as the arrow keys.
   useEffect(() => {
-    setHvacMoveHandler((delta) => nudgeSelectedEntities(delta.x, delta.y, delta.z));
+    setHvacMoveHandler((delta, options) => nudgeSelectedEntities(delta.x, delta.y, delta.z, options?.seat === true));
     return () => setHvacMoveHandler(null);
   }, [nudgeSelectedEntities]);
 

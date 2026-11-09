@@ -37,7 +37,8 @@ export interface UnitFit {
   message: string;
 }
 
-const FLUSH_TYPES = new Set<HvacElement['type']>(['ceiling-cassette-ac', 'diffuser', 'return-grille']);
+/** The ceiling's own units: flush with its face. */
+export const FLUSH_TYPES = new Set<HvacElement['type']>(['ceiling-cassette-ac', 'diffuser', 'return-grille']);
 
 function kindOf(element: HvacElement): UnitFitKind | null {
   if (FLUSH_TYPES.has(element.type)) return 'flush';
@@ -46,7 +47,7 @@ function kindOf(element: HvacElement): UnitFitKind | null {
 }
 
 /** The unit's footprint: its centre and corners (turned with it). */
-function footprint(element: HvacElement): Point2D[] {
+export function unitFootprint(element: HvacElement): Point2D[] {
   const angle = ((element.rotation ?? 0) * Math.PI) / 180;
   const centre = { x: element.position.x + element.width / 2, y: element.position.y + element.depth / 2 };
   const along = { x: Math.cos(angle), y: Math.sin(angle) };
@@ -64,7 +65,7 @@ const mm = (value: number) => `${Math.round(value).toLocaleString('en-GB')} mm`;
 export function unitFit(element: HvacElement, building: ResolvedBuilding, clearAboveOf: (ceilingId: string) => number): UnitFit | null {
   const kind = kindOf(element);
   if (!kind) return null;
-  const points = footprint(element);
+  const points = unitFootprint(element);
   const centre = envelopeAt(building, points[0]!);
   const structures = points.map((point) => envelopeAt(building, point).structureMm).filter((value): value is number => value !== null);
   const structureMm = structures.length ? Math.min(...structures) : null;
@@ -126,6 +127,21 @@ export function unitFits(elements: readonly HvacElement[], building: ResolvedBui
     .map((element) => unitFit(element, building, (id) => clear.get(id) ?? 0))
     .filter((fit): fit is UnitFit => fit !== null)
     .sort((a, b) => order[a.status] - order[b.status] || a.label.localeCompare(b.label));
+}
+
+/**
+ * Where a unit's bottom stops while it is dragged up or down (the height ruler's marks): seated (a ducted unit just
+ * above the ceiling and the space kept over it; a cassette or terminal flush with the ceiling's face) and the
+ * highest that fits (under the slab or roof, room for the hangers). Null where the building does not say.
+ */
+export function unitHeightStops(element: HvacElement, building: ResolvedBuilding): { seatedMm: number | null; highestMm: number | null; fit: UnitFit | null } {
+  if (building.empty) return { seatedMm: null, highestMm: null, fit: null };
+  const clear = new Map(building.ceilings.map((ceiling) => [ceiling.part.id, ceiling.system.clearAboveMm]));
+  const fit = unitFit(element, building, (id) => clear.get(id) ?? 0);
+  if (!fit) return { seatedMm: null, highestMm: null, fit: null };
+  const seatedMm = fit.kind === 'flush' ? fit.ceilingFaceMm : fit.voidBottomMm;
+  const highestMm = fit.structureMm !== null ? fit.structureMm - Math.max(0, element.height) - UNIT_TOP_CLEARANCE_MM : null;
+  return { seatedMm, highestMm, fit };
 }
 
 /** The fits in one line: "units fit 6/7". */

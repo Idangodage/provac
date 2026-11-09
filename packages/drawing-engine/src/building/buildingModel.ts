@@ -204,6 +204,24 @@ export function envelopeAt(building: ResolvedBuilding, point: Point2D): Envelope
   };
 }
 
+/**
+ * The lowest structure over a point as it is: a slab's soffit (beam bottom where it has beams) or a roof's
+ * underside, whatever the ceilings (envelopeAt passes over a slab a ceiling has gone above). Null: none over it.
+ */
+export function lowestStructureAt(building: ResolvedBuilding, point: Point2D): number | null {
+  let lowest: number | null = null;
+  for (const slab of building.slabs) {
+    if (!slab.polygons.some((polygon) => pointInPolygon(point, polygon))) continue;
+    const underside = slab.soffitMm - (slab.part.beams ? slab.part.beams.downstandMm : 0);
+    lowest = lowest === null ? underside : Math.min(lowest, underside);
+  }
+  for (const roof of building.roofs) {
+    const z = roofUndersideAt(roof.geometry, point);
+    if (z !== null) lowest = lowest === null ? z : Math.min(lowest, z);
+  }
+  return lowest;
+}
+
 /** The usable void at a point: from the ceiling's top to the structure (null where either is missing). */
 export function voidDepthAt(building: ResolvedBuilding, point: Point2D): number | null {
   const at = envelopeAt(building, point);

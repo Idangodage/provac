@@ -15,6 +15,7 @@ import type {
   BuildingPart,
   BuildingScenarioId,
   CeilingPart,
+  HvacElement,
   Point2D,
   RoofPart,
   Room,
@@ -42,6 +43,8 @@ export interface BuildingCommand {
   updates?: Array<{ id: string; updates: Partial<BuildingPart> }>;
   wallUpdates?: Array<{ id: string; updates: Partial<Wall> }>;
   roomUpdates?: Array<{ id: string; ceilingHeight: number }>;
+  /** The units, ducts, pipes and drains that go with the change (a ceiling carrying its cassettes): the same undo step. */
+  hvac?: { add?: HvacElement[]; removeIds?: string[]; updates?: Array<{ id: string; updates: Partial<HvacElement> }> };
   selectedIds?: string[];
 }
 

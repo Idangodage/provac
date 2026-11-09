@@ -9,10 +9,9 @@
  * Pure.
  */
 import { roofCovering } from '../../../building/buildingCatalog';
-import { envelopeAt, type ResolvedBuilding } from '../../../building/buildingModel';
+import { envelopeAt, lowestStructureAt, type ResolvedBuilding } from '../../../building/buildingModel';
 import { labelPoint } from '../../../building/buildingOutline';
 import { pointInPolygon, ringBounds } from '../../../building/polygon2d';
-import { roofUndersideAt } from '../../../building/roofGeometry';
 import { unitFits } from '../../../building/unitFit';
 import type { HvacElement, Point2D } from '../../../types';
 import type { VrfValidationIssue, VrfValidationReport } from '../../../vrf/rules';
@@ -101,21 +100,6 @@ function runIntrusions(run: ServiceRun, building: ResolvedBuilding, clearOf: (ce
 
 const mm = (value: number) => `${Math.round(value).toLocaleString('en-GB')} mm`;
 
-/** The lowest structure over a point: a slab's soffit (beam bottom where it has beams) or a roof's underside. */
-function structureOver(building: ResolvedBuilding, point: Point2D): number | null {
-  let lowest: number | null = null;
-  for (const slab of building.slabs) {
-    if (!slab.polygons.some((polygon) => pointInPolygon(point, polygon))) continue;
-    const underside = slab.soffitMm - (slab.part.beams ? slab.part.beams.downstandMm : 0);
-    lowest = lowest === null ? underside : Math.min(lowest, underside);
-  }
-  for (const roof of building.roofs) {
-    const z = roofUndersideAt(roof.geometry, point);
-    if (z !== null) lowest = lowest === null ? z : Math.min(lowest, z);
-  }
-  return lowest;
-}
-
 export function checkBuilding(elements: readonly HvacElement[], building: ResolvedBuilding): VrfValidationIssue[] {
   if (building.empty) return [];
   const issues: VrfValidationIssue[] = [];
@@ -172,7 +156,7 @@ export function checkBuilding(elements: readonly HvacElement[], building: Resolv
       }
       for (const point of points) {
         // (The structure as it is: envelopeAt would pass over a slab the ceiling has gone above.)
-        const structure = structureOver(building, point);
+        const structure = lowestStructureAt(building, point);
         if (structure !== null) worst = Math.min(worst, structure - ceiling.topMm);
       }
     }

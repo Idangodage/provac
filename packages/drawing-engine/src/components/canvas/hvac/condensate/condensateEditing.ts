@@ -397,9 +397,12 @@ export function createCondensateEditSession(
       for (let index = 2; index < route.points.length; index += 1) {
         const a = route.points[index - 1]!;
         const b = route.points[index]!;
-        // Any equipment body (other units included) except the run's own unit and its termination.
+        // Any equipment body (other units included) except the run's own unit and its termination. A duct, a branch
+        // kit or a building's structure band is judged by height (a drain passes under or over it: the crossings
+        // above), never on the plan alone — a drain under a duct is not "through" it.
         const box = environment.obstacles.find((candidate) => candidate.id !== unitId
-          && candidate.id !== model.gullyId && segmentHitsBox(a, b, candidate));
+          && candidate.id !== model.gullyId && !candidate.crossable && !candidate.passableUnder && !candidate.structure
+          && segmentHitsBox(a, b, candidate));
         if (box) return failure('blocked', `Runs through ${labels.get(box.id) ?? 'equipment'} — move the run clear of it.`, generation);
       }
     }
