@@ -13,6 +13,7 @@ import * as THREE from 'three';
 
 import type { HvacElement } from '../../../../types';
 import { drainFittingsAsBuilt } from '../buildingSection';
+import { hangerTopAt } from '../buildingUnderside';
 import { readDrainGaps } from '../condensate/condensateCut';
 import { layoutCondensateSupports } from '../condensate/condensateSupports';
 import {
@@ -331,7 +332,7 @@ function addHangers(group: THREE.Group, element: HvacElement, spec: CondensatePi
     group.add(ringAt(at, vec(support.axis), radius + 2.5, 2.2, CONDENSATE_3D_COLORS.clip, 'condensate-hanger-clip'));
     if (support.rodLengthMm <= 0) continue;
     if (support.orientation === 'horizontal') {
-      const rod = cylinderBetween(at.clone().add(new THREE.Vector3(0, 0, radius + 4)), new THREE.Vector3(at.x, at.y, top), ROD_RADIUS_MM, CONDENSATE_3D_COLORS.rod, 'condensate-hanger-rod', rodOptions);
+      const rod = cylinderBetween(at.clone().add(new THREE.Vector3(0, 0, radius + 4)), new THREE.Vector3(at.x, at.y, hangerTopAt(support.point, top)), ROD_RADIUS_MM, CONDENSATE_3D_COLORS.rod, 'condensate-hanger-rod', rodOptions);
       if (rod) group.add(rod);
       continue;
     }
@@ -342,7 +343,7 @@ function addHangers(group: THREE.Group, element: HvacElement, spec: CondensatePi
     const rodFoot = at.clone().addScaledVector(side, radius + RISER_ARM_MM);
     const arm = cylinderBetween(at.clone().addScaledVector(side, radius + 2.5), rodFoot, 3, CONDENSATE_3D_COLORS.clip, 'condensate-hanger-arm', { radialSegments: 8, roughness: 0.45, metalness: 0.5 });
     if (arm) group.add(arm);
-    const rod = cylinderBetween(rodFoot, new THREE.Vector3(rodFoot.x, rodFoot.y, top), ROD_RADIUS_MM, CONDENSATE_3D_COLORS.rod, 'condensate-hanger-rod', rodOptions);
+    const rod = cylinderBetween(rodFoot, new THREE.Vector3(rodFoot.x, rodFoot.y, hangerTopAt({ x: rodFoot.x, y: rodFoot.y }, top)), ROD_RADIUS_MM, CONDENSATE_3D_COLORS.rod, 'condensate-hanger-rod', rodOptions);
     if (rod) group.add(rod);
   }
 }

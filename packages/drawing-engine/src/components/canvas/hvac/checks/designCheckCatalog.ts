@@ -171,6 +171,12 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
 
   // The building.
   BUILDING_WALL_LOW: { title: 'Walls stop below the soffit', service: 'building', scope: 'project' },
+  BUILDING_UNIT_FIT: { title: 'Unit does not fit the ceiling void', service: 'building' },
+  BUILDING_UNIT_OFF: { title: 'Unit not seated in the ceiling', service: 'building' },
+  BUILDING_IN_STRUCTURE: { title: 'Service inside the slab or roof', service: 'building' },
+  BUILDING_LIFT_SPACE: { title: 'Service in the space over the ceiling', service: 'building' },
+  BUILDING_PITCH_LOW: { title: 'Roof pitched under its covering\'s minimum', service: 'building', scope: 'project' },
+  BUILDING_CEILING_HIGH: { title: 'Ceiling at or above the slab or roof', service: 'building', scope: 'project' },
   'solid-clash': { title: 'Services clash', service: 'general' },
 };
 

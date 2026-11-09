@@ -4,6 +4,9 @@
  * refrigerant hops) or Discard. Results computed against a drawing that has
  * since changed are refused.
  */
+
+import { resolveBuilding } from '../../../building/buildingModel';
+import { unitFits } from '../../../building/unitFit';
 import { useSmartDrawingStore } from '../../../store';
 import type { HvacElement } from '../../../types';
 import type { ManufacturerRuleProfile } from '../../../vrf/rules';
@@ -12,9 +15,11 @@ import { autoRouteSourceSignature, prepareAutoRouteCommand } from './autoRouteCo
 import { incompleteServiceRouteRefusal, leftOutParts, partialApplyRefusal, withDuctLeftOutReasons } from './autoRouteCompleteness';
 import { effectiveAutoRouteSettings, type AutoRouteCostRates } from './autoRouteEvaluation';
 import { createAutoRouteProgress } from './autoRouteProgress';
+import { routingBuildingOf, withBuildingLevels } from './buildingRoutingState';
 import { condensateSourceSignature, prepareCondensateCommand, type CondensateCommandSource } from './condensate/condensateCommand';
 import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
 import { buildRefrigerantHopUpdates } from './condensate/refrigerantHopProposal';
+import { drawingBuildingRouting } from './drawingBuilding';
 import { DEFAULT_AUTO_DUCT_SHAPE, terminalSpigotUpdates, type AutoDuctShape } from './duct/ductAutoLayout';
 import { ductSourceSignature } from './duct/ductAutoRoute';
 import { ductWallInputs } from './duct/ductBuilding';
@@ -49,6 +54,12 @@ export interface AutoRouteRunOptions {
   duct?: { shape: AutoDuctShape; fanSpeed: FanSpeed; rebuildExisting: boolean };
   /** Scripted checks: no worker pool, every task in the run's own worker, and nothing taken from the last run (the same answers, more slowly). */
   inlineTasks?: boolean;
+  /**
+   * Keep every service inside the ceiling void of the drawing's building (its roof, slab and ceilings); absent: the
+   * drawing's choice (Building settings, on unless turned off). Without building parts there is nothing to keep to,
+   * and the drawing routes as it always has.
+   */
+  insideBuilding?: boolean;
 }
 
 let activeWorker: Worker | null = null;
@@ -154,10 +165,20 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
   // End any live manual draft before a generated network is previewed; terminals proposed for the last one go.
   state.setTool('select');
   useTerminalProposalStore.getState().setProposal(null);
+  // The building (roof, slab, ceilings): its levels in the services' settings, its keep-outs for the run.
+  const building = (options.insideBuilding ?? state.buildingSettings.routeInsideVoid) ? drawingBuildingRouting(state) : null;
+  const levels = building
+    ? withBuildingLevels({ routing: state.pipeRoutingSettings, condensate: state.condensateSettings, duct: state.ductSettings }, building)
+    : { routing: state.pipeRoutingSettings, condensate: state.condensateSettings, duct: state.ductSettings };
+  // The units that cannot fit the void (whatever the routes do): the review lists them.
+  const cannotFit = building
+    ? unitFits(state.hvacElements, resolveBuilding(state.buildingParts, state.walls, state.rooms)).filter((fit) => fit.status === 'cannot').map((fit) => fit.message)
+    : [];
   const signatures = {
     refrigerant: services.gas || services.liquid ? autoRouteSourceSignature(refrigerantSource(options.profile)) : null,
     condensate: services.condensate ? condensateSourceSignature(condensateSource()) : null,
     ducts: wantsDucts(services) ? ductSourceSignature(state.hvacElements, state.ductSettings, ductWallInputs(state.walls)) : null,
+    building: building?.key ?? null,
   };
   const request: UnifiedAutoRouteRequest = {
     type: 'route',
@@ -166,7 +187,7 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
     options: {
       services,
       refrigerant: {
-        settings: state.pipeRoutingSettings,
+        settings: levels.routing,
         profile: options.profile,
         objective: options.objective ?? 'balanced',
         rates: options.rates,
@@ -175,7 +196,7 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
         rebuildExisting: options.rebuildExisting ?? true,
       },
       condensate: {
-        settings: state.condensateSettings,
+        settings: levels.condensate,
         walls: [...state.walls],
         rooms: [...state.rooms],
         ...(options.scope === 'selection' ? {
@@ -185,10 +206,11 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
       },
       // Auto-turn: 4-way cassettes turned for shorter runs first, ducted units to face their terminals (Route defaults).
       orientation: autoTurnSettingsOf(state.pipeRoutingSettings),
+      ...(building ? { building: routingBuildingOf(building) } : {}),
       ...(lastSteps && !options.inlineTasks ? { previous: lastSteps } : {}),
       // Always passed: every step plans duct bodies with the document's duct settings.
       duct: {
-        settings: state.ductSettings,
+        settings: levels.duct,
         shape: options.duct?.shape ?? DEFAULT_AUTO_DUCT_SHAPE,
         fanSpeed: options.duct?.fanSpeed ?? 'hi',
         rebuildExisting: options.duct?.rebuildExisting ?? false,
@@ -238,7 +260,7 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
     keepAutoRoutePace(estimator.pace());
     // The answer is there: the bar full for a moment (the run is seen to finish), then the review and Apply.
     store.setRunning({ ...words, ...estimator.at() });
-    const { result } = response;
+    const result = cannotFit.length ? { ...response.result, issues: [...new Set([...cannotFit, ...response.result.issues])] } : response.result;
     setTimeout(() => {
       // (Not if the run was cancelled, or another started, meanwhile.)
       if (run !== runSerial) return;
@@ -288,6 +310,10 @@ export function applyAutoRoutePreview(options: { completeOnly?: boolean } = {}):
     preview.setMessage(message);
     return message;
   };
+  // Laid inside the building as it was: not applied once its roof, slab or ceilings have changed.
+  if (signatures.building && drawingBuildingRouting(useSmartDrawingStore.getState())?.key !== signatures.building) {
+    return refuse('The roof, slab or ceilings changed after Auto route ran: run it again to lay the services inside the void as it is now. Nothing was changed.');
+  }
   const incomplete = options.completeOnly ? partialApplyRefusal(unified) : incompleteServiceRouteRefusal(unified);
   if (incomplete) return refuse(incomplete);
   const labels = new Map(useSmartDrawingStore.getState().hvacElements.map((element) => [element.id, element.label || element.id]));

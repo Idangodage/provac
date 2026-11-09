@@ -18,6 +18,7 @@ import { shallow } from "zustand/shallow";
 import { updatePartCommand } from "../building/buildingCommands";
 import { buildingHandles } from "../building/buildingDrag";
 import { resolveBuilding } from "../building/buildingModel";
+import { unitFits } from "../building/unitFit";
 import type { ArchitecturalObjectDefinition } from "../data";
 import { useSmartDrawingStore } from "../store";
 import { useDrawingInteractionStore } from "../store/interactionStore";
@@ -95,7 +96,9 @@ import {
 } from "./canvas/hvac/PipeStudioOverlay";
 import { selectionAfterMarkerClick, VrfValidationOverlay } from "./canvas/hvac/VrfValidationOverlay";
 import { applyAutoRoutePreview, discardAutoRoutePreview, runAutoRoute } from "./canvas/hvac/autoRouteController";
+import { buildingCheckReport } from "./canvas/hvac/buildingChecks";
 import { raisedWallUpdates } from "./canvas/hvac/buildingSection";
+import { syncActiveBuildingUnderside } from "./canvas/hvac/buildingUnderside";
 import { useDesignCheckUiStore } from "./canvas/hvac/checks/designCheckUiStore";
 import { CondensateEditGizmo3D } from "./canvas/hvac/condensate/CondensateEditGizmo3D";
 import { CondensateOverlay, type CondensateOverlayHandle } from "./canvas/hvac/condensate/CondensateOverlay";
@@ -111,6 +114,7 @@ import { isCondensatePipe, readCondensatePipeSpec } from "./canvas/hvac/condensa
 import { mergeValidationReports } from "./canvas/hvac/condensate/condensateValidation";
 import { armDrainTool, startDrainDraw, stopDrainDraw, useDrainDrawStore } from "./canvas/hvac/condensate/drainDrawSession";
 import { migrateUnitConnectionsAfterOpen } from "./canvas/hvac/connectionMigrationController";
+import { drawingBuildingRouting } from "./canvas/hvac/drawingBuilding";
 import { AirSystemPickChip } from "./canvas/hvac/duct/AirSystemLayer";
 import { DuctGapChip } from "./canvas/hvac/duct/DuctGapChip";
 import { DuctLegDimension } from "./canvas/hvac/duct/DuctLegDimension";
@@ -148,9 +152,10 @@ import { HvacRotateGrip } from "./canvas/hvac/move/HvacRotateGrip";
 import { TurnRedesignBadge } from "./canvas/hvac/move/TurnRedesignBadge";
 import { DuctResizeSolver, ductResizeGrips, type DuctResizeGrip } from "./canvas/hvac/move/ductResize";
 import { useDuctResizePreviewStore } from "./canvas/hvac/move/ductResizePreviewStore";
-import { setHvacMoveHandler, setHvacRotateHandler } from "./canvas/hvac/move/hvacMoveBus";
+import { setHvacMoveHandler, setHvacRotateHandler, setSeatUnitsHandler } from "./canvas/hvac/move/hvacMoveBus";
 import { hvacMoveChanges, hvacMoveCommand, isTurnableElement, planHvacMove, resolveHvacCeilingVoid, type HvacMovePlan, type HvacRotation } from "./canvas/hvac/move/hvacMoveModel";
 import { HvacMoveSession, latestHost, type HvacMoveBegin, type HvacMoveSessionHost, type HvacResizeBegin, type HvacRotateBegin } from "./canvas/hvac/move/hvacMoveSession";
+import { seatUnitsCommand } from "./canvas/hvac/move/seatUnits";
 import { cancelTurnRedesign, redesignAfterTurn, turnedBy, turnRedesignNote, useTurnRedesignStore } from "./canvas/hvac/move/turnRedesignController";
 import { resolvePipeEditFrame } from "./canvas/hvac/pipeEditGeometry";
 import { buildPipeModelEdit, editablePipeNodes, isEditablePipe, pipeDesignSkeleton } from "./canvas/hvac/pipeEditModel";
@@ -816,7 +821,12 @@ export function DrawingCanvas({
   const condensateValidationReport = useCondensateLiveValidation(hvacElements, condensateSettings, pipeRoutingSettings);
   // The walls and rooms duct plans read (sleeves, fire dampers), synced before any child plans a run.
   const ductBuilding = useDuctBuilding();
-  const ductValidationReport = useDuctLiveValidation(hvacElements, ductSettings, rooms, ductBuilding);
+  // Where hanger rods anchor: the building's underside (slab soffit, roof underside), synced before any child
+  // builds a mesh or a schedule counts a rod (buildingUnderside.ts).
+  const rodBuildingParts = useSmartDrawingStore((state) => state.buildingParts);
+  useMemo(() => syncActiveBuildingUnderside(rodBuildingParts, walls, rooms), [rodBuildingParts, walls, rooms]);
+  const ductValidationReport = useDuctLiveValidation(hvacElements, ductSettings, rooms, ductBuilding,
+    rodBuildingParts.some((part) => part.kind !== "ceiling"));
   useEffect(() => {
     hvacRendererRef.current?.setDuctSettings(ductSettings);
     // The pipe clash check plans ducts as obstacles with the document's settings.
@@ -887,11 +897,16 @@ export function DrawingCanvas({
   const selectFromDesignCheck = useCallback((elementId: string, additive = false) => {
     setSelectedIds(selectionAfterMarkerClick(useSmartDrawingStore.getState().selectedIds, elementId, additive));
   }, [setSelectedIds]);
-  // One design-check list: refrigerant (VRF) rules, condensate drainage rules and duct (DU_*) checks.
-  const designCheckReport = useMemo(
-    () => mergeValidationReports(mergeValidationReports(vrfValidationReport, condensateValidationReport), ductValidationReport),
-    [vrfValidationReport, condensateValidationReport, ductValidationReport],
+  // The building's checks (units in the void, services in the structure, roof pitch, ceilings): with building parts only.
+  const buildingCheckReportNow = useMemo(
+    () => (rodBuildingParts.length ? buildingCheckReport(hvacElements, resolveBuilding(rodBuildingParts, walls, rooms)) : null),
+    [rodBuildingParts, hvacElements, walls, rooms],
   );
+  // One design-check list: refrigerant (VRF) rules, condensate drainage rules, duct (DU_*) checks and the building's.
+  const designCheckReport = useMemo(() => {
+    const merged = mergeValidationReports(mergeValidationReports(vrfValidationReport, condensateValidationReport), ductValidationReport);
+    return buildingCheckReportNow ? mergeValidationReports(merged, buildingCheckReportNow) : merged;
+  }, [vrfValidationReport, condensateValidationReport, ductValidationReport, buildingCheckReportNow]);
   // Dev-only scripted-verification handle; the literal NODE_ENV test lets
   // bundlers strip the block from production builds.
   useEffect(() => {
@@ -2604,7 +2619,7 @@ export function DrawingCanvas({
         ductSettings: state.ductSettings,
         place: computeHvacPlacement,
         condensate: condensateEditContext(),
-        ceilingVoid: resolveHvacCeilingVoid(hvacElements, state.rooms, resolveSoffitZ(state.ductSettings)),
+        ceilingVoid: resolveHvacCeilingVoid(hvacElements, state.rooms, resolveSoffitZ(state.ductSettings), drawingBuildingRouting(state)),
       });
       if (plan.messages.length) setProcessingStatus(plan.messages.join(" "), false);
       if (!hvacMoveChanges(plan)) return movedObjects;
@@ -2646,7 +2661,7 @@ export function DrawingCanvas({
         ductSettings: state.ductSettings,
         place: computeHvacPlacement,
         condensate: condensateEditContext(),
-        ceilingVoid: resolveHvacCeilingVoid(scene, state.rooms, resolveSoffitZ(state.ductSettings)),
+        ceilingVoid: resolveHvacCeilingVoid(scene, state.rooms, resolveSoffitZ(state.ductSettings), drawingBuildingRouting(state)),
       });
       if (plan.messages.length) setProcessingStatus(plan.messages.join(" "), false);
       if (!hvacMoveChanges(plan)) return false;
@@ -2660,6 +2675,28 @@ export function DrawingCanvas({
     setHvacRotateHandler(rotateSelectedEntities);
     return () => setHvacRotateHandler(null);
   }, [rotateSelectedEntities]);
+
+  // "Seat units in the ceiling" (the Building panel, Auto route): each unit and terminal off its place moved up or
+  // down to it through the move model (pipes, ducts and drains follow), one undo.
+  const seatUnitsInCeiling = useCallback((unitIds?: readonly string[]) => {
+    const state = useSmartDrawingStore.getState();
+    if (!state.buildingParts.length) return { seated: 0, messages: [] };
+    const building = resolveBuilding(state.buildingParts, state.walls, state.rooms);
+    const wanted = unitIds ? new Set(unitIds) : null;
+    const fits = unitFits(state.hvacElements, building).filter((fit) => !wanted || wanted.has(fit.unitId));
+    const result = seatUnitsCommand(state.hvacElements, fits, {
+      ductSettings: state.ductSettings,
+      place: computeHvacPlacement,
+      condensate: condensateEditContext(),
+      ceilingVoid: null,
+    });
+    if (result.command) commitHvacElementCommand(result.seatedIds.length === 1 ? "Seat a unit in the ceiling" : "Seat units in the ceiling", result.command);
+    return { seated: result.seatedIds.length, messages: result.messages };
+  }, [computeHvacPlacement, commitHvacElementCommand]);
+  useEffect(() => {
+    setSeatUnitsHandler(seatUnitsInCeiling);
+    return () => setSeatUnitsHandler(null);
+  }, [seatUnitsInCeiling]);
 
   // A drag of the selection on the plan (units, terminals, runs, one straight): the move session runs the same
   // move model as the arrow keys, previews it in every layer each frame and stores it as one undo step.
@@ -2700,7 +2737,7 @@ export function DrawingCanvas({
         // The drain re-solve is the slow part: the preview leaves it out, the commit does it. A turned unit's ducts wait
         // for the release too (they are designed then), so its turn is not a duct re-route each frame.
         ...(preview ? { deferTurnedDucts: true } : { condensate: condensateEditContext() }),
-        ceilingVoid: resolveHvacCeilingVoid(state.hvacElements, state.rooms, resolveSoffitZ(state.ductSettings)),
+        ceilingVoid: resolveHvacCeilingVoid(state.hvacElements, state.rooms, resolveSoffitZ(state.ductSettings), drawingBuildingRouting(state)),
         rooms: state.rooms,
       };
     },
@@ -2879,7 +2916,7 @@ export function DrawingCanvas({
   );
   const stepDuctResize = useCallback((grip: DuctResizeGrip, value: number) => {
     const state = useSmartDrawingStore.getState();
-    const voidMm = resolveHvacCeilingVoid(state.hvacElements, state.rooms, resolveSoffitZ(state.ductSettings)).soffitMm;
+    const voidMm = resolveHvacCeilingVoid(state.hvacElements, state.rooms, resolveSoffitZ(state.ductSettings), drawingBuildingRouting(state)).soffitMm;
     const plan = new DuctResizeSolver(state.hvacElements, state.ductSettings, grip, { soffitMm: voidMm, rooms: state.rooms }).plan(value);
     setProcessingStatus([`${plan.label}.`, ...(plan.limitedBy ? [`${plan.limitedBy.reason}.`] : []), ...plan.messages.map((message) => `${message}.`)].join(" "), false);
     if (!hvacMoveChanges(plan)) return;
@@ -2905,6 +2942,17 @@ export function DrawingCanvas({
         reassignToNearestUnits(issue.fix.terminalIds);
         return;
       }
+      if (issue.fix?.kind === "seat-units") {
+        const outcome = seatUnitsInCeiling(issue.fix.unitIds);
+        setProcessingStatus(outcome.seated
+          ? `Seated ${outcome.seated} unit${outcome.seated === 1 ? "" : "s"} in the ceiling: pipes, ducts and drains followed. One undo reverts it.`
+          : outcome.messages.join(" ") || "Nothing to seat.", false);
+        return;
+      }
+      if (issue.fix?.kind === "open-building-panel") {
+        window.dispatchEvent(new CustomEvent("smart-drawing:open-building-panel"));
+        return;
+      }
       const command = buildVrfValidationFixCommand(issue, hvacElements);
       if (!command) return;
       const target = resolveVrfValidationIssueElement(issue, hvacElements);
@@ -2913,7 +2961,7 @@ export function DrawingCanvas({
         selectedIds: target ? [target.id] : undefined,
       });
     },
-    [commitHvacElementCommand, hvacElements, vrfRuleProfile],
+    [commitHvacElementCommand, hvacElements, vrfRuleProfile, seatUnitsInCeiling],
   );
 
   // Global close effect is inside useContextMenuHandlers hook.

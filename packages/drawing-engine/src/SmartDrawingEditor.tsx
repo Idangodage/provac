@@ -917,6 +917,19 @@ export function SmartDrawingEditor({
     return () => window.removeEventListener('smart-drawing:open-unit-panel', open);
   }, []);
 
+  // A panel asked for the building's roof, slab and ceiling (Auto route's Building row, a check's fix).
+  useEffect(() => {
+    const open = () => {
+      setShowLeftPanel(true);
+      unitPanelReturnMode.current = null;
+      setLeftPanelMode('building');
+      // (Once the tab is drawn: the section brought into view.)
+      window.setTimeout(() => document.querySelector('[data-testid="building-panel"]')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60);
+    };
+    window.addEventListener('smart-drawing:open-building-panel', open);
+    return () => window.removeEventListener('smart-drawing:open-building-panel', open);
+  }, []);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {

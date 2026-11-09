@@ -1,5 +1,7 @@
 import type { HvacElement, Point2D } from '../../../types';
+import { isPointInPolygon } from '../../../utils/geometry';
 
+import { getActiveRoutingBuilding } from './buildingRoutingState';
 import { resolveCopperSocketElbow, resolveCopperSocketElbowMinimumRadius, usesCopperSocketElbows } from './copperSocketElbows';
 import { withPairDips } from './pairDips';
 import { findSampledQuarterTurns } from './pipeRiserCornerProjection';
@@ -16,6 +18,10 @@ import { activeRoutingSession, memoTable } from './routingSession';
 
 type Service = 'gas' | 'liquid';
 const EPS = 0.5;
+/** Where a route reaches the building's wall line is found at this step, then halved (mm). */
+const WALL_STEP_MM = 50;
+/** An outdoor connection's riser stands this far out from the wall's face (mm). */
+const WALL_RISER_SETBACK_MM = 100;
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' ? value as Record<string, unknown> : {};
 
@@ -656,21 +662,53 @@ export function buildNetworkLevelRoute(inputRoute: Point2D[], corridor: number, 
     }
     return candidates.length ? (fromEnd ? candidates.at(-1)! : candidates[0]!) : null;
   };
+  // With a building (an Auto route run's: buildingRoutingState.ts), a terminal outside it, the outdoor unit, rises
+  // where the route reaches the building, just outside its wall: the run out under an overhang stays at the
+  // terminal's level, as pipes go up the wall under the eaves. Without a building: as before.
+  const outlines = getActiveRoutingBuilding()?.outlines ?? [];
+  const insideBuilding = (point: Point2D) => outlines.some((ring) => isPointInPolygon(point, ring));
+  const stationPoint = (s: number): Point2D => {
+    let i = 1; while (i < lengths.length - 1 && lengths[i]! < s) i += 1;
+    const t = (s - lengths[i - 1]!) / Math.max(lengths[i]! - lengths[i - 1]!, 1e-9);
+    return { x: route[i - 1]!.x + (route[i]!.x - route[i - 1]!.x) * t, y: route[i - 1]!.y + (route[i]!.y - route[i - 1]!.y) * t };
+  };
+  const wallRiser = (fromEnd: boolean): number | null => {
+    if (insideBuilding(fromEnd ? route.at(-1)! : route[0]!)) return null;
+    // The wall's outer face: where the route first goes in, from the terminal's side (stepped, then halved).
+    let outside = fromEnd ? total : 0;
+    let inside: number | null = null;
+    for (let k = 1; ; k += 1) {
+      const s = fromEnd ? total - k * WALL_STEP_MM : k * WALL_STEP_MM;
+      if (fromEnd ? s <= 0 : s >= total) break;
+      if (insideBuilding(stationPoint(s))) { inside = s; break; }
+      outside = s;
+    }
+    if (inside === null) return null;
+    for (let i = 0; i < 16; i += 1) {
+      const mid = (outside + inside) / 2;
+      if (insideBuilding(stationPoint(mid))) inside = mid; else outside = mid;
+    }
+    return fromEnd
+      ? findRiser(false, outside + WALL_RISER_SETBACK_MM, total - endProtected)
+      : findRiser(true, startProtected, outside - WALL_RISER_SETBACK_MM);
+  };
+  const startAtWall = needsStart && outlines.length ? wallRiser(false) : null;
+  const endAtWall = needsEnd && outlines.length ? wallRiser(true) : null;
   const atUnit = (connection?: RefrigerantPipeConnection | null) => options.risersAtUnits === true && connection?.connectionKind === 'unit-port';
-  const startAtUnit = needsStart && atUnit(options.start);
-  const endAtUnit = needsEnd && atUnit(options.end);
-  const startCorner = needsStart && options.preferCornerRisers !== false && !startAtUnit ? cornerStation(false) : null;
-  const endCorner = needsEnd && options.preferCornerRisers !== false && !endAtUnit ? cornerStation(true) : null;
+  const startAtUnit = needsStart && startAtWall === null && atUnit(options.start);
+  const endAtUnit = needsEnd && endAtWall === null && atUnit(options.end);
+  const startCorner = needsStart && startAtWall === null && options.preferCornerRisers !== false && !startAtUnit ? cornerStation(false) : null;
+  const endCorner = needsEnd && endAtWall === null && options.preferCornerRisers !== false && !endAtUnit ? cornerStation(true) : null;
   let bestStations: { start: number; end: number; corners: number; terminalTravel: number } | null = null;
   // Jointly choose the two terminal stations. Independent corner selection can
   // put both risers at the same corner or consume the straight between them.
   for (const useStartCorner of startCorner === null ? [false] : [true, false]) {
     for (const useEndCorner of endCorner === null ? [false] : [true, false]) {
-      const start = !needsStart ? 0 : useStartCorner ? startCorner! : findRiser(false, startProtected,
-        Math.min(total - endProtected, useEndCorner ? endCorner! - radius * 2 : total));
+      const start = !needsStart ? 0 : startAtWall ?? (useStartCorner ? startCorner! : findRiser(false, startProtected,
+        Math.min(total - endProtected, useEndCorner ? endCorner! - radius * 2 : total)));
       if (start === null) continue;
-      const end = !needsEnd ? total : useEndCorner ? endCorner! : findRiser(true,
-        Math.max(startProtected, needsStart ? start + radius * 2 : 0), total - endProtected);
+      const end = !needsEnd ? total : endAtWall ?? (useEndCorner ? endCorner! : findRiser(true,
+        Math.max(startProtected, needsStart ? start + radius * 2 : 0), total - endProtected));
       if (end === null || (needsStart && needsEnd && end - start < radius * 2 - 1e-6)) continue;
       const candidate = { start, end, corners: Number(useStartCorner) + Number(useEndCorner),
         terminalTravel: (needsStart ? start : 0) + (needsEnd ? total - end : 0) };
@@ -705,7 +743,8 @@ export function buildNetworkLevelRoute(inputRoute: Point2D[], corridor: number, 
   // The enclosing proposal still screens the resulting physical service pair
   // against equipment and pipe clearances, and can retain the straight fallback.
   let riserAlternatives: PipeRouteNode3D[][] | undefined;
-  if (options.preferCornerRisers !== false && !options.deferRiserTurnOptimization && !startAtUnit && !endAtUnit) {
+  if (options.preferCornerRisers !== false && !options.deferRiserTurnOptimization && !startAtUnit && !endAtUnit
+    && startAtWall === null && endAtWall === null) {
     const alternatives = generateRiserTurnAlternatives(nodes, {
       bendTakeoffMm: radius,
       startStraightMm: Math.max(0, startProtected - radius),

@@ -140,10 +140,14 @@ export function normalizeBuildingParts(value: unknown): BuildingPart[] {
   });
 }
 
-export const DEFAULT_BUILDING_SETTINGS: BuildingSettings = { scenarioId: null };
+export const DEFAULT_BUILDING_SETTINGS: BuildingSettings = { scenarioId: null, routeInsideVoid: true, seatUnitsFirst: true };
 
 export function normalizeBuildingSettings(value: unknown): BuildingSettings {
   if (!isRecord(value)) return { ...DEFAULT_BUILDING_SETTINGS };
   const ids = BUILDING_SCENARIOS.map((scenario) => scenario.id) as readonly BuildingScenarioId[];
-  return { scenarioId: typeof value.scenarioId === 'string' && (ids as readonly string[]).includes(value.scenarioId) ? value.scenarioId as BuildingScenarioId : null };
+  return {
+    scenarioId: typeof value.scenarioId === 'string' && (ids as readonly string[]).includes(value.scenarioId) ? value.scenarioId as BuildingScenarioId : null,
+    routeInsideVoid: typeof value.routeInsideVoid === 'boolean' ? value.routeInsideVoid : DEFAULT_BUILDING_SETTINGS.routeInsideVoid,
+    seatUnitsFirst: typeof value.seatUnitsFirst === 'boolean' ? value.seatUnitsFirst : DEFAULT_BUILDING_SETTINGS.seatUnitsFirst,
+  };
 }

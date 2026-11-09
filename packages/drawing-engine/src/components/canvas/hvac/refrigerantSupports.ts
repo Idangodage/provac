@@ -9,6 +9,7 @@
  */
 import type { HvacElement } from '../../../types';
 
+import { hangerTopAt } from './buildingUnderside';
 import type { DuctBomRow } from './duct/ductBom';
 import { normalizePipeRouteNodes3d } from './pipeRoute3d';
 import { resolveRefrigerantPipeSpec } from './refrigerantPipePairModel';
@@ -70,7 +71,7 @@ export function layoutRefrigerantSupports(element: HvacElement, soffitMm: number
         const point = { x: from.x + axis.x * at, y: from.y + axis.y * at, z: from.z };
         supports.push({
           elementId: element.id, lineKind: spec.lineKind, point, axis, insulatedDiameterMm: spec.outerDiameterMm,
-          rodLengthMm: Math.max(0, soffitMm - (point.z + radius)),
+          rodLengthMm: Math.max(0, hangerTopAt(point, soffitMm) - (point.z + radius)),
         });
       }
     }

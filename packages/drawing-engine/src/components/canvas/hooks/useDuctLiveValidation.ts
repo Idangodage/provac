@@ -23,12 +23,16 @@ const NO_ROOMS: ReadonlyArray<Pick<Room, 'id' | 'vertices' | 'name'>> = [];
  * the walls reach the soffit; silent (and free) until a duct, a pipe, a drain or
  * an air terminal exists. `building` (the walls the runs pass through, which the
  * plans read, and which price the far-unit check) re-runs them when a wall changes.
+ * With a slab or roof (`coveredBuilding`), the walls' tops are the building's (a
+ * wall under a roof stops at its wall plate), so the walls-reach-the-soffit check
+ * does not run.
  */
 export function useDuctLiveValidation(
   elements: readonly HvacElement[],
   settings: DuctDesignSettings,
   rooms: ReadonlyArray<Pick<Room, 'id' | 'vertices' | 'name'>> = NO_ROOMS,
   building?: Pick<DuctBuilding, 'walls'>,
+  coveredBuilding = false,
 ): VrfValidationReport {
   const [report, setReport] = useState<VrfValidationReport>(EMPTY);
   useEffect(() => {
@@ -39,7 +43,8 @@ export function useDuctLiveValidation(
     const timer = setTimeout(() => {
       try {
         setReport(validateDuctRuns(elements, settings, [
-          ...checkAirSystems(elements, settings, rooms, building?.walls), ...checkWallsReachSoffit(building?.walls ?? [], resolveSoffitZ(settings)),
+          ...checkAirSystems(elements, settings, rooms, building?.walls),
+          ...(coveredBuilding ? [] : checkWallsReachSoffit(building?.walls ?? [], resolveSoffitZ(settings))),
           ...checkRefrigerantAboveCeiling(elements, rooms),
         ]));
       } catch (error) {
@@ -56,6 +61,6 @@ export function useDuctLiveValidation(
       }
     }, DUCT_VALIDATION_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [elements, settings, rooms, building]);
+  }, [elements, settings, rooms, building, coveredBuilding]);
   return report;
 }

@@ -74,6 +74,11 @@ export interface HvacMoveRequest {
   delta: Vec3;
   /** A turn instead of a move: the units and terminals selected turn, what is attached to them follows. */
   rotation?: HvacRotation | null;
+  /**
+   * Seating in the ceiling (building/unitFit.ts): cassettes and air terminals, which otherwise keep their level (they
+   * sit in the ceiling), move up or down to it too, what is attached to them following.
+   */
+  seat?: boolean;
 }
 
 /** What the placement rules say about a unit or terminal at a new centre (the canvas's computeHvacPlacement). */
@@ -157,6 +162,8 @@ export interface HvacMovePlan {
 
 /** Equipment that moves up and down; everything else keeps its level. */
 const Z_MOVABLE = new Set<HvacElement['type']>(['ducted-ac', 'refrigerant-branch-kit']);
+/** The ceiling's own units: they move up and down only when seated in it. */
+const SEATED_TYPES = new Set<HvacElement['type']>(['ceiling-cassette-ac', 'diffuser', 'return-grille']);
 const MOVE_EPSILON_MM = 0.01;
 const BISECTION_STEPS = 16;
 
@@ -329,6 +336,8 @@ export function planHvacMove(scene: readonly HvacElement[], request: HvacMoveReq
   const requested = request.delta;
   const planar = Math.hypot(requested.x, requested.y) > MOVE_EPSILON_MM;
   const messages: string[] = [];
+  // What moves up and down: ducted units and kits; seated, the ceiling's own units too.
+  const zMovable = (type: HvacElement['type']) => Z_MOVABLE.has(type) || (request.seat === true && SEATED_TYPES.has(type));
   // Translated as they are, without their placement rules: a branch kit carried by its selected pipes (it must
   // not re-snap onto their old run), and an item that already breaks its rules where it is (moving it back in
   // must be possible; it does not hold the others back either).
@@ -360,7 +369,7 @@ export function planHvacMove(scene: readonly HvacElement[], request: HvacMoveReq
         };
       }
     }
-    if (Math.abs(delta.z) > MOVE_EPSILON_MM && Z_MOVABLE.has(element.type)) {
+    if (Math.abs(delta.z) > MOVE_EPSILON_MM && zMovable(element.type)) {
       next = {
         ...next,
         elevation: next.elevation + delta.z,
@@ -397,7 +406,7 @@ export function planHvacMove(scene: readonly HvacElement[], request: HvacMoveReq
   }
   // Up and down within the void: a ducted unit's underside stays above the ceiling, its top below the soffit.
   if (Math.abs(requested.z) > MOVE_EPSILON_MM) {
-    const locked = equipment.filter((element) => !Z_MOVABLE.has(element.type));
+    const locked = equipment.filter((element) => !zMovable(element.type));
     if (locked.length && !planar) {
       messages.push(`Only ducted units, duct straights, pipes and branch kits move up and down: ${locked.map((element) => `${element.label || 'an item'} ${levelLockReason(element)}`).join('; ')}.`);
     }
@@ -816,15 +825,16 @@ export function hvacMoveChanges(plan: HvacMovePlan): boolean {
 /**
  * The void units and ducts move up and down in: the ceiling as the building's
  * section has it (what sits flush with it says, not the ducted units moving in
- * it), up to the soffit.
+ * it), up to the soffit. With a building (its roof, slab and ceilings), its ceiling face and soffit.
  */
 export function resolveHvacCeilingVoid(
   scene: readonly HvacElement[],
   rooms: ReadonlyArray<{ properties3D?: { ceilingHeight?: number } | null }>,
   soffitMm: number,
+  building: { ceilingFaceMm: number | null; soffitMm: number | null } | null = null,
 ): HvacCeilingVoid {
-  const { ceilingMm } = buildingCeiling(scene.filter((element) => element.type !== 'ducted-ac'), rooms);
-  return { ceilingMm, soffitMm: Math.max(ceilingMm, soffitMm) };
+  const ceilingMm = building?.ceilingFaceMm ?? buildingCeiling(scene.filter((element) => element.type !== 'ducted-ac'), rooms).ceilingMm;
+  return { ceilingMm, soffitMm: Math.max(ceilingMm, building?.soffitMm ?? soffitMm) };
 }
 
 /** A run's lowest clear bottom and highest outside top (insulation included), in mm. */

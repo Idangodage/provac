@@ -250,8 +250,10 @@ function buildRouterContext(environment: CondensateEnvironment, defaultRadius: n
     minZ: obstacle.minZ,
     maxZ: obstacle.maxZ,
     passAt: overLowBodies && obstacle.crossable ? obstacle.maxZ + overGap : null,
-    band: overLowBodies && obstacle.passableUnder
-      ? { zMin: obstacle.minZ, zMax: obstacle.maxZ, gapMm: defaultRadius + settings.refrigerantClearanceMm } : null,
+    // (A building's structure: a band in every pass, the drain under it wherever its level clears it.)
+    band: obstacle.structure ? { zMin: obstacle.minZ, zMax: obstacle.maxZ, gapMm: overGap }
+      : overLowBodies && obstacle.passableUnder
+        ? { zMin: obstacle.minZ, zMax: obstacle.maxZ, gapMm: defaultRadius + settings.refrigerantClearanceMm } : null,
     raw: { id: obstacle.id, minX: obstacle.minX, minY: obstacle.minY, maxX: obstacle.maxX, maxY: obstacle.maxY },
     padded: {
       id: obstacle.id,

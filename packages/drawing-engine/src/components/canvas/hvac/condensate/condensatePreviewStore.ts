@@ -27,6 +27,8 @@ export interface AutoRouteSignatures {
   condensate: string | null;
   /** Duct source signature (the drawing and the duct settings) at generation time. */
   ducts: string | null;
+  /** The building's routing key at generation time (null: routed without a building). */
+  building?: string | null;
 }
 
 /** What the last Apply did, for the toast that offers Undo (the parts in words: "32 duct runs for 3 units"). */

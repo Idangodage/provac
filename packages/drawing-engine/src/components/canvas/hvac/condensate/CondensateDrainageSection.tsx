@@ -11,6 +11,7 @@ import { shallow } from 'zustand/shallow';
 import { useSmartDrawingStore } from '../../../../store';
 import type { ManufacturerRuleProfile } from '../../../../vrf/rules';
 import { applyAutoRoutePreview, discardAutoRoutePreview, runAutoRoute } from '../autoRouteController';
+import { useBuildingLevels } from '../drawingBuilding';
 import { useDuctBuilding } from '../duct/useDuctBuilding';
 import { fromDisplay, slopeText, toDisplay, toDisplayText, unitLabel } from '../units/hvacUnits';
 import { useHvacUnitSystem } from '../units/useHvacUnits';
@@ -143,6 +144,8 @@ export function CondensateDrainageSection({ profile }: { profile?: ManufacturerR
   const ip = system === 'ip';
 
   const envelope = useMemo(() => deriveCondensateEnvelope(hvacElements, settings, routing, rooms), [hvacElements, settings, routing, rooms]);
+  // With a building, its void is the drains' (Auto route keeps them in it).
+  const building = useBuildingLevels();
   // (Its sleeves stand where the walls hold the pipe: a raised wall changes it.)
   const { walls } = useDuctBuilding();
   const committedBom = useMemo(() => buildCondensateBom(hvacElements.filter(isCondensateElement), settings, walls), [hvacElements, settings, walls]);
@@ -155,6 +158,12 @@ export function CondensateDrainageSection({ profile }: { profile?: ManufacturerR
   return (
     <div className="space-y-3 text-sm">
       <div className="rounded-lg bg-sky-50 p-2 text-xs leading-5 text-sky-900">
+        {building && (building.voidBottomMm !== null || building.soffitMm !== null) ? (
+          <div data-testid="drain-void-from-building">
+            <p className="font-medium">Ceiling void {Math.round(building.voidBottomMm ?? envelope.ceilingPlaneMm)}–{Math.round(building.soffitMm ?? envelope.soffitMm)} mm · from the building</p>
+            <p className="text-sky-800/80">{building.summary}. Auto route keeps drains inside it; change the roof, slab or ceiling in Building → Roof, slab &amp; ceiling.</p>
+          </div>
+        ) : (<>
         <p className="font-medium">Ceiling void {Math.round(envelope.ceilingPlaneMm)}–{Math.round(envelope.soffitMm)} mm</p>
         <p className="text-sky-800/80">{envelope.derivation}</p>
         <div className="mt-1.5 grid grid-cols-2 gap-2">
@@ -169,6 +178,7 @@ export function CondensateDrainageSection({ profile }: { profile?: ManufacturerR
               className="min-w-0 w-full rounded border border-sky-200 bg-white px-1.5 py-0.5 text-right" />
           </label>
         </div>
+        </>)}
       </div>
 
       <div className="flex flex-wrap gap-2">

@@ -4,8 +4,8 @@
 metal and other coverings; ceilings below the soffit (2 ft tiles, strips, white painted board with access for the
 indoor units); units, pipes and ducts kept in that void; the roof and ceiling chosen (optionally) before Auto route;
 slabs and roofs also made by hand for different scenarios. Plan approved "visuals first": P0–P3 (model, panel, 3D,
-plan, drawing) are built; P4–P6 (routing inside the void, the Auto route row and checks, proof) wait for the user's
-review.
+plan, drawing) built 8 November; P4–P6 (routing inside the void, the Auto route row and checks, proof) built
+9 November after the user's go (below).
 
 ## What it does
 
@@ -101,10 +101,69 @@ hook `getBuildingHandles(partId)` gives the drivers the handles.
 Seen while checking: at a 30° pitch the Iso camera (about 35° up) sees the far slopes almost edge-on, as thin dark
 strips over the ridge; they are slopes, not walls (the roof has no gable walls there; from 36° up they turn away).
 
+## Services inside the void (P4–P6, 9 November)
+
+"It is ok, next go for the other half": routing inside the void, the Auto route row and checks, proof.
+
+- **One source.** With building parts (and "Keep every service inside the ceiling void", on by default, saved with
+  the drawing), Auto route reads the building. `building/buildingRouting.ts` makes its routing envelope: the void's
+  floor (the ceiling system's top plus the clear space kept over it, as most of the ceilings have it), the soffit
+  (the structure's underside; for a pitched roof capped at the floor + 900 mm, since services run low), and keep-outs
+  where the structure comes lower (towards the eaves) or a ceiling sits higher, sampled on a 200 mm grid over the
+  ceilings only (outside the wall line nothing is kept out, so the way to the outdoor unit stays open).
+  `hvac/buildingRoutingState.ts` puts its levels in the services' settings (routing ceiling limit, the ducts' and
+  drains' soffit, the drains' ceiling plane) and carries the envelope to the run's worker and pool tasks: its
+  keep-outs join the solid bodies every service clears (`solidBoxesInScene`) for the run only, the refrigerant
+  corridor starts above the void's floor, every step's reuse key includes it, and a preview made for an older
+  building is refused at Apply. Without parts nothing changes (golden corpus 9/9 unchanged).
+- **The outdoor unit's line** rises where its route reaches the building's wall line, 100 mm out from the wall's face
+  (`networkPipeLevels.ts` buildNetworkLevelRoute, with a building only): the run out to the unit stays at its port's
+  level instead of passing under the roof's overhang at ceiling height (found by the proof: under a 30° clay roof the
+  level run outside hit the eave, which comes down to about 2.56 m 600 mm out). Keeping the overhang out of the
+  route instead made the router drop the whole corridor below the ceiling, so it is not a keep-out.
+- **Drains** pass under a roof's keep-outs as height bands, in every pass (`condensateNetworkPlanner.ts`
+  buildRouterContext; as walls they cut every drain off on the user's building), and rise no more than 400 mm above
+  the void's floor (`DRAIN_VOID_DEPTH_MM`: under the 3415 mm level a pitched roof allows, pumped drains rose so high
+  that two runs crossed). On the user's building under a clay hip roof: refrigerant 7/7, drains 7/7, no clash.
+- **Rods** (refrigerant, drains, ducts) reach the building's underside where each hangs (`hvac/buildingUnderside.ts`,
+  synced as the canvas renders; the meshes and the duct support cache depend on its revision); the duct soffit check
+  (DU_SOFFIT) reads it at each hanger. Move limits use the building's ceiling face and soffit.
+- **Units** (`building/unitFit.ts`): cassettes and terminals flush with the ceiling face, ducted units in the void
+  with 25 mm for the hanger nuts, the structure read over the whole footprint: fits, off its place, or cannot fit —
+  with what would ("Lower the ceiling to 2,355 mm, or raise the slab by 45 mm"). **Seat**
+  (`hvac/move/seatUnits.ts`): each unit off its place moved through the move model (pipes, ducts and drains follow),
+  one undo; from the Building panel, the Auto route row, or a check's fix. Cassettes and terminals, which otherwise
+  keep their level in a move, move up or down when seated (the move request's `seat`).
+- **Walls:** with a slab or roof the walls' tops are the building's (under a roof they stop at the wall plate), so the
+  old "walls stop below the soffit" warning no longer runs (it compared them with the routing ceiling limit).
+- **Settings:** the drain panel's ceiling void and the duct panel's soffit show the building's, "from the building".
+- **Auto route options:** a Building row on top: the section in one line ("Concrete slab · soffit 2700 · tiles 600 ×
+  600 at 2400 · void 260 mm") with Change (opens Building → Roof, slab & ceiling), Keep every service inside the
+  ceiling void, Seat units in the ceiling first (how many are off it), and the fit list. Before a run, units off
+  their place are seated (their own undo step). The review lists the units that cannot fit, and names a clash with
+  the building ("the gas run reaches into the slab or roof").
+- **Checks** (Building group): Unit does not fit the ceiling void; Unit not seated in the ceiling (fix: Seat); Service
+  inside the slab or roof (refrigerant, drains: an error); Service in the space over the ceiling; Roof pitched under
+  its covering's minimum; Ceiling at or above the slab or roof.
+
+Checked: `building/buildingRouting.test.ts`, `building/unitFit.test.ts`, `hvac/buildingRoutingState.test.ts`,
+`hvac/buildingChecks.test.ts`, `hvac/move/seatUnits.test.ts`; golden corpus verify 9/9 (no building: the same
+answers); the gated `hvac/autoRouteBuildingParts.test.ts` (AUTO_ROUTE_BUILDING_PARTS=1): the four-cassette building
+under a slab with tiles and under a clay hip roof with board — mains above the ceiling and its clear space,
+everything under the structure, every unit served, no service in the structure. The user's building under a clay hip
+roof (probe, the controller as the toolbar runs it): refrigerant 7/7, drains 7/7 (6/7 once its three ducted units
+are seated 115 mm higher), no clash. In the app (`D:\claude-tmp-vrf-check\building-route.mjs`): the Building row and
+its summary, the fit list, a run, Seat of a cassette, no building warnings; the final drain changes were not yet
+served there (the dev server had stopped hot-reloading: `code-probe.mjs` found its page code without them).
+
 ## Known limits (now)
 
-- Auto route does not read the parts yet: it still uses one soffit (the routing ceiling limit) and the ceiling the
-  units imply (P4).
+- The duct designer keeps to the soffit level: where a sloping roof comes lower near the eaves it does not steer
+  round it (DU_SOFFIT flags a duct that reaches it). A slab with beams counts its beam bottom everywhere.
+- Services run low above the ceiling, never up inside a tall roof space; the refrigerant pair's one corridor level
+  rises over a higher ceiling zone everywhere.
+- The drain planner does not hold drains above the ceiling (as before); the checks flag one in the space over it.
+  Drains keep within 400 mm of the void's floor, however tall the roof space.
 - Hip roofs on outlines that are neither convex nor right-angled are drawn as gables (a note says so); overlapping
   roof parts are drawn whole (seen from above they read right; a see-through roof shows the buried part).
 - With a solid roof, the HVAC equipment outlines (drawn over everything by design) show through it.

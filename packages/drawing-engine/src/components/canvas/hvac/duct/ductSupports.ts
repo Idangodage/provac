@@ -17,6 +17,7 @@
  */
 import type { HvacElement, Point2D } from '../../../../types';
 import { buildingSoffitMm } from '../buildingSection';
+import { buildingUndersideRevision, hangerTopAt } from '../buildingUnderside';
 import { getActivePipeRoutingSettings } from '../pipeRoutingSettings';
 
 import { tapAttachment } from './ductBranches';
@@ -464,9 +465,11 @@ export function planDuctSupports(
     let bar: DuctHanger['bar'] = null;
     let loadKg = share.kg + share.insulationKg;
     let rods: DuctHangerRod[];
+    // (Up to the building's underside where it has one: a pitched roof's, wherever the hanger is.)
+    const localSoffit = hangerTopAt(point, soffitZ);
     if (band) {
       const top = supportZ + outerHeight;
-      rods = [{ point, bottomZ: top, lengthMm: Math.max(0, soffitZ - top) }];
+      rods = [{ point, bottomZ: top, lengthMm: Math.max(0, localSoffit - top) }];
     } else {
       const span = outerWidth + 2 * settings.hangerRodOffsetMm;
       const lengthMm = span + 2 * settings.trapezeOverhangMm;
@@ -480,11 +483,10 @@ export function planDuctSupports(
           message: `Trapeze ${Math.round(span)} mm carrying ${Math.round(loadKg)} kg is beyond SMACNA Table 4-3M: special analysis.` });
       }
       const barBottom = supportZ - (bar?.member.legMm ?? 40);
-      rods = [1, -1].map((side) => ({
-        point: add(point, scale(n, side * span / 2)),
-        bottomZ: barBottom - ROD_TAIL_MM,
-        lengthMm: Math.max(0, soffitZ - (barBottom - ROD_TAIL_MM)),
-      }));
+      rods = [1, -1].map((side) => {
+        const rodPoint = add(point, scale(n, side * span / 2));
+        return { point: rodPoint, bottomZ: barBottom - ROD_TAIL_MM, lengthMm: Math.max(0, hangerTopAt(rodPoint, soffitZ) - (barBottom - ROD_TAIL_MM)) };
+      });
     }
     const perRod = loadKg / rods.length;
     const rod = metricRodFor(perRod, settings.minimumRod);
@@ -492,10 +494,10 @@ export function planDuctSupports(
       rodIssue = true;
       issues.push({ code: 'DU_SUPPORT_LOAD', severity: 'error', point, message: `${Math.round(perRod)} kg per rod is beyond an M16 rod: special analysis.` });
     }
-    if (supportZ + outerHeight >= soffitZ - EPSILON && !soffitIssue) {
+    if (supportZ + outerHeight >= localSoffit - EPSILON && !soffitIssue) {
       soffitIssue = true;
       issues.push({ code: 'DU_SOFFIT', severity: 'error', point,
-        message: `The duct top (${Math.round(supportZ + outerHeight)}) is at or above the soffit (${Math.round(soffitZ)}): no room to hang it.` });
+        message: `The duct top (${Math.round(supportZ + outerHeight)}) is at or above the soffit (${Math.round(localSoffit)}): no room to hang it.` });
     }
     let smacnaMinimum: string;
     if (isRound) {
@@ -509,7 +511,7 @@ export function planDuctSupports(
     return {
       id: `${plan.elementId}:H${index + 1}`, kind: band ? 'band' : 'trapeze', stationMm: station, legIndex: piece.legIndex,
       point, direction, reasons: [...support.reasons], outerWidthMm: outerWidth, outerHeightMm: outerHeight,
-      supportZ, soffitZ, rods, rod, bar, loadKg, smacnaMinimum, insert: insulation > 0 && !band,
+      supportZ, soffitZ: localSoffit, rods, rod, bar, loadKg, smacnaMinimum, insert: insulation > 0 && !band,
     };
   });
 
@@ -539,8 +541,8 @@ export function planDuctSupports(
       hangers.push({
         id: `${plan.elementId}:H${hangers.length + 1}`, kind: 'strap', stationMm: piece.stationStartMm + station, legIndex: piece.legIndex,
         point: { x: at.x, y: at.y }, direction, strapFrame: { centre: at, axis }, reasons: ['spacing'],
-        outerWidthMm: 2 * radius, outerHeightMm: 2 * radius, supportZ: at.z - radius * planLength, soffitZ,
-        rods: [{ point: wirePoint, bottomZ: top, lengthMm: Math.max(0, soffitZ - top) }],
+        outerWidthMm: 2 * radius, outerHeightMm: 2 * radius, supportZ: at.z - radius * planLength, soffitZ: hangerTopAt(wirePoint, soffitZ),
+        rods: [{ point: wirePoint, bottomZ: top, lengthMm: Math.max(0, hangerTopAt(wirePoint, soffitZ) - top) }],
         rod: null, bar: null, loadKg: 0,
         smacnaMinimum: `ADC: strap ≥ ${FLEX_RULES.minStrapWidthMm} mm at ≤ ${FLEX_RULES.maxSupportSpacingMm / 1000} m`, insert: false,
       });
@@ -551,7 +553,7 @@ export function planDuctSupports(
   const terminalWires: DuctSupportPlan['terminalWires'] = [];
   if (settings.terminalHangerWires && spec.end.kind === 'terminal') {
     const terminal = scene.find((element) => element.id === (spec.end as { terminalId: string }).terminalId);
-    if (terminal) terminalWires.push({ terminalId: terminal.id, count: 2, lengthMm: Math.max(0, soffitZ - (terminal.elevation + terminal.height)) });
+    if (terminal) terminalWires.push({ terminalId: terminal.id, count: 2, lengthMm: Math.max(0, hangerTopAt(terminal.position, soffitZ) - (terminal.elevation + terminal.height)) });
   }
 
   // ---- Risers: angle pairs at the riser interval (§4.2.10). ----
@@ -577,7 +579,7 @@ export function planDuctSupports(
   return { elementId: plan.elementId, spacingMm: spacing, soffitZ, hangers, risers, terminalWires, issues };
 }
 
-const SUPPORT_CACHE = new WeakMap<DuctFabricationPlan, { scene: readonly HvacElement[]; settings: DuctDesignSettings; soffitZ: number; supports: DuctSupportPlan }>();
+const SUPPORT_CACHE = new WeakMap<DuctFabricationPlan, { scene: readonly HvacElement[]; settings: DuctDesignSettings; soffitZ: number; underside: number | null; supports: DuctSupportPlan }>();
 
 /** Include the scene: a runout's supporting parent can change without changing its own plan. */
 export function getDuctSupportPlan(plan: DuctFabricationPlan, scene: readonly HvacElement[], settings: DuctDesignSettings): DuctSupportPlan {
@@ -586,8 +588,9 @@ export function getDuctSupportPlan(plan: DuctFabricationPlan, scene: readonly Hv
 
 function cachedSupports(plan: DuctFabricationPlan, scene: readonly HvacElement[], settings: DuctDesignSettings, soffitZ: number): DuctSupportPlan {
   const cached = SUPPORT_CACHE.get(plan);
-  if (cached && cached.scene === scene && cached.settings === settings && cached.soffitZ === soffitZ) return cached.supports;
+  const underside = buildingUndersideRevision();
+  if (cached && cached.scene === scene && cached.settings === settings && cached.soffitZ === soffitZ && cached.underside === underside) return cached.supports;
   const supports = planDuctSupports(plan, scene, settings, soffitZ);
-  SUPPORT_CACHE.set(plan, { scene, settings, soffitZ, supports });
+  SUPPORT_CACHE.set(plan, { scene, settings, soffitZ, underside, supports });
   return supports;
 }

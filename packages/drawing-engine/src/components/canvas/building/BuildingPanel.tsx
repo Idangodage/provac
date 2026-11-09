@@ -28,6 +28,7 @@ import { buildingCeiling } from '../hvac/buildingSection';
 import { BuildingPartEditor, CeilingIcon, FormIcon, sourceLabel } from './BuildingPartEditor';
 import { BuildingSectionDiagram, type SectionPicture } from './BuildingSectionDiagram';
 import { RoofLookChoice } from './RoofLookButton';
+import { UnitFitList } from './UnitFitList';
 import { useBuildingDrawStore } from './buildingDrawStore';
 
 function scenarioPicture(scenario: BuildingScenario, wallTop: number, ceilingMm: number): SectionPicture {
@@ -151,6 +152,11 @@ export function BuildingPanel({ readOnly = false }: { readOnly?: boolean }) {
           {voidShares.none > 0.1
             ? <>The ceiling sits above the {cover?.kind === 'slab' && cover.beams ? 'beams' : 'structure'} over {Math.round(voidShares.none * 100)}% of its area: nothing fits there. Lower the ceiling{cover?.kind === 'slab' && cover.beams ? ', make the beams shallower' : ''} or raise the {cover?.kind === 'roof' ? 'wall plate' : 'slab'}.</>
             : <>Under 150 mm of void over {Math.round(voidShares.thin * 100)}% of the ceilings (typical {Math.round(voidShares.median)} mm): ducted units and ducts need about 300–450 mm. Lower the ceiling or raise the {cover?.kind === 'roof' ? 'wall plate' : 'slab'}.</>}
+        </div>
+      ) : null}
+      {parts.length ? (
+        <div className="mt-2 rounded-lg border border-slate-200 bg-white p-1.5">
+          <UnitFitList readOnly={readOnly} />
         </div>
       ) : null}
       {cover ? (

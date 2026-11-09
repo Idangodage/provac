@@ -9,6 +9,7 @@
  * Air terminals add their plenum box above the ceiling face.
  */
 import type { HvacElement, Point2D } from '../../../../types';
+import { activeKeepOutBoxes } from '../buildingRoutingState';
 import { activeRoutingSession, memoTable } from '../routingSession';
 import { unitConnectionsFor } from '../unitConnections';
 
@@ -276,9 +277,15 @@ export function ductBoxesInScene(elements: readonly HvacElement[], settings: Duc
   return boxes;
 }
 
-/** Shared physical envelopes for pipe, drain and duct coordination. */
+/**
+ * Shared physical envelopes for pipe, drain and duct coordination. In an Auto route run with a building, its
+ * keep-outs too (buildingRoutingState.ts): where the roof comes lower, or a ceiling sits higher, than the void.
+ */
 export function solidBoxesInScene(elements: readonly HvacElement[], settings: DuctDesignSettings): DuctBox[] {
-  return [...ductBoxesInScene(elements, settings), ...equipmentBoxesInScene(elements)];
+  const building = activeKeepOutBoxes();
+  return building.length
+    ? [...ductBoxesInScene(elements, settings), ...equipmentBoxesInScene(elements), ...building]
+    : [...ductBoxesInScene(elements, settings), ...equipmentBoxesInScene(elements)];
 }
 
 function boundsOverlap(a: DuctBox['bounds'], b: DuctBox['bounds'], margin = 0): boolean {

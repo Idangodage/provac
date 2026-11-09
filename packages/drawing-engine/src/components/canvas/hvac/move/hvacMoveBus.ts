@@ -31,3 +31,21 @@ export function setHvacRotateHandler(next: HvacRotateHandler | null): void {
 export function requestHvacRotate(rotation: HvacRotation): boolean {
   return rotateHandler ? rotateHandler(rotation) : false;
 }
+
+/** What seating did: the units moved, and why any could not be. */
+export interface SeatUnitsOutcome {
+  seated: number;
+  messages: string[];
+}
+type SeatUnitsHandler = (unitIds?: readonly string[]) => SeatUnitsOutcome;
+let seatHandler: SeatUnitsHandler | null = null;
+
+/** The canvas takes (or, with null, gives up) "Seat units in the ceiling" (building/unitFit.ts). */
+export function setSeatUnitsHandler(next: SeatUnitsHandler | null): void {
+  seatHandler = next;
+}
+
+/** Seat the units off their place in the ceiling (these only, when given), as one undo step. */
+export function requestSeatUnits(unitIds?: readonly string[]): SeatUnitsOutcome {
+  return seatHandler ? seatHandler(unitIds) : { seated: 0, messages: [] };
+}

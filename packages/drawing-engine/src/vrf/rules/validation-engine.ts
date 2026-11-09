@@ -25,7 +25,11 @@ export type VrfValidationFix =
   /** Air terminals served by far units: re-solve them with the balanced assignment (one undo). */
   | { kind: 'reassign-far-terminals'; terminalIds: string[] }
   /** Walls that stop under the soffit: raise them to it (one undo). */
-  | { kind: 'raise-walls-to-soffit'; wallIds: string[]; soffitMm: number };
+  | { kind: 'raise-walls-to-soffit'; wallIds: string[]; soffitMm: number }
+  /** Units and terminals off their place in the ceiling: seat them (building/unitFit.ts; one undo). */
+  | { kind: 'seat-units'; unitIds: string[] }
+  /** A roof, slab or ceiling to change: open Building → Roof, slab & ceiling. */
+  | { kind: 'open-building-panel' };
 
 /**
  * A path that only rises and then falls: up from one unit to the main, along it, down to the other. A main run

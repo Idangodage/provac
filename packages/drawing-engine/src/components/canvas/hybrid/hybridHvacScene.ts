@@ -1,4 +1,5 @@
 import type { HvacElement } from '../../../types';
+import { buildingUndersideRevision } from '../hvac/buildingUnderside';
 import { getActiveDuctBuilding } from '../hvac/duct/ductBuilding';
 import { ductBranchesOf } from '../hvac/duct/ductNetwork';
 import { getActivePipeRoutingSettings } from '../hvac/pipeRoutingSettings';
@@ -20,12 +21,15 @@ function connectorSources(element: HvacElement, byId: ReadonlyMap<string, HvacEl
 function dependencyReader(context: HvacBuildSceneContext, modelRevision: number) {
   const byId = new Map(context.allElements.map(element => [element.id, element]));
   const settings = getActivePipeRoutingSettings();
+  // Hanger rods reach the building's underside (buildingUnderside.ts): a pipe, duct or drain hangs from it.
+  const underside = buildingUndersideRevision();
   const chainSignatures = new Map<string, string>();
   return (element: HvacElement): unknown[] => {
     const dependencies: unknown[] = [element, modelRevision];
+    if (element.type === 'condensate-pipe') dependencies.push(underside);
     if (element.type === 'refrigerant-pipe' || element.type === 'refrigerant-pipe-pair') {
       const endpoints = context.pipeEndpointStateMap?.get(element.id);
-      dependencies.push(settings, endpoints?.openStart, endpoints?.openEnd, ...connectorSources(element, byId));
+      dependencies.push(settings, underside, endpoints?.openStart, endpoints?.openEnd, ...connectorSources(element, byId));
       const chain = context.pipeRenderChainStateMap?.get(element.id);
       if (chain) {
         let signature = chainSignatures.get(chain.headId);
@@ -42,7 +46,7 @@ function dependencyReader(context: HvacBuildSceneContext, modelRevision: number)
       // passes through (its sleeves and fire dampers), the unit collar or
       // parent run it starts from, and the branches taken off it (their
       // openings move its joints; its split grows their elbows).
-      dependencies.push(context.ductSettings, getActiveDuctBuilding(), ...connectorSources(element, byId));
+      dependencies.push(context.ductSettings, getActiveDuctBuilding(), underside, ...connectorSources(element, byId));
       const run = element.properties.ductRun as {
         start?: { unitId?: unknown; parentRunId?: unknown };
         end?: { terminalId?: unknown };

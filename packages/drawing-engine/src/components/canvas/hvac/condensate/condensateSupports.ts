@@ -5,6 +5,7 @@
  * a PVC socket joint never carries a sagging span. Derived, never stored.
  */
 import type { HvacElement } from '../../../../types';
+import { hangerTopAt } from '../buildingUnderside';
 
 import type { CondensateDesignSettings } from './condensateSettings';
 import { condensateInsulatedRadiusMm, isCondensatePipe, readCondensatePipeSpec, type Point3 } from './condensateTypes';
@@ -52,7 +53,8 @@ export function layoutCondensateSupports(
     if (station + length3(segmentStart, point) < spec.drainHoseLengthMm) return;
     if (supports.some((existing) => length3(existing.point, point) < settings.supportNearFittingMm * 0.5)) return;
     const clipTop = orientation === 'vertical' ? point.z : point.z + radius;
-    const reach = topZ === null ? 0 : topZ - clipTop;
+    // (Up to the building's underside where it has one: a pitched roof's, wherever the rod hangs.)
+    const reach = topZ === null ? 0 : hangerTopAt(point, topZ) - clipTop;
     const rodLengthMm = reach > 5 && (orientation === 'horizontal' || reach <= RISER_ROD_REACH_MM) ? reach : 0;
     supports.push({ elementId: element.id, point, orientation, nominalSize: spec.nominalSize, axis, rodLengthMm });
   };

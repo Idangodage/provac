@@ -6,6 +6,7 @@ import { effectiveAutoRouteSettings, evaluateAutoRouteNetwork, type AutoRouteCos
 import { beginWork, declareWork, endWork, factWork, skipWork, taskWork, workHeard } from './autoRouteWork';
 import { directBranchApproachStations } from './branchApproachStations';
 import { buildBranchKitInsertion, getBranchKitApproachRouteOptions, proposeBranchKit, type BranchKitProposal } from './branchKitProposal';
+import { getActiveRoutingBuilding, setActiveRoutingBuilding, type RoutingBuilding } from './buildingRoutingState';
 import { buildingCeiling } from './buildingSection';
 import { connectionRatioMessage, connectionRatioProblems, type ConnectionRatio } from './connectionRatio';
 import { coordinatedBranchApproachStations } from './coordinatedBranchStations';
@@ -550,7 +551,9 @@ function sideBySideCorridor(baseline: HvacElement[], system: System, indoors: re
   // A liquid riser rising only to the dipped level (at a kit) still takes its two bends.
   const liquidRadius = (Math.max(...ports.map(port => port.liquidOuterDiameterMm ?? 9.525)) + 50.8) / 2;
   const { dipMm, bendMm } = pairDipMm(radius, liquidRadius, settings);
-  const wanted = Math.max(buildingCeiling(baseline).ceilingMm + radius + gap, ...over,
+  // (With a building, above its ceiling system and the clear space kept over it.)
+  const ceiling = getActiveRoutingBuilding()?.voidBottomMm ?? buildingCeiling(baseline).ceilingMm;
+  const wanted = Math.max(ceiling + radius + gap, ...over,
     ...indoors.map(unit => unit.port.gasElevationMm + rise), ...indoors.map(unit => unit.port.liquidElevationMm + 2 * bendMm + dipMm));
   const level = Math.min(highest, Math.ceil(wanted / 5) * 5);
   const tall = solids.filter(solid => solid.bounds.maxZ + radius + gap > level + 1e-6 && solid.bounds.minZ - radius - gap < level - 1e-6)
@@ -848,6 +851,8 @@ export interface GrowNetworkTask {
   options: Omit<AutoRouteNetworkOptions, 'onProgress'>;
   /** The duct settings the clash check plans duct bodies with (the run's). */
   ductSettings: DuctDesignSettings;
+  /** The run's building: its keep-outs are solid bodies, its void's floor the corridor's start (buildingRoutingState.ts). */
+  building?: RoutingBuilding | null;
   /** The main's levels when it has to pass under the ducts (see planNetwork); otherwise chosen from the units'. */
   corridor?: { gas: number; liquid: number };
 }
@@ -871,6 +876,7 @@ export function growNetwork(task: GrowNetworkTask): GrownNetwork {
   const previousDucts = getActiveDuctSettings();
   setActivePipeRoutingSettings(options.settings);
   setActiveDuctSettings(task.ductSettings);
+  const previousBuilding = setActiveRoutingBuilding(task.building ?? null);
   const stats: SearchStats = { evaluatedCandidates: 0, rejectedReasons: [], unitRejections: new Map() };
   const baselineIds = new Set(baseline.map(element => element.id));
   const grow = (): Candidate | null => {
@@ -926,6 +932,7 @@ export function growNetwork(task: GrowNetworkTask): GrownNetwork {
   } finally {
     setActivePipeRoutingSettings(previousRouting);
     setActiveDuctSettings(previousDucts);
+    setActiveRoutingBuilding(previousBuilding);
     // (The progress bar: this start is over, whether it grew a network or not.)
     reportTaskProgress({ completed: connectedAtEnd, total: ordered.length, phase: 'done' });
   }
@@ -998,7 +1005,7 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
       const seeds = [...new Map([ordered[0]!, ordered[1] ?? ordered[0]!, ordered.at(-1)!].map(unit => [unit.element.id, unit])).values()];
       const { onProgress, ...startOptions } = options;
       const startTask = (seed: Unit, seedIndex: number, nearestFirst: boolean, corridor?: GrowNetworkTask['corridor'], taskOptions = startOptions): ParallelTask<'grow-network'> => ({ kind: 'grow-network',
-        input: { baseline, system, allUnits, ordered, seedId: seed.element.id, seedIndex, nearestFirst, options: taskOptions, ductSettings: getActiveDuctSettings(), ...(corridor ? { corridor } : {}) } });
+        input: { baseline, system, allUnits, ordered, seedId: seed.element.id, seedIndex, nearestFirst, options: taskOptions, ductSettings: getActiveDuctSettings(), building: getActiveRoutingBuilding(), ...(corridor ? { corridor } : {}) } });
       // First both services side by side, in the void, going round what is too tall to pass over.
       const flat = options.settings.pairArrangement === 'side-by-side' ? sideBySideCorridor(baseline, system, ordered, options.settings) : null;
       const flatOptions = flat?.tall.length ? { ...startOptions, obstacles: [...(startOptions.obstacles ?? []), ...flat.tall] } : startOptions;

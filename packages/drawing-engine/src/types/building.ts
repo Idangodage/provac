@@ -104,7 +104,11 @@ export type BuildingScenarioId =
   | 'slab-under-roof'
   | 'custom';
 
-/** The drawing's building choices: the scenario last applied (null: none yet). */
+/** The drawing's building choices: the scenario last applied (null: none yet), and how Auto route reads the building. */
 export interface BuildingSettings {
   scenarioId: BuildingScenarioId | null;
+  /** Auto route keeps every service inside the ceiling void (between the ceiling and the slab or roof). */
+  routeInsideVoid: boolean;
+  /** Auto route first seats the units and terminals in the ceiling (those off it). */
+  seatUnitsFirst: boolean;
 }

@@ -14,6 +14,7 @@ import { shallow } from 'zustand/shallow';
 
 import { useSmartDrawingStore } from '../../../../store';
 import type { HvacElement } from '../../../../types';
+import { useBuildingLevels } from '../drawingBuilding';
 import { layoutRefrigerantSupports, refrigerantSupportBomRows } from '../refrigerantSupports';
 import { refrigerantPenetrationBomRows, servicePenetrations, servicePenetrationScheduleRows } from '../servicePenetrations';
 import { pressureClassText, sizesText, type HvacQuantity } from '../units/hvacUnits';
@@ -909,6 +910,9 @@ export function DuctSystemsSection() {
   }), shallow);
   const plans = usePlans();
   const building = useDuctBuilding();
+  // The roof, slab and ceilings: the soffit comes from them, and the rods (counted below) reach their underside.
+  const buildingLevels = useBuildingLevels();
+  const rodsUnderside = useSmartDrawingStore((state) => state.buildingParts);
   const pipePenetrations = useMemo(() => servicePenetrations(hvacElements, building), [hvacElements, building]);
   const bom = useMemo(() => [...buildDuctBom(
     plans,
@@ -916,7 +920,8 @@ export function DuctSystemsSection() {
     hvacElements.filter(isDuctTerminalElement),
   ), ...refrigerantPenetrationBomRows(pipePenetrations),
     ...refrigerantSupportBomRows(hvacElements.flatMap((element) => layoutRefrigerantSupports(element, resolveSoffitZ(ductSettings))))],
-  [plans, hvacElements, ductSettings, pipePenetrations]);
+  // (The rods' anchors change with the building's parts: buildingUnderside.ts.)
+  [plans, hvacElements, ductSettings, pipePenetrations, rodsUnderside]);
   const schedule = useMemo(() => buildDuctFabricationSchedule(plans), [plans]);
   const penetrationRows = useMemo(() => {
     const labels = new Map(hvacElements.map((element) => [element.id, element.label || element.id]));
@@ -1140,6 +1145,13 @@ export function DuctSystemsSection() {
       <div className="pt-1 text-xs font-medium text-slate-700">Supports (SMACNA chapter 4)</div>
       <SettingNumber settingKey="hangerSpacingMm" label="Hanger spacing" step={100} min={600} max={3050} />
       <Row label="Soffit (rods hang from)">
+        {buildingLevels?.soffitMm != null ? (
+          // The building is the one source while it has a slab or roof: rods reach its underside where they hang.
+          <span className="text-xs text-slate-700" data-testid="duct-soffit-from-building"
+            title={`${buildingLevels.summary}. Rods reach the slab or roof where each hangs; change it in Building → Roof, slab & ceiling.`}>
+            {Math.round(buildingLevels.soffitMm).toLocaleString('en-GB')} mm · <span className="text-sky-700">from the building</span>
+          </span>
+        ) : (<>
         <CommitNumber label="Soffit level" value={resolveSoffitZ(ductSettings)} step={50} min={500} max={30000}
           onCommit={(soffitMm) => setDuctSettings({ soffitMm })} />
         <span className="ml-0.5 text-[10px] text-slate-400">mm{ductSettings.soffitMm === null ? ' · routing ceiling' : ''}</span>
@@ -1147,6 +1159,7 @@ export function DuctSystemsSection() {
           <button type="button" className="ml-1 text-[10px] text-slate-500 underline" onClick={() => setDuctSettings({ soffitMm: null })}>use routing ceiling</button>
         ) : null}
         <SourceBadge settingKey="soffitMm" />
+        </>)}
       </Row>
       <Row label="Smallest rod">
         <select value={ductSettings.minimumRod} aria-label="Smallest rod" className="rounded border border-slate-200 px-1 py-0.5 text-xs"

@@ -10,6 +10,7 @@
  * overridden in the condensate settings.
  */
 import type { HvacElement, Point2D, Room, Wall } from '../../../../types';
+import { BUILDING_STRUCTURE_MARK } from '../buildingRoutingState';
 import { buildingCeiling, buildingSoffitMm } from '../buildingSection';
 import { getActiveDuctSettings } from '../duct/ductSettings';
 import { solidBoxesInScene, type DuctBox } from '../duct/ductVolumes';
@@ -74,6 +75,11 @@ export interface PlanObstacle {
   crossable?: boolean;
   /** A branch kit: a drain may pass under it (or over it), clear of its height by the refrigerant gap. */
   passableUnder?: boolean;
+  /**
+   * A building's structure keep-out (the roof or slab where it comes lower than the soffit level): a drain passes
+   * under it wherever its level clears it, in every pass (a height band, never a wall).
+   */
+  structure?: boolean;
 }
 
 export interface WallBarrier {
@@ -392,11 +398,13 @@ export function buildCondensateEnvironment(
     .map((element) => buildCondensateSink(element, settings, walls))
     .sort((a, b) => a.gullyId.localeCompare(b.gullyId));
 
+  // A building's structure keep-out is a height band drains pass under (never over: it is the roof or slab); a
+  // higher ceiling's is crossable like a duct (drains pass over it, or round).
   const solids = solidBoxesInScene(scene, getActiveDuctSettings());
   const obstacles: PlanObstacle[] = solids.map((solid) => ({
     id: solid.elementId, ...solid.bounds,
     kind: sourceIds.has(solid.elementId) ? 'source-body' : 'equipment',
-    ...(solid.mark !== 'equipment casing' ? { crossable: true } : {}),
+    ...(solid.mark === BUILDING_STRUCTURE_MARK ? { structure: true } : solid.mark !== 'equipment casing' ? { crossable: true } : {}),
   }));
   for (const element of scene) {
     // Branch kits have their own tube model rather than an equipment box.

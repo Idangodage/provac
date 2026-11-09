@@ -35,6 +35,7 @@ import { incompleteDuctRouteRefusal, incompleteServiceRouteRefusal } from './aut
 import { effectiveAutoRouteSettings, evaluateAutoRouteNetwork } from './autoRouteEvaluation';
 import { aggregateAutoRouteMetrics, planAutoRouteNetwork, replaceableGeneratedRefrigerantIds, type AutoRouteNetworkOptions, type AutoRouteNetworkResult } from './autoRouteNetwork';
 import { beginWork, declareWork, endWork, factWork, skipWork, withWorkLog, workHeard, type WorkEvent, type WorkFeatures } from './autoRouteWork';
+import { setActiveRoutingBuilding, type RoutingBuilding } from './buildingRoutingState';
 import { buildingCeiling } from './buildingSection';
 import { incompleteCondensateRefusal } from './condensate/condensateCommand';
 import { reservedDrainDrops } from './condensate/condensateDropReservation';
@@ -126,6 +127,12 @@ export interface UnifiedAutoRouteOptions {
   duct?: AutoRouteDuctOptions;
   /** Auto-turn: 4-way cassettes turned for shorter runs before anything is routed (absent: none). */
   orientation?: AutoTurnSettings;
+  /**
+   * The building (its roof, slab and ceilings): every service kept inside the ceiling void. Its levels come in the
+   * services' settings (the soffit, the ceiling plane); its keep-outs and void's floor here (buildingRoutingState.ts).
+   * Absent: the drawing routes exactly as it did before buildings.
+   */
+  building?: RoutingBuilding | null;
   onProgress?: (progress: UnifiedAutoRouteProgress) => void;
   /** Hears the run's work as it is planned, begun, advanced and finished (autoRouteWork.ts), for the progress bar. */
   onWork?: (events: WorkEvent[]) => void;
@@ -435,7 +442,8 @@ function auditCandidateWithSettings(originalScene: HvacElement[], result: Unifie
   // Mains belong above the ceiling: where this candidate lays any below it, in the rooms, it says so (and ranks after one that does not).
   const proposed = new Set([...(result.refrigerant?.elementsToAdd ?? []), ...(result.refrigerant?.updates ?? [])].map((element) => element.id));
   const rooms = options.condensate.rooms ?? [];
-  const { ceilingMm } = buildingCeiling(originalScene, rooms);
+  // (With a building, its ceilings' face: where the rooms end.)
+  const ceilingMm = options.building?.ceilingFaceMm ?? buildingCeiling(originalScene, rooms).ceilingMm;
   const below = proposed.size ? refrigerantBelowCeiling(hoppedScene.filter((element) => proposed.has(element.id)), rooms, ceilingMm).lengthMm : 0;
   const belowNote = below >= 500
     ? [`Refrigerant mains run ${(below / 1000).toFixed(1)} m below the ${Math.round(ceilingMm)} mm ceiling, in the rooms: the ceiling void had no way for them that reaches every unit. They are flagged on the drawing: raise them where the void allows, or box them in.`]
@@ -446,7 +454,13 @@ function auditCandidateWithSettings(originalScene: HvacElement[], result: Unifie
 
 /** One Auto route run, in a routing session (routingSession.ts): what each step works out is reused by the next. */
 export async function planUnifiedAutoRoute(drawnScene: HvacElement[], options: UnifiedAutoRouteOptions): Promise<UnifiedAutoRouteResult> {
-  return inRoutingSession(() => withWorkLog(options.onWork, () => planUnified(drawnScene, options)));
+  // The building for this run only (put back after, whatever happens).
+  const previousBuilding = setActiveRoutingBuilding(options.building ?? null);
+  try {
+    return await inRoutingSession(() => withWorkLog(options.onWork, () => planUnified(drawnScene, options)));
+  } finally {
+    setActiveRoutingBuilding(previousBuilding);
+  }
 }
 
 /** Codes of the duct shapes, as the progress bar's numbers carry them. */
@@ -637,7 +651,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
     // What a turn would take with it: the runs this Auto route replaces anyway.
     const replaceable = options.orientation?.enabled ? [...replacedDrains, ...replaceableRefrigerant,
       ...(options.duct!.rebuildExisting ? ductScene.filter(isDuctElement).map((element) => element.id) : [])].sort() : null;
-    ducts = await remembered('ducts', [ductScene, wanted, options.duct, replaceable], () => {
+    ducts = await remembered('ducts', [ductScene, wanted, options.duct, replaceable, options.building?.key ?? null], () => {
       // The passes of the duct step: as placed, and (where units may turn) once or twice more with units turned.
       const passes: Record<'as-placed' | DuctTurnPass, string | null> = {
         'as-placed': declareWork('as-placed', 'duct-pass'),
@@ -680,7 +694,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
     // The drains follow, but where they end is fixed: the main keeps off their drops, as it can move and they cannot.
     const refrigerantScene = [...scene.filter((element) => !replacedDrains.has(element.id)),
       ...(services.condensate ? reservedDrainDrops(scene, { ...options.condensate, topZ: options.refrigerant.settings.ceilingLimitMm }) : [])];
-    const paired = await remembered('refrigerant', [refrigerantScene, options.refrigerant, options.duct?.settings], () => planAutoRouteNetwork(refrigerantScene, {
+    const paired = await remembered('refrigerant', [refrigerantScene, options.refrigerant, options.duct?.settings, options.building?.key ?? null], () => planAutoRouteNetwork(refrigerantScene, {
       ...options.refrigerant,
       onProgress: (step) => progress({ stage: refrigerantWords('Refrigerant', step), completed: step.completed, total: step.total, step: 'refrigerant' }),
     }), work.refrigerant);
@@ -716,7 +730,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
   if (services.condensate) {
     progress({ stage: 'Routing condensate around the refrigerant', completed: 0, total: 0, step: 'condensate' });
     const drainScene = applyRefrigerantProposal(scene, refrigerant);
-    condensate = await remembered('condensate', [drainScene, options.condensate, options.refrigerant.settings, options.duct?.settings], () => generateCondensateNetwork(drainScene, {
+    condensate = await remembered('condensate', [drainScene, options.condensate, options.refrigerant.settings, options.duct?.settings, options.building?.key ?? null], () => generateCondensateNetwork(drainScene, {
       settings: options.condensate.settings,
       routingSettings: options.refrigerant.settings,
       walls: options.condensate.walls,
@@ -770,7 +784,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
     beginWork(drainageFirst);
     const replacedRefrigerant = new Set([...replaceableRefrigerant, ...(refrigerant?.removeElementIds ?? [])]);
     const drainBase = scene.filter((element) => !replacedDrains.has(element.id) && !replacedRefrigerant.has(element.id));
-    const alternateDrains = await remembered('alternateCondensate', [drainBase, options.condensate, options.refrigerant.settings, options.duct?.settings], () => generateCondensateNetwork(drainBase, {
+    const alternateDrains = await remembered('alternateCondensate', [drainBase, options.condensate, options.refrigerant.settings, options.duct?.settings, options.building?.key ?? null], () => generateCondensateNetwork(drainBase, {
       ...options.condensate, routingSettings: options.refrigerant.settings,
       onProgress: (step) => progress({ ...step, stage: `Drainage-first drains: ${step.stage}`, step: 'drainage-first' }),
     }), declareWork('condensate', 'condensate', { alternate: 1 }));
@@ -780,7 +794,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
     const reservedScene = [...scene.filter((element) => !replacedDrains.has(element.id)), ...alternateDrains.elementsToAdd];
     // The drains laid first hold the high void a side-by-side pair would take, so here the pair is stacked.
     const stackedRefrigerant = { ...options.refrigerant, settings: { ...options.refrigerant.settings, pairArrangement: 'stacked' as const } };
-    const paired = await remembered('alternateRefrigerant', [reservedScene, stackedRefrigerant, options.duct?.settings], () => planAutoRouteNetwork(reservedScene, {
+    const paired = await remembered('alternateRefrigerant', [reservedScene, stackedRefrigerant, options.duct?.settings, options.building?.key ?? null], () => planAutoRouteNetwork(reservedScene, {
       ...stackedRefrigerant,
       onProgress: (step) => progress({ ...step, stage: refrigerantWords('Drainage-first refrigerant', step), step: 'drainage-first' }),
     }), declareWork('refrigerant', 'refrigerant', { alternate: 1, stacked: 1 }));
@@ -924,6 +938,13 @@ export function auditDuctClashes(
  *  - condensate ↔ refrigerant: the condensate validator's CD_CLASH, which
  *    applies the unit connection zone the generator also uses.
  */
+/** A building keep-out's id in words ("the slab or roof", "a higher ceiling"); null for an element's id. */
+function buildingKeepOutWords(id: string): string | null {
+  if (id.startsWith('building-structure-')) return 'the slab or roof';
+  if (id.startsWith('building-ceiling-')) return 'a higher ceiling';
+  return null;
+}
+
 export function auditServiceClashes(
   scene: readonly HvacElement[],
   refrigerant: AutoRouteNetworkResult | null,
@@ -946,12 +967,17 @@ export function auditServiceClashes(
       const services: [RoutedService, RoutedService] = [routedServiceOf(byId.get(a)), routedServiceOf(byId.get(b))];
       // Drain contacts are judged by the condensate rules below (connection zone).
       if (services.includes('condensate')) continue;
+      // A building keep-out (buildingRoutingState.ts) is the roof or slab, or a higher ceiling: named as such.
+      const building = buildingKeepOutWords(a) ?? buildingKeepOutWords(b);
+      const service = buildingKeepOutWords(a) ? services[1] : services[0];
       clashes.push({
         elementIds: clash.elementIds,
         services,
         distanceMm: clash.distanceMm,
         requiredMm: clash.requiredMm,
-        message: `${services[0]} and ${services[1]} runs are ${Math.round(clash.distanceMm)} mm apart (need ${Math.round(clash.requiredMm)} mm).`,
+        message: building
+          ? `The ${service} run reaches into ${building} (${Math.round(clash.requiredMm - clash.distanceMm)} mm): it must stay inside the ceiling void.`
+          : `${services[0]} and ${services[1]} runs are ${Math.round(clash.distanceMm)} mm apart (need ${Math.round(clash.requiredMm)} mm).`,
         resolvedByHop: false,
       });
     }

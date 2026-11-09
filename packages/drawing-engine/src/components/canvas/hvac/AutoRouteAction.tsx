@@ -10,9 +10,12 @@
 import { AlertTriangle, Check, CheckCircle2, ChevronRight, Loader2, SlidersHorizontal, Wand2, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { resolveBuilding } from '../../../building/buildingModel';
+import { unitFits } from '../../../building/unitFit';
 import { useSmartDrawingStore } from '../../../store';
 import type { ManufacturerRuleProfile } from '../../../vrf/rules';
 
+import { AutoRouteBuildingRow } from './AutoRouteBuildingRow';
 import { AUTO_ROUTE_AGAIN_EVENT, openAutoRouteReview, useAutoRouteReviewHostStore } from './AutoRouteReviewPanel';
 import { applyAutoRoutePreview, cancelAutoRoute, discardAutoRoutePreview, runAutoRoute } from './autoRouteController';
 import { autoRouteDuctFeedback } from './autoRouteDuctFeedback';
@@ -30,6 +33,7 @@ import { AUTO_DUCT_SHAPE_OPTIONS } from './duct/DuctAutoCard';
 import { DEFAULT_AUTO_DUCT_SHAPE, type AutoDuctShape } from './duct/ductAutoLayout';
 import { FAN_SPEED_LABELS, FAN_SPEEDS, type FanSpeed } from './duct/ductSizing';
 import { HVAC_SERVICE_COLORS, type HvacService } from './hvacServiceColors';
+import { requestSeatUnits } from './move/hvacMoveBus';
 import { wantsDucts, type AutoRouteServices } from './unifiedAutoRoute';
 import { fromDisplay, toDisplay } from './units/hvacUnits';
 import { useHvacUnits } from './units/useHvacUnits';
@@ -184,6 +188,12 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
       };
     }
     setShowOptions(false);
+    // The building first: units off their place seated in the ceiling (their own undo step), when the drawing asks.
+    const state = useSmartDrawingStore.getState();
+    if (state.buildingParts.length && state.buildingSettings.routeInsideVoid && state.buildingSettings.seatUnitsFirst
+      && unitFits(state.hvacElements, resolveBuilding(state.buildingParts, state.walls, state.rooms)).some((fit) => fit.status === 'off')) {
+      requestSeatUnits();
+    }
     runAutoRoute({ services, scope, profile, objective, rates, rebuildExisting, duct: { shape: ductShape, fanSpeed: ductFanSpeed, rebuildExisting: ductRebuild } });
   };
   // The review panel's Route again runs with these options.
@@ -317,6 +327,7 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
           </div>
           {showOptions ? (
             <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] items-start gap-x-4 gap-y-3 [&_fieldset]:min-w-0 [&_select]:max-w-full [&_select]:min-w-0">
+              <AutoRouteBuildingRow disabled={running} />
               <label className="col-span-full block space-y-1 text-slate-600">
                 <span>Units</span>
                 <select value={scope} onChange={(event) => setScope(event.target.value as 'drawing' | 'selection')} className="w-full rounded-md border border-slate-200 p-2">
