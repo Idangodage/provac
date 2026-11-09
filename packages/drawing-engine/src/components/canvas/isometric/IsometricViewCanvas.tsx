@@ -67,8 +67,8 @@ import { applyWallTextureCoordinates, createWallOutline } from "../wall/wallThre
 
 import {
   createWallOpenings3D,
-  type OpeningRenderOptions,
 } from "./Opening3DRenderer";
+import { buildOpeningRenderOptions } from "./openingRenderOptions";
 import { buildIsometricWallBandsInBackground } from "./isometricWallBandsWorkerClient";
 import {
   buildIsometricWallBandsSignature,
@@ -4184,29 +4184,10 @@ export function IsometricViewCanvas({
       ),
     [objectDefinitions],
   );
-  const openingRenderOptionsById = useMemo<
-    Record<string, OpeningRenderOptions>
-  >(() => {
-    const options: Record<string, OpeningRenderOptions> = {};
-    symbols.forEach((instance) => {
-      const definition =
-        definitionsById.get(instance.symbolId) ??
-        definitionFallback(instance.symbolId);
-      if (definition.category !== "doors") {
-        return;
-      }
-
-      options[instance.id] = {
-        swingDirection:
-          instance.properties?.swingDirection === "right" ? "right" : "left",
-        openSide:
-          instance.properties?.doorOpenSide === "negative"
-            ? "negative"
-            : "positive",
-      };
-    });
-    return options;
-  }, [definitionsById, symbols]);
+  const openingRenderOptionsById = useMemo(
+    () => buildOpeningRenderOptions(symbols, definitionsById),
+    [definitionsById, symbols],
+  );
   const wallsById = useMemo(
     () => new Map(walls.map((wall) => [wall.id, wall])),
     [walls],

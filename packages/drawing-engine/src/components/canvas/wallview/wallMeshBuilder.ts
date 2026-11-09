@@ -10,10 +10,11 @@
  */
 import * as THREE from "three";
 
+import type { Wall } from "../../../types";
 import type { Vec2 } from "../../../wallcore/vec2";
 import type { WallEntityId } from "../../../wallcore/wallModel";
-import { polygonArea, type WallSolveResult } from "../../../wallcore/wallSolver";
-import { unionWallRings } from "../../../wallcore/wallUnion";
+import { halfWidths, polygonArea, type WallSolveResult } from "../../../wallcore/wallSolver";
+import { subtractWallPolygons, unionWallRings, type WallPolygon } from "../../../wallcore/wallUnion";
 import { wallSideTextureU } from '../wall/wallThreeVisual';
 
 export interface WallChunkData {
@@ -28,6 +29,8 @@ export interface WallChunkData {
 }
 
 export interface WallChunkBuildOptions {
+  /** Hosted openings, measured along the original wall reference line. */
+  walls?: readonly Wall[];
   /** Entity id -> Three.js material slot; preserves one merged/pickable chunk. */
   materialIndexByEntityId?: ReadonlyMap<WallEntityId, number>;
   /** Optional plan-matched top-cap material; side and bottom retain the body slot. */
@@ -36,11 +39,14 @@ export interface WallChunkBuildOptions {
 
 interface Prism {
   entityId: WallEntityId;
+  ownerId?: WallEntityId;
   polygon: Vec2[]; // CCW
   z0: number;
   z1: number;
   materialIndex: number;
   topMaterialIndex: number;
+  topFaces?: WallPolygon[];
+  bottomFaces?: WallPolygon[];
 }
 
 export function buildWallChunkGeometry(
@@ -48,12 +54,13 @@ export function buildWallChunkGeometry(
   levelElevation = 0,
   options: WallChunkBuildOptions = {},
 ): WallChunkData {
-  const prisms: Prism[] = [];
+  let prisms: Prism[] = [];
   for (const f of solve.footprints) {
     const poly = normalizeCcw(f.corners as unknown as Vec2[]);
     if (poly.length < 3) continue;
     prisms.push({
       entityId: f.edgeId,
+      ownerId: f.edgeId,
       polygon: poly,
       z0: levelElevation + f.baseOffset,
       z1: levelElevation + f.baseOffset + f.height,
@@ -68,6 +75,7 @@ export function buildWallChunkGeometry(
     const materialOwner = w.edgeId ?? w.nodeId;
     prisms.push({
       entityId: w.nodeId,
+      ownerId: w.edgeId,
       polygon: poly,
       z0: levelElevation + w.baseOffset,
       z1: levelElevation + w.baseOffset + w.height,
@@ -76,6 +84,9 @@ export function buildWallChunkGeometry(
         ?? options.materialIndexByEntityId?.get(materialOwner) ?? 0,
     });
   }
+
+  const cut = cutHostedOpenings(prisms, options.walls ?? [], levelElevation);
+  prisms = cut.prisms;
 
   const positions: number[] = [];
   const normals: number[] = [];
@@ -113,17 +124,20 @@ export function buildWallChunkGeometry(
     }
     const poly = prism.polygon;
     const groupStart = indices.length;
-    const contour = poly.map((p) => new THREE.Vector2(p[0], p[1]));
-    const tris = THREE.ShapeUtils.triangulateShape(contour, []);
-
-    // top cap (+Z) and bottom cap (−Z)
-    const topBase = positions.length / 3;
-    for (const p of poly) vertex(p[0], p[1], prism.z1, 0, 0, 1, ei, p[0], p[1]);
-    for (const t of tris) indices.push(topBase + t[0], topBase + t[1], topBase + t[2]);
+    const addCap = (polygons: WallPolygon[], z: number, up: boolean): void => {
+      for (const rings of polygons) {
+        const contour = rings[0]!.map((p) => new THREE.Vector2(p[0], p[1]));
+        const holes = rings.slice(1).map((ring) => ring.map((p) => new THREE.Vector2(p[0], p[1])));
+        const tris = THREE.ShapeUtils.triangulateShape(contour, holes);
+        const base = positions.length / 3;
+        for (const p of rings.flat()) vertex(p[0], p[1], z, 0, 0, up ? 1 : -1, ei!, p[0], p[1]);
+        for (const t of tris) indices.push(base + t[up ? 0 : 2]!, base + t[1]!, base + t[up ? 2 : 0]!);
+      }
+    };
+    // Only exposed caps survive at a sill/lintel: band divisions are not floors.
+    addCap(prism.topFaces ?? [[poly]], prism.z1, true);
     const topEnd = indices.length;
-    const botBase = positions.length / 3;
-    for (const p of poly) vertex(p[0], p[1], prism.z0, 0, 0, -1, ei, p[0], p[1]);
-    for (const t of tris) indices.push(botBase + t[2], botBase + t[1], botBase + t[0]);
+    addCap(prism.bottomFaces ?? [[poly]], prism.z0, false);
 
     // side quads
     for (let i = 0; i < poly.length; i++) {
@@ -162,7 +176,148 @@ export function buildWallChunkGeometry(
   );
   geometry.setIndex(indices);
   groups.forEach((group) => geometry.addGroup(group.start, group.count, group.materialIndex));
-  return { geometry, entityIds, edgesGeometry: buildPrismBoundaryEdges(prisms) };
+  return { geometry, entityIds, edgesGeometry: cut.bands ? buildBandBoundaryEdges(cut.bands) : buildPrismBoundaryEdges(prisms) };
+}
+
+interface OpeningCut {
+  ownerId: string;
+  origin: Vec2;
+  direction: Vec2;
+  start: number;
+  end: number;
+  left: number;
+  right: number;
+  z0: number;
+  z1: number;
+}
+
+interface WallBand {
+  z0: number;
+  z1: number;
+  prisms: Prism[];
+  polygons: WallPolygon[];
+}
+
+/** Clip a convex solver footprint at an opening jamb, without moving its mitered ends. */
+function clipAtJamb(poly: Vec2[], cut: OpeningCut, distance: number, keepBefore: boolean): Vec2[] {
+  const value = (point: Vec2) => ((point[0] - cut.origin[0]) * cut.direction[0]
+    + (point[1] - cut.origin[1]) * cut.direction[1] - distance) * (keepBefore ? 1 : -1);
+  const clipped: Vec2[] = [];
+  for (let i = 0; i < poly.length; i += 1) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    const va = value(a);
+    const vb = value(b);
+    if (va <= 0) clipped.push(a);
+    if ((va < 0 && vb > 0) || (va > 0 && vb < 0)) {
+      const t = va / (va - vb);
+      clipped.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return normalizeCcw(clipped);
+}
+
+/** A shared junction core is cut only inside the hosted wall's thickness. */
+function subtractOpening(poly: Vec2[], cut: OpeningCut): Vec2[][] {
+  const middle = clipAtJamb(clipAtJamb(poly, cut, cut.start, false), cut, cut.end, true);
+  const across = { ...cut, direction: [-cut.direction[1], cut.direction[0]] as Vec2 };
+  return [
+    clipAtJamb(poly, cut, cut.start, true), clipAtJamb(poly, cut, cut.end, false),
+    clipAtJamb(middle, across, cut.right, true), clipAtJamb(middle, across, cut.left, false),
+  ].filter((ring) => ring.length >= 3 && Math.abs(polygonArea(ring)) > 1e-6);
+}
+
+function cutHostedOpenings(prisms: Prism[], walls: readonly Wall[], levelElevation: number): { prisms: Prism[]; bands?: WallBand[] } {
+  const cuts: OpeningCut[] = [];
+  for (const wall of walls) {
+    const dx = wall.endPoint.x - wall.startPoint.x;
+    const dy = wall.endPoint.y - wall.startPoint.y;
+    const length = Math.hypot(dx, dy);
+    if (!Number.isFinite(length) || length < 1e-6) continue;
+    if (!Number.isFinite(wall.thickness) || wall.thickness <= 0) continue;
+    const { hl, hr } = halfWidths({ thickness: wall.thickness, justification: wall.graph?.justification ?? 'center' });
+    const base = levelElevation + (wall.properties3D.baseElevation ?? 0);
+    for (const opening of wall.openings) {
+      if (!Number.isFinite(opening.position) || !Number.isFinite(opening.width) || opening.width <= 0) continue;
+      const height = Number.isFinite(opening.height) && opening.height > 0 ? opening.height : opening.type === 'door' ? 2100 : 1200;
+      const sill = opening.type === 'window' ? Math.max(0, Number.isFinite(opening.sillHeight) ? opening.sillHeight! : 900) : 0;
+      cuts.push({ ownerId: wall.id, origin: [wall.startPoint.x, wall.startPoint.y], direction: [dx / length, dy / length],
+        start: opening.position - opening.width / 2, end: opening.position + opening.width / 2,
+        left: hl + 0.01, right: -hr - 0.01, z0: base + sill, z1: base + sill + height });
+    }
+  }
+  if (cuts.length === 0) return { prisms };
+  const levels = [...new Set(prisms.flatMap((prism) => [prism.z0, prism.z1,
+    ...cuts.filter((cut) => prism.ownerId === undefined || cut.ownerId === prism.ownerId).flatMap((cut) => [
+      Math.max(prism.z0, Math.min(prism.z1, cut.z0)), Math.max(prism.z0, Math.min(prism.z1, cut.z1)),
+    ]),
+  ]))].sort((a, b) => a - b);
+  const bands: WallBand[] = [];
+  for (let i = 0; i < levels.length - 1; i += 1) {
+    const z0 = levels[i]!;
+    const z1 = levels[i + 1]!;
+    if (z1 - z0 < 1e-6) continue;
+    const middle = (z0 + z1) / 2;
+    const pieces: Prism[] = [];
+    for (const prism of prisms) {
+      if (middle < prism.z0 || middle > prism.z1) continue;
+      let polygons = [prism.polygon];
+      for (const cut of cuts) {
+        if ((prism.ownerId !== undefined && cut.ownerId !== prism.ownerId) || middle <= cut.z0 || middle >= cut.z1) continue;
+        polygons = polygons.flatMap((poly) => subtractOpening(poly, cut));
+      }
+      pieces.push(...polygons.map((polygon) => ({ ...prism, polygon, z0, z1,
+        topMaterialIndex: z1 === prism.z1 ? prism.topMaterialIndex : prism.materialIndex })));
+    }
+    bands.push({ z0, z1, prisms: pieces, polygons: unionWallRings(pieces.map((prism) => prism.polygon)).polygons });
+  }
+  bands.forEach((band, index) => {
+    const below = bands[index - 1]?.polygons ?? [];
+    const above = bands[index + 1]?.polygons ?? [];
+    for (const prism of band.prisms) {
+      prism.bottomFaces = subtractWallPolygons([[prism.polygon]], below).polygons;
+      prism.topFaces = subtractWallPolygons([[prism.polygon]], above).polygons;
+    }
+  });
+  return { prisms: bands.flatMap((band) => band.prisms), bands };
+}
+
+/** Horizontal band seams are omitted; only true exterior corners, sills and lintels are outlined. */
+function buildBandBoundaryEdges(bands: WallBand[]): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const vertical = new Map<string, { point: Vec2; spans: Array<[number, number]> }>();
+  const horizontal = (polygons: WallPolygon[], z: number): void => {
+    for (const ring of polygons.flat()) {
+      ring.forEach((a, index) => {
+        const b = ring[(index + 1) % ring.length]!;
+        positions.push(a[0], a[1], z, b[0], b[1], z);
+      });
+    }
+  };
+  bands.forEach((band, index) => {
+    horizontal(subtractWallPolygons(band.polygons, bands[index - 1]?.polygons ?? []).polygons, band.z0);
+    horizontal(subtractWallPolygons(band.polygons, bands[index + 1]?.polygons ?? []).polygons, band.z1);
+    for (const ring of band.polygons.flat()) {
+      for (const point of ring) {
+        const key = `${point[0]}|${point[1]}`;
+        const entry = vertical.get(key) ?? { point, spans: [] };
+        entry.spans.push([band.z0, band.z1]);
+        vertical.set(key, entry);
+      }
+    }
+  });
+  for (const { point, spans } of vertical.values()) {
+    const merged: Array<[number, number]> = [];
+    for (const span of spans) {
+      const last = merged[merged.length - 1];
+      if (last && Math.abs(last[1] - span[0]) < 1e-6) last[1] = span[1];
+      else merged.push([...span]);
+    }
+    for (const [z0, z1] of merged) positions.push(point[0], point[1], z0, point[0], point[1], z1);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geometry;
 }
 
 /** Union only the outline source; editable/pickable wall triangles stay intact. */

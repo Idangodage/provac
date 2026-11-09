@@ -110,8 +110,9 @@ function projectOpening(
   const projectedScale = wallLength > 0 ? Math.max(0.25, Math.abs((xEnd - xStart) / wallLength)) : 1;
   const projectedWidth = Math.max(120, opening.width * projectedScale);
   const sillHeight = opening.type === 'door' ? 0 : opening.sillHeight ?? 900;
-  const yBottom = opening.type === 'door' ? 0 : sillHeight;
-  const yTop = yBottom + opening.height;
+  const yBottom = (wall.properties3D.baseElevation ?? 0) + sillHeight;
+  const height = opening.height || (opening.type === 'door' ? 2100 : 1200);
+  const yTop = yBottom + height;
 
   return {
     id: `${wall.id}:${opening.id}`,
@@ -123,7 +124,7 @@ function projectOpening(
     yBottom,
     yTop,
     sillHeight,
-    height: opening.height,
+    height,
     wallXStart: xStart,
     wallXEnd: xEnd,
     wallLength,
@@ -397,7 +398,8 @@ function buildViewHash(
     .sort()
     .join('|');
 
-  return `${kind}:${sectionHash}:${settings.showDepthCueing ? 1 : 0}:${settings.renderMode}:${wallHash}:${hvacHash}:${furnHash}`;
+  // Regenerate persisted projections made before hosted openings used the wall base elevation.
+  return `v2:${kind}:${sectionHash}:${settings.showDepthCueing ? 1 : 0}:${settings.renderMode}:${wallHash}:${hvacHash}:${furnHash}`;
 }
 
 function createBasisForStandard(kind: ElevationViewKind): { basis: Basis; viewDirection: CompassDirection } {

@@ -103,6 +103,7 @@ import {
   preloadGlb,
 } from "../hvac/three3d/glbModelCache";
 import { createWallOpenings3D } from "../isometric/Opening3DRenderer";
+import { buildOpeningRenderOptions } from "../isometric/openingRenderOptions";
 import {
   MODEL_SPACE_DEV_ASSERTIONS,
   applyModelToWorldBasis,
@@ -663,7 +664,7 @@ function createWallChunkGroup(
   const topMaterialIndexByEntityId = new Map(
     [...materialIndexByEntityId].map(([id, index]) => [id, index + styles.length]),
   );
-  const chunk = buildWallChunkGeometry(solve, 0, { materialIndexByEntityId, topMaterialIndexByEntityId });
+  const chunk = buildWallChunkGeometry(solve, 0, { walls, materialIndexByEntityId, topMaterialIndexByEntityId });
 
   const group = new THREE.Group();
   group.name = "hybrid-wall-chunk";
@@ -3745,8 +3746,9 @@ export function HybridProjectionLayer({
     sceneState.wallChunk = wallChunkData;
     if (wallChunkData) sceneState.architectureLayer.add(wallChunkData.group);
 
+    const openingRenderOptions = buildOpeningRenderOptions(symbols, objectDefinitionsById);
     walls.forEach((wall) => {
-      const openings = createWallOpenings3D(wall);
+      const openings = createWallOpenings3D(wall, openingRenderOptions);
       if (openings.children.length > 0) {
         openings.name = `hybrid-openings-${wall.id}`;
         // Wall body, linework and hosted openings rise as one architectural

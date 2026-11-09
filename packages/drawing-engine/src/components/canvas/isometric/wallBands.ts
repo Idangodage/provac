@@ -7,6 +7,7 @@ import {
 
 import { resolveWallVisualStyle, type WallSurfaceVisual } from '../../../attributes';
 import type { JoinData, Point2D, Wall } from '../../../types';
+import { halfWidths } from '../../../wallcore/wallSolver';
 import { computeWallJoinMapWithShadows } from '../wall/WallJoinNetwork';
 import {
   computeJunctionPatchPolygons,
@@ -77,8 +78,10 @@ function openingHoleRectWorld(wall: Wall, span: OpeningSpan): Point2D[] {
   const perpY = dirX;
   const halfThickCut = wall.thickness / 2 + 50;
 
-  const cx = wall.startPoint.x + dirX * (span.start + span.end) / 2;
-  const cy = wall.startPoint.y + dirY * (span.start + span.end) / 2;
+  const widths = halfWidths({ thickness: wall.thickness, justification: wall.graph?.justification ?? 'center' });
+  const offset = wall.graph ? (widths.hl - widths.hr) / 2 : (wall.centerlineOffset ?? 0);
+  const cx = wall.startPoint.x + dirX * (span.start + span.end) / 2 + perpX * offset;
+  const cy = wall.startPoint.y + dirY * (span.start + span.end) / 2 + perpY * offset;
   const halfLen = (span.end - span.start) / 2;
 
   return [
@@ -351,6 +354,8 @@ export function buildIsometricWallBandsSignature(walls: Wall[]): string {
       id: wall.id,
       material: wall.material,
       thickness: wall.thickness,
+      graph: wall.graph,
+      centerlineOffset: wall.centerlineOffset,
       connectedWalls: wall.connectedWalls,
       startPoint: wall.startPoint,
       endPoint: wall.endPoint,
