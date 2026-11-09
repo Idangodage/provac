@@ -153,8 +153,10 @@ under a slab with tiles and under a clay hip roof with board — mains above the
 everything under the structure, every unit served, no service in the structure. The user's building under a clay hip
 roof (probe, the controller as the toolbar runs it): refrigerant 7/7, drains 7/7 (6/7 once its three ducted units
 are seated 115 mm higher), no clash. In the app (`D:\claude-tmp-vrf-check\building-route.mjs`): the Building row and
-its summary, the fit list, a run, Seat of a cassette, no building warnings; the final drain changes were not yet
-served there (the dev server had stopped hot-reloading: `code-probe.mjs` found its page code without them).
+its summary, the fit list, a run, Seat of a cassette, no building warnings, nothing in the roof, no clash; after a
+dev-server restart (it had stopped hot-reloading: `code-probe.mjs` checks the served code) the run with its three
+ducted units seated gave refrigerant 7/7 and drains 6/7: the FDU224, seated 115 mm higher, finds no drain route, so
+the review offers "Apply complete parts" (without "Seat units in the ceiling first" the drains are 7/7).
 
 ## Known limits (now)
 
