@@ -158,7 +158,49 @@ dev-server restart (it had stopped hot-reloading: `code-probe.mjs` checks the se
 ducted units seated gave refrigerant 7/7 and drains 6/7: the FDU224, seated 115 mm higher, finds no drain route, so
 the review offers "Apply complete parts" (without "Seat units in the ceiling first" the drains are 7/7).
 
+## Unit height and ceiling move (9 November, third request)
+
+"Raise and lower the ducted unit by hand as well as automatically; pipe routes and heights adjust live; move the
+ceiling up and down with cassettes and diffusers, everything adjusting live."
+
+- **A ducted unit's height, by hand.** On the plan, a selected ducted unit has a ↕ grip beside it (2 mm a pixel,
+  `hvac/move/HvacHeightGrip.tsx`); in 3D, the gizmo's Z arrow; PageUp/PageDown; the Properties panel's height field
+  (▲▼ 10 mm, Shift 50) and height picture (drag the unit's bar; Seat). Drags catch at the unit's stops (seated, the
+  highest that fits, where it was; Alt: free). While dragging, the readout shows a height ruler (structure, the
+  void's floor, the ceiling, the unit and its stops; a tall stretch drawn short across a break; `heightRuler.ts`,
+  `heightRulerSvg.ts`) and its clearances in words. Ducts and refrigerant follow every frame; the drains settle each
+  time the pointer rests 140 ms (`hvacMoveSession.ts` scheduleSettle), and letting go there stores what was shown.
+  One undo; Esc puts it all back.
+- **The ceiling, up or down** (`building/ceilingMove.ts` planCeilingMove): cassettes, diffusers and grilles flush with
+  it ride along; a ducted unit in it rides along as it was (seated on the void's floor, or lower, in its clear space
+  or flush with its face: Seat is what puts such a unit right); one higher up stays unless the rising ceiling reaches
+  it, when it is lifted just enough. It stops where its top meets the slab or roof or a unit it carries would, and
+  says so. Drag it from its 3D level handle, any of its level tags on the plan ("CL 2400 · Board", 2 mm a pixel), the
+  ceiling line of the Building panel's section picture (Shift: fine), or type its level (Properties or the Building
+  panel). Each goes through `building/ceilingDragBus.ts` to the canvas: units and services previewed live, drains
+  settled on a pause, the whole (the part's level, the rooms' ceiling heights, every unit and service) one undo step
+  (`store` commitBuildingCommand with `hvac`).
+- **Drains ride too.** In a ceiling move their top (the drainage soffit, or the routing ceiling limit) rises with a
+  raised ceiling as far as the building's structure allows (`ceilingMoveCondensate`); their floor follows the units by
+  itself. A drain that cannot follow now says what it is stuck against ("… (where it crosses Return duct).").
+
+Found and fixed on the user's building (clay hip roof over a board ceiling at 2400, its three ducted units at the
+ceiling's face, 115 mm into its clear space): raising the ceiling 60 mm lifted those units 175 mm to clear it, their
+ducts with them, and one cassette's drain could not get past the lifted return duct. Units in the ceiling now keep
+where they were against it.
+
+Checked: `building/ceilingMove.test.ts`, `hvac/move/ceilingMoveCommand.test.ts`, `hvac/move/heightRuler.test.ts`,
+`hvac/move/hvacMoveSession.test.ts` (settle, stops), `store/buildingParts.test.ts` (one undo),
+`hvac/move/hvacMoveDrainsFollow.test.ts` (the user's building: the ceiling raised 60 and 200 mm and lowered 100 mm,
+everything on it rides, all 14 drains follow). In the app (`D:\claude-tmp-vrf-check\unit-height.mjs`, 34/34): the plan
+grip (ruler, pipes live, drains settle, stored as previewed, one undo, Esc), PageUp, the Properties field and picture,
+the plan tag (live level, 27 riders, ducted units +60, no stale drain, one undo), the section picture, a typed level,
+the 3D handle (stops where a terminal reaches the roof), no page errors.
+
 ## Known limits (now)
+
+- Lowering a ceiling a long way (230 mm on the user's building) can leave a drain whose outlet has no clear way out
+  among the services that moved with it; it is marked stale with its unit named (re-route its run).
 
 - The duct designer keeps to the soffit level: where a sloping roof comes lower near the eaves it does not steer
   round it (DU_SOFFIT flags a duct that reaches it). A slab with beams counts its beam bottom everywhere.

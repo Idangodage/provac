@@ -70,7 +70,7 @@ import {
 } from "./canvas/hvac/duct/ductDesignCriteria";
 import { readRoomCriteria } from "./canvas/hvac/duct/unitCriteria";
 import { HVAC_SERVICE_COLORS } from "./canvas/hvac/hvacServiceColors";
-import { HvacHeightField } from "./canvas/hvac/move/HvacHeightField";
+import { HvacHeightField, HvacHeightPicture } from "./canvas/hvac/move/HvacHeightField";
 import { HvacMoveSection } from "./canvas/hvac/move/HvacMoveSection";
 import { HvacRotateSection, HvacRotationField } from "./canvas/hvac/move/HvacRotateSection";
 import { isTurnableElement } from "./canvas/hvac/move/hvacMoveModel";
@@ -1945,6 +1945,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
           onDirect={(elevationMm) => updateHvacElement(selectedEquipment.id, { elevation: elevationMm })}
         />
       </PropertyRow>
+      <HvacHeightPicture element={selectedEquipment} />
       <PropertyRow label="Plan Size">
         <span className="text-sm text-slate-700">
           {fromMm(selectedEquipment.width, propertyUnit).toFixed(2)} x{" "}

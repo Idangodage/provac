@@ -1,8 +1,9 @@
 /**
  * A ceiling moved up or down, and what goes with it (plans/unit-height-and-ceiling-move.md):
  *  - every cassette, diffuser and return grille flush with it rides along (it stays flush);
- *  - a ducted unit seated on it (its bottom on the void's floor) rides along; one higher up stays where it is, unless
- *    the rising ceiling comes up to it, when it is lifted just enough to stay seated;
+ *  - a ducted unit in it rides along: seated on it (its bottom on the void's floor), or lower, in its clear space or
+ *    flush with its face (it keeps where it was against the ceiling; Seat is what puts it right); one higher up stays
+ *    where it is, unless the rising ceiling comes up to it, when it is lifted just enough to stay seated;
  *  - the ceiling stops short where its top would meet the slab or roof, or where a unit it carries would reach it
  *    (with room for the hangers), and says what holds it.
  * Off-ceiling units (not flush, not seated) are left to the fit checks. Pure; the services that follow the units are
@@ -24,7 +25,7 @@ const STEP_MM = 5;
 export interface CeilingUnitMove {
   unitId: string;
   dz: number;
-  /** flush: a cassette or terminal on the ceiling; seated: a ducted unit on it; lifted: a ducted unit the ceiling reached. */
+  /** flush: a cassette or terminal on the ceiling; seated: a ducted unit on it (or in it); lifted: one the ceiling reached. */
   why: 'flush' | 'seated' | 'lifted';
 }
 
@@ -98,7 +99,8 @@ export function planCeilingMove(
   const movesFor = (delta: number): CeilingUnitMove[] => carried.flatMap((unit): CeilingUnitMove[] => {
     if (unit.kind === 'flush') return [{ unitId: unit.element.id, dz: delta, why: 'flush' }];
     const bottom = unit.element.elevation;
-    if (Math.abs(bottom - oldFloor) <= ON_CEILING_MM) return [{ unitId: unit.element.id, dz: delta, why: 'seated' }];
+    // On the void's floor, or in the ceiling below it (down to its face): it goes with it, as it was.
+    if (bottom >= from - ON_CEILING_MM && bottom <= oldFloor + ON_CEILING_MM) return [{ unitId: unit.element.id, dz: delta, why: 'seated' }];
     const lift = oldFloor + delta - bottom;
     return delta > 0 && lift > 0 ? [{ unitId: unit.element.id, dz: lift, why: 'lifted' }] : [];
   });

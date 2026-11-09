@@ -39,13 +39,21 @@ describe('a tile ceiling at 2400 under a slab at 2900', () => {
   ].map((element, index) => ({ ...element, position: { x: element.position.x, y: 1000 + (index % 3) * 1500 } }));
   const move = (levelMm: number) => planCeilingMove(parts, wallsNow, ROOMS, elements, { partId: ceiling.id, levelMm })!;
 
-  it('raised 50 mm: the flush units and the seated unit ride along; the one hanging low is lifted; the high one stays', () => {
+  it('raised 50 mm: the flush units, the seated unit and the one low in the ceiling ride along; the high one stays', () => {
     const plan = move(2450);
     expect(plan.levelMm).toBe(2450);
     expect(plan.limitedBy).toBeNull();
     const dz = Object.fromEntries(plan.moves.map((m) => [m.unitId, [m.dz, m.why]]));
-    expect(dz).toEqual({ c1: [50, 'flush'], c2: [50, 'flush'], d1: [50, 'flush'], seated: [50, 'seated'], low: [floor + 50 - 2450, 'lifted'] });
+    // (The low one keeps where it was against the ceiling — 50 mm, not lifted out of its clear space: Seat does that.)
+    expect(dz).toEqual({ c1: [50, 'flush'], c2: [50, 'flush'], d1: [50, 'flush'], seated: [50, 'seated'], low: [50, 'seated'] });
     expect(plan.readout).toBe(`Ceiling 2,450 · 2 cassettes, 1 terminal and 2 ducted units follow · void ${2900 - 2450 - tiles.depthMm} mm`);
+  });
+
+  it('raised under a unit higher up: it is lifted just enough to stay seated', () => {
+    const plan = move(2400 + (2600 - floor) + 30);
+    const high = plan.moves.find((m) => m.unitId === 'high');
+    expect(high).toEqual({ unitId: 'high', dz: floor + (plan.levelMm - 2400) - 2600, why: 'lifted' });
+    expect(high!.dz).toBeGreaterThan(20);
   });
 
   it('raised too far: it stops where the seated unit would reach the slab, and says so', () => {
@@ -58,7 +66,7 @@ describe('a tile ceiling at 2400 under a slab at 2900', () => {
 
   it('lowered: the riders go down, the rest stay', () => {
     const plan = move(2300);
-    expect(Object.fromEntries(plan.moves.map((m) => [m.unitId, m.dz]))).toEqual({ c1: -100, c2: -100, d1: -100, seated: -100 });
+    expect(Object.fromEntries(plan.moves.map((m) => [m.unitId, m.dz]))).toEqual({ c1: -100, c2: -100, d1: -100, seated: -100, low: -100 });
   });
 
   it('no lower than the lowest a ceiling goes', () => {

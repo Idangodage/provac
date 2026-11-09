@@ -38,6 +38,10 @@ import { MM_TO_PX } from '../scale';
 import { finishBuildingDraw, finishBuildingDrawShape } from './buildingDrawActions';
 import { useBuildingDrawStore } from './buildingDrawStore';
 import { ceilingPlanMarkup, polygonsPath, roofPlanMarkup, slabPlanMarkup, tagPoint, voidColor, voidMapMarkup } from './buildingPlanMarkup';
+import { ceilingDrag } from './ceilingDragBus';
+
+/** How far a ceiling moves per screen pixel its level tag is dragged (mm). */
+const TAG_DRAG_MM_PER_PX = 2;
 
 export interface BuildingOverlayHandle {
   syncViewTransform: (vpt: readonly number[]) => void;
@@ -68,53 +72,48 @@ interface Pick {
   id: string;
   /** Lines to pick it by (mm). */
   lines: Array<[Point2D, Point2D]>;
-  /** A tag to pick it by. */
-  tag: { at: Point2D; text: string } | null;
+  /** Tags to pick it by (a ceiling: its level tag in each zone, each also a grip that raises or lowers it). */
+  tags: Array<{ at: Point2D; text: string }>;
 }
 
 /**
  * Where each part's tag is drawn and picked by: inside it, clear of the units and terminals (the same point the
  * ceiling's level tag takes), so an invisible pick target never sits on a unit.
  */
-function partTagPoints(building: ResolvedBuilding, elements: readonly HvacElement[], k: number): Map<string, Point2D> {
-  const out = new Map<string, Point2D>();
+function partTagPoints(building: ResolvedBuilding, elements: readonly HvacElement[], k: number): Map<string, Point2D[]> {
+  const out = new Map<string, Point2D[]>();
   const half = (px: number) => px / Math.max(k, 1e-9);
   for (const roof of building.roofs) {
     const outline = roof.geometry.eaveOutlines[0];
-    if (outline) out.set(roof.part.id, tagPoint(outline, elements, half(70)));
+    if (outline) out.set(roof.part.id, [tagPoint(outline, elements, half(70))]);
   }
   for (const slab of building.slabs) {
     const outline = slab.polygons[0];
-    if (outline) out.set(slab.part.id, tagPoint(outline, elements, half(60)));
+    if (outline) out.set(slab.part.id, [tagPoint(outline, elements, half(60))]);
   }
-  for (const ceiling of building.ceilings) {
-    const zone = ceiling.zones[0];
-    if (zone) out.set(ceiling.part.id, tagPoint(zone, elements, half(60)));
-  }
+  // (Where ceilingPlanMarkup draws each zone's level tag.)
+  for (const ceiling of building.ceilings) out.set(ceiling.part.id, ceiling.zones.filter((zone) => zone[0]).map((zone) => tagPoint(zone, elements, half(60))));
   return out;
 }
 
-function picks(building: ResolvedBuilding, options: { roof: boolean; ceiling: boolean; tags: boolean }, tagAt: ReadonlyMap<string, Point2D>): Pick[] {
+function picks(building: ResolvedBuilding, options: { roof: boolean; ceiling: boolean; tags: boolean }, tagAt: ReadonlyMap<string, readonly Point2D[]>): Pick[] {
   const out: Pick[] = [];
-  const tag = (id: string, text: string) => {
-    const at = tagAt.get(id);
-    return at ? { at, text } : null;
-  };
+  const tag = (id: string, text: string) => (tagAt.get(id) ?? []).map((at) => ({ at, text }));
   if (options.roof) {
     for (const roof of building.roofs) {
       const lines = roof.geometry.lines.filter((line) => line.kind === 'ridge' || line.kind === 'hip' || line.kind === 'valley').map((line): [Point2D, Point2D] => [line.a, line.b]);
       // A roof with no ridge or hip (flat, lean-to) always shows its tag, so it is always pickable by it.
-      out.push({ id: roof.part.id, lines, tag: roof.geometry.lines.some((line) => line.kind === 'ridge' || line.kind === 'hip') ? null : tag(roof.part.id, roof.part.name) });
+      out.push({ id: roof.part.id, lines, tags: roof.geometry.lines.some((line) => line.kind === 'ridge' || line.kind === 'hip') ? [] : tag(roof.part.id, roof.part.name) });
     }
     // A slab's tag shows with the plan's tags; without them it is picked from the Building panel's list.
-    if (options.tags) for (const slab of building.slabs) out.push({ id: slab.part.id, lines: [], tag: tag(slab.part.id, 'Slab') });
+    if (options.tags) for (const slab of building.slabs) out.push({ id: slab.part.id, lines: [], tags: tag(slab.part.id, 'Slab') });
   }
   if (options.ceiling && options.tags) {
     for (const ceiling of building.ceilings) {
-      if (ceiling.part.system !== 'open') out.push({ id: ceiling.part.id, lines: [], tag: tag(ceiling.part.id, 'Ceiling') });
+      if (ceiling.part.system !== 'open') out.push({ id: ceiling.part.id, lines: [], tags: tag(ceiling.part.id, 'Ceiling') });
     }
   }
-  return out.filter((pick) => pick.lines.length > 0 || pick.tag !== null);
+  return out.filter((pick) => pick.lines.length > 0 || pick.tags.length > 0);
 }
 
 export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlayProps>(function BuildingOverlay(props, ref) {
@@ -135,8 +134,14 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
 
   const view = getCanvasTransform(viewportZoom, panOffset);
   const k = MM_TO_PX * view.zoom;
-  // The parts as drawn now: a grip's drag shows live, on the plan, before it is let go.
-  const shownParts = useMemo(() => (gripDraft ? parts.map((part) => (part.id === gripDraft.part.id ? gripDraft.part : part)) : parts), [parts, gripDraft]);
+  /** A ceiling's level tag being dragged: the level it has come to (drawn live; ceilingDragBus.ts moves what it carries). */
+  const [tagLevel, setTagLevel] = useState<{ id: string; levelMm: number } | null>(null);
+  // The parts as drawn now: a grip's drag (or a ceiling tag's) shows live, on the plan, before it is let go.
+  const shownParts = useMemo(() => {
+    let out = gripDraft ? parts.map((part) => (part.id === gripDraft.part.id ? gripDraft.part : part)) : parts;
+    if (tagLevel) out = out.map((part) => (part.id === tagLevel.id && part.kind === 'ceiling' ? { ...part, levelMm: tagLevel.levelMm } : part));
+    return out;
+  }, [parts, gripDraft, tagLevel]);
   const building = useMemo(() => resolveBuilding(shownParts, walls, rooms), [shownParts, walls, rooms]);
   const grid = useMemo(() => (showVoidMap ? voidGrid(building, 250, 30_000) : null), [building, showVoidMap]);
   const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -167,8 +172,8 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
       for (const ceiling of building.ceilings) out += ceilingPlanMarkup(ceiling, { k: kk, selected: selected.has(ceiling.part.id) }, { hvacElements, controlSide: drainControlSide, tags: tagsShown });
     }
     if (showRoof) {
-      for (const slab of building.slabs) out += slabPlanMarkup(slab, { k: kk, selected: selected.has(slab.part.id) }, tagAt.get(slab.part.id) ?? null, tagsShown);
-      for (const roof of building.roofs) out += roofPlanMarkup(roof, { k: kk, selected: selected.has(roof.part.id) }, tagAt.get(roof.part.id) ?? null);
+      for (const slab of building.slabs) out += slabPlanMarkup(slab, { k: kk, selected: selected.has(slab.part.id) }, tagAt.get(slab.part.id)?.[0] ?? null, tagsShown);
+      for (const roof of building.roofs) out += roofPlanMarkup(roof, { k: kk, selected: selected.has(roof.part.id) }, tagAt.get(roof.part.id)?.[0] ?? null);
     }
     return out;
   }, [building, hvacElements, selected, showCeiling, showRoof, tagsShown, tagAt, kBand]);
@@ -380,12 +385,74 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
     commitPoints(gripPart, next, 'Add a corner');
   };
 
-  const onPick = (event: ReactPointerEvent<SVGElement>, id: string) => {
+  const onPick = (event: { button: number; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; stopPropagation: () => void }, id: string) => {
     if (event.button !== 0) return;
     event.stopPropagation();
     const toggle = event.shiftKey || event.ctrlKey || event.metaKey;
     onSelect(toggle ? (selected.has(id) ? selectedIds.filter((entry) => entry !== id) : [...selectedIds, id]) : [id]);
   };
+
+  // A ceiling's level tag dragged up or down raises or lowers the ceiling (ceilingDragBus.ts: the units it carries and
+  // their services follow, live; one undo on release); a click still picks it.
+  const tagDrag = useRef<{ id: string; pointerId: number; startY: number; fromMm: number; levelMm: number; moved: boolean } | null>(null);
+  const tagDragging = tagLevel !== null;
+  const onTagDown = (event: ReactPointerEvent<SVGElement>, id: string) => {
+    if (event.button !== 0) return;
+    const part = parts.find((candidate) => candidate.id === id);
+    if (part?.kind !== 'ceiling') {
+      onPick(event, id);
+      return;
+    }
+    event.stopPropagation();
+    event.preventDefault();
+    (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+    tagDrag.current = { id, pointerId: event.pointerId, startY: event.clientY, fromMm: part.levelMm, levelMm: part.levelMm, moved: false };
+  };
+  const onTagMove = (event: ReactPointerEvent<SVGElement>) => {
+    const drag = tagDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const dy = drag.startY - event.clientY;
+    if (!drag.moved && Math.abs(dy) < 4) return;
+    drag.moved = true;
+    const raw = drag.fromMm + dy * TAG_DRAG_MM_PER_PX;
+    const asked = event.altKey ? Math.round(raw) : Math.round(raw / 10) * 10;
+    const outcome = ceilingDrag({ phase: 'move', partId: drag.id, levelMm: asked, client: { x: event.clientX, y: event.clientY } });
+    drag.levelMm = outcome?.levelMm ?? asked;
+    setTagLevel({ id: drag.id, levelMm: drag.levelMm });
+  };
+  const onTagUp = (event: ReactPointerEvent<SVGElement>) => {
+    const drag = tagDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    tagDrag.current = null;
+    setTagLevel(null);
+    if (!drag.moved) {
+      onPick(event, drag.id);
+      return;
+    }
+    ceilingDrag({ phase: 'end', partId: drag.id, levelMm: drag.levelMm });
+  };
+  const cancelTagDrag = () => {
+    const drag = tagDrag.current;
+    if (!drag) return;
+    tagDrag.current = null;
+    setTagLevel(null);
+    if (drag.moved) ceilingDrag({ phase: 'cancel', partId: drag.id, levelMm: drag.fromMm });
+  };
+  useEffect(() => {
+    if (!tagDragging) return undefined;
+    // (Capture: the canvas below takes Esc for itself.)
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !tagDrag.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const drag = tagDrag.current;
+      tagDrag.current = null;
+      setTagLevel(null);
+      ceilingDrag({ phase: 'cancel', partId: drag.id, levelMm: drag.fromMm });
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [tagDragging]);
 
   if (building.empty && !draw.kind) return null;
   const matrix = liveViewportRef.current ? affineMatrixToSvg(fabricViewportToWorldSvgMatrix(liveViewportRef.current)) : canvasTransformToSvgMatrix(view);
@@ -412,12 +479,13 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
                   <path d={pick.lines.map(([a, b]) => `M${a.x} ${a.y} L${b.x} ${b.y}`).join(' ')} fill="none" stroke="transparent" strokeWidth={hitWidth}
                     vectorEffect="non-scaling-stroke" style={{ pointerEvents: 'stroke', cursor: 'pointer' }} onPointerDown={(event) => onPick(event, pick.id)} />
                 ) : null}
-                {pick.tag ? (
-                  <circle cx={pick.tag.at.x} cy={pick.tag.at.y} r={14 * unit} fill="transparent" style={{ pointerEvents: 'all', cursor: 'pointer' }}
-                    onPointerDown={(event) => onPick(event, pick.id)}>
-                    <title>{pick.tag.text}</title>
+                {pick.tags.map((tag, index) => (
+                  <circle key={index} cx={tag.at.x} cy={tag.at.y} r={14 * unit} fill="transparent"
+                    style={{ pointerEvents: 'all', cursor: tag.text === 'Ceiling' ? 'ns-resize' : 'pointer' }} data-ceiling-tag={tag.text === 'Ceiling' ? pick.id : undefined}
+                    onPointerDown={(event) => onTagDown(event, pick.id)} onPointerMove={onTagMove} onPointerUp={onTagUp} onPointerCancel={cancelTagDrag}>
+                    <title>{tag.text === 'Ceiling' ? 'Ceiling: click to select it; drag up or down to raise or lower it (what sits on it follows; Alt: free)' : tag.text}</title>
                   </circle>
-                ) : null}
+                ))}
               </g>
             ))}
           </g>

@@ -571,7 +571,7 @@ export function followCondensateDrains(
     if (!session) continue;
     const solved = session.solve({ routes }, { markEdited: false });
     if (!solved.ok) {
-      result.messages.push(`Drains could not follow: ${solved.message} They are marked stale — use Re-fit or Regenerate.`);
+      result.messages.push(`Drains could not follow: ${namedFailure(solved, after)} They are marked stale — use Re-fit or Regenerate.`);
       continue;
     }
     result.add.push(...solved.add);
@@ -579,6 +579,17 @@ export function followCondensateDrains(
     result.removeIds.push(...solved.removeIds);
   }
   return result;
+}
+
+/** Why an edit failed, naming what a drain cannot get past where a crossing is why ("… (where it crosses Return duct)."). */
+function namedFailure(solved: CondensateEditResult, scene: readonly HvacElement[]): string {
+  const stuck = solved.generation?.crossings.find((crossing) => crossing.relation === 'unresolved');
+  if (!stuck || !/crossing/.test(solved.message)) return solved.message;
+  const names = [...new Set(stuck.serviceElementIds.map((id) => {
+    const element = scene.find((candidate) => candidate.id === id);
+    return element ? element.label || element.type : id;
+  }))].slice(0, 2).join(' and ');
+  return `${solved.message.replace(/\.$/, '')} (where it crosses ${names}).`;
 }
 
 /**

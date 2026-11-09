@@ -34,6 +34,27 @@ export function requestHvacRotate(rotation: HvacRotation): boolean {
   return rotateHandler ? rotateHandler(rotation) : false;
 }
 
+/** A height drag begun outside the canvas (the Properties panel's height picture): the unit, the press, and its scale. */
+export interface HeightDragRequest {
+  unitId: string;
+  clientX: number;
+  clientY: number;
+  /** How far the unit moves per screen pixel dragged (mm). */
+  mmPerPx: number;
+}
+type HeightDragHandler = (request: HeightDragRequest) => boolean;
+let heightDragHandler: HeightDragHandler | null = null;
+
+/** The canvas takes (or, with null, gives up) height drags begun elsewhere. */
+export function setHeightDragHandler(next: HeightDragHandler | null): void {
+  heightDragHandler = next;
+}
+
+/** Raise or lower a unit by dragging (the move session: live preview, ruler, stops, one undo); false when no canvas took it. */
+export function requestHeightDrag(request: HeightDragRequest): boolean {
+  return heightDragHandler ? heightDragHandler(request) : false;
+}
+
 /** What seating did: the units moved, and why any could not be. */
 export interface SeatUnitsOutcome {
   seated: number;

@@ -14,6 +14,8 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 
 import type { Point2D } from '../../../../types';
 
+import type { HeightRulerView } from './heightRulerSvg';
+import { paintHeightRuler } from './heightRulerSvg';
 import type { HvacTurnStop } from './hvacMoveSession';
 
 export interface HvacMoveHudView {
@@ -39,6 +41,8 @@ export interface HvacMoveHudView {
    * its stops (screen angles), and whether a stop holds it (at the swept angle).
    */
   turn?: { pivot: { x: number; y: number }; startDeg: number; sweepDeg: number; radius: number; ticks?: readonly number[]; held?: boolean };
+  /** A height move: where the unit sits against the ceiling and the slab or roof (heightRuler.ts). */
+  ruler?: HeightRulerView | null;
 }
 
 export interface HvacMoveHudHandle {
@@ -111,6 +115,7 @@ export const HvacMoveHud = forwardRef<HvacMoveHudHandle>(function HvacMoveHud(_p
       if (view.limitedBy) line(view.limitedBy, 'max-w-[280px] text-[11px] leading-4 text-rose-300');
       view.notes.slice(0, 2).forEach((note) => line(note, 'max-w-[280px] text-[11px] leading-4 text-amber-300'));
       (view.infos ?? []).slice(0, Math.max(0, 2 - view.notes.length)).forEach((info) => line(info, 'max-w-[280px] text-[11px] leading-4 text-slate-300'));
+      if (view.ruler) box.appendChild(paintHeightRuler(view.ruler));
       box.style.display = 'block';
       // Beside the cursor, kept on screen.
       const width = box.offsetWidth;

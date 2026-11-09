@@ -55,6 +55,7 @@ import { solveWallList } from "../../../wallcore/solvedWalls";
 import { computeBoardGridSteps } from "../board/boardGridMath";
 import { buildingDrawLevel, finishBuildingDraw, finishBuildingDrawShape } from "../building/buildingDrawActions";
 import { useBuildingDrawStore } from "../building/buildingDrawStore";
+import { ceilingDrag } from "../building/ceilingDragBus";
 import { applyBuildingLook, buildBuildingCeilings, buildBuildingCover, type RoofLook } from "../building3d/buildingMeshes";
 import { useDuctNetworkFocusStore, type DuctNetworkFocus } from "../hvac/duct/ductNetworkFocusStore";
 import { domainOf, focusId, useDuctSegmentUiStore, type DuctSegmentFocus } from "../hvac/duct/ductSegmentUiStore";
@@ -150,6 +151,11 @@ import {
 } from "./planSheetTransform";
 import { FOCUS_OVERLAY_MATERIAL, HybridPostFX, NETWORK_HOVER_MATERIAL, NETWORK_PINNED_MATERIAL, OUTLINE_PROXY_MATERIAL } from "./postfx";
 import { extractEntityTriangles, resolveWallHitId } from "./wallPicking";
+
+/** The ceiling level a handle drag asks for (only a ceiling part has one). */
+function ceilingLevelOf(updates: Partial<BuildingPart>): number | null {
+  return "levelMm" in updates && typeof updates.levelMm === "number" ? updates.levelMm : null;
+}
 
 export type Hybrid3DViewState = {
   blend: number;
@@ -2643,8 +2649,15 @@ export function HybridProjectionLayer({
         }),
       });
       if (!result) return;
-      current.result = result;
-      const draft = parts.map((part) => (part.id === current.part.id ? (normalizeBuildingPart({ ...part, ...result.updates, id: part.id, kind: part.kind }) ?? part) : part));
+      // A ceiling's level carries what sits on it (ceilingDragBus.ts): the canvas previews its units and services and
+      // says how far it may go; the ceiling is drawn at that level, the canvas's readout in place of this one.
+      const askedLevel = current.part.kind === "ceiling" && current.handle.kind === "level" ? ceilingLevelOf(result.updates) : null;
+      const carried = askedLevel !== null
+        ? ceilingDrag({ phase: "move", partId: current.part.id, levelMm: askedLevel, client: { x: e.clientX, y: e.clientY } })
+        : null;
+      const updates = carried ? { ...result.updates, levelMm: carried.levelMm } : result.updates;
+      current.result = carried ? { ...result, updates } : result;
+      const draft = parts.map((part) => (part.id === current.part.id ? (normalizeBuildingPart({ ...part, ...updates, id: part.id, kind: part.kind }) ?? part) : part));
       if (current.part.kind === "ceiling") rebuildBuildingCeilingsRef.current?.(draft);
       else rebuildBuildingCoverRef.current?.(draft);
       // The void under the part as dragged, where a level changes it.
@@ -2653,7 +2666,7 @@ export function HybridProjectionLayer({
         const at = envelopeAt(resolveBuilding(draft, walls, rooms), { x: current.handle.point.x, y: current.handle.point.y });
         if (at.ceilingTopMm !== null && at.structureMm !== null) readout += ` · void ${Math.round(at.structureMm - at.ceilingTopMm)} mm`;
       }
-      showBuildingReadout(readout, e.clientX, e.clientY);
+      showBuildingReadout(carried ? null : readout, e.clientX, e.clientY);
       const s = sceneStateRef.current;
       if (s) {
         const others = s.handleLayer.getDefs().filter((definition) => definition.editTarget?.kind !== "building");
@@ -2669,7 +2682,15 @@ export function HybridProjectionLayer({
       pickState.buildingDrag = null;
       showBuildingReadout(null);
       const s = sceneStateRef.current;
-      if (commit && current.result && changesPart(current.part, current.result.updates)) {
+      const carriedLevel = current.part.kind === "ceiling" && current.handle.kind === "level" && current.result ? ceilingLevelOf(current.result.updates) : null;
+      if (current.result && carriedLevel !== null) {
+        // The canvas stores the ceiling with what it carries (one undo), or drops its preview.
+        ceilingDrag({ phase: commit && changesPart(current.part, current.result.updates) ? "end" : "cancel", partId: current.part.id, levelMm: carriedLevel });
+        if (!commit || !changesPart(current.part, current.result.updates)) {
+          rebuildBuildingCeilingsRef.current?.(buildingPartsRef.current);
+          if (s) s.handleLayer.setDefs([...s.handleLayer.getDefs().filter((definition) => definition.editTarget?.kind !== "building"), ...buildingHandleDefs(buildingPartsRef.current, selectedIdsRef.current)]);
+        }
+      } else if (commit && current.result && changesPart(current.part, current.result.updates)) {
         onCommitBuildingEditRef.current?.(current.part.id, current.result.updates, current.result.label);
       } else {
         const parts = buildingPartsRef.current;

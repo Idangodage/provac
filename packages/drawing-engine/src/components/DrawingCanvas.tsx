@@ -18,6 +18,7 @@ import { shallow } from "zustand/shallow";
 import { updatePartCommand } from "../building/buildingCommands";
 import { buildingHandles } from "../building/buildingDrag";
 import { resolveBuilding } from "../building/buildingModel";
+import { planCeilingMove } from "../building/ceilingMove";
 import { unitFits } from "../building/unitFit";
 import type { ArchitecturalObjectDefinition } from "../data";
 import { useSmartDrawingStore } from "../store";
@@ -80,6 +81,7 @@ import {
 import { BuildingDrawBar } from "./canvas/building/BuildingDrawBar";
 import { BuildingOverlay, type BuildingOverlayHandle } from "./canvas/building/BuildingOverlay";
 import { RoofLookButton } from "./canvas/building/RoofLookButton";
+import { setCeilingDragHandler, type CeilingDragEvent, type CeilingDragOutcome } from "./canvas/building/ceilingDragBus";
 import { clientPointToWorldFromFabricViewport, worldToScreenFromFabricViewport, type FabricViewportMatrix } from "./canvas/coordinateTransform";
 import { useCondensateLiveValidation } from "./canvas/hooks/useCondensateLiveValidation";
 import { useDuctLiveValidation } from "./canvas/hooks/useDuctLiveValidation";
@@ -146,13 +148,16 @@ import { PlanLegend } from "./canvas/hvac/labels/PlanLegend";
 import { allLayersOn, usePlanLayersStore } from "./canvas/hvac/labels/planLayersStore";
 import { DuctResizeGrips } from "./canvas/hvac/move/DuctResizeGrips";
 import { DuctResizeGrips3D } from "./canvas/hvac/move/DuctResizeGrips3D";
+import { HvacHeightGrip } from "./canvas/hvac/move/HvacHeightGrip";
 import { HvacMoveGizmo3D } from "./canvas/hvac/move/HvacMoveGizmo3D";
 import { formatMoveMm, formatTurnDeg, formatTurnStop, HvacMoveHud, type HvacMoveHudHandle } from "./canvas/hvac/move/HvacMoveHud";
 import { HvacRotateGrip } from "./canvas/hvac/move/HvacRotateGrip";
 import { TurnRedesignBadge } from "./canvas/hvac/move/TurnRedesignBadge";
+import { ceilingMoveCommandFrom, ceilingMoveCondensate, ceilingMoveLabel, ceilingMoveServices, ceilingMoveStructureMm } from "./canvas/hvac/move/ceilingMoveCommand";
 import { DuctResizeSolver, ductResizeGrips, type DuctResizeGrip } from "./canvas/hvac/move/ductResize";
 import { useDuctResizePreviewStore } from "./canvas/hvac/move/ductResizePreviewStore";
-import { setHvacMoveHandler, setHvacRotateHandler, setSeatUnitsHandler } from "./canvas/hvac/move/hvacMoveBus";
+import { heightRulerView } from "./canvas/hvac/move/heightRuler";
+import { setHeightDragHandler, setHvacMoveHandler, setHvacRotateHandler, setSeatUnitsHandler } from "./canvas/hvac/move/hvacMoveBus";
 import { hvacMoveChanges, hvacMoveCommand, isTurnableElement, planHvacMove, resolveHvacCeilingVoid, type HvacMovePlan, type HvacRotation } from "./canvas/hvac/move/hvacMoveModel";
 import { HvacMoveSession, latestHost, type HvacMoveBegin, type HvacMoveSessionHost, type HvacResizeBegin, type HvacRotateBegin } from "./canvas/hvac/move/hvacMoveSession";
 import { seatUnitsCommand } from "./canvas/hvac/move/seatUnits";
@@ -1312,6 +1317,11 @@ export function DrawingCanvas({
         return { x: rect.left + ((clip.x + 1) / 2) * rect.width, y: rect.top + ((1 - clip.y) / 2) * rect.height };
       },
       /** A slab's, roof's or ceiling's drag handles (model mm, z up) as the plan grips and the 3D handles place them. */
+      /** The move (or ceiling move) being previewed mid-drag, as it would be stored; null when none. */
+      getMovePreview: () => {
+        const plan = lastMovePlanRef.current;
+        return plan ? { updated: plan.updated, add: plan.add, removeIds: plan.removeIds, label: plan.label } : null;
+      },
       getBuildingHandles: (partId: string) => {
         const state = useSmartDrawingStore.getState();
         const part = state.buildingParts.find((candidate) => candidate.id === partId);
@@ -2828,8 +2838,18 @@ export function DrawingCanvas({
         })];
       });
       const { x, y, z } = state.applied;
-      // Δz once the move has height (the 3D views, the gizmo's Z arrow).
+      // Δz once the move has height (the 3D views, the gizmo's Z arrow, the plan's height grip).
       const rises = Math.abs(z) > 0.5 || Math.abs(state.requested.z) > 0.5;
+      // A height move: the unit against the ceiling and the slab or roof (the ruler), and where its bottom is.
+      const heightUnit = rises ? (lastMovePlanRef.current?.updated ?? []).find((element) => element.type === "ducted-ac"
+        || element.type === "ceiling-cassette-ac" || element.type === "diffuser" || element.type === "return-grille") ?? null : null;
+      const ruler = heightUnit ? (() => {
+        const store = useSmartDrawingStore.getState();
+        const fallback = resolveHvacCeilingVoid(store.hvacElements, store.rooms, resolveSoffitZ(store.ductSettings), null);
+        return heightRulerView(heightUnit, store.buildingParts.length ? resolveBuilding(store.buildingParts, store.walls, store.rooms) : null,
+          { ceilingMm: fallback.ceilingMm, soffitMm: fallback.soffitMm });
+      })() : null;
+      const onlyHeight = rises && Math.abs(x) < 0.5 && Math.abs(y) < 0.5;
       // A turn: its angle, and on the plan its pivot and the angle swept (the plan's screen turns as the model does).
       const turn = state.turn;
       const pivotClient = turn && !projectionViewOnly ? toClient(turn.pivot) : null;
@@ -2840,7 +2860,9 @@ export function DrawingCanvas({
           ? (state.typed !== null ? `${state.typed.replace("-", "−")}°` : `${formatTurnDeg(turn.appliedDeg)}${formatTurnStop(turn.stop)}`)
           : state.typed !== null
             ? `${state.typed} mm`
-            : `Δx ${formatMoveMm(x)}  Δy ${formatMoveMm(y)}${rises ? `  Δz ${formatMoveMm(z)}` : ""}  ·  ${Math.round(Math.hypot(x, y, z)).toLocaleString("en-GB")} mm`,
+            : onlyHeight && heightUnit
+              ? `Δz ${formatMoveMm(z)} mm  ·  bottom ${Math.round(heightUnit.elevation).toLocaleString("en-GB")}${state.heightStop ? `  ·  ${state.heightStop}` : ""}`
+              : `Δx ${formatMoveMm(x)}  Δy ${formatMoveMm(y)}${rises ? `  Δz ${formatMoveMm(z)}` : ""}  ·  ${Math.round(Math.hypot(x, y, z)).toLocaleString("en-GB")} mm`,
         ...(turn && pivotClient ? {
           turn: {
             pivot: pivotClient, startDeg: turn.startDeg, sweepDeg: turn.appliedDeg,
@@ -2853,7 +2875,9 @@ export function DrawingCanvas({
         typing: state.typed !== null,
         limitedBy: state.limitedBy,
         notes: state.notes,
-        infos: [...(state.infos ?? []), ...(turn && redesignNoteRef.current.note ? [redesignNoteRef.current.note] : [])],
+        infos: [...(state.infos ?? []), ...(turn && redesignNoteRef.current.note ? [redesignNoteRef.current.note] : []),
+          ...(state.drainsSettled ? ["Drains re-fitted (they settle each time you pause)"] : [])],
+        ruler,
         guides: state.guides.map((guide) => {
           const a = toClient(guide.axis === "x" ? { x: guide.at, y: guide.from } : { x: guide.from, y: guide.at });
           const b = toClient(guide.axis === "x" ? { x: guide.at, y: guide.to } : { x: guide.to, y: guide.at });
@@ -2886,6 +2910,16 @@ export function DrawingCanvas({
       movePreview3DRef.current = false;
     },
     dragState: (ids) => setMovingIds(ids ? new Set(ids) : null),
+    // A height drag stops where the unit sits right: seated in the ceiling, the highest that fits, where it was.
+    heightStops: (pressedId) => {
+      const store = useSmartDrawingStore.getState();
+      const element = store.hvacElements.find((candidate) => candidate.id === pressedId);
+      if (!element) return null;
+      const fallback = resolveHvacCeilingVoid(store.hvacElements, store.rooms, resolveSoffitZ(store.ductSettings), null);
+      const ruler = heightRulerView(element, store.buildingParts.length ? resolveBuilding(store.buildingParts, store.walls, store.rooms) : null,
+        { ceilingMm: fallback.ceilingMm, soffitMm: fallback.soffitMm });
+      return { baseMm: element.elevation, stops: [...(ruler?.stops ?? []), { mm: element.elevation, label: "where it was" }] };
+    },
     // A turn squares up with the walls (their directions on the plan) as with 15° steps.
     snapAnglesDeg: () => {
       const angles = new Set<number>();
@@ -2905,6 +2939,108 @@ export function DrawingCanvas({
     (request: HvacMoveBegin) => moveSession?.begin(request) ?? false,
     [moveSession],
   );
+  // A ceiling's level dragged or set (its 3D handle, its level tag on the plan, the section picture, a typed level):
+  // the units it carries and their services previewed live, the drains settled when the pointer rests (let go there
+  // and those are stored), the whole as one undo step.
+  const ceilingDragRef = useRef<{
+    partId: string; levelMm: number; timer: number | null;
+    settled: { levelMm: number; services: ReturnType<typeof ceilingMoveServices> } | null;
+  } | null>(null);
+  const clearMovePreviews = useCallback((committed: boolean) => {
+    const options = committed ? { committed: true } : undefined;
+    lastMovePlanRef.current = null;
+    hvacRendererRef.current?.previewMove(null, options);
+    ductOverlayRef.current?.previewMove(null, options);
+    pipeStudioOverlayRef.current?.setMovePreview(null, options);
+    if (movePreview3DRef.current) hybridPipeInteractionRef.current?.setMovePreview(null, options);
+    movePreview3DRef.current = false;
+  }, []);
+  const handleCeilingDrag = useCallback((event: CeilingDragEvent): CeilingDragOutcome | null => {
+    const state = useSmartDrawingStore.getState();
+    const drag = ceilingDragRef.current;
+    const stopTimer = () => { if (drag?.timer != null) window.clearTimeout(drag.timer); };
+    const plan = planCeilingMove(state.buildingParts, state.walls, state.rooms, state.hvacElements, { partId: event.partId, levelMm: event.levelMm });
+    const finishDrag = () => {
+      stopTimer();
+      ceilingDragRef.current = null;
+      moveHudRef.current?.hide();
+      setMovingIds(null);
+    };
+    if (!plan || event.phase === "cancel") {
+      finishDrag();
+      clearMovePreviews(false);
+      return null;
+    }
+    const outcome: CeilingDragOutcome = { levelMm: plan.levelMm, limitedBy: plan.limitedBy?.reason ?? null, readout: plan.readout };
+    // (The drains' room rides with the ceiling: ceilingMoveCondensate.)
+    const context = (withDrains: boolean) => ({
+      ductSettings: state.ductSettings, place: computeHvacPlacement, rooms: state.rooms,
+      ...(withDrains ? { condensate: ceilingMoveCondensate(condensateEditContext(), plan, ceilingMoveStructureMm(state, plan)) } : { deferTurnedDucts: true }),
+    });
+    if (event.phase === "end" || event.phase === "set") {
+      finishDrag();
+      if (Math.abs(plan.levelMm - plan.fromMm) < 0.5) {
+        clearMovePreviews(false);
+        if (plan.limitedBy && Math.abs(event.levelMm - plan.fromMm) >= 0.5) setProcessingStatus(`The ceiling stays at ${Math.round(plan.fromMm).toLocaleString("en-GB")} mm: ${plan.limitedBy.reason}`, false);
+        return outcome;
+      }
+      const services = drag?.settled && Math.abs(drag.settled.levelMm - plan.levelMm) < 0.5
+        ? drag.settled.services : ceilingMoveServices(state.hvacElements, plan, context(true));
+      state.commitBuildingCommand(ceilingMoveLabel(plan), ceilingMoveCommandFrom(state, plan, services));
+      clearMovePreviews(true);
+      setProcessingStatus([`${ceilingMoveLabel(plan)}: ${plan.readout.replace(/^Ceiling [\d,]+ · /, "")}.`,
+        ...(plan.limitedBy ? [plan.limitedBy.reason] : []), ...services.messages].join(" "), false);
+      return outcome;
+    }
+    // A move: the preview without the drains; they settle when the pointer rests.
+    const services = ceilingMoveServices(state.hvacElements, plan, context(false));
+    moveHostRef.current?.preview(services.plan, services.movedIds);
+    if (!drag) setMovingIds(new Set(services.movedIds));
+    const show = (settled: boolean, messages: readonly string[]) => moveHudRef.current?.show({
+      client: event.client ?? { x: 0, y: 0 }, title: "Ceiling", readout: plan.readout, typing: false,
+      limitedBy: plan.limitedBy?.reason ?? null, notes: messages.slice(0, 2),
+      infos: settled ? ["Drains re-fitted (they settle each time you pause)"] : [], guides: [],
+    });
+    show(false, services.messages);
+    stopTimer();
+    const next: NonNullable<typeof ceilingDragRef.current> = {
+      partId: event.partId, levelMm: plan.levelMm, timer: null,
+      settled: drag?.settled && Math.abs(drag.settled.levelMm - plan.levelMm) < 0.5 ? drag.settled : null,
+    };
+    ceilingDragRef.current = next;
+    if (!next.settled && Math.abs(plan.levelMm - plan.fromMm) >= 0.5) {
+      next.timer = window.setTimeout(() => {
+        if (ceilingDragRef.current !== next) return;
+        next.timer = null;
+        const now = useSmartDrawingStore.getState();
+        const settled = ceilingMoveServices(now.hvacElements, plan, context(true));
+        if (ceilingDragRef.current !== next) return;
+        next.settled = { levelMm: plan.levelMm, services: settled };
+        moveHostRef.current?.preview(settled.plan, settled.movedIds);
+        show(true, settled.messages);
+      }, 140);
+    }
+    return outcome;
+  }, [clearMovePreviews, computeHvacPlacement, setProcessingStatus]);
+  useEffect(() => {
+    setCeilingDragHandler(handleCeilingDrag);
+    return () => setCeilingDragHandler(null);
+  }, [handleCeilingDrag]);
+
+  // A height drag from the Properties panel's height picture: the same session, Z only, at the picture's scale.
+  useEffect(() => {
+    setHeightDragHandler((request) => {
+      const unit = useSmartDrawingStore.getState().hvacElements.find((element) => element.id === request.unitId);
+      if (!unit) return false;
+      const centre = { x: unit.position.x + unit.width / 2, y: unit.position.y + unit.depth / 2 };
+      return beginHvacMove({
+        pressedId: unit.id, clientX: request.clientX, clientY: request.clientY,
+        resolve: (_clientX, clientY) => ({ x: centre.x, y: centre.y, z: unit.elevation + (request.clientY - clientY) * request.mmPerPx }),
+        axes: { x: false, y: false, z: true },
+      });
+    });
+    return () => setHeightDragHandler(null);
+  }, [beginHvacMove]);
   const beginHvacRotate = useCallback(
     (request: HvacRotateBegin) => moveSession?.beginRotate(request) ?? false,
     [moveSession],
@@ -4113,6 +4249,9 @@ export function DrawingCanvas({
           <HvacRotateGrip enabled={!projectionViewOnly && tool === "select" && !isSpacePressed} hidden={Boolean(movingIds)}
             width={hostWidth} height={hostHeight} viewportZoom={viewportZoom} panOffset={panOffset}
             hvacElements={hvacElements} selectedIds={selectedIds} onBeginRotate={beginHvacRotate} />
+          <HvacHeightGrip enabled={!projectionViewOnly && tool === "select" && !isSpacePressed} hidden={Boolean(movingIds)}
+            width={hostWidth} height={hostHeight} viewportZoom={viewportZoom} panOffset={panOffset}
+            hvacElements={hvacElements} selectedIds={selectedIds} onBeginMove={beginHvacMove} />
           <HvacMoveHud ref={moveHudRef} />
           <PipeClashOverlay
             enabled={!projectionViewOnly && planLayers.refrigerant}

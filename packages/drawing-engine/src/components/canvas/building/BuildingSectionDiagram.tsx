@@ -3,8 +3,11 @@
 /**
  * The building section as a small picture: floor, walls, the ceiling (its system drawn as it reads in section), the
  * void with its depth, and the slab or roof over it, with the levels. Drawn from the parts as they are, so every
- * change shows at once. Also used, smaller, on the scenario cards.
+ * change shows at once. Also used, smaller, on the scenario cards. Given `onCeilingDrag`, its ceiling line is a grip:
+ * dragged up or down it moves the ceiling (and, through the canvas, what sits on it), drawn live as it goes.
  */
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+
 import { ceilingSystem, roofCovering, SLAB_COLORS } from '../../../building/buildingCatalog';
 import type { CeilingSystem, RoofCovering, RoofForm } from '../../../types';
 
@@ -28,7 +31,35 @@ function spreadLabels(entries: Array<{ y: number; text: string } | null>): Array
 const H = 150;
 const SPAN_MM = 6000;
 
-export function BuildingSectionDiagram({ picture, compact = false, labels = true }: { picture: SectionPicture; compact?: boolean; labels?: boolean }) {
+/** The ceiling line's grip: what a drag says (move: the level asked; end: let go; cancel: dropped) and where it got to. */
+export type CeilingLineDrag = (phase: 'move' | 'end' | 'cancel', levelMm: number, client?: { x: number; y: number }) => number | null;
+
+export function BuildingSectionDiagram({ picture: given, compact = false, labels = true, onCeilingDrag }: {
+  picture: SectionPicture; compact?: boolean; labels?: boolean;
+  /** Make the ceiling line a grip (the full-size picture only). */
+  onCeilingDrag?: CeilingLineDrag;
+}) {
+  // The ceiling as dragged (drawn so until let go; the store then has it).
+  const [draftMm, setDraftMm] = useState<number | null>(null);
+  const drag = useRef<{ pointerId: number; startY: number; lastY: number; fromMm: number; rawMm: number; levelMm: number; moved: boolean } | null>(null);
+  const dragging = draftMm !== null;
+  const dragHandler = useRef(onCeilingDrag);
+  dragHandler.current = onCeilingDrag;
+  useEffect(() => {
+    if (!dragging) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      const current = drag.current;
+      if (event.key !== 'Escape' || !current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      drag.current = null;
+      setDraftMm(null);
+      dragHandler.current?.('cancel', current.fromMm);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [dragging]);
+  const picture = draftMm !== null && given.ceiling ? { ...given, ceiling: { ...given.ceiling, levelMm: draftMm } } : given;
   const width = compact ? 72 : W;
   const height = compact ? 44 : H;
   const left = compact ? 10 : 34;
@@ -94,6 +125,41 @@ export function BuildingSectionDiagram({ picture, compact = false, labels = true
   })();
   const voidMm = voidTopMid !== null && ceilingTop !== null ? Math.round(voidTopMid - ceilingTop) : null;
   const ceilingLine = ceiling ? y(ceiling.levelMm) : null;
+  const grip = Boolean(onCeilingDrag) && !compact && ceilingLine !== null;
+  const onGripDown = (event: ReactPointerEvent<SVGElement>) => {
+    if (!onCeilingDrag || !given.ceiling || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+    const from = given.ceiling.levelMm;
+    drag.current = { pointerId: event.pointerId, startY: event.clientY, lastY: event.clientY, fromMm: from, rawMm: from, levelMm: from, moved: false };
+  };
+  const onGripMove = (event: ReactPointerEvent<SVGElement>) => {
+    const current = drag.current;
+    if (!current || current.pointerId !== event.pointerId || !onCeilingDrag) return;
+    if (!current.moved && Math.abs(current.startY - event.clientY) < 3) return;
+    current.moved = true;
+    // At the picture's own scale (some 40 mm a pixel), or fine with Shift (2 mm a pixel); 10 mm steps, Alt for any level.
+    current.rawMm += (current.lastY - event.clientY) * (event.shiftKey ? 2 : 1 / scale);
+    current.lastY = event.clientY;
+    const asked = event.altKey ? Math.round(current.rawMm) : Math.round(current.rawMm / 10) * 10;
+    current.levelMm = onCeilingDrag('move', asked, { x: event.clientX, y: event.clientY }) ?? asked;
+    setDraftMm(current.levelMm);
+  };
+  const onGripUp = (event: ReactPointerEvent<SVGElement>) => {
+    const current = drag.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    drag.current = null;
+    setDraftMm(null);
+    if (current.moved) onCeilingDrag?.('end', current.levelMm);
+  };
+  const onGripCancel = () => {
+    const current = drag.current;
+    if (!current) return;
+    drag.current = null;
+    setDraftMm(null);
+    if (current.moved) onCeilingDrag?.('cancel', current.fromMm);
+  };
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Building section" className="block">
       <defs>
@@ -136,6 +202,17 @@ export function BuildingSectionDiagram({ picture, compact = false, labels = true
             <line key={k} x1={x(((k + 1) * SPAN_MM) / 30)} x2={x(((k + 1) * SPAN_MM) / 30)} y1={ceilingLine - 2} y2={ceilingLine} stroke="#94a3b8" strokeWidth={0.6} />
           )) : null}
         </>
+      ) : null}
+      {grip && ceilingLine !== null ? (
+        <g data-testid="section-ceiling-grip" style={{ cursor: 'ns-resize' }}
+          onPointerDown={onGripDown} onPointerMove={onGripMove} onPointerUp={onGripUp} onPointerCancel={onGripCancel}>
+          <title>Drag the ceiling up or down: the units on it and their services follow (Shift: fine; Alt: any level; Esc: cancel)</title>
+          <rect x={x(0) + wall / 2} y={ceilingLine - 6} width={x(SPAN_MM) - x(0) - wall} height={12} fill="transparent" style={{ pointerEvents: 'all' }} />
+          <rect x={x(SPAN_MM * 0.1) - 10} y={ceilingLine - 4} width={20} height={8} rx={4}
+            fill={dragging ? '#0284c7' : '#ffffff'} stroke={dragging ? '#0369a1' : '#64748b'} strokeWidth={1} />
+          <path d={`M${x(SPAN_MM * 0.1) - 4} ${ceilingLine - 1.2} H${x(SPAN_MM * 0.1) + 4} M${x(SPAN_MM * 0.1) - 4} ${ceilingLine + 1.2} H${x(SPAN_MM * 0.1) + 4}`}
+            stroke={dragging ? '#ffffff' : '#64748b'} strokeWidth={0.9} strokeLinecap="round" />
+        </g>
       ) : null}
       {!compact && voidMm !== null && voidMm > 0 && ceilingTop !== null && voidTopMid !== null ? (() => {
         const top = y(voidTopMid);

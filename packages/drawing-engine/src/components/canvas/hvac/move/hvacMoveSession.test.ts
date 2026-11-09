@@ -42,6 +42,26 @@ class FakeWindow {
   count(type: string): number {
     return this.listeners.get(type)?.size ?? 0;
   }
+  // Timers run only when told (the drains' settle).
+  private timers = new Map<number, () => void>();
+  private nextTimer = 1;
+  setTimeout(callback: () => void): number {
+    const id = this.nextTimer;
+    this.nextTimer += 1;
+    this.timers.set(id, callback);
+    return id;
+  }
+  clearTimeout(id: number): void {
+    this.timers.delete(id);
+  }
+  runTimers(): void {
+    const due = [...this.timers.values()];
+    this.timers.clear();
+    due.forEach((callback) => callback());
+  }
+  pendingTimers(): number {
+    return this.timers.size;
+  }
 }
 
 const diffuser = (id: string, x: number, y: number): HvacElement => ({
@@ -50,7 +70,7 @@ const diffuser = (id: string, x: number, y: number): HvacElement => ({
 });
 
 /** One screen pixel is one millimetre (a move's magnets catch within 4 mm, hold to 6 mm); the plan's origin at the client origin. */
-function setup(selection: string[] = [], options: { walls?: number[] } = {}) {
+function setup(selection: string[] = [], options: { walls?: number[]; heights?: { baseMm: number; stops: Array<{ mm: number; label: string }> } } = {}) {
   const target = new FakeWindow();
   let scene: HvacElement[] = [diffuser('d1', 1000, 1000), diffuser('d2', 3000, 1000), diffuser('d3', 6000, 4000), diffuser('d4', 1013, 8987)];
   let selected = [...selection];
@@ -75,6 +95,7 @@ function setup(selection: string[] = [], options: { walls?: number[] } = {}) {
     },
     dragState: (ids) => { log.drags.push(ids); },
     snapAnglesDeg: () => options.walls ?? [],
+    heightStops: () => options.heights ?? null,
   };
   const session = new HvacMoveSession(host, target as unknown as Window);
   return { target, session, log, selected: () => selected, element: (id: string) => scene.find((element) => element.id === id)! };
@@ -187,6 +208,70 @@ describe('HvacMoveSession', () => {
     target.fire('pointermove', { clientX: 1203, clientY: 403 });
     target.flush();
     expect(log.huds.at(-1)).toMatchObject({ requested: { x: 200, y: 0, z: 100 } });
+    target.fire('keydown', { key: 'Escape' });
+  });
+
+  it('the drains settle into the preview once the pointer rests; let go there and that plan is the one stored', () => {
+    const { target, session, log } = setup(['d1']);
+    session.begin({ pressedId: 'd1', clientX: 1000, clientY: 1000 });
+    target.fire('pointermove', { clientX: 1217, clientY: 1001 });
+    target.flush();
+    // The frame's preview leaves the drains out; the rest waits.
+    expect(log.contexts.at(-1)).toBe(true);
+    expect(log.huds.at(-1)).toMatchObject({ drainsSettled: false });
+    expect(target.pendingTimers()).toBe(1);
+    target.runTimers();
+    // Rested: planned again with the drains, and shown.
+    expect(log.contexts.at(-1)).toBe(false);
+    const settled = log.previews.at(-1);
+    expect(log.huds.at(-1)).toMatchObject({ drainsSettled: true });
+    const planned = log.contexts.length;
+    target.fire('pointerup', { clientX: 1217, clientY: 1001 });
+    // Released where it settled: that plan, no second re-solve.
+    expect(log.commits).toHaveLength(1);
+    expect(log.commits[0]).toBe(settled);
+    expect(log.contexts.length).toBe(planned);
+  });
+
+  it('a moved pointer drops the settled plan: the next rest settles again', () => {
+    const { target, session, log } = setup(['d1']);
+    session.begin({ pressedId: 'd1', clientX: 1000, clientY: 1000 });
+    target.fire('pointermove', { clientX: 1217, clientY: 1001 });
+    target.flush();
+    target.runTimers();
+    target.fire('pointermove', { clientX: 1417, clientY: 1001 });
+    target.flush();
+    expect(target.pendingTimers()).toBe(1);
+    target.fire('pointerup', { clientX: 1417, clientY: 1001 });
+    // Let go before it settled there: the commit plans with the drains itself.
+    expect(log.contexts.at(-1)).toBe(false);
+    expect(log.commits[0]!.applied.x).toBe(417);
+  });
+
+  it('a height drag comes to the unit\'s stops (seated, highest) within 10 px, and lets go past 14', () => {
+    const { target, session, log } = setup([], { heights: { baseMm: 2400, stops: [{ mm: 2515, label: 'seated' }, { mm: 2705, label: 'highest that fits' }] } });
+    // Up the screen is up; a pixel is a millimetre.
+    const resolve = (x: number, y: number) => ({ x: 1000, y: 1000, z: 2400 + (500 - y) });
+    session.begin({ pressedId: 'd1', clientX: 1000, clientY: 500, resolve, axes: { x: false, y: false, z: true } });
+    // Free first (the magnets wait for the drag to go past their release distance).
+    target.fire('pointermove', { clientX: 1000, clientY: 440 });
+    target.flush();
+    // 108 up: 7 mm from the seated level, caught.
+    target.fire('pointermove', { clientX: 1000, clientY: 392 });
+    target.flush();
+    expect(log.huds.at(-1)).toMatchObject({ requested: { z: 115 }, heightStop: 'seated' });
+    // 128 up: 13 mm past it, still held (release 14).
+    target.fire('pointermove', { clientX: 1000, clientY: 372 });
+    target.flush();
+    expect(log.huds.at(-1)).toMatchObject({ heightStop: 'seated' });
+    // 140 up: let go, back on the grid.
+    target.fire('pointermove', { clientX: 1000, clientY: 360 });
+    target.flush();
+    expect(log.huds.at(-1)).toMatchObject({ heightStop: null });
+    // Alt: free, no stop.
+    target.fire('pointermove', { clientX: 1000, clientY: 393, altKey: true });
+    target.flush();
+    expect(log.huds.at(-1)).toMatchObject({ requested: { z: 107 }, heightStop: null });
     target.fire('keydown', { key: 'Escape' });
   });
 

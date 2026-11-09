@@ -684,9 +684,10 @@ export function buildNetworkLevelRoute(inputRoute: Point2D[], corridor: number, 
       outside = s;
     }
     if (inside === null) return null;
+    let into: number = inside;
     for (let i = 0; i < 16; i += 1) {
-      const mid = (outside + inside) / 2;
-      if (insideBuilding(stationPoint(mid))) inside = mid; else outside = mid;
+      const mid = (outside + into) / 2;
+      if (insideBuilding(stationPoint(mid))) into = mid; else outside = mid;
     }
     return fromEnd
       ? findRiser(false, outside + WALL_RISER_SETBACK_MM, total - endProtected)

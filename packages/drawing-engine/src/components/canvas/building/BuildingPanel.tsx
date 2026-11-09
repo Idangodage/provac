@@ -30,6 +30,7 @@ import { BuildingSectionDiagram, type SectionPicture } from './BuildingSectionDi
 import { RoofLookChoice } from './RoofLookButton';
 import { UnitFitList } from './UnitFitList';
 import { useBuildingDrawStore } from './buildingDrawStore';
+import { ceilingDrag } from './ceilingDragBus';
 
 function scenarioPicture(scenario: BuildingScenario, wallTop: number, ceilingMm: number): SectionPicture {
   const roof = scenario.roof ? defaultRoof(scenario.roof.covering, scenario.roof.form) : null;
@@ -140,7 +141,9 @@ export function BuildingPanel({ readOnly = false }: { readOnly?: boolean }) {
         </span> : null}
       </div>
       <div className="mt-2 overflow-hidden rounded-lg border border-slate-200 bg-gradient-to-b from-sky-50/60 to-white">
-        {shown ? <BuildingSectionDiagram picture={shown} /> : (
+        {shown ? <BuildingSectionDiagram picture={shown} onCeilingDrag={!readOnly && !hovered && ceiling && ceiling.system !== 'open'
+          ? (phase, levelMm, client) => ceilingDrag({ phase, partId: ceiling.id, levelMm, ...(client ? { client } : {}) })?.levelMm ?? null
+          : undefined} /> : (
           <div className="flex h-[150px] flex-col items-center justify-center gap-1 px-4 text-center text-[11px] text-slate-500">
             <Layers3 size={18} className="text-slate-400" />
             Pick how the building is covered: its slab or roof and the ceiling under it. Services then run in the void between them.

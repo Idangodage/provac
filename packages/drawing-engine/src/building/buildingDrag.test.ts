@@ -93,7 +93,7 @@ describe('a ceiling', () => {
     const level = handle(ceiling, 'level');
     expect(applyHandleDrag(ceiling, level, drag(level, 0, 0, -285), ctx({ levels: [2400] }))!.updates).toEqual({ levelMm: 2400 });
     expect(applyHandleDrag(ceiling, level, drag(level, 0, 0, -285), ctx({ levels: [2400] }))!.readout).toBe('Ceiling 2400 mm');
-    expect(applyHandleDrag(ceiling, level, drag(level, 0, 0, -285), { ...ctx({ levels: [2400] }) }).updates).toEqual({ levelMm: 2400 });
+    expect(applyHandleDrag(ceiling, level, drag(level, 0, 0, -285), { ...ctx({ levels: [2400] }) })!.updates).toEqual({ levelMm: 2400 });
     expect(applyHandleDrag(ceiling, level, drag(level, 0, 0, -285, { ctrl: true }), ctx({ levels: [2400] }))!.updates).toEqual({ levelMm: 2420 });
   });
 });

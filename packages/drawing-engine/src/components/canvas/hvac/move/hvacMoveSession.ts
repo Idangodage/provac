@@ -75,6 +75,11 @@ export interface HvacMoveSessionHost {
   dragState?(ids: readonly string[] | null): void;
   /** The walls' directions (degrees on the plan): a turn squares the first item up with them as with 15° steps. */
   snapAnglesDeg?(): readonly number[];
+  /**
+   * Where a height drag stops (the pressed unit's elevations: seated in the ceiling, the highest that fits, where it
+   * started), and its elevation now; null: no stops (the grid only).
+   */
+  heightStops?(pressedId: string, ids: readonly string[]): { baseMm: number; stops: ReadonlyArray<{ mm: number; label: string }> } | null;
 }
 
 export interface HvacMoveHudState {
@@ -102,6 +107,10 @@ export interface HvacMoveHudState {
   turn?: { appliedDeg: number; requestedDeg: number; pivot: Point2D; startDeg: number; stop?: HvacTurnStop | null; stopsDeg?: readonly number[] };
   /** A straight being sized: the value before, asked and made. */
   resize?: DuctResizeOutcome;
+  /** A height drag held at one of its stops ("seated", "highest that fits"), or null. */
+  heightStop?: string | null;
+  /** The drains have settled into this preview (the pointer rested); false while they wait for it. */
+  drainsSettled?: boolean;
 }
 
 export interface HvacMoveBegin {
@@ -204,6 +213,36 @@ function dominantAxis(vector: Vec3): Vec3 {
   return { x: 0, y: 0, z: Math.sign(vector.z) || 1 };
 }
 
+/** How long the pointer rests before the drains settle into the preview (ms). */
+const SETTLE_REST_MS = 140;
+/** A height stop catches the drag within this many pixels, and lets go past the second. */
+const HEIGHT_STOP_CATCH_PX = 10;
+const HEIGHT_STOP_RELEASE_PX = 14;
+
+const sameDelta = (a: Vec3, b: Vec3) => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01 && Math.abs(a.z - b.z) < 0.01;
+
+/** The height stop a drag of `rawZ` comes to (a held one lets go only past its release distance). */
+function heightStopNear(
+  heights: { baseMm: number; stops: ReadonlyArray<{ mm: number; label: string }> },
+  rawZ: number,
+  pxPerMm: number,
+  held: number | null,
+): { mm: number; label: string } | null {
+  const target = heights.baseMm + rawZ;
+  const catchMm = HEIGHT_STOP_CATCH_PX / Math.max(pxPerMm, 1e-9);
+  const releaseMm = HEIGHT_STOP_RELEASE_PX / Math.max(pxPerMm, 1e-9);
+  if (held !== null) {
+    const holding = heights.stops.find((stop) => Math.abs(stop.mm - heights.baseMm - held) < 0.01);
+    if (holding && Math.abs(holding.mm - target) <= releaseMm) return holding;
+  }
+  let best: { mm: number; label: string } | null = null;
+  for (const stop of heights.stops) {
+    const gap = Math.abs(stop.mm - target);
+    if (gap <= catchMm && (!best || gap < Math.abs(best.mm - target))) best = stop;
+  }
+  return best;
+}
+
 /** Items with a footprint the guides align (units, terminals, gullies; not runs, pipes or drains). */
 function hasFootprint(element: HvacElement): boolean {
   return !isDuctElement(element) && !isRefrigerantPipeElementType(element.type) && !isCondensatePipe(element);
@@ -235,6 +274,12 @@ interface Armed {
   /** What the guides and grid hold (a magnet lets go only past its release distance), and the height's grid line. */
   snapHeld: MoveSnapHold | null;
   zHeld: number | null;
+  /** A height drag's stops (the pressed unit's elevations) and the one holding it. */
+  heights: { baseMm: number; stops: ReadonlyArray<{ mm: number; label: string }> } | null;
+  zStop: { mm: number; label: string } | null;
+  /** The drains settling into the preview once the pointer rests: the timer, and the plan they settled into (its delta). */
+  settleTimer: number | null;
+  settled: { delta: Vec3; plan: HvacMovePlan } | null;
   /** The magnets (guides, grid, a turn's stops) are on once the pointer has gone past their release distance: a drag starts free, even from a stop. */
   magnets: boolean;
   /**
@@ -293,6 +338,7 @@ export class HvacMoveSession {
       collapseOnClick: pressedSelected && selection.length > 1, onClick: request.onClick, dragging: false,
       lastClient: { x: request.clientX, y: request.clientY }, modifiers: { shift: false, alt: false }, typed: null, plan: null,
       delta: { x: 0, y: 0, z: 0 }, frame: null, snapHeld: null, zHeld: null, magnets: false, rotate: null, resize: null,
+      heights: request.axes?.z ? this.host.heightStops?.(pressed.id, ids) ?? null : null, zStop: null, settleTimer: null, settled: null,
     };
     this.listen();
     return true;
@@ -312,6 +358,7 @@ export class HvacMoveSession {
       axes: { x: true, y: true, z: false }, anchor: request.pivot, moving: [], others: [], collapseOnClick: false, dragging: false,
       lastClient: { x: request.clientX, y: request.clientY }, modifiers: { shift: false, alt: false }, typed: null, plan: null,
       delta: { x: 0, y: 0, z: 0 }, frame: null, snapHeld: null, zHeld: null, magnets: false,
+      heights: null, zStop: null, settleTimer: null, settled: null,
       rotate: {
         pivot: request.pivot, startDeg: degrees(Math.atan2(startWorld.y - request.pivot.y, startWorld.x - request.pivot.x)),
         baseDeg: byId.get(ids[0]!)!.rotation ?? 0, walls: this.host.snapAnglesDeg?.() ?? [], planned: null, turn: 0, stop: null, sides: null,
@@ -335,6 +382,7 @@ export class HvacMoveSession {
       resolve, axes: { x: true, y: true, z: Boolean(resolve) }, anchor: { x: 0, y: 0 }, moving: [], others: [], collapseOnClick: false,
       dragging: false, lastClient: { x: request.clientX, y: request.clientY }, modifiers: { shift: false, alt: false }, typed: null, plan: null,
       delta: { x: 0, y: 0, z: 0 }, frame: null, snapHeld: null, zHeld: null, magnets: false, rotate: null,
+      heights: null, zStop: null, settleTimer: null, settled: null,
       resize: {
         grip: request.grip, settings: context.ductSettings, planned: null, stopHeld: null,
         solver: new DuctResizeSolver(scene, context.ductSettings, request.grip, { soffitMm: context.ceilingVoid?.soffitMm ?? null, ...(context.rooms ? { rooms: context.rooms } : {}) }),
@@ -390,6 +438,7 @@ export class HvacMoveSession {
     if (!armed) return null;
     this.armed = null;
     if (armed.frame !== null) this.target.cancelAnimationFrame(armed.frame);
+    if (armed.settleTimer !== null) this.target.clearTimeout(armed.settleTimer);
     this.target.removeEventListener('pointermove', this.onPointerMove, true);
     this.target.removeEventListener('pointerup', this.onPointerUp, true);
     this.target.removeEventListener('pointercancel', this.onCancel, true);
@@ -526,10 +575,19 @@ export class HvacMoveSession {
     armed.snapHeld = snapped.held;
     // Up and down: the same magnets on the height (the 3D views; the plan has no height to drag).
     let z = 0;
+    armed.zStop = null;
     if (moves.z) {
-      const level = snapMagneticValue(raw.z, { gridMm: armed.magnets ? grid : null, pxPerMm, held: armed.zHeld, free: armed.modifiers.alt });
-      armed.zHeld = level.held;
-      z = level.value;
+      // A height drag's stops first (seated, highest that fits, where it started), then the grid; Alt: free.
+      const stop = armed.heights && armed.magnets && !armed.modifiers.alt ? heightStopNear(armed.heights, raw.z, pxPerMm, armed.zHeld) : null;
+      if (stop && armed.heights) {
+        armed.zStop = stop;
+        armed.zHeld = stop.mm - armed.heights.baseMm;
+        z = armed.zHeld;
+      } else {
+        const level = snapMagneticValue(raw.z, { gridMm: armed.magnets ? grid : null, pxPerMm, held: armed.zHeld, free: armed.modifiers.alt });
+        armed.zHeld = level.held;
+        z = level.value;
+      }
     } else {
       armed.zHeld = null;
     }
@@ -723,13 +781,45 @@ export class HvacMoveSession {
     }
     armed.plan = plan;
     this.host.preview(plan, armed.ids);
+    this.paintHud(armed, plan, guides, false);
+    this.scheduleSettle(armed, delta, guides);
+  }
+
+  private paintHud(armed: Armed, plan: HvacMovePlan, guides: MoveGuide[], drainsSettled: boolean): void {
     // The stop is shown on its own line; the rest are what the move leaves for the designer, or what it did.
     const limitedBy = plan.limitedBy?.reason ?? null;
     const infos = plan.infos ?? [];
     this.host.hud({
       client: armed.lastClient, applied: plan.applied, requested: plan.requested, typed: armed.typed, infos,
       limitedBy, notes: plan.messages.filter((message) => (!limitedBy || !message.includes(limitedBy)) && !infos.includes(message)), guides, label: plan.label,
+      heightStop: armed.zStop?.label ?? null, drainsSettled,
     });
+  }
+
+  /**
+   * The drains, the slow part, settle into the preview once the pointer rests (SETTLE_REST_MS): the move planned again
+   * with them and shown; let go there and that plan is the one stored (no re-solve on release).
+   */
+  private scheduleSettle(armed: Armed, delta: Vec3, guides: MoveGuide[]): void {
+    if (armed.settleTimer !== null) this.target.clearTimeout(armed.settleTimer);
+    armed.settleTimer = null;
+    if (armed.settled && !sameDelta(armed.settled.delta, delta)) armed.settled = null;
+    if (armed.settled || Math.hypot(delta.x, delta.y, delta.z) < 0.01) return;
+    armed.settleTimer = this.target.setTimeout(() => {
+      armed.settleTimer = null;
+      if (this.armed !== armed || !armed.dragging || armed.rotate || armed.resize || !sameDelta(armed.delta, delta)) return;
+      let plan: HvacMovePlan;
+      try {
+        plan = planHvacMove(this.host.scene(), { ids: armed.ids, segment: armed.segment, delta }, this.host.context(false));
+      } catch {
+        return;
+      }
+      if (this.armed !== armed || !sameDelta(armed.delta, delta)) return;
+      armed.settled = { delta, plan };
+      armed.plan = plan;
+      this.host.preview(plan, armed.ids);
+      this.paintHud(armed, plan, guides, true);
+    }, SETTLE_REST_MS);
   }
 
   /** Commit what the drag (or the typed distance or angle) asks, drains included, as one step. */
@@ -782,7 +872,12 @@ export class HvacMoveSession {
       this.host.preview(null, []);
       return;
     }
-    // The preview stays until the host replaces it with the stored move (no flicker back).
+    // The preview stays until the host replaces it with the stored move (no flicker back). Settled at this very
+    // place, that plan is the one stored (the drains already in it).
+    if (armed.settled && sameDelta(armed.settled.delta, delta)) {
+      this.host.commit(armed.settled.plan);
+      return;
+    }
     let plan: HvacMovePlan;
     try {
       plan = planHvacMove(this.host.scene(), { ids: armed.ids, segment: armed.segment, delta }, this.host.context(false));
