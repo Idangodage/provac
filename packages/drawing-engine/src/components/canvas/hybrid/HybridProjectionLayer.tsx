@@ -170,6 +170,8 @@ export type Hybrid3DViewState = {
 export interface HybridProjectionLayerProps {
   width: number;
   height: number;
+  /** Visibility of the persistent WebGL ground grid, including its world axes. */
+  showGrid?: boolean;
   pageWidthMm: number;
   pageHeightMm: number;
   /** Real-world zoom (== DrawingCanvas viewportZoom) — drives ground-grid density + ortho scale. */
@@ -1218,6 +1220,7 @@ function rebuildPipePreviewLayer(
 export function HybridProjectionLayer({
   width,
   height,
+  showGrid = true,
   pageWidthMm,
   pageHeightMm,
   viewportZoom,
@@ -3663,6 +3666,10 @@ export function HybridProjectionLayer({
       if (!isFlat && s.postfx?.hasOutlines) {
         s.postfx.render(delta);
       } else {
+        // The outline composer turned the renderer's autoClear off (postprocessing's EffectComposer does): a plain
+        // render clears for itself, or what the frame before drew stays — a grid switched off, a view moved off it.
+        s.renderer.setRenderTarget(null);
+        s.renderer.clear();
         s.renderer.render(s.scene, controller.camera);
       }
       onPolarChangeRef.current?.(controller.polar);
@@ -4031,6 +4038,15 @@ export function HybridProjectionLayer({
     requestFrameRef.current?.();
   }, [viewStyle]);
 
+  // The grid lives outside the scene content that is rebuilt for wall edits.
+  // Keep its mesh and material alive so toggling it only changes visibility.
+  useEffect(() => {
+    const grid = sceneStateRef.current?.viewBasis.getObjectByName("hybrid-ground-grid");
+    if (!grid || grid.visible === showGrid) return;
+    grid.visible = showGrid;
+    requestFrameRef.current?.();
+  }, [showGrid, rendererRevision, interactionElement]);
+
   // Any prop change (size / zoom / pan / blend / content) requests a fresh frame
   // from the camera-controls render pump.
   useEffect(() => {
@@ -4050,9 +4066,8 @@ export function HybridProjectionLayer({
     pipeToolActive,
   ]);
 
-  // Always visible, at the BOTTOM (z-0): this canvas is the single grid — the 3D
-  // shader ground grid that rotates with the plane. The DOM content plane sits
-  // above it (z-1) and fades on tilt to reveal the 3D content (root.visible toggles
+  // At the BOTTOM (z-0), the shader grid rotates with the plane when shown.
+  // The DOM content plane sits above it (z-1) and fades on tilt to reveal the 3D content (root.visible toggles
   // the content in the pump so only the grid shows while flat).
   return (
     <>

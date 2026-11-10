@@ -4297,6 +4297,7 @@ export function DrawingCanvas({
         <HybridProjectionLayer
           width={hostWidth}
           height={hostHeight}
+          showGrid={resolvedShowGrid}
           pageWidthMm={pageWidthMm}
           pageHeightMm={pageHeightMm}
           viewportZoom={viewportZoom}
