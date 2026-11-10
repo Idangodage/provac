@@ -43,6 +43,7 @@ import type { ManufacturerRuleProfile } from "../vrf/rules";
 
 import { BuildingPartEditor } from "./canvas/building/BuildingPartEditor";
 import { RoomCeilingSection } from "./canvas/building/RoomCeilingSection";
+import { RoomHeightField } from "./canvas/building/RoomHeightField";
 import { AutoTurnNote } from "./canvas/hvac/AutoTurnNote";
 import { NetworkRiserUpgradeAction } from "./canvas/hvac/NetworkRiserUpgradeAction";
 import { CondensateDrainageSection } from "./canvas/hvac/condensate/CondensateDrainageSection";
@@ -2260,26 +2261,9 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
             </span>
           </PropertyRow>
           <PropertyRow label="Height">
-            <input
-              type="number"
-              min={fromMm(MIN_WALL_HEIGHT, propertyUnit)}
-              step={propertyUnit === "mm" ? 1 : 0.01}
-              value={fromMm(
-                selectedRoom.properties3D.ceilingHeight,
-                propertyUnit,
-              ).toFixed(2)}
-              onChange={(e) => {
-                const parsed = Number.parseFloat(e.target.value);
-                if (!Number.isFinite(parsed)) return;
-                updateRoom3DAttributes(selectedRoom.id, {
-                  ceilingHeight: Math.max(
-                    MIN_WALL_HEIGHT,
-                    toMm(parsed, propertyUnit),
-                  ),
-                });
-              }}
-              className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
-            />
+            {/* Under a ceiling: that ceiling's level (what sits on it follows); else the room's own height. */}
+            <RoomHeightField room={selectedRoom} unit={propertyUnit} minMm={MIN_WALL_HEIGHT}
+              onPlainHeight={(ceilingHeight) => updateRoom3DAttributes(selectedRoom.id, { ceilingHeight })} />
           </PropertyRow>
           <PropertyRow label="Floor Elevation">
             <input

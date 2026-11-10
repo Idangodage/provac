@@ -4,11 +4,11 @@
  * drains following — as one undo step. A drag previews the same without the drains (they are the slow part), and
  * settles them when the pointer rests; let go there and the settled services are the ones stored.
  */
-import { updatePartCommand, type BuildingCommand } from '../../../../building/buildingCommands';
+import { ownRoomCeiling, roomCeilingUpdates, updatePartCommand, type BuildingCommand } from '../../../../building/buildingCommands';
 import { resolveBuilding } from '../../../../building/buildingModel';
 import { buildingRoutingOf } from '../../../../building/buildingRouting';
 import type { CeilingMovePlan } from '../../../../building/ceilingMove';
-import type { BuildingPart, HvacElement, Room, Wall } from '../../../../types';
+import type { BuildingPart, CeilingPart, HvacElement, Room, Wall } from '../../../../types';
 import type { CondensateEditContext } from '../condensate/condensateEditing';
 
 import { hvacMoveCommand, type HvacMoveContext } from './hvacMoveModel';
@@ -58,6 +58,28 @@ export function ceilingMoveServices(scene: readonly HvacElement[], plan: Ceiling
 export function ceilingMoveCommandFrom(state: DrawingState, plan: CeilingMovePlan, services: ChainedVerticalMoves): BuildingCommand {
   const command = updatePartCommand(plan.partId, { levelMm: plan.levelMm }, state.buildingParts, state.walls, state.rooms);
   return services.plan ? { ...command, hvac: hvacMoveCommand(services.plan) } : command;
+}
+
+/**
+ * "This room only": the parts with the room's own ceiling added (a copy of the ceiling `partId`, at its level, id
+ * `id`), which a move of that room's ceiling alone is planned on. Null when the part or the room is not there.
+ */
+export function withOwnRoomCeiling(parts: readonly BuildingPart[], rooms: readonly Room[], partId: string, roomId: string, id: string): { parts: BuildingPart[]; own: CeilingPart } | null {
+  const template = parts.find((part): part is CeilingPart => part.id === partId && part.kind === 'ceiling');
+  const room = rooms.find((candidate) => candidate.id === roomId);
+  if (!template || !room) return null;
+  const own = ownRoomCeiling(room, template, id);
+  return { parts: [...parts, own], own };
+}
+
+/** The room's own ceiling put in at the plan's level, the rooms' heights, and what is in that room moved: one command. */
+export function ownRoomCeilingCommandFrom(state: DrawingState, own: CeilingPart, plan: CeilingMovePlan, services: ChainedVerticalMoves): BuildingCommand {
+  const placed: CeilingPart = { ...own, levelMm: plan.levelMm };
+  return {
+    add: [placed],
+    roomUpdates: roomCeilingUpdates([...state.buildingParts, placed], state.walls, state.rooms),
+    ...(services.plan ? { hvac: hvacMoveCommand(services.plan) } : {}),
+  };
 }
 
 /** The whole change as one building command: the ceiling's level, the rooms' heights, the units and services. */

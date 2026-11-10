@@ -34,7 +34,7 @@ import {
   roofCovering,
 } from './buildingCatalog';
 import { resolveBuilding } from './buildingModel';
-import { buildingOutline, outerRings } from './buildingOutline';
+import { buildingOutline, outerRings, roomRef } from './buildingOutline';
 import { pointInPolygon, polygonsArea, rectilinearAngle, type Polygon } from './polygon2d';
 
 export interface BuildingCommand {
@@ -258,6 +258,19 @@ export function topOfWalls(walls: readonly Wall[]): number | null {
 }
 
 /** The parts' names refreshed after a change of covering or system. */
+/** A room's own ceiling: a copy of `template` (its system, level, grid and access) over that room alone. */
+export function ownRoomCeiling(room: Pick<Room, 'id' | 'vertices' | 'name'> & Partial<Pick<Room, 'holes'>>, template: CeilingPart | null, id = generateId()): CeilingPart {
+  const ceiling: CeilingPart = {
+    ...(template ? { ...template, grid: { ...template.grid }, access: { ...template.access } } : defaultCeiling('board')),
+    kind: 'ceiling',
+    id,
+    name: '',
+    source: { kind: 'rooms', rooms: [roomRef(room)] },
+  };
+  ceiling.name = `${renamedPart(ceiling)} · ${room.name}`;
+  return ceiling;
+}
+
 export function renamedPart(part: BuildingPart): string {
   if (part.kind === 'roof') return roofName(part);
   if (part.kind === 'ceiling') return ceilingName(part);

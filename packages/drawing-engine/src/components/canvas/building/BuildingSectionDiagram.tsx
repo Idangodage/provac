@@ -6,10 +6,12 @@
  * change shows at once. Also used, smaller, on the scenario cards. Given `onCeilingDrag`, its ceiling line is a grip:
  * dragged up or down it moves the ceiling (and, through the canvas, what sits on it), drawn live as it goes.
  */
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 
 import { ceilingSystem, roofCovering, SLAB_COLORS } from '../../../building/buildingCatalog';
 import type { CeilingSystem, RoofCovering, RoofForm } from '../../../types';
+
+import { subscribeCeilingDrag, type CeilingDragOutcome } from './ceilingDragBus';
 
 export interface SectionPicture {
   /** What covers the building. */
@@ -32,13 +34,16 @@ const H = 150;
 const SPAN_MM = 6000;
 
 /** The ceiling line's grip: what a drag says (move: the level asked; end: let go; cancel: dropped) and where it got to. */
-export type CeilingLineDrag = (phase: 'move' | 'end' | 'cancel', levelMm: number, client?: { x: number; y: number }) => number | null;
+export type CeilingLineDrag = (phase: 'begin' | 'move' | 'end' | 'cancel', levelMm: number, client?: { x: number; y: number }) => CeilingDragOutcome | null;
 
-export function BuildingSectionDiagram({ picture: given, compact = false, labels = true, onCeilingDrag }: {
+export function BuildingSectionDiagram({ picture: given, compact = false, labels = true, onCeilingDrag, ceilingEditor }: {
   picture: SectionPicture; compact?: boolean; labels?: boolean;
   /** Make the ceiling line a grip (the full-size picture only). */
   onCeilingDrag?: CeilingLineDrag;
+  /** Make the ceiling's level label open a box to type it in (given the way to close it). */
+  ceilingEditor?: (close: () => void) => ReactNode;
 }) {
+  const [editing, setEditing] = useState(false);
   // The ceiling as dragged (drawn so until let go; the store then has it).
   const [draftMm, setDraftMm] = useState<number | null>(null);
   const drag = useRef<{ pointerId: number; startY: number; lastY: number; fromMm: number; rawMm: number; levelMm: number; moved: boolean } | null>(null);
@@ -58,6 +63,23 @@ export function BuildingSectionDiagram({ picture: given, compact = false, labels
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
+  }, [dragging]);
+  // While dragging, the level the canvas has (a number typed) is drawn here; Enter storing it ends the drag.
+  useEffect(() => {
+    if (!dragging) return undefined;
+    return subscribeCeilingDrag((state) => {
+      const current = drag.current;
+      if (!current || !state) return;
+      if (state.finished) {
+        drag.current = null;
+        setDraftMm(null);
+        return;
+      }
+      if (Math.abs(state.levelMm - current.levelMm) >= 0.5) {
+        current.levelMm = state.levelMm;
+        setDraftMm(state.levelMm);
+      }
+    });
   }, [dragging]);
   const picture = draftMm !== null && given.ceiling ? { ...given, ceiling: { ...given.ceiling, levelMm: draftMm } } : given;
   const width = compact ? 72 : W;
@@ -138,12 +160,17 @@ export function BuildingSectionDiagram({ picture: given, compact = false, labels
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId || !onCeilingDrag) return;
     if (!current.moved && Math.abs(current.startY - event.clientY) < 3) return;
+    const client = { x: event.clientX, y: event.clientY };
+    if (!current.moved) onCeilingDrag('begin', current.fromMm, client);
     current.moved = true;
     // At the picture's own scale (some 40 mm a pixel), or fine with Shift (2 mm a pixel); 10 mm steps, Alt for any level.
     current.rawMm += (current.lastY - event.clientY) * (event.shiftKey ? 2 : 1 / scale);
     current.lastY = event.clientY;
     const asked = event.altKey ? Math.round(current.rawMm) : Math.round(current.rawMm / 10) * 10;
-    current.levelMm = onCeilingDrag('move', asked, { x: event.clientX, y: event.clientY }) ?? asked;
+    const outcome = onCeilingDrag('move', asked, client);
+    // (Enter stored a typed level: the drag is over but for its release.)
+    if (outcome?.finished || drag.current !== current) return;
+    current.levelMm = outcome?.levelMm ?? asked;
     setDraftMm(current.levelMm);
   };
   const onGripUp = (event: ReactPointerEvent<SVGElement>) => {
@@ -160,7 +187,14 @@ export function BuildingSectionDiagram({ picture: given, compact = false, labels
     setDraftMm(null);
     if (current.moved) onCeilingDrag?.('cancel', current.fromMm);
   };
-  return (
+  const labelled = !compact && labels ? spreadLabels([
+    structure !== null ? { y: y(structure) + 3, text: `${picture.slab ? (picture.slab.beamMm > 0 ? 'Beams' : 'Soffit') : 'Wall plate'} ${Math.round(structure)}` } : null,
+    ceiling ? { y: y(ceiling.levelMm) + 3, text: `Ceiling ${Math.round(ceiling.levelMm)}` } : null,
+    picture.roof && picture.roof.form !== 'flat' ? { y: y(picture.roof.wallPlateMm + roofRise) + 3, text: `${Math.round(picture.roof.pitchDeg * 10) / 10}°` } : null,
+    { y: floorY + 3, text: 'Floor 0' },
+  ]) : [];
+  const ceilingLabel = labelled.find((entry) => entry.text.startsWith('Ceiling ')) ?? null;
+  const svg = (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Building section" className="block">
       <defs>
         <pattern id={`concrete-${compact ? 's' : 'l'}`} width="6" height="6" patternUnits="userSpaceOnUse">
@@ -228,16 +262,31 @@ export function BuildingSectionDiagram({ picture: given, compact = false, labels
           </>
         );
       })() : null}
-      {!compact && labels ? (
+      {labelled.length ? (
         <g fontSize="8.5" fill="#475569">
-          {spreadLabels([
-            structure !== null ? { y: y(structure) + 3, text: `${picture.slab ? (picture.slab.beamMm > 0 ? 'Beams' : 'Soffit') : 'Wall plate'} ${Math.round(structure)}` } : null,
-            ceiling ? { y: y(ceiling.levelMm) + 3, text: `Ceiling ${Math.round(ceiling.levelMm)}` } : null,
-            picture.roof && picture.roof.form !== 'flat' ? { y: y(picture.roof.wallPlateMm + roofRise) + 3, text: `${Math.round(picture.roof.pitchDeg * 10) / 10}°` } : null,
-            { y: floorY + 3, text: 'Floor 0' },
-          ]).map((entry) => <text key={entry.text} x={right + 12} y={entry.y}>{entry.text}</text>)}
+          {labelled.map((entry) => (entry === ceilingLabel && ceilingEditor
+            ? (
+              <text key={entry.text} x={right + 12} y={entry.y} textDecoration="underline" style={{ cursor: 'pointer' }} fill="#0369a1"
+                onClick={() => setEditing(true)} data-testid="section-ceiling-label">
+                <title>Click to type the ceiling&apos;s level (what sits on it follows)</title>
+                {entry.text}
+              </text>
+            )
+            : <text key={entry.text} x={right + 12} y={entry.y}>{entry.text}</text>))}
         </g>
       ) : null}
     </svg>
+  );
+  if (!ceilingEditor || compact) return svg;
+  return (
+    <div className="relative" style={{ width, height }}>
+      {svg}
+      {editing && ceilingLabel ? (
+        <div className="absolute right-1 z-10 rounded-lg bg-white/95 p-1.5 shadow-lg ring-1 ring-slate-200" style={{ top: Math.min(height - 40, Math.max(2, ceilingLabel.y + 4)) }}
+          data-testid="section-ceiling-editor">
+          {ceilingEditor(() => setEditing(false))}
+        </div>
+      ) : null}
+    </div>
   );
 }

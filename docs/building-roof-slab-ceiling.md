@@ -197,6 +197,46 @@ grip (ruler, pipes live, drains settle, stored as previewed, one undo, Esc), Pag
 the plan tag (live level, 27 riders, ducted units +60, no stale drain, one undo), the section picture, a typed level,
 the 3D handle (stops where a terminal reaches the roof), no page errors.
 
+## Typed ceiling height (9 November, fourth request)
+
+"Add entering the ceiling height as a number, as well as dragging it."
+
+- **What can be typed** (`building/levelInput.ts`): a level (`2450`) or a change (`+50`, `-100`); millimetres unless
+  a unit says otherwise: `2.45 m`, `245 cm`, `96"`, `8'`, `8' 2"`, `8ft 2in`; `2,450` reads as 2450.
+- **One box** (`canvas/building/CeilingLevelField.tsx`) wherever a ceiling's level shows: its Properties, the Building
+  panel, a room's Properties. While typing, the canvas previews it (what rides along and their services) and a line
+  says what follows, or "Stops at 2,720 mm: SAD-6 reaches the roof"; Enter or leaving the box stores it (one undo),
+  Esc puts it back, ↑/↓ step 10 mm (Shift 50), ▲▼ store a 10 mm step at once.
+- **A room's Height** (`RoomHeightField.tsx`): under a ceiling it is that ceiling's level ("Moves the ceiling over all
+  6 rooms it covers"); **This room only** gives the room its own ceiling at the height typed, only what is in it
+  moving (one undo: the new part, the rooms' heights, the units and services). A room under no ceiling keeps its own
+  height box, now set on Enter or leaving it (it saved an undo step at every keystroke, and changed only the room).
+- **In place:** double-click a ceiling's level tag on the plan, or click the "Ceiling 2400" label of the Building
+  panel's section picture: a box opens there.
+- **While dragging** (plan tag, section line, 3D handle): type a level or a change; the readout shows it ("Ceiling
+  2500▌ · Enter sets it") and the drag's origin draws it; Enter stores it, and the pointer's later moves and release do
+  nothing more.
+- **How:** every way in goes through `ceilingDragBus.ts` to `canvas/building/ceilingDragController.ts` (moved out of
+  DrawingCanvas): 'begin' starts a drag (a pointer's takes typed keys; a box types its own), the controller publishes
+  the level it has (`subscribeCeilingDrag`) so an origin draws a typed level and stops when Enter finished it.
+
+Found and fixed while checking it in the app:
+- A ceiling change that moved units dropped the ceiling (or room) from the selection: the units' step kept HVAC ids
+  only, so the box closed on Enter. `commitBuildingCommand` now keeps a picked ceiling, room or wall.
+- A ceiling over every room kept listing a room after that room got a ceiling of its own, so the room took the
+  shared ceiling's height and its Height box showed the shared ceiling (`resolveCeilings` now lists the rooms a
+  ceiling still covers, by each room's inside point).
+
+Checked: `building/levelInput.test.ts`, `canvas/building/ceilingDragController.test.ts` (typed level, a change,
+Backspace, Enter finishing the drag, the release ignored, cancel, a box's preview and set, This room only),
+`building/buildingModel.test.ts` (the rooms each ceiling covers), `store/buildingParts.test.ts` (selection kept). In
+the app on the user's building (`D:\claude-tmp-vrf-check\ceiling-typed.mjs`, 27/27): the ceiling's box (+50 previewed
+and stored, the ceiling still picked, 2.43 m, ▲, a bad entry, Esc), a room's Height (the shared ceiling over 6 rooms;
+This room only: its own ceiling at 2,300, its 11 terminals and 1 ducted unit moved and nothing else, the room still
+picked, one undo), the plan tag's
+double-click box, the section label box, and a number typed while dragging the tag, the section line and the 3D
+handle (Enter sets it; the release does nothing more); `unit-height.mjs` still 34/34.
+
 ## Known limits (now)
 
 - Lowering a ceiling a long way (230 mm on the user's building) can leave a drain whose outlet has no clear way out

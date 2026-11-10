@@ -51,6 +51,20 @@ describe('building parts in the store', () => {
     expect(state().hvacElements.find((element) => element.id === 'c1')?.elevation).toBe(2700);
   });
 
+  it('the ceiling (or room) picked stays picked when the units on it move with it', () => {
+    state().commitBuildingCommand('Add', { add: [ceiling] });
+    state().commitHvacElementCommand('Place', { add: [{ id: 'c1', type: 'ceiling-cassette-ac', label: 'C1', position: { x: 0, y: 0 }, rotation: 0, elevation: 2700, width: 840, depth: 840, height: 250, properties: {} } as never] });
+    state().setSelectedIds(['ceiling', 'room-1', 'c1']);
+    state().commitBuildingCommand('Raise the ceiling', {
+      updates: [{ id: 'ceiling', updates: { levelMm: 2750 } }],
+      hvac: { updates: [{ id: 'c1', updates: { elevation: 2750 } }] },
+    });
+    expect(state().selectedElementIds).toEqual(['ceiling', 'room-1', 'c1']);
+    // An HVAC element the step removes is no longer picked.
+    state().commitBuildingCommand('Lower the ceiling', { updates: [{ id: 'ceiling', updates: { levelMm: 2700 } }], hvac: { removeIds: ['c1'] } });
+    expect(state().selectedElementIds).toEqual(['ceiling', 'room-1']);
+  });
+
   it('bad values are clamped; a change keeps the part\'s kind and id', () => {
     state().commitBuildingCommand('Add', { add: [roof] });
     state().commitBuildingCommand('Change', { updates: [{ id: 'roof', updates: { pitchDeg: 400, id: 'other', kind: 'slab' } as never }] });

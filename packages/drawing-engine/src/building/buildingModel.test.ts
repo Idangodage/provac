@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { BuildingPart, CeilingPart, HvacElement, Room, Wall } from '../types';
 
 import { ceilingSystem, defaultCeiling } from './buildingCatalog';
-import { applyScenarioCommand, isGeneratedPart, longAxisDeg, topOfWalls, updatePartCommand } from './buildingCommands';
+import { applyScenarioCommand, isGeneratedPart, longAxisDeg, roomCeilingUpdates, topOfWalls, updatePartCommand } from './buildingCommands';
 import { envelopeAt, resolveBuilding, voidDepthAt, voidGrid } from './buildingModel';
 import { normalizeBuildingParts } from './buildingNormalize';
 import { buildingOutline, roomRef } from './buildingOutline';
@@ -137,6 +137,9 @@ describe('ceilings share the rooms', () => {
     const building = resolveBuilding([all, own], WALLS, ROOMS);
     expect(envelopeAt(building, { x: 1500, y: 2000 }).ceilingId).toBe('all');
     expect(envelopeAt(building, { x: 4500, y: 2000 })).toMatchObject({ ceilingId: 'own', ceilingFaceMm: 2500 });
+    // Each covers the rooms it still has: the room with its own is that one's, and takes its height.
+    expect(building.ceilings.map((ceiling) => [ceiling.part.id, ceiling.roomIds])).toEqual([['all', ['a']], ['own', ['b']]]);
+    expect(roomCeilingUpdates([all, own], WALLS, ROOMS)).toEqual([{ id: 'a', ceilingHeight: 2700 }, { id: 'b', ceilingHeight: 2500 }]);
   });
 
   it('a room found again by its anchor when its id changes', () => {

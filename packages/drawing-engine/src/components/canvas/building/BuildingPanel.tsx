@@ -27,6 +27,7 @@ import { buildingCeiling } from '../hvac/buildingSection';
 
 import { BuildingPartEditor, CeilingIcon, FormIcon, sourceLabel } from './BuildingPartEditor';
 import { BuildingSectionDiagram, type SectionPicture } from './BuildingSectionDiagram';
+import { CeilingLevelField } from './CeilingLevelField';
 import { RoofLookChoice } from './RoofLookButton';
 import { UnitFitList } from './UnitFitList';
 import { useBuildingDrawStore } from './buildingDrawStore';
@@ -141,9 +142,13 @@ export function BuildingPanel({ readOnly = false }: { readOnly?: boolean }) {
         </span> : null}
       </div>
       <div className="mt-2 overflow-hidden rounded-lg border border-slate-200 bg-gradient-to-b from-sky-50/60 to-white">
-        {shown ? <BuildingSectionDiagram picture={shown} onCeilingDrag={!readOnly && !hovered && ceiling && ceiling.system !== 'open'
-          ? (phase, levelMm, client) => ceilingDrag({ phase, partId: ceiling.id, levelMm, ...(client ? { client } : {}) })?.levelMm ?? null
-          : undefined} /> : (
+        {shown ? <BuildingSectionDiagram picture={shown}
+          onCeilingDrag={!readOnly && !hovered && ceiling && ceiling.system !== 'open'
+            ? (phase, levelMm, client) => ceilingDrag({ phase, partId: ceiling.id, levelMm, ...(client ? { client } : {}), ...(phase === 'begin' ? { source: 'drag' as const } : {}) })
+            : undefined}
+          ceilingEditor={!readOnly && !hovered && ceiling && ceiling.system !== 'open'
+            ? (close) => <CeilingLevelField part={ceiling} compact autoFocus label={null} onDone={close} />
+            : undefined} /> : (
           <div className="flex h-[150px] flex-col items-center justify-center gap-1 px-4 text-center text-[11px] text-slate-500">
             <Layers3 size={18} className="text-slate-400" />
             Pick how the building is covered: its slab or roof and the ceiling under it. Services then run in the void between them.

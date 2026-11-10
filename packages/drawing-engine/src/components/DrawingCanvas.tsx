@@ -18,7 +18,6 @@ import { shallow } from "zustand/shallow";
 import { updatePartCommand } from "../building/buildingCommands";
 import { buildingHandles } from "../building/buildingDrag";
 import { resolveBuilding } from "../building/buildingModel";
-import { planCeilingMove } from "../building/ceilingMove";
 import { unitFits } from "../building/unitFit";
 import type { ArchitecturalObjectDefinition } from "../data";
 import { useSmartDrawingStore } from "../store";
@@ -81,7 +80,8 @@ import {
 import { BuildingDrawBar } from "./canvas/building/BuildingDrawBar";
 import { BuildingOverlay, type BuildingOverlayHandle } from "./canvas/building/BuildingOverlay";
 import { RoofLookButton } from "./canvas/building/RoofLookButton";
-import { setCeilingDragHandler, type CeilingDragEvent, type CeilingDragOutcome } from "./canvas/building/ceilingDragBus";
+import { publishCeilingDrag, setCeilingDragHandler } from "./canvas/building/ceilingDragBus";
+import { CeilingDragController } from "./canvas/building/ceilingDragController";
 import { clientPointToWorldFromFabricViewport, worldToScreenFromFabricViewport, type FabricViewportMatrix } from "./canvas/coordinateTransform";
 import { useCondensateLiveValidation } from "./canvas/hooks/useCondensateLiveValidation";
 import { useDuctLiveValidation } from "./canvas/hooks/useDuctLiveValidation";
@@ -153,7 +153,7 @@ import { HvacMoveGizmo3D } from "./canvas/hvac/move/HvacMoveGizmo3D";
 import { formatMoveMm, formatTurnDeg, formatTurnStop, HvacMoveHud, type HvacMoveHudHandle } from "./canvas/hvac/move/HvacMoveHud";
 import { HvacRotateGrip } from "./canvas/hvac/move/HvacRotateGrip";
 import { TurnRedesignBadge } from "./canvas/hvac/move/TurnRedesignBadge";
-import { ceilingMoveCommandFrom, ceilingMoveCondensate, ceilingMoveLabel, ceilingMoveServices, ceilingMoveStructureMm } from "./canvas/hvac/move/ceilingMoveCommand";
+import { ceilingMoveCondensate, ceilingMoveStructureMm } from "./canvas/hvac/move/ceilingMoveCommand";
 import { DuctResizeSolver, ductResizeGrips, type DuctResizeGrip } from "./canvas/hvac/move/ductResize";
 import { useDuctResizePreviewStore } from "./canvas/hvac/move/ductResizePreviewStore";
 import { heightRulerView } from "./canvas/hvac/move/heightRuler";
@@ -2939,13 +2939,9 @@ export function DrawingCanvas({
     (request: HvacMoveBegin) => moveSession?.begin(request) ?? false,
     [moveSession],
   );
-  // A ceiling's level dragged or set (its 3D handle, its level tag on the plan, the section picture, a typed level):
-  // the units it carries and their services previewed live, the drains settled when the pointer rests (let go there
-  // and those are stored), the whole as one undo step.
-  const ceilingDragRef = useRef<{
-    partId: string; levelMm: number; timer: number | null;
-    settled: { levelMm: number; services: ReturnType<typeof ceilingMoveServices> } | null;
-  } | null>(null);
+  // A ceiling's level dragged, typed or set (its 3D handle, its level tags on the plan, the section picture, a level
+  // box): building/ceilingDragController.ts previews what it carries and their services, settles the drains on a rest,
+  // takes a number typed while dragging, and stores the whole as one undo step.
   const clearMovePreviews = useCallback((committed: boolean) => {
     const options = committed ? { committed: true } : undefined;
     lastMovePlanRef.current = null;
@@ -2955,77 +2951,44 @@ export function DrawingCanvas({
     if (movePreview3DRef.current) hybridPipeInteractionRef.current?.setMovePreview(null, options);
     movePreview3DRef.current = false;
   }, []);
-  const handleCeilingDrag = useCallback((event: CeilingDragEvent): CeilingDragOutcome | null => {
-    const state = useSmartDrawingStore.getState();
-    const drag = ceilingDragRef.current;
-    const stopTimer = () => { if (drag?.timer != null) window.clearTimeout(drag.timer); };
-    const plan = planCeilingMove(state.buildingParts, state.walls, state.rooms, state.hvacElements, { partId: event.partId, levelMm: event.levelMm });
-    const finishDrag = () => {
-      stopTimer();
-      ceilingDragRef.current = null;
-      moveHudRef.current?.hide();
-      setMovingIds(null);
-    };
-    if (!plan || event.phase === "cancel") {
-      finishDrag();
-      clearMovePreviews(false);
-      return null;
-    }
-    const outcome: CeilingDragOutcome = { levelMm: plan.levelMm, limitedBy: plan.limitedBy?.reason ?? null, readout: plan.readout };
+  const ceilingHostRef = useRef({ computeHvacPlacement, setProcessingStatus, clearMovePreviews });
+  ceilingHostRef.current = { computeHvacPlacement, setProcessingStatus, clearMovePreviews };
+  const ceilingController = useMemo(() => (typeof window === "undefined" ? null : new CeilingDragController({
+    state: () => useSmartDrawingStore.getState(),
     // (The drains' room rides with the ceiling: ceilingMoveCondensate.)
-    const context = (withDrains: boolean) => ({
-      ductSettings: state.ductSettings, place: computeHvacPlacement, rooms: state.rooms,
-      ...(withDrains ? { condensate: ceilingMoveCondensate(condensateEditContext(), plan, ceilingMoveStructureMm(state, plan)) } : { deferTurnedDucts: true }),
-    });
-    if (event.phase === "end" || event.phase === "set") {
-      finishDrag();
-      if (Math.abs(plan.levelMm - plan.fromMm) < 0.5) {
-        clearMovePreviews(false);
-        if (plan.limitedBy && Math.abs(event.levelMm - plan.fromMm) >= 0.5) setProcessingStatus(`The ceiling stays at ${Math.round(plan.fromMm).toLocaleString("en-GB")} mm: ${plan.limitedBy.reason}`, false);
-        return outcome;
-      }
-      const services = drag?.settled && Math.abs(drag.settled.levelMm - plan.levelMm) < 0.5
-        ? drag.settled.services : ceilingMoveServices(state.hvacElements, plan, context(true));
-      state.commitBuildingCommand(ceilingMoveLabel(plan), ceilingMoveCommandFrom(state, plan, services));
-      clearMovePreviews(true);
-      setProcessingStatus([`${ceilingMoveLabel(plan)}: ${plan.readout.replace(/^Ceiling [\d,]+ · /, "")}.`,
-        ...(plan.limitedBy ? [plan.limitedBy.reason] : []), ...services.messages].join(" "), false);
-      return outcome;
-    }
-    // A move: the preview without the drains; they settle when the pointer rests.
-    const services = ceilingMoveServices(state.hvacElements, plan, context(false));
-    moveHostRef.current?.preview(services.plan, services.movedIds);
-    if (!drag) setMovingIds(new Set(services.movedIds));
-    const show = (settled: boolean, messages: readonly string[]) => moveHudRef.current?.show({
-      client: event.client ?? { x: 0, y: 0 }, title: "Ceiling", readout: plan.readout, typing: false,
-      limitedBy: plan.limitedBy?.reason ?? null, notes: messages.slice(0, 2),
-      infos: settled ? ["Drains re-fitted (they settle each time you pause)"] : [], guides: [],
-    });
-    show(false, services.messages);
-    stopTimer();
-    const next: NonNullable<typeof ceilingDragRef.current> = {
-      partId: event.partId, levelMm: plan.levelMm, timer: null,
-      settled: drag?.settled && Math.abs(drag.settled.levelMm - plan.levelMm) < 0.5 ? drag.settled : null,
-    };
-    ceilingDragRef.current = next;
-    if (!next.settled && Math.abs(plan.levelMm - plan.fromMm) >= 0.5) {
-      next.timer = window.setTimeout(() => {
-        if (ceilingDragRef.current !== next) return;
-        next.timer = null;
-        const now = useSmartDrawingStore.getState();
-        const settled = ceilingMoveServices(now.hvacElements, plan, context(true));
-        if (ceilingDragRef.current !== next) return;
-        next.settled = { levelMm: plan.levelMm, services: settled };
-        moveHostRef.current?.preview(settled.plan, settled.movedIds);
-        show(true, settled.messages);
-      }, 140);
-    }
-    return outcome;
-  }, [clearMovePreviews, computeHvacPlacement, setProcessingStatus]);
+    context: (plan, parts, withDrains) => {
+      const state = useSmartDrawingStore.getState();
+      return {
+        ductSettings: state.ductSettings, place: ceilingHostRef.current.computeHvacPlacement, rooms: state.rooms,
+        ...(withDrains
+          ? { condensate: ceilingMoveCondensate(condensateEditContext(), plan, ceilingMoveStructureMm({ ...state, buildingParts: parts }, plan)) }
+          : { deferTurnedDucts: true }),
+      };
+    },
+    preview: (plan, ids) => moveHostRef.current?.preview(plan, [...ids]),
+    clearPreview: (committed) => ceilingHostRef.current.clearMovePreviews(committed),
+    setMoving: (ids) => setMovingIds(ids ? new Set(ids) : null),
+    showHud: (view) => moveHudRef.current?.show(view),
+    hideHud: () => moveHudRef.current?.hide(),
+    commit: (label, command) => useSmartDrawingStore.getState().commitBuildingCommand(label, command),
+    status: (message) => ceilingHostRef.current.setProcessingStatus(message, false),
+    publish: publishCeilingDrag,
+    newId: () => generateId(),
+    setTimer: (run, ms) => window.setTimeout(run, ms),
+    clearTimer: (id) => window.clearTimeout(id),
+    listenKeys: (onKey) => {
+      window.addEventListener("keydown", onKey, true);
+      return () => window.removeEventListener("keydown", onKey, true);
+    },
+  })), []);
   useEffect(() => {
-    setCeilingDragHandler(handleCeilingDrag);
-    return () => setCeilingDragHandler(null);
-  }, [handleCeilingDrag]);
+    if (!ceilingController) return undefined;
+    setCeilingDragHandler((event) => ceilingController.handle(event));
+    return () => {
+      setCeilingDragHandler(null);
+      ceilingController.dispose();
+    };
+  }, [ceilingController]);
 
   // A height drag from the Properties panel's height picture: the same session, Z only, at the picture's scale.
   useEffect(() => {

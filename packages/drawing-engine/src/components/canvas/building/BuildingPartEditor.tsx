@@ -21,7 +21,7 @@ import { resolveBuilding } from '../../../building/buildingModel';
 import { useSmartDrawingStore } from '../../../store';
 import type { BuildingPart, CeilingSystem, RoofCovering, RoofForm } from '../../../types';
 
-import { ceilingDrag } from './ceilingDragBus';
+import { CeilingLevelField } from './CeilingLevelField';
 
 export function NumberField({ label, value, onCommit, step = 10, min, max, suffix = 'mm', disabled = false }: {
   label: string; value: number; onCommit: (value: number) => void; step?: number; min?: number; max?: number; suffix?: string; disabled?: boolean;
@@ -210,12 +210,8 @@ export function BuildingPartEditor({ part, readOnly = false, showHeader = true }
           <Segmented label="System" value={part.system}
             options={CEILING_SYSTEMS.map((system) => ({ value: system.id, label: SYSTEM_LABEL[system.id], title: system.label, icon: <CeilingIcon system={system.id} /> }))}
             onChange={(system) => update({ system }, 'Ceiling system')} />
-          <NumberField label="Ceiling level" value={part.levelMm} min={1800} max={20000}
-            onCommit={(levelMm) => {
-              if (readOnly) return;
-              // What sits on the ceiling goes with it (the canvas moves it with its services, one undo); no canvas: the level alone.
-              if (!ceilingDrag({ phase: 'set', partId: part.id, levelMm })) update({ levelMm }, 'Ceiling level');
-            }} />
+          {/* What sits on the ceiling goes with it (typed, stepped, or "+50"): CeilingLevelField, through the canvas. */}
+          <CeilingLevelField part={part} readOnly={readOnly} />
           {ceilingSystem(part.system).moduleMm && part.system !== 'open' ? (
             <Segmented label="Grid" value={part.grid.layout}
               options={[{ value: 'balanced' as const, label: 'Balanced', title: 'Equal cut tiles at opposite walls, at least half a tile' }, { value: 'corner' as const, label: 'From a corner', title: 'Whole tiles from the corner of the zone' }]}

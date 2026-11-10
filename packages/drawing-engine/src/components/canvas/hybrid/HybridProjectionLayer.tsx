@@ -55,7 +55,7 @@ import { solveWallList } from "../../../wallcore/solvedWalls";
 import { computeBoardGridSteps } from "../board/boardGridMath";
 import { buildingDrawLevel, finishBuildingDraw, finishBuildingDrawShape } from "../building/buildingDrawActions";
 import { useBuildingDrawStore } from "../building/buildingDrawStore";
-import { ceilingDrag } from "../building/ceilingDragBus";
+import { ceilingDrag, subscribeCeilingDrag } from "../building/ceilingDragBus";
 import { applyBuildingLook, buildBuildingCeilings, buildBuildingCover, type RoofLook } from "../building3d/buildingMeshes";
 import { useDuctNetworkFocusStore, type DuctNetworkFocus } from "../hvac/duct/ductNetworkFocusStore";
 import { domainOf, focusId, useDuctSegmentUiStore, type DuctSegmentFocus } from "../hvac/duct/ductSegmentUiStore";
@@ -1574,7 +1574,11 @@ export function HybridProjectionLayer({
       /** A press on a slab, roof or ceiling (nothing else under the pointer): a click selects it. */
       buildingPressed: string | null;
       /** A slab's, roof's or ceiling's handle being dragged (its level, pitch, overhang, a corner, an edge, the whole part). */
-      buildingDrag: { drag: FrozenDragContext; handle: BuildingHandle; part: BuildingPart; result: BuildingDragResult | null } | null;
+      buildingDrag: {
+        drag: FrozenDragContext; handle: BuildingHandle; part: BuildingPart; result: BuildingDragResult | null;
+        /** A ceiling's level carried through the canvas (ceilingDragBus.ts): begun there, its hearing, stored by Enter. */
+        carry?: { unsubscribe: () => void; finished: boolean; inMove: boolean };
+      } | null;
       lastModel: { x: number; y: number } | null;
       ghost: THREE.LineSegments | null;
       ghostBody: THREE.Object3D | null;
@@ -2649,14 +2653,46 @@ export function HybridProjectionLayer({
         }),
       });
       if (!result) return;
+      if (current.carry?.finished) return;
       // A ceiling's level carries what sits on it (ceilingDragBus.ts): the canvas previews its units and services and
-      // says how far it may go; the ceiling is drawn at that level, the canvas's readout in place of this one.
+      // says how far it may go (a number typed while dragging sets it); the ceiling is drawn at that level, the canvas's
+      // readout in place of this one.
       const askedLevel = current.part.kind === "ceiling" && current.handle.kind === "level" ? ceilingLevelOf(result.updates) : null;
+      if (askedLevel !== null && !current.carry) {
+        ceilingDrag({ phase: "begin", partId: current.part.id, levelMm: ceilingLevelOf(current.part) ?? askedLevel, client: { x: e.clientX, y: e.clientY }, source: "drag" });
+        const carry = { finished: false, inMove: false, unsubscribe: () => undefined as void };
+        carry.unsubscribe = subscribeCeilingDrag((state) => {
+          const now = pickState.buildingDrag;
+          if (!now || now.carry !== carry || !state || state.partId !== now.part.id) return;
+          if (state.finished) {
+            // Stored by Enter: the drag is over but for its release.
+            carry.finished = true;
+            showBuildingReadout(null);
+            return;
+          }
+          // (A number typed: the level is drawn here; the pointer's own moves draw theirs below.)
+          if (!carry.inMove && now.result && ceilingLevelOf(now.result.updates) !== state.levelMm) {
+            drawBuildingDraft(now, { ...now.result, updates: { ...now.result.updates, levelMm: state.levelMm } as Partial<BuildingPart> });
+          }
+        });
+        current.carry = carry;
+      }
+      if (current.carry) current.carry.inMove = true;
       const carried = askedLevel !== null
         ? ceilingDrag({ phase: "move", partId: current.part.id, levelMm: askedLevel, client: { x: e.clientX, y: e.clientY } })
         : null;
+      if (current.carry) current.carry.inMove = false;
+      if (carried?.finished) return;
       const updates = carried ? { ...result.updates, levelMm: carried.levelMm } : result.updates;
-      current.result = carried ? { ...result, updates } : result;
+      drawBuildingDraft(current, carried ? { ...result, updates } : result, carried ? null : { x: e.clientX, y: e.clientY });
+    };
+    /** The part drawn as the drag has it (and its handles), and, given the pointer, the drag's own readout. */
+    const drawBuildingDraft = (current: NonNullable<typeof pickState.buildingDrag>, result: BuildingDragResult, readoutAt: { x: number; y: number } | null = null): void => {
+      const parts = buildingPartsRef.current;
+      const walls = wallsRef.current;
+      const rooms = roomsRef.current;
+      const updates = result.updates;
+      current.result = result;
       const draft = parts.map((part) => (part.id === current.part.id ? (normalizeBuildingPart({ ...part, ...updates, id: part.id, kind: part.kind }) ?? part) : part));
       if (current.part.kind === "ceiling") rebuildBuildingCeilingsRef.current?.(draft);
       else rebuildBuildingCoverRef.current?.(draft);
@@ -2666,7 +2702,8 @@ export function HybridProjectionLayer({
         const at = envelopeAt(resolveBuilding(draft, walls, rooms), { x: current.handle.point.x, y: current.handle.point.y });
         if (at.ceilingTopMm !== null && at.structureMm !== null) readout += ` · void ${Math.round(at.structureMm - at.ceilingTopMm)} mm`;
       }
-      showBuildingReadout(carried ? null : readout, e.clientX, e.clientY);
+      if (readoutAt) showBuildingReadout(readout, readoutAt.x, readoutAt.y);
+      else showBuildingReadout(null);
       const s = sceneStateRef.current;
       if (s) {
         const others = s.handleLayer.getDefs().filter((definition) => definition.editTarget?.kind !== "building");
@@ -2681,9 +2718,15 @@ export function HybridProjectionLayer({
       if (!current) return;
       pickState.buildingDrag = null;
       showBuildingReadout(null);
+      current.carry?.unsubscribe();
       const s = sceneStateRef.current;
       const carriedLevel = current.part.kind === "ceiling" && current.handle.kind === "level" && current.result ? ceilingLevelOf(current.result.updates) : null;
-      if (current.result && carriedLevel !== null) {
+      if (current.carry?.finished) {
+        // (Enter stored it: the canvas has nothing more to do; the handles come from the stored part.)
+        ceilingDrag({ phase: "end", partId: current.part.id, levelMm: carriedLevel ?? 0 });
+        rebuildBuildingCeilingsRef.current?.(buildingPartsRef.current);
+        if (s) s.handleLayer.setDefs([...s.handleLayer.getDefs().filter((definition) => definition.editTarget?.kind !== "building"), ...buildingHandleDefs(buildingPartsRef.current, selectedIdsRef.current)]);
+      } else if (current.result && carriedLevel !== null) {
         // The canvas stores the ceiling with what it carries (one undo), or drops its preview.
         ceilingDrag({ phase: commit && changesPart(current.part, current.result.updates) ? "end" : "cancel", partId: current.part.id, levelMm: carriedLevel });
         if (!commit || !changesPart(current.part, current.result.updates)) {

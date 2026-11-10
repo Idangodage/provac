@@ -8,8 +8,9 @@
 import type { BuildingPart, CeilingPart, Point2D, RoofPart, Room, SlabPart, Wall } from '../types';
 
 import { ceilingSystem, type CeilingSystemInfo } from './buildingCatalog';
-import { outerRings, resolveOutline } from './buildingOutline';
+import { outerRings, resolveOutline, roomPolygon } from './buildingOutline';
 import {
+  interiorPoint,
   lineIntervals,
   offsetPolygons,
   pointInPolygon,
@@ -116,11 +117,18 @@ function resolveCeilings(parts: readonly CeilingPart[], walls: readonly Wall[], 
       : !general(other.part) && j > index));
     const zones = winners.length ? subtractPolygons(polygons, winners.flatMap((other) => other.polygons)) : polygons;
     const system = ceilingSystem(part.system);
+    // The rooms it still covers once the others took their share (a room with a ceiling of its own is that one's).
+    const covered = winners.length ? roomIds.filter((id) => {
+      const room = rooms.find((candidate) => candidate.id === id);
+      if (!room || room.vertices.length < 3) return false;
+      const at = interiorPoint(roomPolygon(room));
+      return zones.some((zone) => pointInPolygon(at, zone));
+    }) : roomIds;
     return {
       part,
       system,
       zones,
-      roomIds,
+      roomIds: covered,
       faceMm: part.levelMm,
       topMm: part.levelMm + system.depthMm,
       areaM2: polygonsArea(zones) / 1e6,

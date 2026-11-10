@@ -4669,7 +4669,14 @@ export const useDrawingStore = create<DrawingState>()(
         }
         // What goes with it (units, ducts, pipes, drains): in the same step, the selection kept as the command set it.
         if (command.hvac && (command.hvac.add?.length || command.hvac.removeIds?.length || command.hvac.updates?.length)) {
-          get().commitHvacElementCommand(action, { ...command.hvac, selectedIds: get().selectedElementIds }, { skipHistory: true });
+          const selected = get().selectedElementIds;
+          const hvacBefore = new Set(get().hvacElements.map((element) => element.id));
+          get().commitHvacElementCommand(action, { ...command.hvac, selectedIds: selected }, { skipHistory: true });
+          // (That step keeps HVAC ids only: a ceiling, room or wall picked stays picked, its Properties open — a level
+          // typed there can be typed again.)
+          const hvacNow = new Set(get().hvacElements.map((element) => element.id));
+          const kept = selected.filter((id) => hvacNow.has(id) || !hvacBefore.has(id));
+          if (kept.length !== get().selectedElementIds.length) set({ selectedElementIds: kept, selectedIds: kept });
         }
         if (!options?.skipHistory) get().saveToHistory(action);
       },

@@ -25,7 +25,7 @@ import { buildingSnapPoints, rectangleCorners, snapCorner } from '../../../build
 import { pointInPolygon } from '../../../building/polygon2d';
 import { roofGeometry } from '../../../building/roofGeometry';
 import { useSmartDrawingStore } from '../../../store';
-import type { BuildingPart, HvacElement, Point2D, Room, Wall } from '../../../types';
+import type { BuildingPart, CeilingPart, HvacElement, Point2D, Room, Wall } from '../../../types';
 import {
   affineMatrixToSvg,
   canvasTransformToSvgMatrix,
@@ -35,10 +35,11 @@ import {
 } from '../coordinateTransform';
 import { MM_TO_PX } from '../scale';
 
+import { CeilingLevelField } from './CeilingLevelField';
 import { finishBuildingDraw, finishBuildingDrawShape } from './buildingDrawActions';
 import { useBuildingDrawStore } from './buildingDrawStore';
 import { ceilingPlanMarkup, polygonsPath, roofPlanMarkup, slabPlanMarkup, tagPoint, voidColor, voidMapMarkup } from './buildingPlanMarkup';
-import { ceilingDrag } from './ceilingDragBus';
+import { ceilingDrag, subscribeCeilingDrag } from './ceilingDragBus';
 
 /** How far a ceiling moves per screen pixel its level tag is dragged (mm). */
 const TAG_DRAG_MM_PER_PX = 2;
@@ -393,9 +394,16 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
   };
 
   // A ceiling's level tag dragged up or down raises or lowers the ceiling (ceilingDragBus.ts: the units it carries and
-  // their services follow, live; one undo on release); a click still picks it.
+  // their services follow, live; a number typed while dragging sets it, Enter; one undo); a click still picks it, and
+  // a double click opens a box on it to type the level.
   const tagDrag = useRef<{ id: string; pointerId: number; startY: number; fromMm: number; levelMm: number; moved: boolean } | null>(null);
   const tagDragging = tagLevel !== null;
+  const lastTagClick = useRef<{ id: string; at: number } | null>(null);
+  const [tagEditor, setTagEditor] = useState<{ id: string; at: Point2D } | null>(null);
+  const endTagDrag = () => {
+    tagDrag.current = null;
+    setTagLevel(null);
+  };
   const onTagDown = (event: ReactPointerEvent<SVGElement>, id: string) => {
     if (event.button !== 0) return;
     const part = parts.find((candidate) => candidate.id === id);
@@ -413,20 +421,34 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dy = drag.startY - event.clientY;
     if (!drag.moved && Math.abs(dy) < 4) return;
+    const client = { x: event.clientX, y: event.clientY };
+    if (!drag.moved) ceilingDrag({ phase: 'begin', partId: drag.id, levelMm: drag.fromMm, client, source: 'drag' });
     drag.moved = true;
     const raw = drag.fromMm + dy * TAG_DRAG_MM_PER_PX;
     const asked = event.altKey ? Math.round(raw) : Math.round(raw / 10) * 10;
-    const outcome = ceilingDrag({ phase: 'move', partId: drag.id, levelMm: asked, client: { x: event.clientX, y: event.clientY } });
+    const outcome = ceilingDrag({ phase: 'move', partId: drag.id, levelMm: asked, client });
+    // (Enter stored a typed level: the drag is over but for its release.)
+    if (outcome?.finished || tagDrag.current !== drag) return;
     drag.levelMm = outcome?.levelMm ?? asked;
     setTagLevel({ id: drag.id, levelMm: drag.levelMm });
   };
   const onTagUp = (event: ReactPointerEvent<SVGElement>) => {
     const drag = tagDrag.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    tagDrag.current = null;
-    setTagLevel(null);
+    endTagDrag();
     if (!drag.moved) {
       onPick(event, drag.id);
+      // A second click on it soon after: a box to type the level in.
+      const now = event.timeStamp;
+      if (lastTagClick.current && lastTagClick.current.id === drag.id && now - lastTagClick.current.at < 400) {
+        const pick = pickList.find((candidate) => candidate.id === drag.id);
+        const target = (event.currentTarget as SVGCircleElement);
+        const at = { x: Number(target.getAttribute('cx')), y: Number(target.getAttribute('cy')) };
+        if (pick) setTagEditor({ id: drag.id, at });
+        lastTagClick.current = null;
+      } else {
+        lastTagClick.current = { id: drag.id, at: now };
+      }
       return;
     }
     ceilingDrag({ phase: 'end', partId: drag.id, levelMm: drag.levelMm });
@@ -434,10 +456,25 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
   const cancelTagDrag = () => {
     const drag = tagDrag.current;
     if (!drag) return;
-    tagDrag.current = null;
-    setTagLevel(null);
+    endTagDrag();
     if (drag.moved) ceilingDrag({ phase: 'cancel', partId: drag.id, levelMm: drag.fromMm });
   };
+  // While dragging, the level the canvas has (a number typed) is drawn here; Enter storing it ends the drag.
+  useEffect(() => {
+    if (!tagDragging) return undefined;
+    return subscribeCeilingDrag((state) => {
+      const drag = tagDrag.current;
+      if (!drag || !state || state.partId !== drag.id) return;
+      if (state.finished) {
+        endTagDrag();
+        return;
+      }
+      if (Math.abs(state.levelMm - drag.levelMm) >= 0.5) {
+        drag.levelMm = state.levelMm;
+        setTagLevel({ id: drag.id, levelMm: state.levelMm });
+      }
+    });
+  }, [tagDragging]);
   useEffect(() => {
     if (!tagDragging) return undefined;
     // (Capture: the canvas below takes Esc for itself.)
@@ -446,8 +483,7 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
       event.preventDefault();
       event.stopPropagation();
       const drag = tagDrag.current;
-      tagDrag.current = null;
-      setTagLevel(null);
+      endTagDrag();
       ceilingDrag({ phase: 'cancel', partId: drag.id, levelMm: drag.fromMm });
     };
     window.addEventListener('keydown', onKey, true);
@@ -483,7 +519,7 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
                   <circle key={index} cx={tag.at.x} cy={tag.at.y} r={14 * unit} fill="transparent"
                     style={{ pointerEvents: 'all', cursor: tag.text === 'Ceiling' ? 'ns-resize' : 'pointer' }} data-ceiling-tag={tag.text === 'Ceiling' ? pick.id : undefined}
                     onPointerDown={(event) => onTagDown(event, pick.id)} onPointerMove={onTagMove} onPointerUp={onTagUp} onPointerCancel={cancelTagDrag}>
-                    <title>{tag.text === 'Ceiling' ? 'Ceiling: click to select it; drag up or down to raise or lower it (what sits on it follows; Alt: free)' : tag.text}</title>
+                    <title>{tag.text === 'Ceiling' ? 'Ceiling: click to select it, double-click to type its level; drag up or down to raise or lower it (what sits on it follows; type a level while dragging, Enter; Alt: free)' : tag.text}</title>
                   </circle>
                 ))}
               </g>
@@ -491,6 +527,21 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
           </g>
         </svg>
       </div>
+      {tagEditor ? (() => {
+        // The box typed into, beside the tag double-clicked (what sits on the ceiling follows; Enter, Esc).
+        const part = parts.find((candidate): candidate is CeilingPart => candidate.id === tagEditor.id && candidate.kind === 'ceiling');
+        if (!part) return null;
+        const m = matrixNow();
+        const x = m[0] * tagEditor.at.x + m[2] * tagEditor.at.y + m[4];
+        const y = m[1] * tagEditor.at.x + m[3] * tagEditor.at.y + m[5];
+        return (
+          <div className="absolute z-[14] rounded-lg bg-white/95 p-1.5 shadow-lg ring-1 ring-slate-200" style={{ left: x + 14, top: y - 16, pointerEvents: 'auto' }}
+            data-testid="ceiling-tag-editor" onPointerDown={(event) => event.stopPropagation()}>
+            <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">{part.name || 'Ceiling'} level</p>
+            <CeilingLevelField part={part} compact autoFocus label={null} onDone={() => setTagEditor(null)} />
+          </div>
+        );
+      })() : null}
       {shownGripPart && gripHandles.length ? (
         // Above the services' lines, so a grip is always reachable.
         <div className="absolute left-0 top-0 z-[27]" style={{ width, height, pointerEvents: 'none' }} data-testid="building-grips">

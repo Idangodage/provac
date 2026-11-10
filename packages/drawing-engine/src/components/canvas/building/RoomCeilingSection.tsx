@@ -6,13 +6,10 @@
  */
 import { useMemo } from 'react';
 
-import { defaultCeiling } from '../../../building/buildingCatalog';
-import { renamedPart, roomCeilingUpdates } from '../../../building/buildingCommands';
+import { ownRoomCeiling, roomCeilingUpdates } from '../../../building/buildingCommands';
 import { resolveBuilding } from '../../../building/buildingModel';
-import { roomRef } from '../../../building/buildingOutline';
 import { useSmartDrawingStore } from '../../../store';
 import type { CeilingPart } from '../../../types';
-import { generateId } from '../../../utils/geometry';
 
 import { BuildingPartEditor } from './BuildingPartEditor';
 
@@ -29,15 +26,7 @@ export function RoomCeilingSection({ roomId }: { roomId: string }) {
     && part.source.rooms.length === 1 && part.source.rooms[0]!.id === room.id) ?? null;
 
   const giveOwn = () => {
-    const template = covering?.part;
-    const ceiling: CeilingPart = {
-      ...(template ? { ...template, grid: { ...template.grid }, access: { ...template.access } } : defaultCeiling('board')),
-      kind: 'ceiling',
-      id: generateId(),
-      name: '',
-      source: { kind: 'rooms', rooms: [roomRef(room)] },
-    };
-    ceiling.name = `${renamedPart(ceiling)} · ${room.name}`;
+    const ceiling = ownRoomCeiling(room, covering?.part ?? null);
     const next = [...parts, ceiling];
     commit(`Own ceiling for ${room.name}`, { add: [ceiling], roomUpdates: roomCeilingUpdates(next, walls, rooms) });
   };
