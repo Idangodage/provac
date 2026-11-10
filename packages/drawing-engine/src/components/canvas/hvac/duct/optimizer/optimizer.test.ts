@@ -338,7 +338,8 @@ describe('tree router: exact against brute force (two terminals, an open grid)',
   }
 
   it('the subset programme finds the same optimum as trying every take-off point', () => {
-    const solution = steinerTrees(ctx, mock, graph, { lambda: 0, label: 'test', fanOutletMm: 1000, shortOutletPenaltyPa: 0, maxTerminals: 8 });
+    // (Doubling back not priced: the brute force below has no such price.)
+    const solution = steinerTrees(ctx, mock, graph, { lambda: 0, label: 'test', fanOutletMm: 1000, shortOutletPenaltyPa: 0, maxTerminals: 8, doubleBackRunMm: 0 });
     expect(solution).not.toBeNull();
     // To each leaf from any state (arriving on the leaf's heading), per single-terminal layer.
     const toA = dijkstra(perMm(100), [{ state: leafA.node * 4 + leafA.heading, cost: 0.5 }], true);
@@ -385,9 +386,25 @@ describe('tree router: exact against brute force (two terminals, an open grid)',
 
   it('one terminal: the least-cost path, elbows included', () => {
     const one = { ...ctx, terminals: [ctx.terminals[0]!] } as ServiceCtx;
-    const solution = steinerTrees(one, mock, { ...graph, leaves: [[leafA]] }, { lambda: 0, label: 'test', fanOutletMm: 1000, shortOutletPenaltyPa: 0, maxTerminals: 8 });
+    const solution = steinerTrees(one, mock, { ...graph, leaves: [[leafA]] }, { lambda: 0, label: 'test', fanOutletMm: 1000, shortOutletPenaltyPa: 0, maxTerminals: 8, doubleBackRunMm: 0 });
     const toA = dijkstra(perMm(100), [{ state: leafA.node * 4 + leafA.heading, cost: 0.5 }], true);
     expect(solution!.modelCost).toBeCloseTo(toA[graph.roots[0]!.node * 4]! + 1000 * perMm(100), 6);
+  });
+
+  it('one terminal: a branch turning the same way twice in a row (doubling back) pays its price, and is used only where nothing cheaper reaches', () => {
+    const one = { ...ctx, terminals: [ctx.terminals[0]!] } as ServiceCtx;
+    // A leaf behind the root's line, arriving heading back towards it (west): reached only by a U (east, south, west).
+    const behind = { node: node(2, 3), heading: 2, flexLengthMm: 500, variant: 0 };
+    const unpriced = steinerTrees(one, mock, { ...graph, leaves: [[behind]] }, { lambda: 0, label: 'test', fanOutletMm: 1000, shortOutletPenaltyPa: 0, maxTerminals: 8, doubleBackRunMm: 0 })!;
+    const priced = steinerTrees(one, mock, { ...graph, leaves: [[behind]] }, { lambda: 0, label: 'test', fanOutletMm: 1000, shortOutletPenaltyPa: 0, maxTerminals: 8 })!;
+    // Its only routes double back: the price is paid (3 m of the branch's duct and its two elbows again).
+    expect(priced.modelCost - unpriced.modelCost).toBeCloseTo(3000 * perMm(100) + 2 * ELBOW, 6);
+    expect(priced.designs[0]!.root.vertices.length).toBeGreaterThan(2);
+    // Where a way round it exists for less, that is taken: a second leaf of the same terminal ahead of the root.
+    const ahead = { node: node(4, 2), heading: 0, flexLengthMm: 500, variant: 0 };
+    const both = steinerTrees(one, mock, { ...graph, leaves: [[behind, ahead]] }, { lambda: 0, label: 'test', fanOutletMm: 1000, shortOutletPenaltyPa: 0, maxTerminals: 8 })!;
+    const end = both.designs[0]!.root.vertices.at(-1)!;
+    expect(end).toEqual({ x: 4000, y: 0 });
   });
 });
 

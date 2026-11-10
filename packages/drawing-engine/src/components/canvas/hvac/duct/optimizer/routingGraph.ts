@@ -39,6 +39,17 @@ const MAX_LINES = 30;
 /** Runout lengths tried in front of a spigot, and sideways approaches (mm, practice). */
 export const FRONT_REACH_MM = [600, 800, 1000];
 const SIDE_REACH_MM = [700, 1000];
+/**
+ * Side approaches also on every grid line parallel to a spigot's face up to this far in front of it (mm): a branch
+ * arriving along any such line ends beside the terminal and its flex takes the bend into the spigot, as a fitter
+ * connects it, instead of the branch going past and coming back to a point in front (plans/duct-no-doubling-back.md).
+ */
+const SIDE_DEPTH_MAX_MM = 1200;
+/**
+ * Such a side approach's flex keeps this much under the longest runout allowed, as the router curves it from its
+ * node (mm): the planner curves it from where the rigid branch really ends, its square-to-round and lead before it.
+ */
+const SIDE_FLEX_MARGIN_MM = 300;
 
 export interface LeafCandidate {
   node: number;
@@ -320,22 +331,47 @@ export function buildRoutingGraph(ctx: ServiceCtx, model: SizingModel, fanOutlet
     const j = ys.findIndex((y) => Math.abs(y - point.y) < MERGE_MM / 2);
     return i < 0 || j < 0 ? -1 : nodeAt[i * ys.length + j]!;
   };
+  // The side approaches on the grid's own lines: beside each spigot, at each depth a line parallel to its face is
+  // drawn (from its neck's room up to SIDE_DEPTH_MAX_MM), arriving along that line towards the spigot's axis.
+  const sideOnLines = terminals.map((terminal) => {
+    const out: Array<{ point: Point2D; heading: number; variant: number }> = [];
+    terminalVariants(terminal).forEach((spigot, variant) => {
+      const n = spigot.normal;
+      const t = { x: -n.y, y: n.x };
+      const across = Math.abs(n.x) > 0.5 ? xs : ys;
+      for (const line of across) {
+        const depth = Math.abs(n.x) > 0.5 ? (line - spigot.lip.x) * n.x : (line - spigot.lip.y) * n.y;
+        if (depth < spigot.neck + 150 || depth > SIDE_DEPTH_MAX_MM) continue;
+        for (const side of [1, -1]) {
+          for (const reach of SIDE_REACH_MM) {
+            out.push({
+              point: { x: spigot.lip.x + n.x * depth + t.x * side * reach, y: spigot.lip.y + n.y * depth + t.y * side * reach },
+              heading: headingOf({ x: -side * t.x, y: -side * t.y }), variant,
+            });
+          }
+        }
+      }
+    });
+    return out;
+  });
   // Leaves whose runout fits (bend radius and length) as the planner will curve it, clear of other equipment.
   const leaves: LeafCandidate[][] = terminals.map((terminal, index) => {
     const out: LeafCandidate[] = [];
     const variants = terminalVariants(terminal);
-    for (const { point, heading, variant } of leafPoints[index]!) {
+    const own = leafPoints[index]!.length;
+    [...leafPoints[index]!, ...sideOnLines[index]!].forEach(({ point, heading, variant }, k) => {
       const node = nodeOf(point);
-      if (node < 0 || heading < 0) continue;
+      if (node < 0 || heading < 0) return;
       const spigot = variants[variant]!;
       const end = { x: nodeXs[node]!, y: nodeYs[node]! };
       const fit = model.flexRunoutCurve(end, DIRECTIONS[heading]!, spigot);
-      if (!flexOk(fit, spigot, ctx.settings) || !flexClear(ctx, end, DIRECTIONS[heading]!, ctx.bottomZ, spigot)) continue;
+      if (!flexOk(fit, spigot, ctx.settings) || !flexClear(ctx, end, DIRECTIONS[heading]!, ctx.bottomZ, spigot)) return;
+      if (k >= own && fit.lengthMm > ctx.settings.flexMaxLengthMm - SIDE_FLEX_MARGIN_MM) return;
       if (!out.some((leaf) => leaf.node === node && leaf.heading === heading && leaf.variant === variant)) out.push({
         node, heading, flexLengthMm: fit.lengthMm, flexBendLossPa: flexBendLossPa(fit.points, spigot.neck, spigot.airflowM3h),
         inletBendLossPa: flexInletBendLossPa(fit.points, spigot.neck, spigot.airflowM3h), variant,
       });
-    }
+    });
     return out;
   });
   // Roots: every axis line the straight off the collar reaches without touching an obstacle — the

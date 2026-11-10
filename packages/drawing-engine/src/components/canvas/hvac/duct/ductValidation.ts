@@ -2,13 +2,15 @@
  * Duct design checks in the one design-check list: every issue the
  * fabrication planner and the support planner raise for each run (DU_*), in
  * the VRF report shape so they merge with the refrigerant and condensate
- * checks, plus the clashes between ducts and other services.
+ * checks, plus the clashes between ducts and other services, and terminals
+ * reached by doubling back (with the unit's ducts re-designed as the fix).
  */
 import type { HvacElement } from '../../../../types';
 import type { VrfValidationIssue, VrfValidationReport } from '../../../../vrf/rules';
 import { listNetworkPipeLanes } from '../networkPipeClearance';
 
 import { getDuctRunPlan, type DuctIssue } from './ductFabricationPlanner';
+import { doublingBacks } from './ductRouteShape';
 import type { DuctDesignSettings } from './ductSettings';
 import { getDuctSupportPlan } from './ductSupports';
 import { isDuctElement } from './ductTypes';
@@ -21,6 +23,13 @@ const LEVEL: Record<DuctIssue['severity'], VrfValidationIssue['level']> = {
   warning: 'warning',
   info: 'information',
 };
+
+/** A unit by its air system's tag, else its label. */
+function systemName(unit: HvacElement): string {
+  const tag = unit.properties.airSystemTag;
+  if (typeof tag === 'string' && tag.trim()) return tag.trim();
+  return unit.label?.replace(/\s*\(3D\)$/i, '').trim() || 'the unit';
+}
 
 export function countIssues(issues: readonly VrfValidationIssue[]): VrfValidationReport['counts'] {
   const counts = { error: 0, warning: 0, advisory: 0, information: 0 };
@@ -85,6 +94,23 @@ export function validateDuctRuns(
       suggestedFix: clash.kind === 'pipe' ? 'Re-route the pipe over or under the duct, or change the duct level.'
         : clash.kind === 'equipment' ? 'Route the duct clear of the equipment casing and preserve access to its connections.'
         : clash.kind === 'terminal' ? 'Move the terminal or re-route the run round its box.' : 'Change one run\'s level or route.',
+    });
+  }
+  // A terminal whose air goes away from it and comes back: on the run where it turns away, the fix the unit's ducts
+  // designed again (Auto duct reaches its terminals straight wherever a layout does).
+  for (const found of doublingBacks(elements.filter(isDuctElement))) {
+    const terminal = byId.get(found.terminalId);
+    const unit = found.unitId ? byId.get(found.unitId) : undefined;
+    const unitName = unit ? systemName(unit) : null;
+    issues.push({
+      id: `DU_DOUBLE_BACK:${found.runId}`,
+      level: 'warning',
+      code: 'DU_DOUBLE_BACK',
+      entityId: found.atRunId,
+      message: `${terminal?.label || 'A terminal'}'s duct goes ${found.awayMm} mm further from it and comes back to reach it (it doubles back).`,
+      suggestedFix: unitName ? `Re-design ${unitName}'s ducts: they are laid again to reach every terminal straight where a layout does.`
+        : 'Re-route the duct so it reaches the terminal straight.',
+      ...(unit ? { fix: { kind: 'redesign-unit-ducts' as const, unitId: unit.id } } : {}),
     });
   }
   issues.push(...extra);

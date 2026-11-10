@@ -12,6 +12,7 @@ import { priceDuctPlans, type DuctCostBreakdown } from '../ductEconomics';
 import { planDuctRunSpec, type DuctFabricationPlan } from '../ductFabricationPlanner';
 import { crossingAllowed } from '../ductPenetrations';
 import { systemPressure, type ServicePressure } from '../ductPressure';
+import { doublingBacks } from '../ductRouteShape';
 import { getDuctSupportPlan } from '../ductSupports';
 import type { DuctSystemSizingReport } from '../ductSystemSizing';
 import { filterPanelsServed, terminalDropLookup } from '../ductTerminals';
@@ -41,7 +42,10 @@ export interface VerifiedRuns {
  * for one service. The plans find each run's wall penetrations: through an
  * interior wall of a system spanning rooms they are the planner's to judge
  * (sleeve, fire damper, a straight through the wall); any other crossing is a
- * run through a wall it may not pass (one DU_AUTO_WALL per leg).
+ * run through a wall it may not pass (one DU_AUTO_WALL per leg). A terminal
+ * whose air goes away from it and comes back (DU_AUTO_DOUBLE_BACK) is an error
+ * here: another tree may reach it straight, and the feasibility loop looks for
+ * it; where none does, the service keeps it as a warning (ductAutoLayout).
  */
 export function verifyRuns(ctx: ServiceCtx, runs: readonly HvacElement[], notes: readonly AutoDuctIssue[] = [], terminalUpdates: readonly HvacElement[] = []): VerifiedRuns {
   // Terminals whose spigot the design turns are checked as they will be.
@@ -74,6 +78,19 @@ export function verifyRuns(ctx: ServiceCtx, runs: readonly HvacElement[], notes:
     issues.push({
       code: 'DU_CLASH', severity: 'error', message: clashMessage(clash),
       service: ctx.service, point: { x: clash.point.x, y: clash.point.y }, runId: newIds.has(clash.ductId) ? clash.ductId : clash.otherId,
+    });
+  }
+  // A terminal reached by doubling back: where its duct turns away, on the run it turns away on.
+  const labels = new Map(ctx.terminals.map((terminal) => [terminal.element.id, terminal.element.label || 'A terminal']));
+  // (An inlet on one side only, not a top collar: why nothing reaches it straight.)
+  const oneSided = new Set(ctx.terminals.filter((terminal) => (terminal.variants?.length ?? 0) <= 1 && !terminal.port.vertical).map((terminal) => terminal.element.id));
+  for (const found of doublingBacks(runs)) {
+    const label = labels.get(found.terminalId);
+    if (!label) continue;
+    errors += 1;
+    issues.push({
+      code: 'DU_AUTO_DOUBLE_BACK', severity: 'error', service: ctx.service, runId: found.atRunId, point: { x: found.at.x, y: found.at.y },
+      message: `${label}'s duct goes ${found.awayMm} mm further from it and comes back to reach it (it doubles back)${oneSided.has(found.terminalId) ? ': its inlet does not turn to face the duct.' : '.'}`,
     });
   }
   // A run through a wall it may not pass (the walls are obstacles to the router, not to the layout seeds).

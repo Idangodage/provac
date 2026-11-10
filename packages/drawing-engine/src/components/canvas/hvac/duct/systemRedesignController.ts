@@ -100,9 +100,11 @@ export async function redesignSystemAs(unitId: string, shape: AutoDuctShape): Pr
     const summary = systemRedesignSummary(target.unitName, result.shape,
       { figures: unitDuctFigures(scene, target.runIds, settings), appraisal: before },
       { figures: ductSystemFigures(next, command.add, settings), appraisal: after }, result.currency);
-    // Said too: a rectangular design that fell back, and what the command could not carry over.
+    // Said too: a rectangular design that fell back, a terminal no layout reaches straight, and what the command
+    // could not carry over.
     const fellBack = result.issues.find((issue) => issue.code === 'DU_AUTO_SHAPE');
-    const notes = [...(fellBack ? [fellBack.message] : []), ...command.notes];
+    const doubled = result.services.flatMap((service) => service.issues).filter((issue) => issue.code === 'DU_AUTO_DOUBLE_BACK').map((issue) => issue.message);
+    const notes = [...(fellBack ? [fellBack.message] : []), ...doubled, ...command.notes];
     now.setProcessingStatus([summary, ...notes.map((note) => `${note[0]!.toUpperCase()}${note.slice(1)}${/[.!?]$/.test(note) ? '' : '.'}`)].join(' '), false);
   } finally {
     if (token === generation) useSystemRedesignStore.setState({ busy: null });

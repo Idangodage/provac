@@ -3981,6 +3981,89 @@ their reasons, typing, Auto, undo); `tap-radius-save.mjs` 9 of 9 (saved and relo
 piece on the main, the branch joint at 800 mm); regressions tap-radius 54, slide-p3 31, shape-p6 32, duct-seg-p3 21,
 p4 16, p5 15, all passing.
 
+## No doubling back: ducts reach their terminals straight (10 November 2026)
+
+**The request:** screenshots of the user's two rooms. Auto duct's branch ran past a diffuser, dropped and came back up
+into it (SAD-4, the top-right corner of room 1), and a return went up, over and down into its grille (RAG-3; room 2's
+grille the same with a 45° kink). "I can't accept that way of ducting is correct … implement better and practical duct
+paths." Approved plan: `C:\Users\idang\.claude\plans\duct-no-doubling-back.md` (avoid it unless nothing else reaches
+the terminal; existing ducts: a Design check with a fix). Their drawing itself was not available: the checks ran on
+room 1 and room 2 rebuilt from the screenshots.
+
+**Why it happened.**
+- The tree router priced metres, fittings and fan pressure. A U cost only its two elbows and its metres, and the tree
+  that made it split the trunk earlier, which saved about as much. Nothing said a duct should not turn back.
+- A rectangular trunk could not end in a split to two single terminals (only a round main could, or a Y into two
+  trunks). Room 1's two diffusers, on one line at the trunk's ends, could only be reached as a trunk to one with a
+  take-off for the other off its straight, below their line. That branch needed a step up to the diffuser's line,
+  and the grid had no line for its last elbow, so it went past and came back.
+- A branch on a line near a terminal could end beside it only at one depth (the neck + 250 mm). On any other line it
+  had to go on to a point in front of the spigot.
+- Nothing checked the shape of a terminal's path afterwards, so the loop was called clean.
+
+**The rule** (`ductRouteShape.ts`). Along the path a terminal's air takes from the unit's collar (the trunk, each
+branch it is taken off, its own branch) the distance to its spigot should only shrink.
+- Its own branch (after its last take-off) going more than 300 mm further away before reaching it doubles back: a U
+  past it, a hump over the line it arrives on, with or without a 45° piece.
+- The whole path from the collar going more than 600 mm further away doubles back too: a trunk carried past the
+  terminals, or back towards the unit, so that their branches come back to them. A trunk stepping aside round a
+  terminal on its axis, its branch coming back into the terminal's side, goes away by less (about 520 mm on the
+  benchmark's lines). That is how such a line is ducted. At 300 mm on the whole path every line on the axis was
+  flagged, in every version of the router.
+
+**What does what.**
+- **Router** (`steinerArborescence.ts`). A single terminal's layer, and each of its inlet sides' layers, carries the
+  way its next elbow turns. A second elbow turning the same way (doubling back) costs 3 m more of that duct and its
+  two elbows again, so it is taken only where nothing else reaches the terminal (`doubleBackRunMm`; the exactness tests
+  turn it off). Rectangular throughout, a trunk may now end in a Y to its last two terminals, each on its own
+  rectangular branch: the T a fitter makes. (Allowing a single terminal on every split beside a trunk made a 3×2
+  grid's rectangular router three times slower for nothing, so it is the last two only.) The price alone pushed some
+  loops from branches into trunks (a row of 6, the gentle-taper row below), which is why the check below is needed.
+- **Side approaches on the grid's lines** (`routingGraph.ts`). A branch on any line parallel to a spigot's face, up to
+  1.2 m in front of it, may end beside the terminal, its flexible runout taking the bend. The runout is kept 300 mm
+  under the longest allowed, as the router measures it from its node; the planner curves it from where the rigid
+  branch really ends.
+- **Auto duct's check** (`verifyRuns`, `DU_AUTO_DOUBLE_BACK`). An error, on the run where the path turns away, so the
+  feasibility loop cuts the decision that made it and routes again, the ranking takes the designs without it, and
+  Rectangular throughout gives way to a rectangular main with round branches where only that reaches every terminal
+  straight (`chooseRectangularDesign`, with its note). Where no design of a service is clean and doubling back is all
+  that is wrong, it stays as a warning naming the terminal, for example "RG1's duct goes 1104 mm further from it and
+  comes back to reach it (it doubles back). No layout that fits reaches it straight." (with "its inlet does not turn
+  to face the duct" where that is why).
+- **Drawn ducts** (`validateDuctRuns`, `DU_DOUBLE_BACK`, "Duct doubles back" in Design checks). A warning on the run
+  where it turns away, with **Fix**: the unit's ducts re-designed by Auto duct in the shape they are in
+  (`redesignSystemAs`, in its worker, one undo). The status says what changed and names any terminal still reached
+  that way.
+
+**Measured** (the benchmark's layouts with spigots as dropped, the rooms and the shape tests' rows; Auto duct as the
+app runs it, against the router before this change):
+
+| Layout | Before | After |
+|---|---|---|
+| Room 1 (rebuilt) | 1,782, SAD-4 doubles back 1.3 m | 1,359: a T at the trunk's end, both diffusers straight |
+| Row of 5 | 861, the trunk back to the unit's face | 660 |
+| Row of 8 | 1,484, three terminals doubling back | 1,096 |
+| Line of 5 / of 8 on the axis | 971 / 1,381, trunks looping | 699 / 1,050 |
+| Grid 3×2 (and with 2 returns) | 762 (1,033), one diffuser 1.1 m back | 867 (1,137) |
+| Row of 4 at 2.8 m (shape tests) | 563 in a rectangular main with round branches | 613 rectangular throughout, side approaches |
+| 14 others | | the same or cheaper |
+
+All 24: first cost −7.1 % in total, routing time +7.1 % (331 s against 309 s in the test runner; the line of 8 64 →
+80 s and the 2×3 grid 35 → 49 s, the rest about the same). Every loop a trunk made before is gone. What is left over
+300 mm on a whole path is the lines' step aside (about 520 mm, allowed) and the return grille right behind the unit
+(RG1, 1.1 m: its egg-crate's inlet faces away and does not turn), kept with its warning.
+
+### Known limits
+
+- The take-off's own turn and the branch's first elbow turning the same way are not priced in the router (the
+  take-off's turn is outside the branch's layer); the check after routing catches what that leaves.
+- The 600 mm allowance on the whole path lets a trunk dip of up to that through (seen once, in a design the shape
+  choice did not keep).
+- A terminal on a split's outlet has no damper of its own, as the terminal at a trunk's end never had: balance it at
+  the terminal's own damper.
+- Their drawing was not available: room 2's grille with the 45° kink came out clean when rebuilt from the picture,
+  so that exact case is unproven.
+
 ## Known limits (auto duct, 30 September 2026)
 
 - **Grids of 9 and 12 terminals** (the grouped router) still end with errors: runouts and runs of different groups keep clashing, and repair does not converge. The card and Auto route say why.

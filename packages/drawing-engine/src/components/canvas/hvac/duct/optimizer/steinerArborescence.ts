@@ -18,8 +18,9 @@
  *  - its leaves (|S| = 1): a runout candidate in front of or beside the
  *    terminal, costed with its flexible runout;
  *  - merges at a node: a take-off (the main A goes straight on, the branch
- *    B = S \ A leaves square to either side), or an end split into two trunks,
- *    each with its fitting;
+ *    B = S \ A leaves square to either side), or an end split into two trunks
+ *    (on a round main also into single terminals; rectangular throughout, a
+ *    trunk's last two), each with its fitting;
  *  - growth: a shortest-path pass through the grid (straight on, or a 90°
  *    turn with an elbow).
  * A main that runs on into its last terminal does so straight, with room for
@@ -64,6 +65,16 @@ const STUB_END_RIGHT = 21;
 const STUB_END_RUN_ON_MM = 250;
 /** Straight a main needs past its last take-off before its next fitting: the window and the reducer to the branch size (mm, practice). */
 const MAIN_TAIL_MM = 900;
+/**
+ * A terminal's own branch turning the same way twice in a row doubles back — a U past its terminal, a hump over the
+ * line it arrives on (plans/duct-no-doubling-back.md, ductRouteShape.ts). Priced as this much more of its duct and
+ * its two elbows again, so the router takes it only where nothing else reaches the terminal (mm).
+ */
+const DOUBLE_BACK_RUN_MM = 3000;
+/** In a single terminal's layer, the way the next elbow towards the terminal turns: none yet, left, right. */
+const SENSE_NONE = 0;
+const SENSE_LEFT = 1;
+const SENSE_RIGHT = 2;
 
 interface LayerPrice {
   /** Section outer half-widths, ascending, and the least price per mm among the sections up to each. */
@@ -290,10 +301,18 @@ interface SavedLayer {
   leafVariant: Int8Array | null;
   sideLayers: SideLayer[] | null;
   facing: FacingOut | null;
+  sensed: Sensed | null;
 }
 
 /** A single terminal's layer for one inlet side alone (the approach rule): its values, decisions, moves out and tail. */
-interface SideLayer { d: Float64Array; how: Int8Array; gs: Float64Array; gb: Float64Array; tailValue: Float64Array; tailLand: Int32Array }
+interface SideLayer { d: Float64Array; how: Int8Array; gs: Float64Array; gb: Float64Array; tailValue: Float64Array; tailLand: Int32Array; sensed: Sensed | null }
+
+/**
+ * A single terminal's layer solved with the way its next elbow turns (state · 3 + sense): each state's decision per
+ * sense, the sense of the state a turn leads into, and the cheapest sense of each state (the layer's own tables
+ * hold that one's value and decision). The route read back follows the senses, so it is the one priced.
+ */
+interface Sensed { how3: Int8Array; from3: Int8Array; best: Int8Array }
 
 /**
  * A single terminal under the approach rule, taken off at the node of each directed state: its moves out after
@@ -357,6 +376,8 @@ export interface SteinerOptions {
   blocked?: BlockedEdges;
   /** Shortest root that may turn at its end (connector, collar transition and an elbow's setback, mm). */
   rootTurnMinMm?: number;
+  /** The duct a doubling back is priced as, besides its two elbows (mm; default DOUBLE_BACK_RUN_MM; 0: not priced). */
+  doubleBackRunMm?: number;
 }
 
 /** Clearance is counted in steps of this much straight (mm), up to a layer's fitting length. */
@@ -476,6 +497,8 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
    */
   const tailValue: Array<Float64Array | null> = new Array(full + 1).fill(null);
   const tailLand: Array<Int32Array | null> = new Array(full + 1).fill(null);
+  /** Single terminals: the layer solved with the way its next elbow turns (doubling back priced). */
+  const sensedLayer: Array<Sensed | null> = new Array(full + 1).fill(null);
   /** Single terminals: the cheaper of the tail and going straight on as usual, per directed state. */
   const tailOrOn: Array<Float64Array | undefined> = new Array(full + 1);
   /**
@@ -736,10 +759,11 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
    * a stub at its end. `side`: that inlet side's alone (a per-side layer of the approach rule); else every side,
    * each seeded state labelled with the side its route ends at.
    */
-  const seedSingle = (S: number, layer: LayerPrice, d: Float64Array, dec: Int8Array, label: Int8Array, side: number | null): void => {
+  const seedSingle = (S: number, layer: LayerPrice, d: Float64Array, dec: Int8Array, label: Int8Array, side: number | null, sense: Int8Array | null = null): void => {
     const index = Math.log2(S);
     const top = topOf(layer);
     const terminal = terminals[index]!;
+    const spigots = terminalVariants(terminal);
     // The run's last leg holds its last elbow and the end the sizing builds (leafStraightMm); whole steps
     // below it, so no length that holds it is refused (the sizing and the realiser check the rest).
     const endMm = layer.best ? leafStraightMm(model, layer.best, terminal.neck) : LEAF_STRAIGHT_MM;
@@ -751,9 +775,13 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       const runout = model.flex(terminal.neck, terminal.airflowM3h, leaf.flexLengthMm, leaf.flexBendLossPa);
       // (A runout that turns into its inlet is priced its last bends again: the inlet faces its duct where that costs about the same.)
       const value = runout.cost + lambda * (runout.loss + (leaf.inletBendLossPa ?? 0));
+      // The way the flex turns into the spigot (a side approach), the first turn a doubling back would repeat.
+      const inward = spigots[leaf.variant]?.normal;
+      const into = inward ? DIRECTIONS.findIndex((direction) => direction.x === -Math.round(inward.x) && direction.y === -Math.round(inward.y)) : -1;
+      const flexSense = into === leftOf(leaf.heading) ? SENSE_LEFT : into === rightOf(leaf.heading) ? SENSE_RIGHT : SENSE_NONE;
       for (let c = needed; c <= top; c += 1) {
         const s3 = (leaf.node * 4 + leaf.heading) * LEVELS + c;
-        if (value < d[s3]!) { d[s3] = value; dec[s3] = LEAF; label[s3] = leaf.variant; }
+        if (value < d[s3]!) { d[s3] = value; dec[s3] = LEAF; label[s3] = leaf.variant; if (sense) sense[s3] = flexSense; }
       }
     }
     // Or the run takes its last terminal off its side on an all-flex stub and ends in a cap just past it
@@ -786,7 +814,7 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
    * The growth pass of layer S from its seeded states (each state's label carried along its route), then its
    * moves out after a fitting (with the state each lands in) and, for a single terminal, its tail.
    */
-  const grow = (S: number, layer: LayerPrice, d: Float64Array, dec: Int8Array, label: Int8Array | null) => {
+  const grow = (S: number, layer: LayerPrice, d: Float64Array, dec: Int8Array, label: Int8Array | null, sense: Int8Array | null = null) => {
     const top = topOf(layer);
     // Growth, backwards from the settled states: into t = (u, dir, c') from v = the node before u.
     // Each edge's price on this layer (its length at the cheapest section its corridor takes).
@@ -797,12 +825,13 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       if (cross && cross[e]! >= 0) edgeCost[e] += crossCost[e]!;
     }
     const wallSteps = wallStepsOf(layer);
-    const heap = new Heap();
-    for (let s3 = 0; s3 < states; s3 += 1) if (d[s3]! < INF) heap.push(d[s3]!, s3);
-    const done = new Uint8Array(states);
     const turnRoom = layer.halfMm + ROUTE_CLEARANCE_MM;
     const anyBlocked = Boolean(blocked?.size);
     const elbowPrice = layer.elbow;
+    const sensed = sense ? growSensed(S, layer, d, dec, label, sense, edgeCost) : null;
+    const heap = new Heap();
+    if (!sensed) for (let s3 = 0; s3 < states; s3 += 1) if (d[s3]! < INF) heap.push(d[s3]!, s3);
+    const done = new Uint8Array(sensed ? 0 : states);
     while (heap.size) {
       const key = heap.topKey;
       const t = heap.pop();
@@ -882,7 +911,7 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       gs[s] = edge + d[gsFrom[s]!]!;
       gb[s] = edge + d[gbFrom[s]!]!;
     }
-    if (popcount(S) !== 1) return { gs, gb, gsFrom, gbFrom, tailValue: null, tailLand: null };
+    if (popcount(S) !== 1) return { gs, gb, gsFrom, gbFrom, tailValue: null, tailLand: null, sensed };
     // Past a take-off: straight on at least MAIN_TAIL_MM, then the layer's own best (arriving clear).
     const value = new Float64Array(directed).fill(INF);
     const land = new Int32Array(directed).fill(-1);
@@ -893,7 +922,103 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       const rest = d[(walked.node * 4 + (s & 3)) * LEVELS + top]!;
       if (rest < INF) { value[s] = walked.cost + rest; land[s] = walked.node * 4 + (s & 3); }
     }
-    return { gs, gb, gsFrom, gbFrom, tailValue: value, tailLand: land };
+    return { gs, gb, gsFrom, gbFrom, tailValue: value, tailLand: land, sensed };
+  };
+  /**
+   * A single terminal's growth pass with the way its next elbow turns in each state (state · 3 + sense): the same
+   * moves as `grow`, and a second elbow turning the same way as the one after it — the branch doubling back — priced
+   * DOUBLE_BACK_RUN_MM of its duct and its two elbows again. The layer's own tables get each state's cheapest sense.
+   */
+  const growSensed = (S: number, layer: LayerPrice, d: Float64Array, dec: Int8Array, label: Int8Array | null, sense: Int8Array, edgeCost: Float64Array): Sensed => {
+    const top = topOf(layer);
+    const wallSteps = wallStepsOf(layer);
+    const turnRoom = layer.halfMm + ROUTE_CLEARANCE_MM;
+    const anyBlocked = Boolean(blocked?.size);
+    const elbowPrice = layer.elbow;
+    const runMm = options.doubleBackRunMm ?? DOUBLE_BACK_RUN_MM;
+    const doubleBack = runMm > 0 ? runMm * (layer.prices[layer.prices.length - 1] ?? 0) + 2 * elbowPrice : 0;
+    const all = states * 3;
+    const d3 = new Float64Array(all).fill(INF);
+    const how3 = new Int8Array(all);
+    const from3 = new Int8Array(all);
+    const label3 = label ? new Int8Array(all) : null;
+    const heap = new Heap();
+    for (let s3 = 0; s3 < states; s3 += 1) {
+      if (!(d[s3]! < INF)) continue;
+      const x = s3 * 3 + sense[s3]!;
+      d3[x] = d[s3]!; how3[x] = dec[s3]!;
+      if (label3) label3[x] = label![s3]!;
+      heap.push(d3[x]!, x);
+    }
+    const done = new Uint8Array(all);
+    const relax = (x: number, value: number, move: number, carried: number, after: number) => {
+      if (!(value < d3[x]! - 1e-9)) return;
+      d3[x] = value; how3[x] = move; from3[x] = after;
+      if (label3) label3[x] = carried;
+      heap.push(value, x);
+    };
+    while (heap.size) {
+      const key = heap.topKey;
+      const x = heap.pop();
+      if (done[x] || key > d3[x]!) continue;
+      done[x] = 1;
+      const towards = x % 3;
+      const t = (x - towards) / 3;
+      const level = t % LEVELS;
+      const directedT = (t - level) / LEVELS;
+      const u = directedT >> 2;
+      const dir = directedT & 3;
+      const v = nb[u * 4 + ((dir + 2) & 3)]!;
+      if (v < 0 || (anyBlocked && isBlocked(S, v, dir))) continue;
+      const edge = edgeCost[v * 4 + dir]!;
+      if (!(edge < INF)) continue;
+      const value = key + edge;
+      const move = MOVE + dir;
+      const carried = label3 ? label3[x]! : 0;
+      // An elbow at v from heading `arriving` into `dir`: its sense, and the price of its doubling back.
+      const turn = (arriving: number) => {
+        const its = arriving === ((dir + 1) & 3) ? SENSE_RIGHT : SENSE_LEFT;
+        const price = value + elbowPrice + (towards !== SENSE_NONE && towards === its ? doubleBack : 0);
+        relax(((v * 4 + arriving) * LEVELS + top) * 3 + its, price, move, carried, towards);
+      };
+      if (cross && cross[v * 4 + dir]! >= 0) {
+        const e = v * 4 + dir;
+        if (level !== crossArrival(e, top, wallSteps)) continue;
+        const need = crossNeed(e, wallSteps);
+        const into = (v * 4 + dir) * LEVELS;
+        for (let c = Math.max(0, need); c <= top; c += 1) relax((into + c) * 3 + towards, value, move, carried, towards);
+        if (need <= 0 && graph.nodeClear[v]! >= turnRoom) {
+          turn((dir + 1) & 3);
+          turn((dir + 3) & 3);
+        }
+        continue;
+      }
+      const steps = stepsOf(graph.edgeLength[v * 4 + dir]!);
+      const base = (v * 4 + dir) * LEVELS;
+      for (let c = level < top ? level - steps : Math.max(0, top - steps), last = level < top ? level - steps : top; c <= last; c += 1) {
+        if (c < 0) continue;
+        relax((base + c) * 3 + towards, value, move, carried, towards);
+      }
+      if (Math.min(top, steps) === level && graph.nodeClear[v]! >= turnRoom) {
+        turn((dir + 1) & 3);
+        turn((dir + 3) & 3);
+      }
+    }
+    const best = new Int8Array(states);
+    for (let s3 = 0; s3 < states; s3 += 1) {
+      let least = INF;
+      let which = 0;
+      for (let k3 = 0; k3 < 3; k3 += 1) {
+        if (d3[s3 * 3 + k3]! < least) { least = d3[s3 * 3 + k3]!; which = k3; }
+      }
+      d[s3] = least;
+      best[s3] = which;
+      if (least < INF) {
+        dec[s3] = how3[s3 * 3 + which]!;
+        if (label) label[s3] = label3![s3 * 3 + which]!;
+      }
+    }
+    return { how3, from3, best };
   };
   /**
    * A single terminal under the approach rule, taken off at the node of each directed state: the moves out after
@@ -938,7 +1063,7 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
     if (saved) {
       D[S] = saved.d; GS[S] = saved.gs; GB[S] = saved.gb; how[S] = saved.how; subset[S] = saved.subset;
       layers[S] = saved.layer; tailValue[S] = saved.tailValue; tailLand[S] = saved.tailLand; leafVariant[S] = saved.leafVariant;
-      sideLayers[S] = saved.sideLayers; facing[S] = saved.facing;
+      sideLayers[S] = saved.sideLayers; facing[S] = saved.facing; sensedLayer[S] = saved.sensed;
       continue;
     }
     const single = popcount(S) === 1;
@@ -950,8 +1075,9 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
     const dec = new Int8Array(states);
     const sub = single ? null : new Int32Array(states);
     const label = single ? new Int8Array(states) : null;
+    const sense = single ? new Int8Array(states) : null;
     if (single) {
-      seedSingle(S, layer, d, dec, label!, null);
+      seedSingle(S, layer, d, dec, label!, null, sense);
     } else {
       const main = layer.best;
       const bannedSplits = options.cuts?.splits.get(S);
@@ -968,8 +1094,11 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
           tee = fit.cost + lambda * fit.loss;
           const leftLeg = layers[A]!.best;
           // A split divides the flow into two trunks; a wye on a round main may also feed single terminals
-          // (its outlets can be their neck size). A rectangular Y divides into trunks only.
-          if (leftLeg && (isRoundLeg(main) || (popcount(A) >= 2 && popcount(B) >= 2))) {
+          // (its outlets can be their neck size), and so may a Y rectangular throughout to a trunk's last two, each
+          // on its own rectangular branch (a trunk ending in a T, as a fitter makes it). A rectangular main with
+          // round branches divides into trunks only.
+          if (leftLeg && (isRoundLeg(main) || (popcount(A) >= 2 && popcount(B) >= 2)
+            || (model.shape === 'rectangular' && popcount(S) === 2 && !isRoundLeg(leftLeg) && !isRoundLeg(branchLeg)))) {
             const fork = model.split(isRoundLeg(main) ? 'wye' : 'y', main, flows[S]!, [{ leg: leftLeg, airflowM3h: flows[A]! }, { leg: branchLeg, airflowM3h: flows[B]! }]);
             split = fork.cost + lambda * Math.max(...fork.losses);
           }
@@ -1048,7 +1177,8 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
         }
       }
     }
-    const grown = grow(S, layer, d, dec, label);
+    const grown = grow(S, layer, d, dec, label, sense);
+    sensedLayer[S] = grown.sensed;
     D[S] = d;
     GS[S] = grown.gs;
     GB[S] = grown.gb;
@@ -1064,9 +1194,10 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       const sides = inlets[index]!.map((_, side): SideLayer => {
         const sideD = new Float64Array(states).fill(INF);
         const sideHow = new Int8Array(states);
-        seedSingle(S, layer, sideD, sideHow, new Int8Array(states), side);
-        const sideGrown = grow(S, layer, sideD, sideHow, null);
-        return { d: sideD, how: sideHow, gs: sideGrown.gs, gb: sideGrown.gb, tailValue: sideGrown.tailValue!, tailLand: sideGrown.tailLand! };
+        const sideSense = new Int8Array(states);
+        seedSingle(S, layer, sideD, sideHow, new Int8Array(states), side, sideSense);
+        const sideGrown = grow(S, layer, sideD, sideHow, null, sideSense);
+        return { d: sideD, how: sideHow, gs: sideGrown.gs, gb: sideGrown.gb, tailValue: sideGrown.tailValue!, tailLand: sideGrown.tailLand!, sensed: sideGrown.sensed };
       });
       sideLayers[S] = sides;
       facing[S] = facingOut(S, label!, grown, sides);
@@ -1075,7 +1206,7 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       memo.signatures.set(S, signature);
       memo.saved.set(S, {
         d, gs: grown.gs, gb: grown.gb, how: dec, subset: sub, layer, tailValue: tailValue[S] ?? null, tailLand: tailLand[S] ?? null, leafVariant: leafVariant[S] ?? null,
-        sideLayers: sideLayers[S] ?? null, facing: facing[S] ?? null,
+        sideLayers: sideLayers[S] ?? null, facing: facing[S] ?? null, sensed: sensedLayer[S] ?? null,
       });
     }
   }
@@ -1207,6 +1338,8 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       let S = startSet;
       let s3 = startState;
       let inlet = startSide;
+      // In a single terminal's layer: the way its next elbow turns (−1: entering it, the state's cheapest).
+      let towards = -1;
       if (from !== null) {
         enter(run, S, from);
         use(run, S, from, Math.floor(s3 / LEVELS) >> 2);
@@ -1217,7 +1350,9 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
         const v = directedS >> 2;
         const h = directedS & 3;
         push(run, v);
-        const choice = howOf(S, inlet)[s3]!;
+        const sensed = inlet >= 0 ? sideLayers[S]?.[inlet]?.sensed ?? null : sensedLayer[S] ?? null;
+        if (sensed && towards < 0) towards = sensed.best[s3]!;
+        const choice = sensed ? sensed.how3[s3 * 3 + towards]! : howOf(S, inlet)[s3]!;
         const top = topOf(layers[S]!);
         if (choice >= MOVE && choice < MOVE + 4) {
           const dir = choice - MOVE;
@@ -1228,6 +1363,7 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
           const next = cross && cross[v * 4 + dir]! >= 0
             ? crossArrival(v * 4 + dir, top, wallStepsOf(layers[S]!))
             : arrive(top, dir === h ? level : 0, graph.edgeLength[v * 4 + dir]!);
+          if (sensed && dir !== h) towards = sensed.from3[s3 * 3 + towards]!;
           s3 = (u * 4 + dir) * LEVELS + next;
           continue;
         }
@@ -1288,6 +1424,7 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
           }
           S = A;
           inlet = -1;
+          towards = -1;
           if (popcount(A) === 1 && tailOf(A)[v * 4 + h]! <= gsOf(A)[v * 4 + h]!) {
             // Straight on far enough for the reducer, then on as the branch to the last terminal.
             const landing = (facing[A]?.tailLand ?? tailLand[A]!)[v * 4 + h]!;

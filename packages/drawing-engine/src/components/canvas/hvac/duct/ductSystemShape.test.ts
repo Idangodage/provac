@@ -123,13 +123,29 @@ describe('a system rectangular throughout', () => {
     }
   }, 120000);
 
-  it('where the terminals leave no room for its branches\' square-to-rounds, a rectangular main with round branches instead, and it says so', () => {
-    // (At a gentle taper: at today's the square-to-rounds fit these terminals.)
-    const result = design('rectangular', resolveDuctSettings({ transitionTaperDeg: 14 }), scene, generateAutoDuctInShape);
-    expect(result.shape).toBe('rect');
+  it('where a branch has no straight in front of a terminal for its square-to-round, it comes in beside it and the runout takes the bend: still rectangular throughout', () => {
+    // (At a gentle taper the square-to-rounds are long: in front of the end diffusers there is no room for one.)
+    const settings = resolveDuctSettings({ transitionTaperDeg: 14 });
+    const result = design('rectangular', settings, scene, generateAutoDuctInShape);
+    expect(result.shape).toBe('rectangular');
     expect(result.designs[result.selected]!.errors).toBe(0);
-    expect(result.issues[0]).toMatchObject({ code: 'DU_AUTO_SHAPE', severity: 'info' });
-    expect(result.issues[0]!.message).toMatch(/^No clean layout rectangular throughout fits these terminals/);
+    expect(result.issues.some((issue) => issue.code === 'DU_AUTO_SHAPE')).toBe(false);
+    // A side approach: the last rigid leg runs square to the spigot's axis, the flexible runout turning into it.
+    const sideways = specsOf(result.runs).filter((spec) => {
+      if (spec.end.kind !== 'terminal' || spec.path.length < 3) return false;
+      const lip = spec.path[spec.path.length - 1]!;
+      const [a, b] = [spec.path[spec.path.length - 3]!, spec.path[spec.path.length - 2]!];
+      const along = { x: b.x - a.x, y: b.y - a.y };
+      const toLip = { x: lip.x - b.x, y: lip.y - b.y };
+      // (The runout's chord leaves the last leg's line: it bends into the spigot.)
+      return (along.x * toLip.x + along.y * toLip.y) / ((Math.hypot(along.x, along.y) * Math.hypot(toLip.x, toLip.y)) || 1) < 0.9;
+    });
+    expect(sideways.length).toBeGreaterThan(0);
+    const drawing = applied(result, scene);
+    result.runs.forEach((run, index) => {
+      const plan = planDuctRunSpec(run.id, specsOf(result.runs)[index]!, { settings, scene: drawing });
+      expect(plan.issues.filter((issue) => issue.severity === 'error').map((issue) => issue.code)).toEqual([]);
+    });
   }, 240000);
 
   it('kept where it is clean at a sensible cost; past RECTANGULAR_COST_LIMIT times a rectangular main with round branches, that instead, with the figures', () => {

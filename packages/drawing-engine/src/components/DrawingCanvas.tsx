@@ -139,8 +139,10 @@ import { ductSegmentFigures } from "./canvas/hvac/duct/ductSegmentFigures";
 import { ductSegments, segmentHotspot, segmentHotspot3D } from "./canvas/hvac/duct/ductSegments";
 import { setActiveDuctSettings } from "./canvas/hvac/duct/ductSettings";
 import { getDuctSupportPlan, resolveSoffitZ } from "./canvas/hvac/duct/ductSupports";
+import { unitDuctShape } from "./canvas/hvac/duct/ductSystemRedesign";
 import { isDuctTerminalElement, listTerminalPorts, readDuctTerminalSpec } from "./canvas/hvac/duct/ductTerminals";
 import { isDuctElement, readDuctRunSpec, roundLeg, type DuctPoint3 } from "./canvas/hvac/duct/ductTypes";
+import { redesignSystemAs } from "./canvas/hvac/duct/systemRedesignController";
 import { useTerminalProposalStore } from "./canvas/hvac/duct/terminalProposalStore";
 import { useDuctBuilding } from "./canvas/hvac/duct/useDuctBuilding";
 import { PlanLayersMenu } from "./canvas/hvac/labels/PlanLayersMenu";
@@ -1107,17 +1109,21 @@ export function DrawingCanvas({
       },
       setDuctSettings: (updates: Partial<ReturnType<typeof useSmartDrawingStore.getState>['ductSettings']>) =>
         useSmartDrawingStore.getState().setDuctSettings(updates),
-      /** A run from a collar; a point's `z` (clear bottom) adds a riser or drop where the level changes. */
+      /**
+       * A run from a collar; a point's `z` (clear bottom) adds a riser or drop where the level changes. `end` (an air
+       * terminal's spigot, say) ends it there; else an end cap.
+       */
       drawDuct: (
         unitId: string,
         portId: string,
         points: Array<{ x: number; y: number; z?: number }>,
         legSizes?: Array<{ widthMm: number; heightMm: number }>,
+        end?: Parameters<typeof buildDuctRunDraftElement>[0]["end"],
       ) => {
         const state = useSmartDrawingStore.getState();
         const port = listAirPorts(state.hvacElements).find((candidate) => candidate.unitId === unitId && candidate.portId === portId);
         if (!port) return null;
-        const element = buildDuctRunDraftElement({ port, points, legSizes }, `duct-debug-${Date.now().toString(36)}`);
+        const element = buildDuctRunDraftElement({ port, points, legSizes, ...(end ? { end } : {}) }, `duct-debug-${Date.now().toString(36)}`);
         return state.commitHvacElementCommand("Draw duct run", { add: [element], selectedIds: [element.id] })[0] ?? null;
       },
       /**
@@ -3050,6 +3056,12 @@ export function DrawingCanvas({
       }
       if (issue.fix?.kind === "open-building-panel") {
         window.dispatchEvent(new CustomEvent("smart-drawing:open-building-panel"));
+        return;
+      }
+      if (issue.fix?.kind === "redesign-unit-ducts") {
+        // Laid again by Auto duct in the shape they are in (its worker; one undo): the status says what changed.
+        const { unitId } = issue.fix;
+        void redesignSystemAs(unitId, unitDuctShape(useSmartDrawingStore.getState().hvacElements, unitId) ?? "rectangular");
         return;
       }
       const command = buildVrfValidationFixCommand(issue, hvacElements);

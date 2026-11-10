@@ -59,6 +59,24 @@ describe('duct design checks', () => {
     expect(validateDuctRuns([unit], settings).issues).toEqual([]);
   });
 
+  it('a terminal reached by doubling back: a warning on the run where it turns away, the unit\'s ducts re-designed as the fix', () => {
+    const lip = supply.lip;
+    const end = { kind: 'terminal' as const, terminalId: 'sd4', portId: 'spigot', flex: true };
+    // Out 1 m, across 3 m, back 700 mm towards the unit, across 1 m, then out 1.5 m into the terminal (the U).
+    const looping = { ...buildDuctRunDraftElement({ port: supply, points: [{ x: lip.x, y: lip.y - 1000 }, { x: lip.x + 3000, y: lip.y - 1000 },
+      { x: lip.x + 3000, y: lip.y - 300 }, { x: lip.x + 4000, y: lip.y - 300 }, { x: lip.x + 4000, y: lip.y - 1800 }], legSizes: [roundLeg(200)], end }, 'loop'), label: 'Loop' };
+    const terminal = { ...unit, id: 'sd4', type: 'diffuser', label: 'SAD-4', properties: {} } as HvacElement;
+    const tagged = { ...unit, properties: { ...unit.properties, airSystemTag: 'DU-1' } };
+    const found = validateDuctRuns([tagged, terminal, looping], settings).issues.filter((issue) => issue.code === 'DU_DOUBLE_BACK');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ level: 'warning', entityId: 'loop', fix: { kind: 'redesign-unit-ducts', unitId: 'fdum' } });
+    expect(found[0]!.message).toMatch(/^SAD-4's duct goes \d+ mm further from it and comes back to reach it/);
+    expect(found[0]!.suggestedFix).toMatch(/^Re-design DU-1's ducts/);
+    // Straight across and out into it: nothing.
+    const straight = buildDuctRunDraftElement({ port: supply, points: [{ x: lip.x, y: lip.y - 1000 }, { x: lip.x + 4000, y: lip.y - 1000 }, { x: lip.x + 4000, y: lip.y - 1800 }], legSizes: [roundLeg(200)], end }, 'straight');
+    expect(validateDuctRuns([tagged, terminal, straight], settings).issues.filter((issue) => issue.code === 'DU_DOUBLE_BACK')).toEqual([]);
+  });
+
   it('boxes the duct body; a pipe through it clashes, one passing under it does not', () => {
     const plan = getDuctRunPlan(duct, [unit, duct], settings)!;
     const boxes = ductBoxesOf(plan);

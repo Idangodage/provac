@@ -1157,6 +1157,29 @@ function layoutKindOf(label: string): AutoDuctLayoutKind {
 }
 
 /** The options worth combining: clean ones (else the least bad), non-dominated on first cost and pressure, best life-cycle first. */
+/**
+ * A service's options when none is clean: those whose only errors are terminals reached by doubling back keep them
+ * as warnings (nothing that fits reaches those terminals straight), so the design is offered, saying so. Where any
+ * option is clean, doubling back stays an error, and the clean ones are what is offered.
+ */
+export function withUnavoidableDoublingBack(options: ServiceOption[]): ServiceOption[] {
+  if (!options.length || options.some((option) => option.errors === 0)) return options;
+  return options.map((option) => {
+    const doubles = option.issues.filter((issue) => issue.code === 'DU_AUTO_DOUBLE_BACK' && issue.severity === 'error').length;
+    if (!doubles || doubles < option.errors) return option;
+    return {
+      ...option, errors: option.errors - doubles, warnings: option.warnings + doubles,
+      issues: option.issues.map((issue) => (issue.code === 'DU_AUTO_DOUBLE_BACK' && issue.severity === 'error'
+        ? { ...issue, severity: 'warning' as const, message: `${issue.message} No layout that fits reaches it straight.` } : issue)),
+    };
+  });
+}
+
+/** Whether the design a result shows reaches a terminal by doubling back. */
+function doublesBack(result: AutoDuctResult): boolean {
+  return (result.designs[result.selected]?.services ?? result.services ?? []).some((service) => (service.issues ?? []).some((issue) => issue.code === 'DU_AUTO_DOUBLE_BACK'));
+}
+
 function shortlist(options: readonly ServiceOption[], pricePerPa: number, limit: number): ServiceOption[] {
   const fewest = Math.min(...options.map((option) => option.errors));
   const pool = options.filter((option) => option.errors === fewest);
@@ -1466,6 +1489,10 @@ export function chooseRectangularDesign(rectangular: AutoDuctResult, alternative
   };
   if (!cleanAutoDuct(rectangular)) {
     return instead('No clean layout rectangular throughout fits these terminals (each rectangular branch needs a straight for its square-to-round before its runout): designed with a rectangular main and round branches instead.');
+  }
+  // (Clean but reaching a terminal by doubling back, where the other reaches every one straight.)
+  if (doublesBack(rectangular) && !doublesBack(alternative)) {
+    return instead('Rectangular throughout reaches a terminal here only by doubling back (its duct goes away from it and comes back): designed with a rectangular main and round branches instead, which reaches every terminal straight.');
   }
   const own = rectangular.designs[rectangular.selected]!.firstCost;
   const other = alternative.designs[alternative.selected]!.firstCost;
@@ -1956,6 +1983,8 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       const cheapest = new Set([...options].sort((a, b) => a.errors - b.errors || a.cost.total - b.cost.total).slice(0, TRUNK_HEIGHT_OPTIONS));
       options = options.map((option) => constantFrictionOption(ctx, option, basis, airflows, cheapest.has(option)));
     }
+    // Doubling back is kept only where no design does without it: then it is buildable, and said as a warning.
+    options = withUnavoidableDoublingBack(options);
     // Nothing clean: why, from what failed most often across the trees tried.
     if (options.length && Math.min(...options.map((option) => option.errors)) > 0) {
       // No tree at all: first, whether something in front of the collar is why.
