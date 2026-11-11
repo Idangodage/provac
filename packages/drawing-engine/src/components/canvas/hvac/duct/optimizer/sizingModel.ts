@@ -306,7 +306,7 @@ export class SizingModel {
     const neck = this.settings.elbowNeckMm;
     if (style === 'wye') return (wyeLegLengthMm(main.diameterMm ?? main.widthMm) + this.diagonalLegMm(outlet, 51, false)) * Math.SQRT1_2;
     if (style === 'bullhead') return neck + outlet.widthMm / 2;
-    return dividedFlowLeg(main, outlet, share, 1, 90, this.settings).alongMm;
+    return dividedFlowLeg(main, outlet, share, 1, 90, this.settings, true).alongMm;
   }
 
   /** Whether a divided-flow Y can give a leg `share` of `main`: the leg at least DIVIDED_FLOW_MIN_LEG_MM wide. */
@@ -317,16 +317,19 @@ export class SizingModel {
   /**
    * One leg of a divided-flow Y carrying `outletAirflowM3h` of the main's
    * (its share of the main's width): its elbow, its transition to the outlet
-   * and half the splitter, and its loss — as the planner builds it.
+   * (none where the leg tapers to it in its bend: an outlet at the main's
+   * depth) and half the splitter, and its loss — as the planner builds it.
    */
   private dividedFlowOutlet(main: DuctLeg, mainAirflowM3h: number, outlet: DuctLeg, outletAirflowM3h: number): CostLoss {
     const share = mainAirflowM3h > 0 ? outletAirflowM3h / mainAirflowM3h : 0.5;
-    const shaped = dividedFlowLeg(main, outlet, share, 1, 90, this.settings);
+    const shaped = dividedFlowLeg(main, outlet, share, 1, 90, this.settings, true);
     const larger = shaped.leg.widthMm * shaped.leg.heightMm >= outlet.widthMm * outlet.heightMm ? shaped.leg : outlet;
     const transitionCost = shaped.transitionMm > 0 ? fittingCost(larger, shaped.transitionMm, this.costContext) : 0;
     const splitter = fittingCost({ widthMm: main.heightMm / 4, heightMm: main.heightMm / 4 }, this.settings.elbowNeckMm, this.costContext) / 2;
+    // (A tapered leg's elbow at its mean width, as the planner prices its sheet.)
+    const bend = shaped.tapered ? { widthMm: (shaped.leg.widthMm + outlet.widthMm) / 2, heightMm: shaped.leg.heightMm } : shaped.leg;
     return {
-      cost: this.elbow(shaped.leg, 90, outletAirflowM3h).cost + transitionCost + splitter,
+      cost: this.elbow(bend, 90, outletAirflowM3h).cost + transitionCost + splitter,
       loss: dividedFlowOutletLossPa({
         inlet: main, leg: shaped.leg, outlet, radiusRatio: shaped.radiusMm / Math.max(1, shaped.leg.widthMm), angleDeg: 90,
         transitionSlopeMm: shaped.transitionMm > 0 ? shaped.transitionMm - 2 * this.settings.elbowNeckMm : null,

@@ -471,6 +471,23 @@ export function buildDuctPlanPresentation(plan: DuctFabricationPlan): DuctPlanPr
         } else {
           for (const branch of split.branches) {
             if (!branch.elbow) continue;
+            if (branch.taper) {
+              // A tapered leg: its neck at the leg's width, its bend to the outlet's, its outlet neck.
+              const samples = branch.taper.samples;
+              const first = samples[0]!;
+              const last = samples[samples.length - 1]!;
+              const rails = [
+                { point: branch.elbow.startPoint, across: first.across, half: first.halfWidthMm + sheet },
+                ...samples.map((sample) => ({ point: sample.point, across: sample.across, half: sample.halfWidthMm + sheet })),
+                { point: branch.outlet.point, across: last.across, half: last.halfWidthMm + sheet },
+              ];
+              piecePolygons.push({ mark: piece.mark, kind: piece.kind, polygon: [
+                ...rails.map((rail) => add(rail.point, scale(rail.across, rail.half))),
+                ...[...rails].reverse().map((rail) => sub(rail.point, scale(rail.across, rail.half))),
+              ] });
+              centreline.push(...rails.map((rail) => rail.point));
+              continue;
+            }
             const elbow: DuctElbow = { ...branch.elbow, style: 'radius', vaneCount: 0 };
             piecePolygons.push({ mark: piece.mark, kind: piece.kind, polygon: elbowOutline(elbow, branch.leg.widthMm / 2 + sheet) });
             centreline.push(elbow.startPoint, ...sampleArc(elbow, elbow.centrelineRadiusMm, ARC_SEGMENTS), elbow.endPoint);

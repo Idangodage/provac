@@ -192,7 +192,8 @@ function describe(plan: DuctFabricationPlan, kind: DuctSegmentKind, pieces: Duct
         const percent = (side: number) => Math.round((side === 1 ? split.share! : 1 - split.share!) * 100);
         const sides = [...split.branches].sort((a, b) => b.side - a.side);
         const legs = sides.map((branch) => sectionLabel(branch.leg)).join(' + ');
-        const to = sides.some((branch) => branch.transition) ? ` · to ${sides.map((branch) => sectionLabel(branch.section)).join(' + ')}` : '';
+        const to = sides.some((branch) => branch.taper) ? ` · tapering to ${sides.map((branch) => sectionLabel(branch.section)).join(' + ')}`
+          : sides.some((branch) => branch.transition) ? ` · to ${sides.map((branch) => sectionLabel(branch.section)).join(' + ')}` : '';
         return { title: splitTitle(style, angle), size, detail: `divided ${sides.map((branch) => percent(branch.side)).join(' / ')} % · legs ${legs}${to}` };
       }
       const outlets = split?.branches.map((branch) => sectionLabel(branch.section)).join(' + ');

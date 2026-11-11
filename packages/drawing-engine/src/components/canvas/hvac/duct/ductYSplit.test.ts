@@ -3,16 +3,16 @@ import { describe, expect, it } from 'vitest';
 import type { HvacElement, Point2D } from '../../../../types';
 
 import { resolveUnitAirPorts } from './ductAirPorts';
-import { DIVIDED_FLOW_MIN_LEG_MM, dividedFlowLeg, legNormal } from './ductBranches';
 import { splitOrigin } from './ductBranchTargets';
+import { DIVIDED_FLOW_MIN_LEG_MM, dividedFlowLeg, legNormal } from './ductBranches';
 import { buildDuctRunDraft, buildDuctRunDraftElement } from './ductDraft';
 import { getDuctRunPlan, type DuctFabricationPlan } from './ductFabricationPlanner';
 import { ductRunElementWithSpec } from './ductFollow';
 import { dividedFlowOutletLossPa, elbowCoefficient, transitionCoefficient } from './ductPressure';
 import { applyDuctSegmentEdit } from './ductSegmentEdits';
 import { splitAirflowShare } from './ductSegmentFigures';
-import { ductSegmentOf } from './ductSegments';
 import { ductSegmentOptions } from './ductSegmentOptions';
+import { ductSegmentOf } from './ductSegments';
 import { resolveDuctSettings } from './ductSettings';
 import { velocityMs, velocityPressurePa } from './ductSizing';
 import { defaultSizingBasis, sizeDuctSystem } from './ductSystemSizing';
@@ -47,11 +47,11 @@ function diffuser(id: string, centre: Point2D, airflowM3h: number): HvacElement 
  * A 400×250 main 2,000 mm off the collar ending in a Y (its splitter at `share`, or none), and each outlet's run:
  * 1,200 mm at its section, then a flexible runout into a diffuser (+1: `airflows[0]` m³/h, −1: `airflows[1]`).
  */
-function ySystem(share: number | null, plus: DuctLeg, minus: DuctLeg, options: { angle?: 45 | 90; airflows?: [number, number] } = {}) {
+function ySystem(share: number | null, plus: DuctLeg, minus: DuctLeg, options: { angle?: 45 | 90; airflows?: [number, number]; taper?: boolean } = {}) {
   const angle = options.angle ?? 90;
   const [plusAir, minusAir] = options.airflows ?? [600, 400];
   let main = buildDuctRunDraftElement({ port, points: [at(2000)], legSizes: [rect(400)] }, 'main');
-  main = ductRunElementWithSpec(main, { ...readDuctRunSpec(main)!, end: splitEnd('y', angle, share) });
+  main = ductRunElementWithSpec(main, { ...readDuctRunSpec(main)!, end: splitEnd('y', angle, share, options.taper ?? false) });
   const scene: HvacElement[] = [unit, main];
   for (const [side, section, id, airflow] of [[1, plus, 'plus', plusAir], [-1, minus, 'minus', minusAir]] as const) {
     const origin = splitOrigin(main, settings, { side, style: 'y', vcd: false }, section)!;
@@ -109,6 +109,44 @@ describe('a divided-flow Y (SMACNA Fig. 2-5)', () => {
       const runStart = readDuctRunSpec(scene.find((element) => element.id === (side === 1 ? 'plus' : 'minus'))!)!.path[0]!;
       expect(Math.hypot(runStart.x - branch.outlet.point.x, runStart.y - branch.outlet.point.y)).toBeLessThan(0.01);
     }
+  });
+
+  it('set to taper its legs (Auto route\'s Ys): each leg reaches its outlet\'s width in its bend, no transition after it', () => {
+    const scene = ySystem(0.6, rect(300), rect(150), { taper: true });
+    const split = splitOf(scene);
+    for (const [side, legWidth, outlet] of [[1, 240, rect(300)], [-1, 160, rect(150)]] as const) {
+      const branch = split.branches.find((candidate) => candidate.side === side)!;
+      expect(branch.transition).toBeNull();
+      const samples = branch.taper!.samples;
+      // Its share of the inlet at the bend's start, its outlet's width at its end; the throat on the elbow's arc.
+      expect(samples[0]!.halfWidthMm * 2).toBeCloseTo(legWidth, 6);
+      expect(samples[samples.length - 1]!.halfWidthMm * 2).toBeCloseTo(outlet.widthMm, 6);
+      const centre = branch.elbow!.arcCentre!;
+      const throat = branch.elbow!.centrelineRadiusMm - legWidth / 2;
+      for (const sample of samples) {
+        const distance = Math.hypot(sample.point.x - centre.x, sample.point.y - centre.y);
+        expect(distance - sample.halfWidthMm).toBeCloseTo(throat, 6);
+      }
+      // Its outlet where the fitting's own model puts it; the outlet's run starts there.
+      const model = dividedFlowLeg(rect(400), outlet, 0.6, side, 90, settings, true);
+      expect(model.tapered).toBe(true);
+      const r = { x: branch.outlet.point.x - split.origin.x, y: branch.outlet.point.y - split.origin.y };
+      expect(dot(r, split.direction)).toBeCloseTo(model.alongMm, 6);
+      expect(dot(r, split.normal)).toBeCloseTo(model.acrossMm, 6);
+      const runStart = readDuctRunSpec(scene.find((element) => element.id === (side === 1 ? 'plus' : 'minus'))!)!.path[0]!;
+      expect(Math.hypot(runStart.x - branch.outlet.point.x, runStart.y - branch.outlet.point.y)).toBeLessThan(0.01);
+    }
+    expect(clean(scene)).toEqual(['main', 'plus', 'minus'].map((id) => ({ id, errors: [], stale: 0 })));
+  });
+
+  it('a tapered Y\'s outlet shallower than the run keeps its transition (the depth changes after the bend)', () => {
+    const scene = ySystem(0.6, rect(300, 200), rect(150), { taper: true });
+    const split = splitOf(scene);
+    const plus = split.branches.find((branch) => branch.side === 1)!;
+    const minus = split.branches.find((branch) => branch.side === -1)!;
+    expect(plus.taper ?? null).toBeNull();
+    expect(plus.transition).toMatchObject({ from: rect(240), to: rect(300, 200) });
+    expect(minus.taper).toBeTruthy();
   });
 
   it('as a Y junction (45°), the same legs leave at 45°', () => {
@@ -171,7 +209,8 @@ describe('its losses, from its own flow and area ratios', () => {
 
   it('the optimiser prices the same fitting: its outlets lead from the run\'s end as it is built', () => {
     const model = geometryModel(settings, 'supply', 'gi-bare');
-    expect(model.splitLeadMm('y', inlet, outlet, 0.6)).toBeCloseTo(dividedFlowLeg(inlet, outlet, 0.6, 1, 90, settings).alongMm, 6);
+    // (Auto route's Ys taper their legs: priced so.)
+    expect(model.splitLeadMm('y', inlet, outlet, 0.6)).toBeCloseTo(dividedFlowLeg(inlet, outlet, 0.6, 1, 90, settings, true).alongMm, 6);
     expect(model.dividedFlowShareOk(inlet, 0.6)).toBe(true);
     expect(model.dividedFlowShareOk(inlet, 0.2)).toBe(false);
   });

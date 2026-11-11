@@ -1248,6 +1248,22 @@ function addPieceMeshes(piece: DuctPiece, t: number, metal: THREE.Material, push
     } else {
       for (const branch of split.branches) {
         if (!branch.elbow) continue;
+        if (branch.taper) {
+          // A tapered leg: rings from the leg's width at its neck to the outlet's at its end, flat on the bottom.
+          const samples = branch.taper.samples;
+          const first = samples[0]!;
+          const last = samples[samples.length - 1]!;
+          const half = branch.leg.heightMm / 2;
+          const ring = (point: Point2D, across: Point2D, halfWidthMm: number): DuctSweepRing => ({
+            point, normal: across, halfWidth: halfWidthMm + t, halfHeight: half + t, centreZ: split.bottomZ + half,
+          });
+          push('duct-metal', metal, sweepRectangularRings([
+            ring(branch.elbow.startPoint, first.across, first.halfWidthMm),
+            ...samples.map((sample) => ring(sample.point, sample.across, sample.halfWidthMm)),
+            ring(branch.outlet.point, last.across, last.halfWidthMm),
+          ]));
+          continue;
+        }
         const elbow = branch.elbow;
         const path = [elbow.startPoint, ...sampleArc(elbow, elbow.centrelineRadiusMm, 12), elbow.endPoint];
         push('duct-metal', metal, sweepRectangularTube(path, split.bottomZ + branch.leg.heightMm / 2, branch.leg.widthMm / 2 + t, branch.leg.heightMm / 2 + t));

@@ -54,21 +54,59 @@ export function dividedFlowLegWidthMm(inletWidthMm: number, share: number, side:
  * `acrossMm`: where the outlet's flange is, from the inlet's centre.
  */
 export function dividedFlowLeg(
-  inlet: DuctLeg, outlet: DuctLeg, share: number, side: DuctSide, angleDeg: DuctSplitAngle, settings: SplitSettings,
-): { leg: DuctLeg; offsetMm: number; radiusMm: number; setbackMm: number; transitionMm: number; alongMm: number; acrossMm: number } {
+  inlet: DuctLeg, outlet: DuctLeg, share: number, side: DuctSide, angleDeg: DuctSplitAngle, settings: SplitSettings, taper = false,
+): { leg: DuctLeg; offsetMm: number; radiusMm: number; setbackMm: number; transitionMm: number; alongMm: number; acrossMm: number; tapered: boolean } {
   const width = dividedFlowLegWidthMm(inlet.widthMm, share, side);
   const leg: DuctLeg = { widthMm: width, heightMm: inlet.heightMm };
   const offsetMm = side * (inlet.widthMm / 2 - width / 2);
   const radiusMm = Math.max(1, settings.elbowCentrelineRatio) * width;
   const setbackMm = angleDeg === 45 ? radiusMm * Math.tan(Math.PI / 8) : radiusMm;
+  // A tapered leg (a 90° Y set so, its outlet rectangular at the inlet's depth): its width goes to the outlet's in
+  // its bend, the heel on its own curve; nothing after it. Its outlet's centre sits half the change further on.
+  const tapered = taper && angleDeg === 90 && !isRoundLeg(outlet) && Math.abs(outlet.heightMm - inlet.heightMm) < 0.5;
+  if (tapered) {
+    const neck = settings.elbowNeckMm;
+    return {
+      leg, offsetMm, radiusMm, setbackMm, transitionMm: 0, tapered,
+      alongMm: neck + setbackMm + (outlet.widthMm - width) / 2, acrossMm: offsetMm + side * (setbackMm + neck),
+    };
+  }
   const transitionMm = sameSize(leg, outlet) ? 0 : 2 * settings.elbowNeckMm + transitionSlopeMm(leg, outlet, settings.transitionTaperDeg);
   // The elbow's corner past the neck, then its leg out of the turn: its outlet neck and the transition on its new line.
   const neck = settings.elbowNeckMm;
   const run = setbackMm + neck + transitionMm;
   const c = Math.SQRT1_2;
   return angleDeg === 45
-    ? { leg, offsetMm, radiusMm, setbackMm, transitionMm, alongMm: neck + setbackMm + run * c, acrossMm: offsetMm + side * run * c }
-    : { leg, offsetMm, radiusMm, setbackMm, transitionMm, alongMm: neck + setbackMm, acrossMm: offsetMm + side * run };
+    ? { leg, offsetMm, radiusMm, setbackMm, transitionMm, alongMm: neck + setbackMm + run * c, acrossMm: offsetMm + side * run * c, tapered }
+    : { leg, offsetMm, radiusMm, setbackMm, transitionMm, alongMm: neck + setbackMm, acrossMm: offsetMm + side * run, tapered };
+}
+
+/**
+ * A tapered leg's bend (a divided-flow Y set to taper its legs): its throat on the arc of the leg as it starts (the
+ * elbow's centre, its centreline radius less half the leg's starting width), its heel on a curve the width grows or
+ * shrinks along, evenly with the turn, to `endWidthMm`. Samples from the bend's start to its end: the centreline
+ * point, the radial direction across it, and the half-width there (plan).
+ */
+export function taperedLegSamples(elbow: ElbowPlanGeometry, startWidthMm: number, endWidthMm: number, segments = 12): Array<{ point: Point2D; across: Point2D; halfWidthMm: number }> {
+  const centre = elbow.arcCentre;
+  // (A radius elbow always has its centre; a square one, none: its corner, the width changing across it.)
+  if (!centre) {
+    const across = { x: -elbow.inDirection.y, y: elbow.inDirection.x };
+    return [{ point: elbow.bendStart, across, halfWidthMm: startWidthMm / 2 }, { point: elbow.bendEnd, across: { x: -elbow.outDirection.y, y: elbow.outDirection.x }, halfWidthMm: endWidthMm / 2 }];
+  }
+  const throat = elbow.centrelineRadiusMm - startWidthMm / 2;
+  const first = { x: (elbow.bendStart.x - centre.x) / elbow.centrelineRadiusMm, y: (elbow.bendStart.y - centre.y) / elbow.centrelineRadiusMm };
+  const total = (elbow.angleDeg * Math.PI) / 180;
+  const out: Array<{ point: Point2D; across: Point2D; halfWidthMm: number }> = [];
+  for (let index = 0; index <= segments; index += 1) {
+    const t = index / segments;
+    const turn = elbow.turnSign * total * t;
+    const across = { x: first.x * Math.cos(turn) - first.y * Math.sin(turn), y: first.x * Math.sin(turn) + first.y * Math.cos(turn) };
+    const width = startWidthMm + (endWidthMm - startWidthMm) * t;
+    const radius = throat + width / 2;
+    out.push({ point: { x: centre.x + across.x * radius, y: centre.y + across.y * radius }, across, halfWidthMm: width / 2 });
+  }
+  return out;
 }
 
 function sameSize(a: DuctLeg, b: DuctLeg): boolean {
@@ -220,8 +258,10 @@ export interface SplitBranchGeometry {
   /** A divided-flow Y: the transition inside the fitting from its leg to its outlet (flat bottom), else null. */
   transition: { from: DuctLeg; to: DuctLeg; start: Point2D; end: Point2D; lengthMm: number; slopeMm: number } | null;
   outlet: SplitOutlet;
-  /** Y split: this branch's radius elbow. */
+  /** Y split: this branch's radius elbow (a tapered leg: the elbow its throat follows, at the leg's starting width). */
   elbow: ElbowPlanGeometry | null;
+  /** A tapered leg (taperLegs): its bend sampled from start to end, the width going to the outlet's; else absent. */
+  taper?: { samples: Array<{ point: Point2D; across: Point2D; halfWidthMm: number }> } | null;
   /** Bullhead: turning vanes guiding this outlet (SMACNA Fig. 2-5 Type 2, vanes per Fig. 2-3). */
   vaneCount: number;
   vanes: { spec: DuctVaneSpec; lengthMm: number; sections: number } | null;
@@ -263,6 +303,7 @@ function branchGeometry(
   settings: SplitSettings,
   angleDeg: DuctSplitAngle,
   share: number | null,
+  taper = false,
 ): SplitBranchGeometry {
   const origin = { x: end.leg.end.x, y: end.leg.end.y };
   const d = end.leg.direction;
@@ -291,9 +332,18 @@ function branchGeometry(
   if (share !== null) {
     // Y (divided flow, SMACNA Fig. 2-5): the splitter gives this leg its share of the inlet, so it starts at the
     // inlet's velocity; it turns on its own radius elbow, then a transition inside the fitting takes it to its outlet.
-    const shaped = dividedFlowLeg(end.section, branch, share, side, angleDeg, settings);
+    const shaped = dividedFlowLeg(end.section, branch, share, side, angleDeg, settings, taper);
     const corner = add(add(origin, scale(n, shaped.offsetMm)), scale(d, neck + shaped.setbackMm));
     const elbow = radiusElbowGeometry(corner, d, leaving, shaped.radiusMm, neck);
+    if (shaped.tapered) {
+      // Its bend takes it to its outlet's width: the outlet straight after its neck.
+      const samples = taperedLegSamples(elbow, shaped.leg.widthMm, branch.widthMm);
+      const point = add(samples[samples.length - 1]!.point, scale(leaving, neck));
+      return {
+        side, section: branch, leg: shaped.leg, elbow, taper: { samples }, vaneCount: 0, vanes: null, transition: null,
+        outlet: { side, point, direction: leaving, bottomZ: end.leg.end.z },
+      };
+    }
     const point = add(elbow.endPoint, scale(leaving, shaped.transitionMm));
     return {
       side, section: branch, leg: shaped.leg, elbow, vaneCount: 0, vanes: null,
@@ -319,6 +369,11 @@ export function splitShareOf(parent: DuctRunSpec, style: DuctSplitStyle): number
   return style === 'y' && parent.end.kind === 'split' && parent.end.style === 'y' && parent.end.share !== undefined ? parent.end.share : null;
 }
 
+/** Whether a run's divided-flow Y tapers its legs to its outlets (taperLegs). */
+export function splitTapersOf(parent: DuctRunSpec, style: DuctSplitStyle): boolean {
+  return splitShareOf(parent, style) !== null && parent.end.kind === 'split' && parent.end.taperLegs === true;
+}
+
 export function splitOutlet(
   parent: DuctRunSpec,
   style: DuctSplitStyle,
@@ -329,7 +384,7 @@ export function splitOutlet(
   angleDeg: DuctSplitAngle = splitAngleOf(parent.end),
 ): SplitOutlet | null {
   const end = parentEnd(parent);
-  return end ? branchGeometry(style, end, side, branch, parentSheetMm, settings, angleDeg, splitShareOf(parent, style)).outlet : null;
+  return end ? branchGeometry(style, end, side, branch, parentSheetMm, settings, angleDeg, splitShareOf(parent, style), splitTapersOf(parent, style)).outlet : null;
 }
 
 export function splitFitting(
@@ -347,7 +402,8 @@ export function splitFitting(
     .filter((branch): branch is { side: DuctSide; section: DuctLeg } => Boolean(branch));
   const widest = Math.max(0, ...present.map((branch) => branch.section.widthMm));
   const share = splitShareOf(parent, style);
-  const geometries = present.map((branch) => branchGeometry(style, end, branch.side, branch.section, parentSheetMm, settings, angleDeg, share));
+  const taper = splitTapersOf(parent, style);
+  const geometries = present.map((branch) => branchGeometry(style, end, branch.side, branch.section, parentSheetMm, settings, angleDeg, share, taper));
   const origin = { x: end.leg.end.x, y: end.leg.end.y };
   const d = end.leg.direction;
   const n = legNormal(d);

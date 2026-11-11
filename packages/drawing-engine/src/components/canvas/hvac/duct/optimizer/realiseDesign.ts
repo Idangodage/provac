@@ -555,7 +555,8 @@ export function realiseDesign(ctx: ServiceCtx, model: SizingModel, sized: SizedD
       const style = sizing.splitStyle ?? 'y';
       const plus = end.children.find((child) => child.start.kind === 'split' && child.start.side === 1)?.airflowM3h ?? 0;
       const minus = end.children.find((child) => child.start.kind === 'split' && child.start.side === -1)?.airflowM3h ?? 0;
-      element = ductRunElementWithSpec(element, { ...readDuctRunSpec(element)!, end: splitEnd(style, 90, plus + minus > 0 ? plus / (plus + minus) : null) });
+      // (Its legs taper to their outlets in their bends, where an outlet keeps the main's depth: no transition after.)
+      element = ductRunElementWithSpec(element, { ...readDuctRunSpec(element)!, end: splitEnd(style, 90, plus + minus > 0 ? plus / (plus + minus) : null, true) });
     }
     // Square vaned elbows where the take-offs needed the room, told to the planner by node.
     const squares = bends.filter((bend) => bend.square);

@@ -71,14 +71,14 @@
    }
   },
   "building-put-right": {
-   "digest": "7c1b9f0c1c5abb81b810b73d",
+   "digest": "85908103e5606fd4e7059b4c",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
     "clashes": "4f53cda18c2baa0c0354bb5f",
-    "condensate": "4bf4f4a01b42287aa8a75760",
+    "condensate": "19e5fdb5ef4dbb5cc89b1c8d",
     "coordination": "7781ba77357f822540c0ef60",
-    "ducts": "185cf2d7aeefb04650c3fbc1",
+    "ducts": "96a85071ff53fff27478aed3",
     "issues": "d4cb7e62b9e62037a27d7404",
     "orientation": "827fc6b81faaae7b850d11b0",
     "refrigerant": "d204ac2b9c5050352d97d998",
@@ -94,12 +94,12 @@
      "d5bf9c588931513ceff15a38",
      "fcec73d5d314862ea3fea7fc",
      "5a0361460250429b406ce24e",
-     "443dd123fa93ae67efb2d26e",
-     "4d19597f77993ebe15f99695",
-     "0067cf2566974eddc26dd00a",
-     "6539c78aad130d1b0ebc4712",
-     "ea353ac1a6512cf70d7fe4a6",
-     "5b08106ba52758f09685948b",
+     "870298e0610e9a8e0e91ea54",
+     "9e5a76d845f56e7b8ac45403",
+     "6690b61a5df75f0e98ab06c1",
+     "b3cd0db4f6c6f80c96b256a1",
+     "148147307d35824f9a8f5c8e",
+     "d04faa64910db56c27848b6d",
      "7da0a1837462c07fd48d3060",
      "413ae78789b4973aec4a5996",
      "3762dd77dbdf30859fa98962",
@@ -121,7 +121,7 @@
      "1822deda018396bdc3831457"
     ],
     "ductUnits": [
-     "3f93b2f2cb6ee90a003d21f9",
+     "ca09ad712115a0dfe6b255db",
      "fd3ec100b418404b940035bb",
      "25dacd5a3836190065a8570e"
     ],
@@ -193,24 +193,24 @@
     "refrigerantUpdates": [],
     "condensate": [
      "1a44b4f99144dfe60a2dd5f1",
-     "569018e16bfdcc3909815835",
-     "4907a9389bd49b555c9f0ed9",
-     "73f9276a8e0ff8e0d2fcf473",
-     "2141517f91017b03651cc148",
-     "e16d038b8c08a553363e32be",
-     "622d267cfbedabc9350cb678",
-     "4decef8f6147c17d79fddcf2",
-     "93cb76b22ca022e5cbd0771f",
-     "47856c91112605365edd7d42",
-     "4d68b909da24dd6b0078c59d",
-     "cc726d37e03f87f240b07f71",
-     "f25d7cb783925b44ed3fce39",
-     "7dbb9f2f5e44666846204706"
+     "578bf5e463ee81e58c29d2cd",
+     "438962579170b4bb8bdb4b4a",
+     "d96d7d6b6ac3aa4a1806e42a",
+     "bdd76ef8f01d272d520b9701",
+     "05f1bc2288fb7c952995f7bb",
+     "8194becb8f8ce180b581bd2d",
+     "e903f5d991df94f096df6028",
+     "399e99809530012978b3c4a0",
+     "991477c34f2ba3d783c6c4da",
+     "efc97faf8f71f4ed8e8f56fa",
+     "0a28af832912443293d7ef15",
+     "777648749abcfb9dd48527ab",
+     "545aa3a933dac3a8130c461f"
     ]
    },
    "summary": {
     "ducts": [
-     "DU-1:designed:3857.86",
+     "DU-1:designed:3900.63",
      "DU-2:designed:1947.99",
      "DU-3:designed:1811.90"
     ],

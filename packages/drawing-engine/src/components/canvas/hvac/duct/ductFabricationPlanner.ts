@@ -1644,7 +1644,8 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
       } else if (geometry.share !== null) {
         // Each leg's elbow on its own section, its transition to its outlet, and the splitter between them.
         area = geometry.branches.reduce((total, branch) => total
-          + (branch.elbow ? elbowAreaM2({ ...branch.elbow, style: 'radius', vaneCount: 0 }, branch.leg, sheetOf(heavy), 0) : 0)
+          + (branch.elbow ? elbowAreaM2({ ...branch.elbow, style: 'radius', vaneCount: 0 },
+            branch.taper ? { widthMm: (branch.leg.widthMm + branch.section.widthMm) / 2, heightMm: branch.leg.heightMm } : branch.leg, sheetOf(heavy), 0) : 0)
           + (branch.transition ? transitionAreaM2(branch.transition.from, branch.transition.to, sheetOf(heavy), settings.elbowNeckMm,
             branch.transition.slopeMm, flangeRollEnds(heavy), seamsOf(heavy, true)) : 0), 0)
           + (settings.elbowNeckMm * lastSection.heightMm) / 1e6

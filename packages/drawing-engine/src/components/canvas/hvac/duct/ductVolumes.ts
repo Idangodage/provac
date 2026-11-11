@@ -88,7 +88,11 @@ function splitBoxes(elementId: string, piece: DuctPiece, insulationMm: number): 
   const reach = split.style === 'bullhead' ? split.depthMm : split.neckMm;
   body(split.origin, { x: split.origin.x + split.direction.x * reach, y: split.origin.y + split.direction.y * reach }, widthOf(main));
   for (const branch of split.branches) {
-    if (branch.elbow) {
+    if (branch.elbow && branch.taper) {
+      const wider = Math.max(widthOf(branch.leg), widthOf(branch.section));
+      body(branch.elbow.startPoint, branch.elbow.corner, wider);
+      body(branch.elbow.corner, branch.outlet.point, wider);
+    } else if (branch.elbow) {
       body(branch.elbow.startPoint, branch.elbow.corner, widthOf(branch.leg));
       body(branch.elbow.corner, branch.elbow.endPoint, widthOf(branch.leg));
     } else if (split.style === 'wye') {

@@ -4086,7 +4086,7 @@ All 24: first cost −7.1 % in total, routing time +7.1 % (331 s against 309 s i
 - Their drawing was not available: room 2's grille with the 45° kink came out clean when rebuilt from the picture,
   so that exact case is unproven.
 
-## Runouts that never loop, angled offsets, branches ending in an end cap (11 November 2026)
+## Runouts that never loop, angled offsets, branches ending in an end cap, Y legs sized at the fitting (11 November 2026)
 
 Part 1 of the programme approved on 11 November (`C:\Users\idang\.claude\plans\hvac-routing-quality-fabrication-program.md`;
 order 1, then the pipes' U-bends, then 2, 3, 6, 5). The user re-routed a saved ten-room building: the runouts at the
@@ -4122,8 +4122,28 @@ fed by a round collar (spin-in, damper) on its side through its flexible runout 
 already for a rectangular main with round branches. A square-to-round end stays only for a terminal no such end
 reaches. On a row of four 4 m out: 687 against 712, 20.7 Pa against 29.2.
 
+**A Y's legs sized at the fitting** (`ductBranches.ts` `taperedLegSamples`; the split end's `taperLegs`). A divided-flow
+Y (SMACNA Fig. 2-5) gives each leg its share of the inlet's width (by airflow: equal flows, an 800 main, two 400 legs);
+each leg turned on its radius elbow at that width and a transition inside the fitting then took it to its branch's
+size ("you branch out as 2 of 400 and then reduce or expand"). Set to taper its legs, each leg now reaches its
+outlet's width in its bend: the throat on the arc of the leg as it starts (its centreline radius less half its
+starting width, about the elbow's centre), the heel on a curve the width grows or shrinks along, evenly with the
+turn; its outlet straight after its neck, half the change further on. Where the outlet is shallower than the run (its
+depth changes), the leg keeps its transition. A 90° Y only (a 45° Y junction keeps its legs).
+- Auto route's Ys are made so (`realiseDesign`), and priced so (`sizingModel`: no transition, the bend at the leg's
+  mean width), so the sizing prefers branches at the run's depth. A Y already in a drawing keeps its geometry (its
+  branches start where they did); the flag is on the split end, read with it.
+- Drawn and priced from the same samples: the plan outline and centreline, the 3D sweep (rings widening or narrowing
+  along the bend), the sheet (its elbow at the mean width), the clash body, the card and the BOM ("tapering in their
+  bends to 450×250 + 200×250").
+- Not every split is a Y: on the benchmark's row of four the design splits with a bullhead tee, whose outlets are
+  already the branches' sizes.
+
 ### Verified
 
+- Tapered Y in the app (`duct-ytaper-drawn.mjs`, 6 of 6): a 600×250 main ending in a 60 / 40 Y set to taper, outlets
+  450×250 and 200×250 — legs 360 → 450 and 240 → 200 in their bends, no transition, no error on the main or the
+  branches (plan and Iso close-ups). Tests: ductYSplit 13 (2 new); the duct, checks and 3D suites 944 passed.
 - In the app (`D:\claude-tmp-vrf-check\duct-part1.mjs`, 9 of 9, the project and the setting restored): an FDUM22 and
   four diffusers, the setting chosen, Auto route applied — every diffuser off a round side collar of a capped
   rectangular branch, no planner error (plan and Iso shots); a duct drawn with its runout swung round into a
