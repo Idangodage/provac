@@ -78,8 +78,15 @@ describe('connected equipment elevation profiles', () => {
     elevationPaths: paths.map((path) => ({ ...path, lineKind })),
   }, PROJECT_FALLBACK_RULE_PROFILE).issues.map((issue) => issue.code);
 
-  it('a liquid line is not judged for low points: it carries liquid, the oil comes back in the gas line', () => {
-    expect(validate(buildNetworkElevationPaths(network()), 'liquid')).toEqual([]);
+  it("a liquid line's low point is no oil pocket (the oil comes back in the gas line): it is said as the up and down it is", () => {
+    expect(validate(buildNetworkElevationPaths(network()), 'liquid')).toEqual(['NETWORK_ELEVATION_REVERSAL']);
+    const [issue] = validateVrfNetwork({ ports: [], branches: [], pairs: [], runs: [],
+      elevationPaths: buildNetworkElevationPaths(network()).map((path) => ({ ...path, lineKind: 'liquid' as const })) }, PROJECT_FALLBACK_RULE_PROFILE).issues;
+    expect(issue).toMatchObject({ level: 'advisory', id: 'NETWORK_ELEVATION_REVERSAL:indoor:liquid', fix: { kind: 'reroute-refrigerant' } });
+    expect(issue!.message).toMatch(/liquid path to this unit goes up and down/);
+    // A main above the units is the arrangement for the liquid too.
+    const [path] = buildNetworkElevationPaths(network());
+    expect(validate([{ ...path!, nodePositions: [1200, 2800, 2800, 2550].map((z, index) => ({ x: index * 1000, y: 0, z })) }], 'liquid')).toEqual([]);
   });
 
   it('a main above the units is the arrangement: up from the outdoor unit, along, down to the unit; a rise and fall elsewhere is still said', () => {

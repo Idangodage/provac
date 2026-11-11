@@ -21,6 +21,22 @@ export function getAutoRouteOwnership(element: HvacElement): AutoRouteOwnership 
     && typeof value.signature === 'string' ? value as AutoRouteOwnership : null;
 }
 
+/**
+ * The units of the Auto-routed refrigerant system an element belongs to (one of its pipes or kits, or one of its
+ * units), the outdoor unit first; empty when it belongs to none.
+ */
+export function autoRoutedSystemUnitIds(elements: readonly HvacElement[], elementId: string | undefined): string[] {
+  if (!elementId) return [];
+  const own = elements.find(element => element.id === elementId);
+  let owner = own ? getAutoRouteOwnership(own) : null;
+  for (const element of elements) {
+    if (owner) break;
+    const candidate = getAutoRouteOwnership(element);
+    if (candidate && (candidate.outdoorUnitId === elementId || candidate.indoorUnitIds.includes(elementId))) owner = candidate;
+  }
+  return owner ? [owner.outdoorUnitId, ...owner.indoorUnitIds] : [];
+}
+
 /** Preserve the version-one fingerprint so existing saved networks remain recognizable. */
 export function autoRouteElementSignature(element: HvacElement): string {
   return ownedElementSignature(element, 'autoRouteNetwork');

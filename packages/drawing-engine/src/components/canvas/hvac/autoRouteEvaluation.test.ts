@@ -4,7 +4,7 @@ import type { Wall } from '../../../types';
 import { createEmptyVrfPipingDocument, type VrfPipingDocument, type Vec3 } from '../../../vrf/domain/types';
 import { PROJECT_FALLBACK_RULE_PROFILE, type ManufacturerRuleProfile, type RuleValue } from '../../../vrf/rules/rule-profile';
 
-import { effectiveAutoRouteSettings, evaluateAutoRouteDocument, type AutoRouteCostRates } from './autoRouteEvaluation';
+import { effectiveAutoRouteSettings, evaluateAutoRouteDocument, planUturns, type AutoRouteCostRates } from './autoRouteEvaluation';
 import { DEFAULT_PIPE_ROUTING_SETTINGS } from './pipeRoutingSettings';
 
 const verified = (value: number): RuleValue<number> => ({ value, verified: true, source: 'manufacturer-model', sourceReference: 'test-profile' });
@@ -308,5 +308,22 @@ describe('complete automatic route engineering evaluation', () => {
     expect(effective.defaultUnitClearanceMm).toBe(250);
     expect(effective.bendRadiusFactor).toBeGreaterThanOrEqual(150 / 60.325);
     expect(settings).toEqual(original);
+  });
+});
+
+describe('a U in plan (counted in the metrics)', () => {
+  const at = (...xy: Array<[number, number]>) => xy.map(([x, y]) => ({ x, y }));
+  it('a run heading back the way it came within 2 m is one U; further on, or a side step, is none', () => {
+    expect(planUturns(at([0, 0], [3000, 0], [3000, 500], [2000, 500]))).toBe(1);
+    expect(planUturns(at([0, 0], [3000, 0], [3000, 2500], [2000, 2500]))).toBe(0);
+    expect(planUturns(at([0, 0], [3000, 0], [3000, 15], [6000, 15]))).toBe(0);
+    // Round bends, sampled: still one U.
+    const arc = Array.from({ length: 13 }, (_, index) => {
+      const angle = -Math.PI / 2 + (index / 12) * Math.PI;
+      return [3000 + 300 * Math.cos(angle), 300 + 300 * Math.sin(angle)] as [number, number];
+    });
+    expect(planUturns(at([0, 0], ...arc, [2000, 600]))).toBe(1);
+    // Two loops, two Us.
+    expect(planUturns(at([0, 0], [1000, 0], [1000, 400], [500, 400], [500, 800], [1500, 800]))).toBe(2);
   });
 });

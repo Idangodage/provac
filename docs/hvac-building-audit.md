@@ -141,3 +141,54 @@ the unit (point 2).
 - **Duct hangers** (`DU_SUPPORT_RULE`, 22 warnings after Auto route): no clear hanger spot within
   SMACNA's reach of some runout elbows and run ends. main's checker gives 19 on the same layout: it
   comes with the short runouts to the diffusers, not with this work.
+
+## The liquid's dips (11 November 2026)
+
+The user, after re-routing a 10-room building: "many U pipe network ... avoid unnecessary U pipe ... it may cause
+oil deposit". Their drawing is lost; a corridor building laid out like their screenshots stands in for it (five rooms
+each side of a 2 m corridor, an FDT28 in each, the FDC280 outside the corridor's end). Side by side on one level the
+liquid dips 125 mm under the gas at every branch station (four elbows each): the liquid path to the furthest unit
+goes up and down 11 times, and 52 of the 74 level-change elbows are these dips. The gas never dips.
+
+**Why they stay on one level.** The mains run just under the slab (2815 mm there), the cassettes' tops are at 2672.
+At each branch station the branch of one line has to reach the far side of the other main. It cannot go over it (the
+slab), and under it there is no height to travel to its unit (it would meet the units, so it would have to rise again:
+a U in the branch, and in the gas an oil trap). So the liquid dips under the gas where the branch crosses, once per
+station; the gas stays level. That is the least possible in such a void, and today's layout already is it.
+
+Tried, measured and not kept:
+- *The liquid just under the gas all along* (140 mm, then 95): on the corridor no U at all (level-change elbows 74 ->
+  44, 143.8 -> 141.3 m, 90 -> 70 s), but the pair is 215 mm tall against 70: on the golden buildings (500 mm void,
+  diffuser boxes about 300 mm, ducts) it has to go round what the one-level pair passes over, side by side fails, and
+  the pair is stacked below the ceiling (16 to 97 m in the rooms). Kept as a choice (below), not the default.
+- *One level, the far branch dropping under the mains to its unit*: under the mains it is below the units' tops.
+- *The liquid kit turned outward for a unit on the gas side* (its main level, its branch dipping under both mains): the
+  step after the kit's 300 mm straight needs a 500 mm straight, which runs into the next station; in the corridor no
+  such station survived as built.
+- *Pricing each up-and-down (either line) and each U in plan in the network score*: Auto route then preferred a pair
+  stacked below the ceiling (cassettes-6 went drainage-first, 29.7 m below the ceiling).
+
+What changed:
+- **The checks name every one.** "Pipe goes up and down" and "Path goes up and down" now cover the liquid line (a
+  liquid's low point is an up and down there, never an oil pocket), each with a Fix: Auto route the system again
+  (its units selected, preview first; `reroute-refrigerant`).
+- **A side-by-side network Auto route is growing keeps its level.** A kit proposal that failed at a station retried
+  "the next corridor", which re-levelled the whole growing network into a stacked pair; one below the ceiling could
+  then win. Now that recovery finds no other corridor (`networkPipeLevels.ts`, growingFlat), and the proposal no
+  longer retries at all on such a network.
+- **Route defaults, "Side by side, liquid lower: no dips (deeper void)"**
+  (`pairArrangement: 'liquid-under'`, `sideBySideLiquidOffsetMm`): each line on one level all along, the liquid the
+  insulated radii and 75 mm under the gas; a branch of either passes over or under the other line with nothing
+  stepping. For voids with room over what is below (about 150 mm more than one level). Where it cannot reach every
+  unit, Auto route says so, stacks the pair, and points to one level.
+- **Plan U's counted** (`planUturns`, metrics `planUturnCount`; not priced: a branch leaving its kit's outlet back
+  towards its unit is one).
+
+Verified (11 November): unit tests for the checks, the level planner (a growing pair keeps its level; the pair with the
+liquid lower kept and pinned), Auto route with the liquid lower (a void with room: no up and down, nothing touching)
+and the plan-U count; HVAC, VRF rules and live-check suites 2732 passed. Golden master: the six refrigerant buildings
+give the same networks as before (pipes, bends, risers, kits, drains, clashes), re-recorded for the new count and two
+fewer candidates tried on building-as-drawn and mixed-3x3-c6. In the app (`D:\claude-tmp-vrf-check\pipe-no-u.mjs`,
+10/10): the corridor building on one level, every unit side by side, the gas never up and down, the checks naming the
+liquid's dips with the Fix (which starts Auto route on the system); then Route defaults "Side by side, liquid lower":
+gas 2835, liquid 2690, every unit, no path up and down, the checks naming none; Auto route about 19 s each.

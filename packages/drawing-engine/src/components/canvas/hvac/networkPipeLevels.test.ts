@@ -8,6 +8,7 @@ import {
   corridorUnder,
   isNetworkLevelPlanCurrent,
   planNetworkPipeLevels,
+  sideBySideLiquidOffsetMm,
 } from './networkPipeLevels';
 import { normalizePipeRouteNodes3d, type PipeRouteNode3D } from './pipeRoute3d';
 import { DEFAULT_PIPE_ROUTING_SETTINGS } from './pipeRoutingSettings';
@@ -415,5 +416,41 @@ describe('a corridor under the ducts', () => {
     // Too close together for the pair: no other corridor is taken instead.
     const tooClose = planNetworkPipeLevels(scene, { ...base, corridor: { gas: 2300, liquid: 2290 } });
     expect(tooClose.feasible).toBe(false);
+  });
+});
+
+describe('a side-by-side pair keeps its levels (11 November 2026)', () => {
+  const base = { gasHostId: 'gas', liquidHostId: 'liquid', startBundle: bundle, gasHostElevationMm: 2700, liquidHostElevationMm: 2550, settings };
+  const scene = [pipe('gas', 'gas', 2700), pipe('liquid', 'liquid', 2550)];
+  const established = (corridor: { gas: number; liquid: number; sideBySide?: boolean }) =>
+    withUpdates(scene, applyNetworkPipeLevels(scene, planNetworkPipeLevels(scene, { ...base, corridor })).elements);
+
+  it("on one level while Auto route grows it: what joins plans at it, and a recovery ruling it out finds no other", () => {
+    const growing = established({ gas: 2700, liquid: 2700 });
+    expect(growing.every((element) => (element.properties.networkLevelPlan as { flatPending?: boolean }).flatPending)).toBe(true);
+    expect(planNetworkPipeLevels(growing, base)).toMatchObject({ feasible: true, gasElevationMm: 2700, liquidElevationMm: 2700 });
+    // Searched, a stacked corridor would be taken: the whole main is never moved for one joint while it grows.
+    const excluded = planNetworkPipeLevels(growing, { ...base, excludedLevels: [{ gas: 2700, liquid: 2700 }] });
+    expect(excluded.feasible).toBe(false);
+    expect(excluded.issues.join(' ')).toMatch(/keeps its level \(2700 mm\)/);
+  });
+
+  it('with the liquid under the gas: its offset is the insulated radii and the clear gap a crossing keeps, up to 5 mm', () => {
+    // 15.88 and 9.53 mm with 25.4 mm insulation: 33.34 + 30.16 + 75 = 138.5; 19.05: 34.93 + 30.16 + 75 = 140.1.
+    expect(sideBySideLiquidOffsetMm(15.875, 9.525, settings)).toBe(140);
+    expect(sideBySideLiquidOffsetMm(19.05, 9.525, settings)).toBe(145);
+  });
+
+  it('with the liquid under the gas: each line level all along, kept whatever joins it, never re-levelled', () => {
+    const offset = established({ gas: 2700, liquid: 2550, sideBySide: true });
+    for (const element of offset) {
+      expect((element.properties.networkLevelPlan as { arrangement: string }).arrangement).toBe('side-by-side');
+      const levels = new Set(normalizePipeRouteNodes3d(element.properties.routeNodes3d).map(node => Math.round(node.z)));
+      expect([...levels]).toEqual([element.properties.lineKind === 'gas' ? 2700 : 2550]);
+    }
+    expect(planNetworkPipeLevels(offset, base)).toMatchObject({ feasible: true, gasElevationMm: 2700, liquidElevationMm: 2550, sideBySide: true });
+    const excluded = planNetworkPipeLevels(offset, { ...base, excludedLevels: [{ gas: 2700, liquid: 2550 }] });
+    expect(excluded.feasible).toBe(false);
+    expect(excluded.issues.join(' ')).toMatch(/keeps its levels \(gas 2700 mm, liquid 2550 mm\)/);
   });
 });

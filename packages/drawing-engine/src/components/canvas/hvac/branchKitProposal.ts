@@ -1061,9 +1061,10 @@ export function proposeBranchKit(
     // A failed takeoff is feedback to the level planner. Try the bounded set of
     // alternative corridors at this exact station before moving the fitting.
     for (let attempt = 0; attempt < 3; attempt += 1) {
+      // (A side-by-side network Auto route still grows keeps its level: no other corridor to try.)
       if (!candidate || candidate.validity !== 'invalid'
         || candidate.failureReason === 'station' || !candidate.failureReason
-        || !candidate.levelPlan?.feasible) break;
+        || !candidate.levelPlan?.feasible || candidate.levelPlan.flatPending) break;
       failedLevels.push({
         gas: candidate.levelPlan.gasElevationMm,
         liquid: candidate.levelPlan.liquidElevationMm,

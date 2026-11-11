@@ -12,7 +12,7 @@ function result(): UnifiedAutoRouteResult {
       metrics: {
         pipeLengthMm: 10000, gasLengthMm: 5000, liquidLengthMm: 5000, networkLengthMm: 5000,
         maxPathLengthMm: 5000, maxEquivalentPathLengthMm: null, bendCount: 4, branchPairCount: 1,
-        riserCount: 1, verticalTravelMm: 1000, elevationReversalCount: 0, connectedIndoorCount: 1,
+        riserCount: 1, verticalTravelMm: 1000, elevationReversalCount: 0, planUturnCount: 0, connectedIndoorCount: 1,
         estimatedCost: 100, currency: 'EUR', relativeCostIndex: 20, wallCrossingCount: 0, totalCapacityIndex: null,
       },
     },

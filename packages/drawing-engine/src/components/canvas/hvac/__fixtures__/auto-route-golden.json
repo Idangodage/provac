@@ -2,7 +2,7 @@
  "note": "Fingerprints of Auto route on the benchmark set (autoRouteCorpus.golden.test.ts). Re-record only for a deliberate change of answers.",
  "cases": {
   "cassettes-4": {
-   "digest": "a2f48c0757e36665c4eb04a6",
+   "digest": "a32496425c0e121f739002ab",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
@@ -12,7 +12,7 @@
     "ducts": "74234e98afe7498fb5daf1f3",
     "issues": "e9e8766fca52f7effdf0c317",
     "orientation": "bb6618aedab710cced5195e8",
-    "refrigerant": "8f2b30577df516fe0d68a5dd",
+    "refrigerant": "5eeacd9b679639eb4a30a7f9",
     "refrigerantBelowCeilingMm": "5feceb66ffc86f38d952786c",
     "services": "f4bee9a93c4c170ebd433a71"
    },
@@ -71,7 +71,7 @@
    }
   },
   "building-put-right": {
-   "digest": "85908103e5606fd4e7059b4c",
+   "digest": "82387a1809b1b0bc8d7f1851",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
@@ -81,7 +81,7 @@
     "ducts": "96a85071ff53fff27478aed3",
     "issues": "d4cb7e62b9e62037a27d7404",
     "orientation": "827fc6b81faaae7b850d11b0",
-    "refrigerant": "d204ac2b9c5050352d97d998",
+    "refrigerant": "cc4e00405a95f441776cef11",
     "refrigerantBelowCeilingMm": "2c55de6612f7a376141d5aa8",
     "services": "b9323bbc53c68fd672f38b1c"
    },
@@ -229,7 +229,7 @@
    }
   },
   "building-as-drawn": {
-   "digest": "1d9c2edfe7ddd24b6c8eeafb",
+   "digest": "d02c2650d28e46ae42586555",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "2f91594847e6de3ab6557fef",
@@ -239,7 +239,7 @@
     "ducts": "0b71dab79d7a6940db20e04d",
     "issues": "ef744387f74c9191da07cb9a",
     "orientation": "2cf237d2909441ef0039c79c",
-    "refrigerant": "bbb003872db2e71e79df8ddc",
+    "refrigerant": "31e1cc5872e1569e77f3dd04",
     "refrigerantBelowCeilingMm": "5feceb66ffc86f38d952786c",
     "services": "b9323bbc53c68fd672f38b1c"
    },
@@ -339,7 +339,7 @@
     "refrigerantScores": [
      672.02966683794
     ],
-    "refrigerantCandidates": 202,
+    "refrigerantCandidates": 200,
     "drains": "7/7",
     "drainElements": 14,
     "clashes": 0,
@@ -348,7 +348,7 @@
    }
   },
   "cassettes-6": {
-   "digest": "fd158c2d0116fafedebfd00c",
+   "digest": "85728294802076c9687868f2",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
@@ -358,7 +358,7 @@
     "ducts": "74234e98afe7498fb5daf1f3",
     "issues": "ab713d75e5cf6f08af4e9cd3",
     "orientation": "71b95f97d2714730999c476a",
-    "refrigerant": "4c1691a24af6347805405466",
+    "refrigerant": "e256ccaf4e8cb4c6fd270b57",
     "refrigerantBelowCeilingMm": "5feceb66ffc86f38d952786c",
     "services": "f4bee9a93c4c170ebd433a71"
    },
@@ -597,7 +597,7 @@
    }
   },
   "mixed-2x3-c4": {
-   "digest": "ff35cb579f082c151e0dff7a",
+   "digest": "6753e7f3df825aafa29c0444",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
@@ -607,7 +607,7 @@
     "ducts": "e67648e243d603d79078481a",
     "issues": "0a7145b6baaa30887ae36a3b",
     "orientation": "44e84b4151e0f6d332e52786",
-    "refrigerant": "88212b4edf4abf69f107221b",
+    "refrigerant": "4c494f8fa71e2ba6e024fcc3",
     "refrigerantBelowCeilingMm": "5feceb66ffc86f38d952786c",
     "services": "b9323bbc53c68fd672f38b1c"
    },
@@ -726,7 +726,7 @@
    }
   },
   "mixed-3x3-c6": {
-   "digest": "aee295ce0952e11a887333d3",
+   "digest": "557ab320e9cd428e6c7d2f85",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
@@ -736,7 +736,7 @@
     "ducts": "d2368f7edc89b1d8c333cfbd",
     "issues": "0937a28be4707dfeba696a0e",
     "orientation": "edf3e0cbf9b0f81db0f3de4d",
-    "refrigerant": "0130a6c46e28897c90c68d15",
+    "refrigerant": "74c62fdf627133da71886381",
     "refrigerantBelowCeilingMm": "5feceb66ffc86f38d952786c",
     "services": "b9323bbc53c68fd672f38b1c"
    },
@@ -890,7 +890,7 @@
     "refrigerantScores": [
      759.3040801025954
     ],
-    "refrigerantCandidates": 227,
+    "refrigerantCandidates": 225,
     "drains": "9/9",
     "drainElements": 18,
     "clashes": 0,

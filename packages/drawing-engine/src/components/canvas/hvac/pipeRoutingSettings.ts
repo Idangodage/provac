@@ -112,8 +112,12 @@ export interface PipeRoutingSettings {
   connectionRatioMaxPercent: number;
   /** Auto route may turn 4-way cassettes (quarter turns on their centre) for shorter pipe and drain runs. */
   autoTurnCassettes: boolean;
-  /** How Auto route lays a gas and liquid pair: side by side on one level (stacked where that cannot reach every unit), or stacked. */
-  pairArrangement: 'side-by-side' | 'stacked';
+  /**
+   * How Auto route lays a gas and liquid pair: side by side on one level (the liquid dips under the gas where a branch
+   * crosses it), side by side with the liquid just under the gas all along (no dips; the pair takes about 150 mm more of
+   * the void: for voids with room over what is below), or stacked. Stacked where a side-by-side pair cannot reach every unit.
+   */
+  pairArrangement: 'side-by-side' | 'liquid-under' | 'stacked';
   /** Clear space kept in front of a cassette's connection side when Auto route turns it (practice). */
   cassetteConnectionClearanceMm: number;
   /** Auto route turns a cassette only when that saves at least this much approach … */
@@ -202,7 +206,7 @@ export function resolvePipeRoutingSettings(
         return;
       }
       if (key === "pairArrangement") {
-        if (value === 'side-by-side' || value === 'stacked') merged.pairArrangement = value;
+        if (value === 'side-by-side' || value === 'liquid-under' || value === 'stacked') merged.pairArrangement = value;
         return;
       }
       if (key === "autoTurnCassettes") {

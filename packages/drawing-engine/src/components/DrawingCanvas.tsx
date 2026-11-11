@@ -166,6 +166,7 @@ import { seatUnitsCommand } from "./canvas/hvac/move/seatUnits";
 import { cancelTurnRedesign, redesignAfterTurn, turnedBy, turnRedesignNote, useTurnRedesignStore } from "./canvas/hvac/move/turnRedesignController";
 import { resolvePipeEditFrame } from "./canvas/hvac/pipeEditGeometry";
 import { buildPipeModelEdit, editablePipeNodes, isEditablePipe, pipeDesignSkeleton } from "./canvas/hvac/pipeEditModel";
+import { autoRoutedSystemUnitIds } from "./canvas/hvac/pipeEditRetention";
 import { analysePipeEnvironment, describePipeEnvironment } from "./canvas/hvac/pipeEnvironment";
 import type { PipeDrawingPlane } from "./canvas/hvac/pipePointerProjection";
 import {
@@ -3037,6 +3038,15 @@ export function DrawingCanvas({
       if (issue.fix?.kind === "regenerate-condensate") {
         // Condensate fixes re-run the generator; the user reviews and applies.
         runAutoRoute({ services: { gas: false, liquid: false, condensate: true }, scope: "drawing", profile: vrfRuleProfile });
+        return;
+      }
+      if (issue.fix?.kind === "reroute-refrigerant") {
+        // Auto route the pipe's system again (its units selected; all of them when it is no Auto-routed one): the
+        // user reviews the preview and applies it, one undo.
+        const state = useSmartDrawingStore.getState();
+        const unitIds = autoRoutedSystemUnitIds(state.hvacElements, issue.entityId);
+        if (unitIds.length) state.setSelectedIds(unitIds);
+        runAutoRoute({ services: { gas: true, liquid: true, condensate: false }, scope: unitIds.length ? "selection" : "drawing", profile: vrfRuleProfile });
         return;
       }
       if (issue.fix?.kind === "raise-walls-to-soffit") {

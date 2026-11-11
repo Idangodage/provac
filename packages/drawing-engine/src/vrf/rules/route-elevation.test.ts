@@ -86,6 +86,18 @@ describe('route elevation screening', () => {
     ]));
   });
 
+  it("a liquid line's up and down is said, never as an oil pocket, with its system re-routed as the fix", () => {
+    const issues = report(run([2815, 2690, 2690, 2815], { id: 'liquid', systemType: 'refrigerant-liquid', lineKind: 'liquid', diameterMm: 9.52 })).issues;
+    expect(issues.some((issue) => issue.code === 'ELEVATION_LOW_POCKET')).toBe(false);
+    expect(issues.find((issue) => issue.code === 'ELEVATION_REVERSAL')).toMatchObject({
+      level: 'advisory', entityId: 'liquid', fix: { kind: 'reroute-refrigerant' },
+      message: expect.stringMatching(/liquid line goes up and down 1 time/),
+    });
+    // Level all along: nothing.
+    expect(report(run([2690, 2690, 2690], { id: 'liquid', systemType: 'refrigerant-liquid', lineKind: 'liquid', diameterMm: 9.52 })).issues
+      .some((issue) => issue.code.startsWith('ELEVATION_'))).toBe(false);
+  });
+
   it('keeps an explicit engineering sag flag distinct from geometric screening and excludes drains', () => {
     expect(report(run([2600, 2300, 2600], { hasSagPocket: true })).issues).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: 'NO_SAG_TRAP', level: 'error' }),

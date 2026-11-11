@@ -55,6 +55,12 @@ export interface NetworkPipeLevelPlan extends NetworkLevelSummary {
   deferRiserTurnOptimization?: boolean;
   /** Gas and liquid at one level (side by side), Auto route still growing the network: the liquid's dips come when it is grown. */
   flatPending?: boolean;
+  /**
+   * Side by side with the liquid just under the gas all along (pairArrangement 'liquid-under', sideBySideLiquidOffsetMm):
+   * each line on one level, a branch of either passing over or under the other line with no step. Its levels are kept
+   * whatever joins it; each unit's connection steps right after its stub.
+   */
+  sideBySide?: boolean;
   lockedRoutes: Array<{ sourceIds: string[]; service: Service; nodes: PipeRouteNode3D[] }>;
 }
 
@@ -254,8 +260,11 @@ export interface NetworkPipeLevelOptions {
   /** Layouts whose new branch approach failed; try the next feasible corridor. */
   excludedLevels?: Array<{ gas: number; liquid: number }>;
   deferRiserTurnOptimization?: boolean;
-  /** The corridor to use instead of searching for one (see corridorUnder); it must still fit. Both at one level: side by side (pairDips.ts). */
-  corridor?: { gas: number; liquid: number };
+  /**
+   * The corridor to use instead of searching for one (see corridorUnder); it must still fit. Both at one level: side by
+   * side (pairDips.ts). `sideBySide`: side by side with the liquid its offset under the gas (sideBySideLiquidOffsetMm).
+   */
+  corridor?: { gas: number; liquid: number; sideBySide?: boolean };
 }
 
 const levelPlanCache = new WeakMap<HvacElement[], Map<string, NetworkPipeLevelPlan>>();
@@ -401,18 +410,36 @@ function computeNetworkPipeLevels(scene: HvacElement[], options: NetworkPipeLeve
   const asked = options.corridor && Math.abs(options.corridor.gas - options.corridor.liquid) <= EPS ? options.corridor.gas : null;
   const establishedFlat = !options.corridor && finite(metadata.gasElevationMm) && finite(metadata.liquidElevationMm)
     && Math.abs(metadata.gasElevationMm - metadata.liquidElevationMm) <= EPS ? metadata.gasElevationMm : null;
-  // (An established one that cannot take this unit at its level is levelled again from the usual, stacked, candidates.)
+  // (An established one that cannot take this unit at its level is levelled again from the usual, stacked, candidates.
+  // Not while Auto route still grows it: a unit that cannot join there is not served by moving the whole main, and a
+  // recovery ruling the level out finds no other; Auto route stacks the whole pair instead where side by side cannot
+  // serve every unit.)
+  const growingFlat = !options.corridor && establishedFlat !== null
+    && scope.some(element => record(element.properties.networkLevelPlan).flatPending === true);
+  // Side by side with the liquid under the gas, asked for or the one this network has: kept as it is, as strictly.
+  const askedOffset = options.corridor?.sideBySide === true && Math.abs(options.corridor.gas - options.corridor.liquid) > EPS;
+  const establishedOffset = !options.corridor && metadata.arrangement === 'side-by-side' && finite(metadata.gasElevationMm)
+    && finite(metadata.liquidElevationMm) && Math.abs(metadata.gasElevationMm - metadata.liquidElevationMm) > EPS
+    ? { gas: metadata.gasElevationMm, liquid: metadata.liquidElevationMm } : null;
   const flatLevel = asked ?? (establishedFlat !== null && !excluded(establishedFlat, establishedFlat)
     && admissible(establishedFlat, 'gas') && admissible(establishedFlat, 'liquid') ? establishedFlat : null);
   if (options.corridor) {
     candidates.length = 0;
     preferExisting(options.corridor.gas, options.corridor.liquid, flatLevel !== null);
+  } else if (growingFlat) {
+    candidates.length = 0;
+    preferExisting(establishedFlat, establishedFlat, true);
+  } else if (establishedOffset) {
+    candidates.length = 0;
+    preferExisting(establishedOffset.gas, establishedOffset.liquid);
   } else if (flatLevel !== null) {
     candidates.length = 0;
     preferExisting(flatLevel, flatLevel, true);
   }
   let best = candidates[0] ?? null;
-  if (!best) issues.push('The required insulated service separation does not fit the available levels and authored/locked routes. Review the network corridor instead of adding local offsets.');
+  if (!best && growingFlat) issues.push(`Side by side the pair keeps its level (${Math.round(establishedFlat)} mm): this connection cannot join it there.`);
+  else if (!best && establishedOffset) issues.push(`Side by side the pair keeps its levels (gas ${Math.round(establishedOffset.gas)} mm, liquid ${Math.round(establishedOffset.liquid)} mm): this connection cannot join it there.`);
+  else if (!best) issues.push('The required insulated service separation does not fit the available levels and authored/locked routes. Review the network corridor instead of adding local offsets.');
   if (entries.some(entry => entry.locked)) notes.push('Authored risers, explicit offsets and locked routes retain their geometry.');
   if (!outdoorCount) notes.push('Outdoor connection is unresolved; level planning uses connected equipment only.');
   const plan: NetworkPipeLevelPlan = {
@@ -420,7 +447,8 @@ function computeNetworkPipeLevels(scene: HvacElement[], options: NetworkPipeLeve
     feasible: issues.length === 0, issues, notes, settings,
     deferRiserTurnOptimization: options.deferRiserTurnOptimization
       ?? scope.some(element => record(element.properties.networkLevelPlan).deferRiserTurnOptimization === true),
-    ...(asked !== null || (flatLevel !== null && scope.some(element => record(element.properties.networkLevelPlan).flatPending === true)) ? { flatPending: true } : {}),
+    ...(asked !== null || growingFlat || (flatLevel !== null && scope.some(element => record(element.properties.networkLevelPlan).flatPending === true)) ? { flatPending: true } : {}),
+    ...(askedOffset || establishedOffset ? { sideBySide: true } : {}),
     gasElevationMm: best?.gas ?? options.gasHostElevationMm,
     liquidElevationMm: best?.liquid ?? options.liquidHostElevationMm,
     clearGapMm: best ? Math.abs(best.gas - best.liquid) - gasRadius - liquidRadius : 0,
@@ -808,9 +836,12 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
   // later (its envelope in the clash check) is reused too. The variant holds everything the levelled pipe reads.
   const session = activeRoutingSession();
   const settingsKey = session ? `${session.contentKey(plan.settings)}|${session.contentKey(getActivePipeRoutingSettings())}` : '';
-  const sideBySide = Math.abs(plan.gasElevationMm - plan.liquidElevationMm) <= EPS;
-  // Side by side, both lines step at one station: each takes the larger line's bend room.
-  const pairExtent = sideBySide ? Math.max(1, ...[...entries.values()].map(entry => riserBendExtentMm(entry.radius, plan.settings, entry.socketPipeDiameterMm, entry.minimumBendRadiusMm))) : undefined;
+  // One level: side by side, its liquid dipped at the tees (below). With the liquid under the gas, side by side too.
+  const flat = Math.abs(plan.gasElevationMm - plan.liquidElevationMm) <= EPS;
+  const sideBySide = flat || plan.sideBySide === true;
+  // Side by side, each unit's connection steps right after its stub. On one level both lines step at one station: each
+  // takes the larger line's bend room. (The liquid under the gas rises less: it keeps its own.)
+  const pairExtent = flat ? Math.max(1, ...[...entries.values()].map(entry => riserBendExtentMm(entry.radius, plan.settings, entry.socketPipeDiameterMm, entry.minimumBendRadiusMm))) : undefined;
   for (const element of elements) {
     const entry = entries.get(element.id);
     if (entry?.locked) continue;
@@ -824,7 +855,8 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
       const level = (): { element?: HvacElement; issue?: string } => {
         const built = buildNetworkLevelRoute(entry.routePoints, corridor, { start, end, radiusMm: entry.radius, settings: plan.settings,
           pipeDiameterMm: entry.socketPipeDiameterMm, minimumBendRadiusMm: entry.minimumBendRadiusMm, preferCornerRisers,
-          deferRiserTurnOptimization: plan.deferRiserTurnOptimization, ...(pairExtent !== undefined ? { riserExtentMm: pairExtent, risersAtUnits: true } : {}) });
+          deferRiserTurnOptimization: plan.deferRiserTurnOptimization, ...(sideBySide ? { risersAtUnits: true } : {}),
+          ...(pairExtent !== undefined ? { riserExtentMm: pairExtent } : {}) });
         if (built.issue) return { issue: `${element.label || entry.service}: ${built.issue}` };
         const min = Math.min(...built.nodes.map(node => node.z)); const max = Math.max(...built.nodes.map(node => node.z));
         return { element: { ...element, elevation: min - entry.radius, height: max - min + entry.radius * 2,
@@ -838,7 +870,8 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
       };
       const levelled = session ? session.memo(LEVELLED_PIPES, element, [session.identity(entry), plan.id, num(corridor),
         num(plan.gasElevationMm), num(plan.liquidElevationMm), num(plan.clearGapMm), num(start?.elevationMm), num(end?.elevationMm),
-        String(preferCornerRisers), plan.deferRiserTurnOptimization ? 'defer' : '', plan.flatPending ? 'flat' : '', num(pairExtent), settingsKey].join('|'), level) : level();
+        String(preferCornerRisers), plan.deferRiserTurnOptimization ? 'defer' : '', plan.flatPending ? 'flat' : '', num(pairExtent),
+        sideBySide ? 'side' : '', settingsKey].join('|'), level) : level();
       if (levelled.issue) { issues.push(levelled.issue); continue; }
       result.push(levelled.element!);
     } else if (element.type === 'refrigerant-branch-kit' && element.properties.networkLevelLocked !== true) {
@@ -849,9 +882,20 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
       result.push(session ? session.memo(LEVELLED_KITS, element, num(corridor), level) : level());
     }
   }
-  // A side-by-side network already grown (an edit after Auto route): its dips, re-made for these levels.
-  if (sideBySide && !plan.flatPending && !issues.length) return { elements: settleSideBySide(result, plan.settings, plan.gasElevationMm), issues };
+  // A one-level side-by-side network already grown (an edit after Auto route): its dips, re-made for these levels.
+  if (flat && !plan.flatPending && !issues.length) return { elements: settleSideBySide(result, plan.settings, plan.gasElevationMm), issues };
   return { elements: result, issues };
+}
+
+/**
+ * How far under its gas a side-by-side pair's liquid runs, all along, with pairArrangement 'liquid-under' (mm, up to the
+ * next 5): the planner's separation of two levels (the insulated radii and the clear gap a crossing keeps,
+ * zOffsetClearanceMm), so a branch of either line passes over or under the other with nothing stepping.
+ */
+export function sideBySideLiquidOffsetMm(gasPipeMm: number, liquidPipeMm: number, settings: PipeRoutingSettings): number {
+  const gasRadius = (gasPipeMm + INSULATION_BOTH_SIDES_MM) / 2;
+  const liquidRadius = (liquidPipeMm + INSULATION_BOTH_SIDES_MM) / 2;
+  return Math.ceil((gasRadius + liquidRadius + Math.max(0, settings.defaultPipeGapMm, settings.zOffsetClearanceMm)) / 5) * 5;
 }
 
 /** How far a side-by-side pair's liquid dips under its gas: clear of it, and deep enough for two full bends (mm, to 5). */

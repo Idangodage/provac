@@ -187,9 +187,10 @@ export function PipeRoutingToolbar(props: PipeRoutingToolbarProps) {
           <label className="flex items-center justify-between gap-4 text-xs text-slate-600">
             Auto route lays the pair
             <select aria-label="Pair arrangement" value={settings.pairArrangement}
-              onChange={event => setSettings({ pairArrangement: event.target.value as 'side-by-side' | 'stacked' })}
+              onChange={event => setSettings({ pairArrangement: event.target.value as 'side-by-side' | 'liquid-under' | 'stacked' })}
               className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-slate-800">
               <option value="side-by-side">Side by side, in the void</option>
+              <option value="liquid-under">Side by side, liquid lower: no dips (deeper void)</option>
               <option value="stacked">Stacked, gas over liquid</option>
             </select>
           </label>

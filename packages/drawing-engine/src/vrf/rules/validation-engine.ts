@@ -31,7 +31,9 @@ export type VrfValidationFix =
   /** A roof, slab or ceiling to change: open Building → Roof, slab & ceiling. */
   | { kind: 'open-building-panel' }
   /** A unit's ducts reaching a terminal by doubling back: re-design them with Auto duct (one undo). */
-  | { kind: 'redesign-unit-ducts'; unitId: string };
+  | { kind: 'redesign-unit-ducts'; unitId: string }
+  /** A refrigerant line going up and down: Auto route its system again (preview, then apply). */
+  | { kind: 'reroute-refrigerant' };
 
 /**
  * A path that only rises and then falls: up from one unit to the main, along it, down to the other. A main run
@@ -304,9 +306,11 @@ function validateRun(run: ValidationRunInput, profile: ManufacturerRuleProfile):
   // Geometry is a review signal, not proof that a manufacturer-required trap
   // is invalid. Never offer a one-click deletion of an intentional rise/drop.
   const elevation = analyzeRouteElevation(run.nodePositions);
-  // The oil comes back in the gas line: a low point or a dip in a liquid line holds liquid, which it carries anyway
-  // (a side-by-side pair's liquid dips under the gas on purpose).
+  // The oil comes back in the gas line: a low point in it is a pocket. A liquid line carries its oil with the liquid, so
+  // a low point there is an up and down: where it passes under the gas at a branch (side by side on one level) it is
+  // needed, anywhere else it is four needless elbows.
   const carriesOil = lineKind !== 'drain' && lineKind !== 'liquid';
+  const upAndDown = lineKind !== 'drain' && !run.hasSagPocket && elevation.elevationReversals > 0;
   if (carriesOil && !run.hasSagPocket && elevation.lowPockets.length > 0) {
     const deepest = Math.max(...elevation.lowPockets.map((pocket) => pocket.depthMm));
     issues.push(makeIssue(
@@ -316,13 +320,18 @@ function validateRun(run: ValidationRunInput, profile: ManufacturerRuleProfile):
       run.id,
       'Review the complete outdoor-to-indoor elevation profile and selected manufacturer oil-return requirements. Geometry alone does not establish oil retention; retain any required trap.',
     ));
-  } else if (carriesOil && !run.hasSagPocket && elevation.elevationReversals > 0) {
+  } else if (upAndDown) {
     issues.push(makeIssue(
       'ELEVATION_REVERSAL',
       'advisory',
-      `Route changes vertical direction ${elevation.elevationReversals} time(s), adding ${elevation.excessVerticalTravelMm.toFixed(0)} mm of vertical travel.`,
+      lineKind === 'liquid'
+        ? `The liquid line goes up and down ${elevation.elevationReversals} time(s), ${elevation.excessVerticalTravelMm.toFixed(0)} mm of vertical pipe more than a level run: needed where it passes under the gas at a branch, not elsewhere.`
+        : `Route changes vertical direction ${elevation.elevationReversals} time(s), adding ${elevation.excessVerticalTravelMm.toFixed(0)} mm of vertical travel.`,
       run.id,
-      'Review whether a continuous service level and one monotonic terminal transition can replace this offset while preserving clearances and manufacturer-required geometry.',
+      lineKind === 'liquid'
+        ? 'Re-route the system. Where the void has room, Route defaults "Side by side, liquid lower: no dips" removes every dip.'
+        : 'Review whether a continuous service level and one monotonic terminal transition can replace this offset while preserving clearances and manufacturer-required geometry.',
+      { kind: 'reroute-refrigerant' },
     ));
   }
   if ((run.legacyElevationBypassCount ?? 0) > 0) {
@@ -586,7 +595,6 @@ export function validateVrfNetwork(
     run.id, analyzeRouteElevation(run.nodePositions),
   ]));
   for (const path of snapshot.elevationPaths ?? []) {
-    if (path.lineKind === 'liquid') continue;
     const elevation = analyzeRouteElevation(path.nodePositions);
     const knownLowPockets = path.runIds.reduce(
       (sum, id) => sum + (runElevations.get(id)?.lowPockets.length ?? 0), 0,
@@ -594,7 +602,10 @@ export function validateVrfNetwork(
     const knownReversals = path.runIds.reduce(
       (sum, id) => sum + (runElevations.get(id)?.elevationReversals ?? 0), 0,
     );
-    if (elevation.lowPockets.length > knownLowPockets) {
+    // (A liquid's low point is no oil pocket: it is judged as the up and down it is.)
+    const liquid = path.lineKind === 'liquid';
+    const pockets = elevation.lowPockets.length > knownLowPockets;
+    if (pockets && !liquid) {
       issues.push(makeIssue(
         'NETWORK_ELEVATION_LOW_POCKET',
         'warning',
@@ -602,14 +613,21 @@ export function validateVrfNetwork(
         path.indoorEntityId,
         'Review the complete outdoor-to-indoor level profile, including both sides of each branch. Confirm oil-return requirements for the selected equipment before changing required traps.',
       ));
-    } else if (elevation.elevationReversals > knownReversals && !mainAboveTheUnit(path.nodePositions)) {
-      issues.push(makeIssue(
+    } else if ((pockets || elevation.elevationReversals > knownReversals) && !mainAboveTheUnit(path.nodePositions)) {
+      const issue = makeIssue(
         'NETWORK_ELEVATION_REVERSAL',
         'advisory',
-        `The connected ${path.lineKind} path adds ${elevation.excessVerticalTravelMm.toFixed(0)} mm of vertical travel through rise/fall reversals across runs.`,
+        liquid
+          ? `The liquid path to this unit goes up and down across its runs (${elevation.excessVerticalTravelMm.toFixed(0)} mm of vertical pipe more than a level run): it passes under the gas at the branches.`
+          : `The connected ${path.lineKind} path adds ${elevation.excessVerticalTravelMm.toFixed(0)} mm of vertical travel through rise/fall reversals across runs.`,
         path.indoorEntityId,
-        'Check whether the shared service level can reduce transitions while preserving terminal levels, clearances and manufacturer-required piping geometry.',
-      ));
+        liquid
+          ? 'Re-route the system. Where the void has room, Route defaults "Side by side, liquid lower: no dips" removes every dip.'
+          : 'Check whether the shared service level can reduce transitions while preserving terminal levels, clearances and manufacturer-required piping geometry.',
+        { kind: 'reroute-refrigerant' },
+      );
+      // (The gas path to the same unit has its own.)
+      issues.push(liquid ? { ...issue, id: `${issue.id}:liquid` } : issue);
     }
   }
   for (const pair of snapshot.pairs) {

@@ -88,6 +88,11 @@ export interface AutoRouteEvaluation {
     riserCount: number;
     verticalTravelMm: number;
     elevationReversalCount: number;
+    /**
+     * Runs heading back the way they came in plan within PLAN_U_REACH_MM (two elbows and the length, priced with the
+     * bends; a branch leaving its kit's outlet back towards its unit is one).
+     */
+    planUturnCount: number;
     connectedIndoorCount: number;
     estimatedCost: number | null;
     currency?: string;
@@ -147,6 +152,34 @@ export function effectiveAutoRouteSettings(
   };
 }
 
+/** How far along a run's plan a heading back the way it came counts as one U (mm). */
+const PLAN_U_REACH_MM = 2000;
+
+/** A run's U-turns in plan: a leg, then within PLAN_U_REACH_MM of plan length one heading back the other way. */
+export function planUturns(points: ReadonlyArray<{ x: number; y: number }>): number {
+  const legs: Array<{ x: number; y: number; length: number }> = [];
+  for (let index = 1; index < points.length; index += 1) {
+    const dx = points[index]!.x - points[index - 1]!.x;
+    const dy = points[index]!.y - points[index - 1]!.y;
+    const length = Math.hypot(dx, dy);
+    if (length >= 1) legs.push({ x: dx / length, y: dy / length, length });
+  }
+  let count = 0;
+  for (let index = 0; index < legs.length; index += 1) {
+    let reach = 0;
+    for (let next = index + 1; next < legs.length && reach <= PLAN_U_REACH_MM; next += 1) {
+      if (legs[index]!.x * legs[next]!.x + legs[index]!.y * legs[next]!.y < -0.9) {
+        count += 1;
+        // (From the leg that came back: a run zigzagging back again is a second U.)
+        index = next - 1;
+        break;
+      }
+      reach += legs[next]!.length;
+    }
+  }
+  return count;
+}
+
 function geometryMeasures(points: Vec3[]) {
   let turnRadians = 0;
   let risers = 0;
@@ -166,7 +199,7 @@ function geometryMeasures(points: Vec3[]) {
     previousVerticalSign = verticalSign;
     previousDirection = direction;
   }
-  return { bends: turnRadians / (Math.PI / 2), risers };
+  return { bends: turnRadians / (Math.PI / 2), risers, uTurns: planUturns(points) };
 }
 
 /** Reuse measurements only while evaluating this immutable native document.
@@ -578,7 +611,7 @@ export function evaluateAutoRouteDocument(
   const ruleCheck = (actual: number, rule: RuleValue<number> | undefined, message: string) => {
     if (rule && actual > rule.value + 1e-6) (isVerifiedManufacturerValue(rule) ? hard : advisory).add(message);
   };
-  let gasLengthMm = 0; let liquidLengthMm = 0; let bendCount = 0; let riserCount = 0; let verticalTravelMm = 0;
+  let gasLengthMm = 0; let liquidLengthMm = 0; let bendCount = 0; let riserCount = 0; let verticalTravelMm = 0; let planUturnCount = 0;
   for (const run of runs) {
     const points = measurements.points(run);
     if (points.some((point) => !Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z))) hard.add(`Pipe ${run.id} contains non-finite coordinates.`);
@@ -586,7 +619,7 @@ export function evaluateAutoRouteDocument(
     const elevation = measurements.elevation(run);
     if (run.lineKind === 'gas') gasLengthMm += elevation.centerlineLengthMm;
     else liquidLengthMm += elevation.centerlineLengthMm;
-    bendCount += measures.bends; riserCount += measures.risers; verticalTravelMm += elevation.totalVerticalTravelMm;
+    bendCount += measures.bends; riserCount += measures.risers; verticalTravelMm += elevation.totalVerticalTravelMm; planUturnCount += measures.uTurns;
     const downstreamIds = [...new Set(paths.filter((path) => path.runIds.includes(run.id)).map((path) => path.indoorUnitId))];
     const downstreamCapacityIndex = capacity(downstreamIds);
     const diameter = document.segmentEdges[run.segmentEdgeIds[0]!]?.nominalDiameterMm;
@@ -643,7 +676,9 @@ export function evaluateAutoRouteDocument(
       : profile.routeLimits.maximumHeightDifferenceMm, `The outdoor-to-indoor height difference for ${path.indoorUnitId} exceeds the profile limit.`);
   }
   if (paths.some((path) => path.equivalentLengthMm === null)) advisory.add('Equivalent length is incomplete until model-specific bend and fitting allowances are supplied.');
-  // Oil comes back in the gas line: the liquid's low points and dips (a side-by-side pair's) are not judged.
+  // Oil comes back in the gas line: the liquid's low points and dips (a side-by-side pair's) are not judged here. Priced,
+  // they would make a pair below the ceiling, stacked, beat one above it whose liquid dips at the branches; the checks
+  // name each (validation-engine.ts).
   const oilPaths = paths.filter((path) => path.lineKind !== 'liquid');
   // (A main above the units, risen to and fallen from, is the arrangement: not a reversal.)
   const elevationReversalCount = oilPaths.filter((path) => !mainAboveTheUnit(path.points))
@@ -684,7 +719,7 @@ export function evaluateAutoRouteDocument(
       pipeLengthMm: gasLengthMm + liquidLengthMm, gasLengthMm, liquidLengthMm, networkLengthMm,
       maxPathLengthMm: Math.max(0, ...paths.map((path) => path.actualLengthMm)),
       maxEquivalentPathLengthMm: paths.length && paths.every((path) => path.equivalentLengthMm !== null) ? Math.max(...paths.map((path) => path.equivalentLengthMm!)) : null,
-      bendCount, branchPairCount, riserCount, verticalTravelMm, elevationReversalCount,
+      bendCount, branchPairCount, riserCount, verticalTravelMm, elevationReversalCount, planUturnCount,
       connectedIndoorCount: connectedIndoorIds.length, estimatedCost, currency: validRates ? rates.currency : undefined,
       relativeCostIndex, wallCrossingCount, totalCapacityIndex,
     },

@@ -13,7 +13,7 @@ import { coordinatedBranchApproachStations } from './coordinatedBranchStations';
 import { getActiveDuctSettings, setActiveDuctSettings, type DuctDesignSettings } from './duct/ductSettings';
 import { ductBoxesInScene, solidBoxesInScene } from './duct/ductVolumes';
 import { hasNewNetworkPipeClash } from './networkPipeClearance';
-import { applyNetworkPipeLevels, corridorUnder, hasNetworkCornerRiser, pairDipMm, planNetworkPipeLevels, riserBendExtentMm, settleSideBySide } from './networkPipeLevels';
+import { applyNetworkPipeLevels, corridorUnder, hasNetworkCornerRiser, pairDipMm, planNetworkPipeLevels, riserBendExtentMm, settleSideBySide, sideBySideLiquidOffsetMm } from './networkPipeLevels';
 import { buildNetworkRiserRefinements } from './networkRiserRefinement';
 import { findObstacleAwareOrthogonalRoute, type ObstacleAwareOrthogonalRoute,
   type ObstacleAwareOrthogonalRouteOptions, type OrthogonalRouteObstacle } from './obstacleAwareOrthogonalRoute';
@@ -464,7 +464,7 @@ export function aggregateAutoRouteMetrics(evaluations: Evaluation[]): Evaluation
     maxEquivalentPathLengthMm: values.some(value => value.maxEquivalentPathLengthMm === null) ? null
       : Math.max(...values.map(value => value.maxEquivalentPathLengthMm!)),
     bendCount: sum('bendCount'), branchPairCount: sum('branchPairCount'), riserCount: sum('riserCount'),
-    verticalTravelMm: sum('verticalTravelMm'), elevationReversalCount: sum('elevationReversalCount'),
+    verticalTravelMm: sum('verticalTravelMm'), elevationReversalCount: sum('elevationReversalCount'), planUturnCount: sum('planUturnCount'),
     connectedIndoorCount: sum('connectedIndoorCount'), relativeCostIndex: sum('relativeCostIndex'), wallCrossingCount: sum('wallCrossingCount'),
     estimatedCost: values.some(value => value.estimatedCost === null) ? null : sum('estimatedCost'),
     totalCapacityIndex: values.some(value => value.totalCapacityIndex === null) ? null : sum('totalCapacityIndex') };
@@ -532,6 +532,35 @@ function seedNetwork(scene: HvacElement[], system: System, indoor: Unit, allUnit
   if (!route) return null;
   const seed = acceptedSeeds.get(JSON.stringify(route.points)) ?? buildSeed(route.points);
   return seed ? [...scene, ...seed] : null;
+}
+/**
+ * Where a side-by-side pair runs, with the liquid just under the gas all along (pairArrangement 'liquid-under'): in the
+ * void, the liquid (the lower) over what it can clear, the gas under the soffit, each at least two of its full bends
+ * above every unit's stub. A body reaching into the pair's band is gone round: its plan box comes back with the levels.
+ */
+function liquidUnderCorridor(baseline: HvacElement[], system: System, indoors: readonly Unit[], settings: PipeRoutingSettings):
+  { gas: number; liquid: number; tall: OrthogonalRouteObstacle[] } {
+  const ports = [system.outdoor.port, ...indoors.map(unit => unit.port)];
+  const gasPipe = Math.max(...ports.map(port => port.gasOuterDiameterMm ?? 15.875));
+  const liquidPipe = Math.max(...ports.map(port => port.liquidOuterDiameterMm ?? 9.525));
+  const gasRadius = (gasPipe + 50.8) / 2;
+  const liquidRadius = (liquidPipe + 50.8) / 2;
+  const gap = Math.max(0, settings.defaultPipeGapMm);
+  const offset = sideBySideLiquidOffsetMm(gasPipe, liquidPipe, settings);
+  const highest = settings.ceilingLimitMm - gasRadius - gap;
+  const solids = solidBoxesInScene(baseline, getActiveDuctSettings());
+  const over = solids.map(solid => solid.bounds.maxZ + liquidRadius + gap + offset).filter(level => level <= highest + 1e-6);
+  const gasRise = 2 * riserBendExtentMm(gasRadius, settings, gasPipe);
+  const liquidRise = 2 * riserBendExtentMm(liquidRadius, settings, liquidPipe);
+  const ceiling = getActiveRoutingBuilding()?.voidBottomMm ?? buildingCeiling(baseline).ceilingMm;
+  const wanted = Math.max(ceiling + liquidRadius + gap + offset, ...over,
+    ...indoors.map(unit => unit.port.gasElevationMm + gasRise), ...indoors.map(unit => unit.port.liquidElevationMm + liquidRise + offset));
+  const gas = Math.min(highest, Math.ceil(wanted / 5) * 5);
+  const liquid = gas - offset;
+  const tall = solids.filter(solid => solid.bounds.maxZ + liquidRadius + gap > liquid + 1e-6 && solid.bounds.minZ - gasRadius - gap < gas - 1e-6)
+    .filter(solid => solid.mark !== 'equipment casing')
+    .map(solid => ({ minX: solid.bounds.minX, minY: solid.bounds.minY, maxX: solid.bounds.maxX, maxY: solid.bounds.maxY }));
+  return { gas, liquid, tall };
 }
 /**
  * Where a side-by-side pair runs: in the void, over what it can clear, under the soffit. Low enough for no more
@@ -853,8 +882,11 @@ export interface GrowNetworkTask {
   ductSettings: DuctDesignSettings;
   /** The run's building: its keep-outs are solid bodies, its void's floor the corridor's start (buildingRoutingState.ts). */
   building?: RoutingBuilding | null;
-  /** The main's levels when it has to pass under the ducts (see planNetwork); otherwise chosen from the units'. */
-  corridor?: { gas: number; liquid: number };
+  /**
+   * The main's levels: side by side (on one level, or `sideBySide` the liquid just under the gas), or under the ducts
+   * (corridorUnder, see planNetwork); otherwise chosen from the units'.
+   */
+  corridor?: { gas: number; liquid: number; sideBySide?: boolean };
 }
 
 /** What a start grew (null: nothing feasible): the elements it added in scene order, and what its search rejected. */
@@ -1007,10 +1039,15 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
       const startTask = (seed: Unit, seedIndex: number, nearestFirst: boolean, corridor?: GrowNetworkTask['corridor'], taskOptions = startOptions): ParallelTask<'grow-network'> => ({ kind: 'grow-network',
         input: { baseline, system, allUnits, ordered, seedId: seed.element.id, seedIndex, nearestFirst, options: taskOptions, ductSettings: getActiveDuctSettings(), building: getActiveRoutingBuilding(), ...(corridor ? { corridor } : {}) } });
       // First both services side by side, in the void, going round what is too tall to pass over.
-      const flat = options.settings.pairArrangement === 'side-by-side' ? sideBySideCorridor(baseline, system, ordered, options.settings) : null;
+      // (Or with the liquid just under the gas all along: no dips, where the void has room for it.)
+      const under = options.settings.pairArrangement === 'liquid-under' ? liquidUnderCorridor(baseline, system, ordered, options.settings) : null;
+      const level = options.settings.pairArrangement === 'side-by-side' ? sideBySideCorridor(baseline, system, ordered, options.settings) : null;
+      const flat = under ? { gas: under.gas, liquid: under.liquid, tall: under.tall, sideBySide: true as const }
+        : level ? { gas: level.level, liquid: level.level, tall: level.tall } : null;
       const flatOptions = flat?.tall.length ? { ...startOptions, obstacles: [...(startOptions.obstacles ?? []), ...flat.tall] } : startOptions;
       const firstTask = (seed: Unit, seedIndex: number, nearestFirst: boolean) => (flat
-        ? startTask(seed, seedIndex, nearestFirst, { gas: flat.level, liquid: flat.level }, flatOptions) : startTask(seed, seedIndex, nearestFirst));
+        ? startTask(seed, seedIndex, nearestFirst, { gas: flat.gas, liquid: flat.liquid, ...(under ? { sideBySide: true } : {}) }, flatOptions)
+        : startTask(seed, seedIndex, nearestFirst));
       const runner = activeTaskRunner();
       // The progress bar's pieces: the first round of starts, and the rounds that run only when a unit is left out.
       const roundFeatures = (starts: number) => ({ units: ordered.length, starts, workers: runner.concurrency, sideBySide: flat ? 1 : 0,
@@ -1124,7 +1161,9 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
       const arrangements = new Set(best?.generated.map(element => record(element.properties.networkLevelPlan).arrangement) ?? []);
       if (flat && best && !arrangements.has('side-by-side')) {
         const stacked = arrangements.has('liquid-above') ? 'liquid over gas' : 'gas over liquid';
-        issues.push(`${system.outdoor.element.label || system.outdoor.element.id}: side by side the pair could not reach every unit, so it is stacked, ${stacked}.`);
+        issues.push(under
+          ? `${system.outdoor.element.label || system.outdoor.element.id}: with the liquid just under the gas the pair could not reach every unit (the void is too shallow over what is below), so it is stacked, ${stacked}. Side by side on one level (Route defaults) fits shallower voids.`
+          : `${system.outdoor.element.label || system.outdoor.element.id}: side by side the pair could not reach every unit, so it is stacked, ${stacked}.`);
       }
       const previousIndoorIds = new Set([...existingCircuit.indoorIds,
         ...workingScene.filter(element => removableSet.has(element.id)).flatMap(element => ownership(element)?.indoorUnitIds ?? [])]);

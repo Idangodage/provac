@@ -510,7 +510,7 @@ export function runWorkOutline(scene: readonly HvacElement[], options: Pick<Unif
   const ductsAfter = ducts + (routeDucts ? terminals.length : 0);
   if (wantsRefrigerant) {
     steps.push({ id: 'refrigerant', kind: 'refrigerant', f: { ...common, outdoor: count((element) => element.type === 'outdoor-unit'), workers, pipes,
-      ducts: ductsAfter, sideBySide: options.refrigerant.settings.pairArrangement === 'side-by-side' ? 1 : 0, line: services.gas && services.liquid ? 2 : 1 } });
+      ducts: ductsAfter, sideBySide: options.refrigerant.settings.pairArrangement !== 'stacked' ? 1 : 0, line: services.gas && services.liquid ? 2 : 1 } });
   }
   if (services.condensate) steps.push({ id: 'condensate', kind: 'condensate', f: { ...common, gullies, pipes, ducts: ductsAfter } });
   steps.push({ id: 'audit', kind: 'audit', f: { ...common, pipes, ducts } });
