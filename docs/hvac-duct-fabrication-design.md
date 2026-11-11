@@ -4053,8 +4053,30 @@ All 24: first cost −7.1 % in total, routing time +7.1 % (331 s against 309 s i
 300 mm on a whole path is the lines' step aside (about 520 mm, allowed) and the return grille right behind the unit
 (RG1, 1.1 m: its egg-crate's inlet faces away and does not turn), kept with its warning.
 
+### Verified
+
+- **In the app** (`D:\claude-tmp-vrf-check\duct-double-back.mjs` on the dev server, 12 of 12, the project restored
+  exactly): room 1 rebuilt (its walls, the FDUM140, two Ø200 diffusers, the return grille), Auto route ducts in
+  Rectangular, applied. Every terminal is reached with no doubling back (0 mm each), with no planner error and no
+  "Duct doubles back" check: the T at the trunk's end, in the plan and in Iso. Then a duct drawn by hand with the
+  screenshot's U before the top-right diffuser: Design checks list "Duct doubles back: SAD-2's duct goes 1227 mm
+  further from it and comes back to reach it (it doubles back)" with Fix. The Fix re-designed DU-1's ducts ("8.8 m of
+  duct (was 11.4 m), 1 elbow (was 4) …"), the diffuser reached straight, the check gone.
+- **Tests:** the duct and checks suites, 841 passed and none failed (44 skipped, as before); the engine's tsc and
+  eslint clean.
+- **Golden master:** 7 of the 9 cases unchanged. Re-recorded, as this change means them to move:
+  `building-put-right` (its ducts 80.7 → 77.9 m; the FDU224 USD 2,904 → 2,867; one FDUM140 1,554 → 1,485 at 52.1 →
+  54.8 Pa; the other unchanged; no terminal doubling back past the limits) and `ducted-1x5` (USD 2,159 → 2,182, 41.7 →
+  44.8 Pa, other spigot sides; none doubling back before or after).
+- **Benchmark** (`DUCT_BENCHMARK=1`): 42 of 44 within budget, every design clean. The line of 8 on the axis, both ways
+  round, takes 79 and 84 s against the test's 30 s regression budget. It was over that before this change too: 64 s,
+  measured the same way on the same machine (the benchmark was last 43 of 43 on 24 October). Here it adds about
+  15–20 s on that layout, in feasibility rounds while the Rectangular attempt's trees double back, before the
+  rectangular main with round branches is taken.
+
 ### Known limits
 
+- The line of 8 on the axis is over the benchmark's time budget (above).
 - The take-off's own turn and the branch's first elbow turning the same way are not priced in the router (the
   take-off's turn is outside the branch's layer); the check after routing catches what that leaves.
 - The 600 mm allowance on the whole path lets a trunk dip of up to that through (seen once, in a design the shape

@@ -71,29 +71,29 @@
    }
   },
   "building-put-right": {
-   "digest": "7783f1dbae1ecef4a0e64a1f",
+   "digest": "7c1b9f0c1c5abb81b810b73d",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
     "clashes": "4f53cda18c2baa0c0354bb5f",
-    "condensate": "ac1f80538e3e739304ee79e7",
+    "condensate": "4bf4f4a01b42287aa8a75760",
     "coordination": "7781ba77357f822540c0ef60",
-    "ducts": "5aa5b8f63f7fe151db91004b",
-    "issues": "a3bb698ab6b681e0dc619bbb",
+    "ducts": "185cf2d7aeefb04650c3fbc1",
+    "issues": "d4cb7e62b9e62037a27d7404",
     "orientation": "827fc6b81faaae7b850d11b0",
-    "refrigerant": "43c6fac21b4023eb6dcf0325",
+    "refrigerant": "d204ac2b9c5050352d97d998",
     "refrigerantBelowCeilingMm": "2c55de6612f7a376141d5aa8",
     "services": "b9323bbc53c68fd672f38b1c"
    },
    "elements": {
     "ducts": [
-     "3329ab0c5364700213e4c88b",
-     "3b62f1d084757f2476ea7dfb",
-     "855321bdfdb4282d60ea0493",
-     "7dd31f7198e441e3eb9e8339",
-     "1a79c63f070d5e61845a2e5b",
-     "fae6fa7b6991b2624ab73864",
-     "214fe33c82ca5906d73553be",
+     "580d8a858b8ce8d705cd6a72",
+     "751709f4129da4cf04b5379b",
+     "677105fb3b4875f22c3b5039",
+     "15629847e01e5beda0823518",
+     "d5bf9c588931513ceff15a38",
+     "fcec73d5d314862ea3fea7fc",
+     "5a0361460250429b406ce24e",
      "443dd123fa93ae67efb2d26e",
      "4d19597f77993ebe15f99695",
      "0067cf2566974eddc26dd00a",
@@ -115,23 +115,23 @@
      "bb8e979b1fc8eef0d9ed186b",
      "d04b67b352cb3fcd0736f0fd",
      "e856f97110b5ab636dfdeba6",
-     "6ceaf9cfb3746ada335cff1d",
-     "5115a46639c8ff8c5d71f009",
-     "a3d381d4639847a817b2f754",
-     "6653d9d51f3ed3159ce1c4cd"
+     "0df7750296bfdc1974f90004",
+     "e7d0e0bf3fcee44074172c23",
+     "d30b4fc493c95844580f2ca2",
+     "1822deda018396bdc3831457"
     ],
     "ductUnits": [
-     "01d2749ceebd5fff0129865c",
+     "3f93b2f2cb6ee90a003d21f9",
      "fd3ec100b418404b940035bb",
-     "6e6f10d60552264082c289da"
+     "25dacd5a3836190065a8570e"
     ],
     "terminalUpdates": [
-     "e3a3fa589eb77c181663781f",
-     "d63ef57dc26013368b2ce83f",
-     "2899fa0dfcaff7260dceb083",
-     "fc54c7ea86a91941e450b4c4",
-     "248ef6f4db7f673fa6112ad8",
-     "7c3bc8f3543bb9febce2e50f",
+     "f07864a9a18e07c62d84dba7",
+     "46a0c3d1d0b934ccbd1220c6",
+     "72fdffb1b098ea1a99cd0764",
+     "d3a1c3702a689f6f07ecb2da",
+     "d53679d6d1d2a3c391520b07",
+     "bdf6d5e7d420776e1e561494",
      "1b7ba03825f804f10e085ed1",
      "811ecf11a9327e7b7b33cdd5",
      "e5076f6ced87cb28a3a5655b",
@@ -146,9 +146,9 @@
      "5464f86ad6685c7d392f770b",
      "fdd10927f8ae99ff903dd168",
      "bb8ca2bf7fb037f73363e2cd",
-     "5315c314dc93e60dd850a92d",
-     "7cd477b1c1e4d97292d10ba3",
-     "076538037b224f387756a666"
+     "6e2ad00f0b3fcce027ec892d",
+     "4d8441430947d0173ea617f6",
+     "834ef49d93d69ba7b67dea2d"
     ],
     "refrigerant": [
      "2614675a1a8d631771e6b7ac",
@@ -192,27 +192,27 @@
     ],
     "refrigerantUpdates": [],
     "condensate": [
-     "efafd9a301fc99002c478d4b",
-     "5f7645cc426e1af427761db5",
-     "438962579170b4bb8bdb4b4a",
-     "ea248065cf3803ea214830b4",
-     "bdd76ef8f01d272d520b9701",
-     "468696f9aa29468867b58942",
-     "07a711e2ac8a59fe72dea2b7",
-     "e903f5d991df94f096df6028",
-     "9edf46019d0f02a2b5219b93",
-     "1be96ecbcb8e27a7b55ad3f8",
-     "847ad5867280df4feb12d20c",
-     "0a28af832912443293d7ef15",
-     "777648749abcfb9dd48527ab",
-     "0275e214f9153b03509191c1"
+     "1a44b4f99144dfe60a2dd5f1",
+     "569018e16bfdcc3909815835",
+     "4907a9389bd49b555c9f0ed9",
+     "73f9276a8e0ff8e0d2fcf473",
+     "2141517f91017b03651cc148",
+     "e16d038b8c08a553363e32be",
+     "622d267cfbedabc9350cb678",
+     "4decef8f6147c17d79fddcf2",
+     "93cb76b22ca022e5cbd0771f",
+     "47856c91112605365edd7d42",
+     "4d68b909da24dd6b0078c59d",
+     "cc726d37e03f87f240b07f71",
+     "f25d7cb783925b44ed3fce39",
+     "7dbb9f2f5e44666846204706"
     ]
    },
    "summary": {
     "ducts": [
-     "DU-1:designed:3966.03",
+     "DU-1:designed:3857.86",
      "DU-2:designed:1947.99",
-     "DU-3:designed:1864.39"
+     "DU-3:designed:1811.90"
     ],
     "ductRuns": 32,
     "refrigerantElements": 38,
@@ -220,7 +220,7 @@
     "refrigerantScores": [
      435.91779374003056
     ],
-    "refrigerantCandidates": 167,
+    "refrigerantCandidates": 177,
     "drains": "7/7",
     "drainElements": 14,
     "clashes": 0,
@@ -433,27 +433,27 @@
    }
   },
   "ducted-1x5": {
-   "digest": "d58cbcaae44b59857a020cdb",
+   "digest": "247a07afe530fb5ddbab697d",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
     "clashes": "4f53cda18c2baa0c0354bb5f",
     "condensate": "74234e98afe7498fb5daf1f3",
     "coordination": "7781ba77357f822540c0ef60",
-    "ducts": "e50f97afdd4fbb854c7d8654",
-    "issues": "5a92125c6542635ad7cd88d8",
+    "ducts": "2a33373be51978103e8244c9",
+    "issues": "5c2e65677da7997678cc5223",
     "refrigerant": "74234e98afe7498fb5daf1f3",
     "refrigerantBelowCeilingMm": "5feceb66ffc86f38d952786c",
     "services": "a09e4a132647766fcdcef0e3"
    },
    "elements": {
     "ducts": [
-     "8458c915ee3cb5a8b5adce12",
-     "20f619dcd2103dd55ae96563",
-     "991193a1f296a477876ca6c7",
-     "d27dd218dc491b39cf60a202",
-     "2d5d0367eb401aa4f366e220",
-     "17bf63aac546784b44161087",
+     "2ec5b0a4d13d401e042ea878",
+     "37218583c9cc743f382390c5",
+     "03bad220fee68a304c5e4a56",
+     "298485b5c0d2e3ad467c5cb1",
+     "a58d739b97cee53b660a0caf",
+     "52a2f560aebc2d85efa7b3f7",
      "9d4d600e73170c650d39ea1e",
      "170234d72f0cf4a7432c7279",
      "84d5a2078326368060b05807",
@@ -462,14 +462,14 @@
      "78302c03abff8c8104f5ff1a"
     ],
     "ductUnits": [
-     "6f3ad56ee57b068c413bcd38"
+     "8d388d06a3ff52d45fe080e9"
     ],
     "terminalUpdates": [
-     "3ba27067456143e0c14110f8",
-     "41cc3e12bb56f584688581ac",
-     "21cd397218bf17a6800d9b34",
-     "d8e978ec28f391f0935d51dc",
-     "d55ac31459828048f1190064",
+     "99b729e009bdf5e840b497f8",
+     "39a57cdde6fa010a400c4df6",
+     "3fe370c5e8032edc8e34cf44",
+     "7900dfa611904e9f94e78192",
+     "59399913df731054ac4bf4eb",
      "8cb99a37194e7182e2742f98",
      "a75c6ec88e3b459755bf3a16",
      "8450292f0d993a9f8d663007",
@@ -482,7 +482,7 @@
    },
    "summary": {
     "ducts": [
-     "DU-1:designed:2407.51"
+     "DU-1:designed:2449.37"
     ],
     "ductRuns": 12,
     "refrigerantElements": null,

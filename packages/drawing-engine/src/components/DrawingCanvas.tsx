@@ -1101,6 +1101,9 @@ export function DrawingCanvas({
       /** Add elements as one undoable command (scripted checks: e.g. a pipe across a duct). */
       commitHvacElements: (action: string, add: HvacElement[]) =>
         useSmartDrawingStore.getState().commitHvacElementCommand(action, { add, selectedIds: [] }),
+      /** Change elements as one undoable command (scripted checks: e.g. a terminal's spigot turned). */
+      commitHvacUpdates: (action: string, updates: Array<{ id: string; updates: Partial<HvacElement> }>) =>
+        useSmartDrawingStore.getState().commitHvacElementCommand(action, { updates, selectedIds: [] }),
       getDuctSupports: (id: string) => {
         const state = useSmartDrawingStore.getState();
         const element = state.hvacElements.find((candidate) => candidate.id === id);
