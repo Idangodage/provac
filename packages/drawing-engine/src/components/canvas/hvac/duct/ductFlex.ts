@@ -38,6 +38,42 @@ export const FLEX_RULES = {
 /** Straight lead off each collar before the flex bends (mm). Practice for "several inches" (Fig. 3-9). */
 export const FLEX_STRAIGHT_LEAD_MM = 100;
 
+/**
+ * How far a runout may turn in plan from the way it leaves its collar (degrees): a fitter bends a flex once, up to
+ * a right angle, into the spigot (SMACNA S3.23 short and straight as possible). More is a loop round the terminal's
+ * box or back past it — a runout swinging 180° into its spigot. (10° over the right angle for the curve's sampling.)
+ */
+export const RUNOUT_MAX_TURN_DEG = 100;
+
+/**
+ * The most a runout's heading in plan departs from the way it starts (degrees): its heading changes added with their
+ * signs along the plan view of its samples, the largest reached. An S-bend (left, then right as much) stays small;
+ * a U reaches 180°. Drops (no plan length) do not count.
+ */
+export function runoutPlanTurnDeg(points: readonly Vec3[], minStepMm = 5): number {
+  let heading: number | null = null;
+  let anchor = points[0];
+  let turned = 0;
+  let most = 0;
+  for (let index = 1; anchor && index < points.length; index += 1) {
+    const point = points[index]!;
+    const dx = point.x - anchor.x;
+    const dy = point.y - anchor.y;
+    if (Math.hypot(dx, dy) < minStepMm) continue;
+    const next = Math.atan2(dy, dx);
+    if (heading !== null) {
+      let change = next - heading;
+      while (change > Math.PI) change -= 2 * Math.PI;
+      while (change < -Math.PI) change += 2 * Math.PI;
+      turned += change;
+      most = Math.max(most, Math.abs(turned));
+    }
+    heading = next;
+    anchor = point;
+  }
+  return (most * 180) / Math.PI;
+}
+
 type Vec3 = DuctPoint3;
 
 const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });

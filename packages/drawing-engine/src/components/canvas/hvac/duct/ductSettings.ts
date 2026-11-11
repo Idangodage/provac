@@ -150,6 +150,13 @@ export interface DuctDesignSettings {
   autoRoundSizesMm: number[];
   /** Auto layout: a trunk reduces only when its width drops by at least this much (mm). */
   autoReducerStepMm: number;
+  /** Auto layout: a sideways step made as an angled offset (45°, else 60° or 30°) where there is room, not two square elbows. */
+  autoAngledOffsets: boolean;
+  /**
+   * Auto layout, rectangular throughout: how a rectangular branch ends at its terminal — a square-to-round and the
+   * flexible runout, or the branch run on into an end cap with a round side collar (and damper) feeding the runout.
+   */
+  rectangularBranchEnd: 'square-to-round' | 'end-cap-collar';
   /** Room a trunk leaves under the soffit for what crosses it, where the void allows at a tenth more cost at most (mm). */
   autoCrossingRoomMm: number;
   /** Rectangular ducts are sized in steps of this much on each side (mm): the fabricator's sizes. */
@@ -304,6 +311,8 @@ export const DEFAULT_DUCT_SETTINGS: DuctDesignSettings = {
   fireDamperSleeveExtensionMm: 100,
   autoRoundSizesMm: [100, 125, 150, 160, 200, 250, 300, 315, 355, 400, 450, 500, 560, 630, 710, 800, 900, 1000],
   autoReducerStepMm: 100,
+  autoAngledOffsets: true,
+  rectangularBranchEnd: 'square-to-round',
   autoCrossingRoomMm: 100,
   rectStepMm: 50,
   sizeSeries: 'metric',
@@ -428,6 +437,8 @@ export const DUCT_RULE_SOURCES: Partial<Record<keyof DuctDesignSettings, DuctRul
   fireDamperSleeveExtensionMm: practice('Fire damper sleeve beyond each wall face for its breakaway connection; UL 555 installation instructions commonly allow up to 152 mm (6 in).'),
   autoRoundSizesMm: { sourceId: 'project-configuration', verified: false, note: 'Round sizes the fabricator stocks (spiral and flex); Ø560–Ø1000 follow the EN 1506 series for the mains of large units.' },
   autoReducerStepMm: practice('A trunk is reduced only for a worthwhile width change, not at every take-off.'),
+  rectangularBranchEnd: practice('A rectangular branch ends in a square-to-round at its runout, or runs on into an end cap with a round side collar (spin-in and damper) for the runout: the fitter\'s choice, set per project.'),
+  autoAngledOffsets: practice('A sideways step of a duct is made with two 45° elbows (else 60° or 30°: a mitred offset, SMACNA Fig. 2-7) where the legs either side leave room: shorter and much less pressure lost than two 90° elbows (ASHRAE fittings CR3-1, CD3-1).'),
   autoCrossingRoomMm: practice('A pipe pair or drain needs about this much over a duct to cross it.'),
   rectStepMm: practice('Rectangular duct is fabricated to round sizes: 50 mm steps are usual (25 for a fine fit, 100 for a short list of sizes).'),
   sizeSeries: practice('Metric: the fabricator\'s step and the EN 1506 round series. Inch: rectangular sides in even inches and the usual stocked round sizes (4–10 in by the inch, then by 2 in).'),
@@ -626,6 +637,8 @@ export function resolveDuctSettings(input?: Partial<DuctDesignSettings> | null):
     fireDamperSleeveExtensionMm: clampNumber(raw.fireDamperSleeveExtensionMm, d.fireDamperSleeveExtensionMm, 50, 152),
     autoRoundSizesMm: resolveRoundStock(raw.autoRoundSizesMm, d.autoRoundSizesMm),
     autoReducerStepMm: clampNumber(raw.autoReducerStepMm, d.autoReducerStepMm, 0, 500),
+    autoAngledOffsets: bool(raw.autoAngledOffsets, d.autoAngledOffsets),
+    rectangularBranchEnd: oneOf(raw.rectangularBranchEnd, ['square-to-round', 'end-cap-collar'] as const, d.rectangularBranchEnd),
     autoCrossingRoomMm: clampNumber(raw.autoCrossingRoomMm, d.autoCrossingRoomMm, 0, 500),
     rectStepMm: raw.rectStepMm === 25 || raw.rectStepMm === 50 || raw.rectStepMm === 100 ? raw.rectStepMm : d.rectStepMm,
     sizeSeries: oneOf(raw.sizeSeries, ['metric', 'imperial'] as const, d.sizeSeries),

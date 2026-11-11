@@ -64,7 +64,8 @@ export function verifyRuns(ctx: ServiceCtx, runs: readonly HvacElement[], notes:
     for (const issue of plan.issues) {
       // A crossing it may not make is reported once, below, not again for its sleeve.
       if (issue.penetrationKey && refused.has(issue.penetrationKey)) continue;
-      const severity = issue.code === 'DU_TERMINAL_APPROACH' && plan.spec.end.kind === 'terminal' && turnable.has(plan.spec.end.terminalId) ? 'error' : issue.severity;
+      // (A runout looping round its terminal: never a clean design; the router offers none, a seed may.)
+      const severity = (issue.code === 'DU_TERMINAL_APPROACH' && plan.spec.end.kind === 'terminal' && turnable.has(plan.spec.end.terminalId)) || issue.code === 'DU_FLEX_TURN' ? 'error' : issue.severity;
       if (severity === 'error') errors += 1;
       else if (severity === 'warning') warnings += 1;
       else continue;

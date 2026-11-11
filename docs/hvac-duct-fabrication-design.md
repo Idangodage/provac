@@ -4086,6 +4086,51 @@ All 24: first cost −7.1 % in total, routing time +7.1 % (331 s against 309 s i
 - Their drawing was not available: room 2's grille with the 45° kink came out clean when rebuilt from the picture,
   so that exact case is unproven.
 
+## Runouts that never loop, angled offsets, branches ending in an end cap (11 November 2026)
+
+Part 1 of the programme approved on 11 November (`C:\Users\idang\.claude\plans\hvac-routing-quality-fabrication-program.md`;
+order 1, then the pipes' U-bends, then 2, 3, 6, 5). The user re-routed a saved ten-room building: the runouts at the
+ends of a 350×200 branch swung round 180° into their diffusers ("unnecessary routing … like curve bend"), there were
+no 45°/30° offsets, and they asked for a rectangular branch to end, as an option, in an end cap with a round side
+collar for the runout.
+
+**Runouts never loop** (`ductFlex.ts` `runoutPlanTurnDeg`, `RUNOUT_MAX_TURN_DEG` = 100°). A runout was accepted on
+its tightest bend (one diameter) and its length only, so one could swing round 180° into its spigot (the old Bézier
+curve the planner keeps for a spigot facing away). How far it turns is now measured on its plan view: its heading
+changes added with their signs, the largest reached (an S-bend stays small, a U reaches 180°; a drop does not count).
+- `flexOk` refuses a runout turning more than a right angle (10° over, for the curve's sampling): every place the
+  router, the realiser and the layouts accept a runout gets the rule.
+- The planner flags a drawn one: `DU_FLEX_TURN`, "Runout loops round its terminal" in Design checks — "The flexible
+  runout turns 180° to reach its terminal: it loops round it. Bring the duct to the side its spigot faces (a runout
+  bends once, at most a right angle), or turn the spigot." Auto duct's verification makes it an error.
+
+**Angled offsets** (`ductAngledOffsets.ts`; setting `autoAngledOffsets`, on; the user's choice 45°, else 60° or 30°).
+On the designs to be offered, each sideways step of a run (a level leg square to the legs either side, the run going
+on the same way after it; never the runout's leg) is made at 45° (else 60°, else 30°) where the legs either side
+keep 300 mm: the step's two corners slide back and on along the run, so the path keeps its points and every leg its
+section, and the planner makes the jog a mitred offset (SMACNA Fig. 2-7 Type 2, at most 60°) or two angled elbows.
+Kept where the run's own plan stays as clean and the angled leg keeps clear of what is round it, then the design is
+sized again and verified as a whole, and kept only with no more errors. A step whose legs carry take-offs stays
+square (their stations would move). Measured on the benchmark's layouts and the two rebuilt rooms: their designs
+have no sideways steps at all (0 in 8 layouts counted), so nothing changed (cost, pressure and time identical on 19);
+the offsets act where routes do step — rooms with obstacles, and the pipes (next).
+
+**A rectangular branch ending in an end cap** (setting `rectangularBranchEnd`: square-to-round, the default, or end
+cap with a round side collar; the user's choice "only when I set it"; Duct settings, "Rectangular branch ends").
+Rectangular throughout, set so, a branch runs past its terminal's side into a cap 250 mm beyond, and the terminal is
+fed by a round collar (spin-in, damper) on its side through its flexible runout — the router's end-cap stub, used
+already for a rectangular main with round branches. A square-to-round end stays only for a terminal no such end
+reaches. On a row of four 4 m out: 687 against 712, 20.7 Pa against 29.2.
+
+### Verified
+
+- In the app (`D:\claude-tmp-vrf-check\duct-part1.mjs`, 9 of 9, the project and the setting restored): an FDUM22 and
+  four diffusers, the setting chosen, Auto route applied — every diffuser off a round side collar of a capped
+  rectangular branch, no planner error (plan and Iso shots); a duct drawn with its runout swung round into a
+  diffuser's far face — "Runout loops round its terminal" in Design checks, by its title.
+- Tests: the duct and checks suites 853 passed before the end-cap setting (and its own new test since), ductFlexTurn 7,
+  ductAngledOffsets 6, the shape tests 18; tsc and eslint clean.
+
 ## Known limits (auto duct, 30 September 2026)
 
 - **Grids of 9 and 12 terminals** (the grouped router) still end with errors: runouts and runs of different groups keep clashing, and repair does not converge. The card and Auto route say why.

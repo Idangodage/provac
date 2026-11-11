@@ -27,6 +27,7 @@ import { isRefrigerantPipeElementType } from '../refrigerantPipePairModel';
 
 import { listAirPorts, type DuctAirPort } from './ductAirPorts';
 import { roomIdOf } from './ductAirSystems';
+import { withAngledOffsets } from './ductAngledOffsets';
 import {
   ALL_FLEX_REACH_MM,
   RUNOUT_TARGETS_MM,
@@ -95,6 +96,7 @@ import {
   roundLeg,
   splitEnd,
   type DuctLeg,
+  type DuctRunSpec,
   type DuctService,
   type DuctSide,
   type DuctSpigotFace,
@@ -106,7 +108,7 @@ import { allRuns, designFromRuns, withReplaced, type ServiceDesign } from './opt
 import { optimiseService, verifyRuns, type ServiceOption, type TreeFailure } from './optimizer/ductOptimizer';
 import { explainBlockedCollar, explainNoCleanDesign, explainNoLayout } from './optimizer/failureMessages';
 import { cutsFromErrors, cutsFromFailures } from './optimizer/routerCuts';
-import { buildRoutingGraph } from './optimizer/routingGraph';
+import { buildRoutingGraph, ROUTE_CLEARANCE_MM } from './optimizer/routingGraph';
 import { legLabel, MAX_RECT_HEIGHT_MM, SizingModel, type ShapeMode } from './optimizer/sizingModel';
 import { emptyCuts, GROUPED_MAX_TERMINALS, groupTerminals, layerMemoWorthKeeping, newLayerMemo, routeTrees, type LayerMemo } from './optimizer/steinerArborescence';
 
@@ -1353,6 +1355,71 @@ function constantFrictionOption(
   };
 }
 
+/** Whether a run's leg `legIndex` keeps clear of the equipment, walls and ducts round it (its half, insulation and clearance). */
+function clearLeg(ctx: ServiceCtx, spec: DuctRunSpec, legIndex: number): boolean {
+  const a = toLocal(ctx.frame, spec.path[legIndex]!);
+  const b = toLocal(ctx.frame, spec.path[legIndex + 1]!);
+  const leg = spec.legs[legIndex]!;
+  const half = (leg.diameterMm ?? leg.widthMm) / 2 + spec.insulationThicknessMm + ROUTE_CLEARANCE_MM;
+  const bottom = spec.path[legIndex]!.z;
+  const top = bottom + (leg.diameterMm ?? leg.heightMm) + 2 * spec.insulationThicknessMm;
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  for (let t = 0; t <= length + 1e-6; t += Math.min(25, Math.max(length, 1))) {
+    const q = { x: a.x + ((b.x - a.x) * t) / Math.max(length, 1e-9), y: a.y + ((b.y - a.y) * t) / Math.max(length, 1e-9) };
+    for (const box of ctx.obstacles) {
+      if (box.zMax <= bottom || box.zMin >= top) continue;
+      if (Math.hypot(Math.max(box.minX - q.x, 0, q.x - box.maxX), Math.max(box.minY - q.y, 0, q.y - box.maxY)) < half) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * An option with its runs' sideways steps made at an angle (45°, else 60° or 30°: ductAngledOffsets), each kept
+ * where its run's own plan stays as clean and the angled leg keeps clear of what is round it; then sized again
+ * (constant friction, where the system is sized so) and verified as a whole. As it was where nothing is made, or
+ * where the whole has more errors.
+ */
+function angledOffsetOption(ctx: ServiceCtx, option: ServiceOption, basis: DuctSystemSizing | undefined, terminalAirflows: AutoDuctRequest['terminalAirflows']): ServiceOption {
+  if (!ctx.settings.autoAngledOffsets || option.source === 'v1') return option;
+  const specs = new Map(option.runs.map((run) => [run.id, readDuctRunSpec(run)]));
+  // Legs carrying take-offs stay as they are (their stations would move).
+  const tapped = new Map<string, Set<number>>();
+  for (const spec of specs.values()) {
+    if (spec?.start.kind !== 'tap') continue;
+    const legs = tapped.get(spec.start.parentRunId) ?? new Set<number>();
+    legs.add(spec.start.legIndex);
+    tapped.set(spec.start.parentRunId, legs);
+  }
+  const scene = [...withReplaced(ctx.baseScene, option.terminalUpdates), ...option.runs];
+  const building = { walls: ctx.walls ?? [], rooms: ctx.rooms ?? [] };
+  const errorsOf = (id: string, spec: DuctRunSpec) => planDuctRunSpec(id, spec, { settings: ctx.settings, scene, building })
+    .issues.filter((issue) => issue.severity === 'error').length;
+  let made = 0;
+  const runs = option.runs.map((run) => {
+    const spec = specs.get(run.id);
+    if (!spec || spec.locked) return run;
+    const before = errorsOf(run.id, spec);
+    const result = withAngledOffsets(spec, (candidate) => clearLeg(ctx, candidate.spec, candidate.legIndex) && errorsOf(run.id, candidate.spec) <= before,
+      { avoidLegs: tapped.get(run.id) ?? new Set() });
+    if (!result.made.length) return run;
+    made += result.made.length;
+    return ductRunElementWithSpec(run, result.spec);
+  });
+  if (!made) return option;
+  const varied: ServiceOption = { ...option, runs };
+  let next: ServiceOption;
+  if (basis) {
+    next = { ...constantFrictionOption(ctx, varied, basis, terminalAirflows), label: option.label };
+  } else {
+    const verified = verifyRuns(ctx, runs, option.issues.filter((issue) => !issue.runId), option.terminalUpdates);
+    const cost = priceDuctPlans(verified.plans, ctx.settings, verified.hangers, verified.straps, verified.filterPanels);
+    cost.total += option.design?.penalty ?? 0;
+    next = { ...varied, plans: verified.plans, pressure: verified.pressure, espPa: verified.pressure.indexPa, cost, errors: verified.errors, warnings: verified.warnings, issues: verified.issues };
+  }
+  return next.errors <= option.errors ? { ...next, key: `${option.key}|offsets` } : option;
+}
+
 /** The frontier's picks among designs: the fewest errors, within the fan if any are, then by each measure. */
 export function pickAutoDuctDesigns(designs: readonly AutoDuctDesign[], maxEspPa: number | null): AutoDuctResult['picks'] {
   if (!designs.length) return null;
@@ -1983,6 +2050,9 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       const cheapest = new Set([...options].sort((a, b) => a.errors - b.errors || a.cost.total - b.cost.total).slice(0, TRUNK_HEIGHT_OPTIONS));
       options = options.map((option) => constantFrictionOption(ctx, option, basis, airflows, cheapest.has(option)));
     }
+    // The designs to be offered with their sideways steps made at an angle (45°, else 60° or 30°), sized again.
+    const offered = new Set(shortlist(options, result.pricePerPa, 5));
+    options = options.map((option) => (offered.has(option) ? angledOffsetOption(ctx, option, basis, airflows) : option));
     // Doubling back is kept only where no design does without it: then it is buildable, and said as a warning.
     options = withUnavoidableDoublingBack(options);
     // Nothing clean: why, from what failed most often across the trees tried.

@@ -45,7 +45,7 @@ import {
   type DuctDamperLayout,
   type DuctVaneSpec,
 } from './ductFittingRules';
-import { FLEX_RULES, FLEX_STRAIGHT_LEAD_MM, flexCurve } from './ductFlex';
+import { FLEX_RULES, FLEX_STRAIGHT_LEAD_MM, flexCurve, RUNOUT_MAX_TURN_DEG, runoutPlanTurnDeg } from './ductFlex';
 import { resolveSectionConstruction, runSectionSheetMm, type SectionConstruction } from './ductGauge';
 import {
   TURN_EPSILON_DEG,
@@ -129,6 +129,7 @@ export type DuctIssueCode =
   | 'DU_PLENUM_SIZE'
   | 'DU_FLEX_LENGTH'
   | 'DU_FLEX_BEND'
+  | 'DU_FLEX_TURN'
   | 'DU_FLEX_SIZE'
   | 'DU_FLEX_DROP'
   | 'DU_TOP_COLLAR_VOID'
@@ -1698,6 +1699,12 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
       if (curve.minBendRadiusMm < FLEX_RULES.minBendDiameters * diameter - 0.5) {
         issues.push({ code: 'DU_FLEX_BEND', severity: 'error', point: { x: curve.tightestAt.x, y: curve.tightestAt.y },
           message: `The runout bends at ${Math.round(curve.minBendRadiusMm)} mm radius, under one diameter (${Math.round(diameter)} mm, SMACNA S3.24).` });
+      }
+      // A runout bent round more than a right angle loops round its terminal (or back past it).
+      const turnDeg = runoutPlanTurnDeg(curve.points);
+      if (turnDeg > RUNOUT_MAX_TURN_DEG) {
+        issues.push({ code: 'DU_FLEX_TURN', severity: 'warning', point: stored,
+          message: `The flexible runout turns ${Math.round(turnDeg)}° to reach its terminal: it loops round it. Bring the duct to the side its spigot faces (a runout bends once, at most a right angle), or turn the spigot.` });
       }
       if (port?.diameterMm !== undefined && Math.abs(port.diameterMm - diameter) > 0.5) {
         issues.push({ code: 'DU_FLEX_SIZE', severity: 'error', point: stored,

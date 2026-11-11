@@ -10,7 +10,7 @@ import { lazyBoxIndex } from '../spatial/boxIndex';
 
 import { portEntryDirection, type DuctAirPort } from './ductAirPorts';
 import type { DuctRoomOutline, DuctWall } from './ductBuilding';
-import { flexCurve } from './ductFlex';
+import { flexCurve, RUNOUT_MAX_TURN_DEG, runoutPlanTurnDeg } from './ductFlex';
 import type { WallCrossingRule } from './ductPenetrations';
 import type { DuctDesignSettings } from './ductSettings';
 import type { DuctTerminalSpigotSide } from './ductTerminalCatalog';
@@ -255,25 +255,32 @@ export const RUNOUT_TARGETS_MM = [800, 600, 1000];
 
 /**
  * The flexible runout from a collar stub (leaving along `out`, local) into the
- * terminal's spigot, curved as the planner will draw it: its tightest bend and length.
+ * terminal's spigot, curved as the planner will draw it: its tightest bend, its
+ * length and how far it turns in plan.
  */
-export function flexFit(ctx: ServiceCtx, stubEnd: Point2D, out: Point2D, stubBottomZ: number, terminal: TerminalCtx): { radiusMm: number; lengthMm: number } {
+export function flexFit(ctx: ServiceCtx, stubEnd: Point2D, out: Point2D, stubBottomZ: number, terminal: TerminalCtx): { radiusMm: number; lengthMm: number; turnDeg: number } {
   const start = toWorld(ctx.frame, stubEnd);
   const direction = dirToWorld(ctx.frame, out);
   const curve = flexCurve(
     { ...start, z: stubBottomZ + terminal.neck / 2 }, { ...direction, z: 0 },
     terminal.port.lip, portEntryDirection(terminal.port),
   );
-  return { radiusMm: curve.minBendRadiusMm, lengthMm: curve.lengthMm };
+  return { radiusMm: curve.minBendRadiusMm, lengthMm: curve.lengthMm, turnDeg: runoutPlanTurnDeg(curve.points) };
 }
 
 /**
  * A runout the planner accepts: its tightest bend at least one diameter
- * (SMACNA S3.24, the planner's DU_FLEX_BEND rule; 2 mm for rounding) and no
- * longer than the settings allow. The curve is the planner's own (flexFit).
+ * (SMACNA S3.24, the planner's DU_FLEX_BEND rule; 2 mm for rounding), no
+ * longer than the settings allow, and turning in plan no more than a right
+ * angle into its spigot (the planner's DU_FLEX_TURN: more loops round the
+ * terminal). The curve is the planner's own (flexFit, or its points).
  */
-export function flexOk(fit: { radiusMm: number; lengthMm: number }, terminal: TerminalCtx, settings: DuctDesignSettings): boolean {
-  return fit.radiusMm >= terminal.neck + 2 && fit.lengthMm <= settings.flexMaxLengthMm;
+export function flexOk(
+  fit: { radiusMm: number; lengthMm: number; turnDeg?: number; points?: ReadonlyArray<{ x: number; y: number; z: number }> },
+  terminal: TerminalCtx, settings: DuctDesignSettings,
+): boolean {
+  const turn = fit.turnDeg ?? (fit.points ? runoutPlanTurnDeg(fit.points) : 0);
+  return fit.radiusMm >= terminal.neck + 2 && fit.lengthMm <= settings.flexMaxLengthMm && turn <= RUNOUT_MAX_TURN_DEG;
 }
 
 /** Room kept around an insulated flexible runout (half its jacket over the neck, plus a margin; mm, practice). */

@@ -66,6 +66,11 @@ const STUB_END_RUN_ON_MM = 250;
 /** Straight a main needs past its last take-off before its next fitting: the window and the reducer to the branch size (mm, practice). */
 const MAIN_TAIL_MM = 900;
 /**
+ * A square-to-round end where the project ends rectangular branches in an end cap with a round side collar
+ * (rectangularBranchEnd): so dear that it is taken only for a terminal no such end reaches.
+ */
+const CAPPED_LEAF_PENALTY = 1e7;
+/**
  * A terminal's own branch turning the same way twice in a row doubles back — a U past its terminal, a hump over the
  * line it arrives on (plans/duct-no-doubling-back.md, ductRouteShape.ts). Priced as this much more of its duct and
  * its two elbows again, so the router takes it only where nothing else reaches the terminal (mm).
@@ -769,12 +774,16 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
     const endMm = layer.best ? leafStraightMm(model, layer.best, terminal.neck) : LEAF_STRAIGHT_MM;
     const needed = Math.min(top, stepsOf(endMm));
     const bannedLeaves = options.cuts?.leaves.get(S);
+    // Rectangular throughout where the project ends rectangular branches in an end cap with a round side collar: the
+    // branch ends so wherever that reaches its terminal; a square-to-round end (a leaf) only where it does not.
+    const capped = model.shape === 'rectangular' && model.settings.rectangularBranchEnd === 'end-cap-collar';
+    const leafPenalty = capped ? CAPPED_LEAF_PENALTY : 0;
     for (const leaf of graph.leaves[index]!) {
       if (side !== null && leaf.variant !== side) continue;
       if (bannedLeaves?.has(leaf.node * 4 + leaf.heading)) continue;
       const runout = model.flex(terminal.neck, terminal.airflowM3h, leaf.flexLengthMm, leaf.flexBendLossPa);
       // (A runout that turns into its inlet is priced its last bends again: the inlet faces its duct where that costs about the same.)
-      const value = runout.cost + lambda * (runout.loss + (leaf.inletBendLossPa ?? 0));
+      const value = runout.cost + lambda * (runout.loss + (leaf.inletBendLossPa ?? 0)) + leafPenalty;
       // The way the flex turns into the spigot (a side approach), the first turn a doubling back would repeat.
       const inward = spigots[leaf.variant]?.normal;
       const into = inward ? DIRECTIONS.findIndex((direction) => direction.x === -Math.round(inward.x) && direction.y === -Math.round(inward.y)) : -1;
@@ -785,9 +794,9 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       }
     }
     // Or the run takes its last terminal off its side on an all-flex stub and ends in a cap just past it
-    // (a trunk with take-offs and an end cap): a fitting, so where the straight arriving is clear. (Not in a
-    // system rectangular throughout: each terminal there has its rectangular branch off a shoe.)
-    const endMain = model.shape === 'rectangular' ? null : tapMainFor(S, terminal.neck);
+    // (a trunk with take-offs and an end cap): a fitting, so where the straight arriving is clear. (Rectangular
+    // throughout only where the project ends its branches so: else each has its square-to-round.)
+    const endMain = model.shape === 'rectangular' && !capped ? null : tapMainFor(S, terminal.neck);
     if (endMain) {
       const neckLeg = roundLeg(terminal.neck);
       const fit = model.tee(fittingStyle(endMain, neckLeg), neckLeg, flows[S]!, endMain, flows[S]!);

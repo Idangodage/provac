@@ -123,6 +123,24 @@ describe('a system rectangular throughout', () => {
     }
   }, 120000);
 
+  it('set to end rectangular branches in an end cap: each terminal off a round side collar of a capped branch, no square-to-round', () => {
+    const settings = resolveDuctSettings({ rectangularBranchEnd: 'end-cap-collar' });
+    const result = design('rectangular', settings, roomy, generateAutoDuctInShape);
+    expect(result.shape).toBe('rectangular');
+    expect(result.designs[result.selected]!.errors).toBe(0);
+    const specs = specsOf(result.runs);
+    const served = specs.filter((spec) => spec.end.kind === 'terminal');
+    expect(served.map((spec) => (spec.end.kind === 'terminal' ? spec.end.terminalId : '')).sort()).toEqual(['d1', 'd2', 'd3', 'd4']);
+    for (const spec of served) {
+      // Off a round collar on the side of a rectangular branch: round from the collar to the terminal.
+      expect(spec.start.kind === 'tap' && spec.start.style === 'spin-in').toBe(true);
+      expect(spec.legs.every((leg) => isRoundLeg(leg))).toBe(true);
+    }
+    // The rectangular branches end capped.
+    expect(specs.filter((spec) => spec.end.kind === 'end-cap').length).toBeGreaterThan(0);
+    expect(specs.filter((spec) => spec.end.kind === 'end-cap').every((spec) => spec.legs.every((leg) => !isRoundLeg(leg)))).toBe(true);
+  }, 240000);
+
   it('where a branch has no straight in front of a terminal for its square-to-round, it comes in beside it and the runout takes the bend: still rectangular throughout', () => {
     // (At a gentle taper the square-to-rounds are long: in front of the end diffusers there is no room for one.)
     const settings = resolveDuctSettings({ transitionTaperDeg: 14 });

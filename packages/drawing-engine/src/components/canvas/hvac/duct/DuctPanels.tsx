@@ -1049,6 +1049,22 @@ export function DuctSystemsSection() {
         </select>
         <SourceBadge settingKey="rectStepMm" />
       </Row>
+      <Row label="Rectangular branch ends">
+        <select value={ductSettings.rectangularBranchEnd} aria-label="Rectangular branch ends" className="rounded border border-slate-200 px-1 py-0.5 text-xs"
+          onChange={(event) => setDuctSettings({ rectangularBranchEnd: event.target.value as DuctDesignSettings['rectangularBranchEnd'] })}>
+          <option value="square-to-round">Square-to-round, then flex</option>
+          <option value="end-cap-collar">End cap, round side collar, flex</option>
+        </select>
+        <SourceBadge settingKey="rectangularBranchEnd" />
+      </Row>
+      <Row label="Sideways steps">
+        <label className="flex items-center gap-1 text-xs">
+          <input type="checkbox" checked={ductSettings.autoAngledOffsets} aria-label="Make sideways steps as angled offsets"
+            onChange={(event) => setDuctSettings({ autoAngledOffsets: event.target.checked })} />
+          45° offsets (else 60° or 30°)
+        </label>
+        <SourceBadge settingKey="autoAngledOffsets" />
+      </Row>
       <div className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Optimiser</div>
       <SettingNumber settingKey="autoExactTerminals" label="Exact tree search up to" step={1} min={1} max={10} unit="terminals" />
       <SettingNumber settingKey="autoTimeBudgetMs" label="Time per unit" step={1000} min={1000} max={600000} unit="ms" />
