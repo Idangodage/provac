@@ -120,5 +120,6 @@ describe('sizing on the inch series', () => {
       expect(legs.filter((leg) => onInchSeries(leg) && !collar(leg) && !neck(leg)).length, shape).toBeGreaterThan(0);
       expect(legs.filter((leg) => !onInchSeries(leg) && !collar(leg) && !neck(leg)), shape).toEqual([]);
     }
-  });
+    // (Two whole Auto duct designs: about 24 s alone, over the default 30 s beside other test workers.)
+  }, 120000);
 });
