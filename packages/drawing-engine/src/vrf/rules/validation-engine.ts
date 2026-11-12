@@ -91,6 +91,8 @@ export interface ValidationRunInput {
   hasSagPocket?: boolean;
   /** Legacy display offsets are not part of the semantic 3D route. */
   legacyElevationBypassCount?: number;
+  /** Drain crossings the line was raised over (approved refrigerant hops). */
+  drainCrossingCount?: number;
   flowDirectionValid?: boolean;
 }
 
@@ -320,16 +322,24 @@ function validateRun(run: ValidationRunInput, profile: ManufacturerRuleProfile):
       run.id,
       'Review the complete outdoor-to-indoor elevation profile and selected manufacturer oil-return requirements. Geometry alone does not establish oil retention; retain any required trap.',
     ));
+  } else if (upAndDown && (run.drainCrossingCount ?? 0) >= elevation.elevationReversals) {
+    // Raised over a drain (an approved crossing), with no low point: what the crossing takes, said, not a fault.
+    issues.push(makeIssue(
+      'DRAIN_CROSSING',
+      'information',
+      `Rises over ${run.drainCrossingCount === 1 ? 'a drain' : `${run.drainCrossingCount} drains`} that cross${run.drainCrossingCount === 1 ? 'es' : ''} it (an approved crossing): ${elevation.excessVerticalTravelMm.toFixed(0)} mm of vertical pipe more than a level run, no low point.`,
+      run.id,
+    ));
   } else if (upAndDown) {
     issues.push(makeIssue(
       'ELEVATION_REVERSAL',
       'advisory',
       lineKind === 'liquid'
-        ? `The liquid line goes up and down ${elevation.elevationReversals} time(s), ${elevation.excessVerticalTravelMm.toFixed(0)} mm of vertical pipe more than a level run: needed where it passes under the gas at a branch, not elsewhere.`
+        ? `The liquid line goes up and down ${elevation.elevationReversals} time(s), ${elevation.excessVerticalTravelMm.toFixed(0)} mm of vertical pipe more than a level run: needed where it passes under the gas at a branch (gas and liquid on one level) or over a drain, not elsewhere.`
         : `Route changes vertical direction ${elevation.elevationReversals} time(s), adding ${elevation.excessVerticalTravelMm.toFixed(0)} mm of vertical travel.`,
       run.id,
       lineKind === 'liquid'
-        ? 'Re-route the system. Where the void has room, Route defaults "Side by side, liquid lower: no dips" removes every dip.'
+        ? 'Re-route the system. On two levels (Route defaults, "On two levels, low in the void") no line dips: each crosses the other on its own level.'
         : 'Review whether a continuous service level and one monotonic terminal transition can replace this offset while preserving clearances and manufacturer-required geometry.',
       { kind: 'reroute-refrigerant' },
     ));
@@ -622,7 +632,7 @@ export function validateVrfNetwork(
           : `The connected ${path.lineKind} path adds ${elevation.excessVerticalTravelMm.toFixed(0)} mm of vertical travel through rise/fall reversals across runs.`,
         path.indoorEntityId,
         liquid
-          ? 'Re-route the system. Where the void has room, Route defaults "Side by side, liquid lower: no dips" removes every dip.'
+          ? 'Re-route the system. On two levels (Route defaults, "On two levels, low in the void") no line dips: each crosses the other on its own level.'
           : 'Check whether the shared service level can reduce transitions while preserving terminal levels, clearances and manufacturer-required piping geometry.',
         { kind: 'reroute-refrigerant' },
       );

@@ -10,15 +10,26 @@
  *
  * Lines crossed in the same window (a gas/liquid pair) hop TOGETHER: the same
  * rise at the same stations, so the pair keeps its spacing and never clashes
- * with itself. The rise is the larger of what the drain needs and the least
- * height two elbows can be built in, and must stay under the soffit. Every hop
+ * with itself. That holds for lines running at one level. The lines of a pair
+ * laid on two levels each rise from their own level by what they themselves
+ * need: the same rise would send the upper line into the soffit for the lower
+ * one's sake. The rise is the larger of what the drain needs and the least
+ * height two elbows can be built in, and must stay under the soffit.
+ *
+ * A BRANCH to an indoor unit is not hopped and brought down again: it is laid
+ * at the hop's level from its kit to its unit (branchAtOwnLevel). Its path
+ * then rises once and falls once into the unit, with no low point between: a
+ * hop on a gas branch whose main lies under the unit's connection would leave
+ * one (down from the hop, up into the unit), and its oil. A line between two
+ * kits, or to the outdoor unit, still hops. Every hop
  * is validated against its own spans (a legacy route's unrelated defects must
  * not block it) and against every other refrigerant run.
  */
 import type { HvacElement, Point2D } from '../../../../types';
 import { findNewNetworkPipeClashes } from '../networkPipeClearance';
+import { branchAtOwnLevel } from '../networkPipeLevels';
 import { pipeDesignSkeleton, pipeWithEditedNodes, validatePipeBendSpace } from '../pipeEditModel';
-import { splitPipeRoute3dAtPlanInterval, type PipeRouteNode3D } from '../pipeRoute3d';
+import { normalizePipeRouteNodes3d, splitPipeRoute3dAtPlanInterval, type PipeRouteNode3D } from '../pipeRoute3d';
 import { getActivePipeRoutingSettings, setActivePipeRoutingSettings, type PipeRoutingSettings } from '../pipeRoutingSettings';
 import { resolveRefrigerantPipeSpec, type RefrigerantPipeMaterial } from '../refrigerantPipePairModel';
 
@@ -195,6 +206,40 @@ function constructibleRise(span: HopSpan, requiredRise: number, maxRise: number,
   return { riseMm: null };
 }
 
+/**
+ * The least rise from `requiredRise` up at which this line, a branch to an indoor unit, can be laid at the hop's level
+ * from its kit to its unit; null: it is no such branch, or it cannot be built so under `maxRise` (it hops instead).
+ */
+function branchRise(span: HopSpan, requiredRise: number, maxRise: number, outdoorUnitIds: ReadonlySet<string>): number | null {
+  const settings = getActivePipeRoutingSettings();
+  for (let rise = Math.max(1, requiredRise); rise <= maxRise + 1e-6; rise += RISE_STEP_MM) {
+    const built = branchAtOwnLevel(span.site.element, span.site.baseZ + rise, settings, outdoorUnitIds);
+    // (Raised where the drains cross it, or not at all: a crossing on the kit's straight is hopped.)
+    if (built.element) return passesOver(built.element, span.proposals) ? rise : null;
+    // (No branch to a unit: no height makes it one.)
+    if (built.issue?.startsWith('Only ')) return null;
+  }
+  return null;
+}
+
+/** Whether a line passes each of these crossings at the level its drain needs (its lowest there, within 30 mm). */
+function passesOver(element: HvacElement, proposals: readonly RefrigerantHopProposal[]): boolean {
+  const nodes = normalizePipeRouteNodes3d(element.properties.routeNodes3d);
+  return proposals.every((proposal) => {
+    let nearest = Infinity;
+    let level = -Infinity;
+    for (let index = 1; index < nodes.length; index += 1) {
+      const a = nodes[index - 1]!;
+      const b = nodes[index]!;
+      const { point, t } = closestOnSegment(proposal.point, a, b);
+      const off = distance(point, proposal.point);
+      const z = a.z + (b.z - a.z) * t;
+      if (off < nearest - 1) { nearest = off; level = z; } else if (off <= nearest + 1) level = Math.min(level, z);
+    }
+    return nearest <= 30 && level >= proposal.requiredCentrelineZ - 0.5;
+  });
+}
+
 function withHopRecord(element: HvacElement, proposals: readonly RefrigerantHopProposal[], riseMm: number): HvacElement {
   const hops = Array.isArray(element.properties.condensateHops) ? element.properties.condensateHops as unknown[] : [];
   return {
@@ -246,21 +291,43 @@ function buildHopGroup(
     existing.proposals.push(proposal);
   }
   const groupSpans = [...spans.values()];
-  // One rise for the whole bundle: enough for every line, and buildable for every line.
-  let rise = Math.max(...groupSpans.flatMap((span) => span.proposals.map((proposal) => proposal.requiredCentrelineZ - span.site.baseZ)));
-  if (rise <= 0.5) return { elements: [], reason: 'No hop needed: the refrigerant already clears the drain.' };
-  const maxRise = Math.min(...groupSpans.map((span) => routing.ceilingLimitMm - span.site.outerRadius - span.site.baseZ));
-  if (rise > maxRise) return { elements: [], reason: 'No room above the refrigerant run for a hop within the soffit.' };
-  for (const span of groupSpans) {
-    const buildable = constructibleRise(span, rise, maxRise, scene);
-    if (buildable.riseMm === null) return { elements: [], reason: buildable.reason ?? 'No room above the refrigerant run for a buildable hop (elbows need more height than the soffit allows).' };
-    rise = Math.max(rise, buildable.riseMm);
+  // The lines running at one level: one rise for them all, enough for every one and buildable for every one. (The
+  // lines of a pair laid on two levels are two such sets, each rising from its own level by what it needs.)
+  const byLevel: HopSpan[][] = [];
+  for (const span of [...groupSpans].sort((a, b) => a.site.baseZ - b.site.baseZ)) {
+    const set = byLevel.at(-1);
+    if (set && span.site.baseZ - set[0]!.site.baseZ <= 1) set.push(span);
+    else byLevel.push([span]);
   }
+  const riseOf = new Map<HopSpan, number>();
+  const outdoorUnitIds = new Set(scene.filter((element) => element.type === 'outdoor-unit').map((element) => element.id));
+  /** The lines that hop (up and down again); the others are branches laid at the hop's level. */
+  const asHop = new Set<HopSpan>();
+  for (const set of byLevel) {
+    let rise = Math.max(...set.flatMap((span) => span.proposals.map((proposal) => proposal.requiredCentrelineZ - span.site.baseZ)));
+    // (Lines at this level already clear of the drain stay as they are.)
+    if (rise <= 0.5) continue;
+    const maxRise = Math.min(...set.map((span) => routing.ceilingLimitMm - span.site.outerRadius - span.site.baseZ));
+    if (rise > maxRise) return { elements: [], reason: 'No room above the refrigerant run for a hop within the soffit.' };
+    for (const span of set) {
+      // (A branch to an indoor unit: at the hop's level all the way, where that can be built.)
+      const lifted = branchRise(span, rise, maxRise, outdoorUnitIds);
+      if (lifted !== null) { rise = Math.max(rise, lifted); continue; }
+      asHop.add(span);
+      const buildable = constructibleRise(span, rise, maxRise, scene);
+      if (buildable.riseMm === null) return { elements: [], reason: buildable.reason ?? 'No room above the refrigerant run for a buildable hop (elbows need more height than the soffit allows).' };
+      rise = Math.max(rise, buildable.riseMm);
+    }
+    for (const span of set) riseOf.set(span, rise);
+  }
+  if (!riseOf.size) return { elements: [], reason: 'No hop needed: the refrigerant already clears the drain.' };
+  const rise = Math.max(...riseOf.values());
   const elements: HvacElement[] = [];
-  for (const span of groupSpans) {
-    const spliced = spliceHop(span, rise, scene);
+  for (const [span, own] of riseOf) {
+    const branch = asHop.has(span) ? null : branchAtOwnLevel(span.site.element, span.site.baseZ + own, getActivePipeRoutingSettings(), outdoorUnitIds).element;
+    const spliced = branch ? { element: branch } : spliceHop(span, own, scene);
     if (!spliced.element) return { elements: [], reason: spliced.reason };
-    elements.push(withHopRecord(spliced.element, span.proposals, rise));
+    elements.push(withHopRecord(spliced.element, span.proposals, own));
   }
   // The clearance engine already preserves unchanged contacts. Group members
   // can have different hop spans, so a shared rise is not a blanket exemption

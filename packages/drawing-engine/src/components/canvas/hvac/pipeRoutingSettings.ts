@@ -113,11 +113,22 @@ export interface PipeRoutingSettings {
   /** Auto route may turn 4-way cassettes (quarter turns on their centre) for shorter pipe and drain runs. */
   autoTurnCassettes: boolean;
   /**
-   * How Auto route lays a gas and liquid pair: side by side on one level (the liquid dips under the gas where a branch
-   * crosses it), side by side with the liquid just under the gas all along (no dips; the pair takes about 150 mm more of
-   * the void: for voids with room over what is below), or stacked. Stacked where a side-by-side pair cannot reach every unit.
+   * How Auto route lays a gas and liquid pair in the ceiling void:
+   * - 'two-levels': gas and liquid on two levels, low in the void, as close to the units' connection levels as the
+   *   pipes' crossing allows (pairLevelGapMinMm to pairLevelGapMaxMm): a branch of either line passes over or under
+   *   the other, nothing steps or dips, and a line at its units' connection level needs no riser at them;
+   * - 'one-level-high': side by side on one level high in the void, over what stands below; the liquid dips under
+   *   the gas where a branch crosses it. What Auto route falls back to where a low pair cannot reach every unit;
+   * - 'stacked': two levels chosen from the units' alone (they may lie below the ceiling): the last resort.
    */
-  pairArrangement: 'side-by-side' | 'liquid-under' | 'stacked';
+  pairArrangement: 'two-levels' | 'one-level-high' | 'stacked';
+  /**
+   * Two levels: the least gap between the gas and liquid levels, centre to centre (mm). 0: just clear of each other
+   * (both insulated radii and the pair's gap). Never taken as less than touching.
+   */
+  pairLevelGapMinMm: number;
+  /** Two levels: the most gap between the gas and liquid levels (mm). */
+  pairLevelGapMaxMm: number;
   /** Clear space kept in front of a cassette's connection side when Auto route turns it (practice). */
   cassetteConnectionClearanceMm: number;
   /** Auto route turns a cassette only when that saves at least this much approach … */
@@ -155,7 +166,9 @@ export const DEFAULT_PIPE_ROUTING_SETTINGS: PipeRoutingSettings = {
   connectionRatioMinPercent: 50,
   connectionRatioMaxPercent: 130,
   autoTurnCassettes: true,
-  pairArrangement: 'side-by-side',
+  pairArrangement: 'two-levels',
+  pairLevelGapMinMm: 0, // just clear
+  pairLevelGapMaxMm: 300, // practice
   cassetteConnectionClearanceMm: 300, // practice
   autoTurnMinGainMm: 300, // practice
   autoTurnMinGainPercent: 5, // practice
@@ -206,7 +219,9 @@ export function resolvePipeRoutingSettings(
         return;
       }
       if (key === "pairArrangement") {
-        if (value === 'side-by-side' || value === 'liquid-under' || value === 'stacked') merged.pairArrangement = value;
+        // (Drawings saved before 11 November 2026 say 'side-by-side', the default then, or 'liquid-under': two levels now.)
+        if (value === 'two-levels' || value === 'one-level-high' || value === 'stacked') merged.pairArrangement = value;
+        else if ((value as unknown) === 'side-by-side' || (value as unknown) === 'liquid-under') merged.pairArrangement = 'two-levels';
         return;
       }
       if (key === "autoTurnCassettes") {

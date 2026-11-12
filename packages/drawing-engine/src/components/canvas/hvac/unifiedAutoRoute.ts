@@ -88,7 +88,7 @@ export interface UnifiedAutoRouteProgress {
 }
 
 /** A step of the run, as timed: the turns, each service, the audit, and the alternatives compared. */
-export type AutoRouteStep = 'turns' | 'ducts' | 'refrigerant' | 'condensate' | 'audit' | 'drainage-first' | 'unturned';
+export type AutoRouteStep = 'turns' | 'ducts' | 'refrigerant' | 'condensate' | 'audit' | 'high-pair' | 'drainage-first' | 'unturned';
 
 /** How long the run and each of its steps took (ms). It measures the run, not its answer. */
 export interface AutoRouteTimings {
@@ -111,6 +111,9 @@ export interface AutoRouteStepMemo {
   condensate?: { key: string; value: CondensateGenerationResult };
   alternateCondensate?: { key: string; value: CondensateGenerationResult };
   alternateRefrigerant?: { key: string; value: AutoRouteNetworkResult };
+  /** The pair on one level high in the void, and the drains under it: compared when a low pair stands across the drains. */
+  highRefrigerant?: { key: string; value: AutoRouteNetworkResult };
+  highCondensate?: { key: string; value: CondensateGenerationResult };
 }
 
 export interface UnifiedAutoRouteOptions {
@@ -549,6 +552,19 @@ function refrigerantWords(prefix: string, step: { stage: string; completed: numb
   return `${prefix}: ${[count, step.stage].filter(Boolean).join(' · ')}`;
 }
 
+/** A pair low in the void may hop over a drain at the odd crossing: one crossing (both its lines) for this many units. */
+const UNITS_PER_ACCEPTED_HOP = 5;
+
+/** The pair as Auto route laid it on two levels (low in the void): its pipes say so. */
+function laidOnTwoLevels(refrigerant: AutoRouteNetworkResult | null): boolean {
+  return Boolean(refrigerant?.elementsToAdd.some((element) => {
+    if (element.type !== 'refrigerant-pipe') return false;
+    const plan = element.properties.networkLevelPlan as { arrangement?: unknown; gasElevationMm?: unknown; liquidElevationMm?: unknown } | undefined;
+    return plan?.arrangement === 'side-by-side' && typeof plan.gasElevationMm === 'number' && typeof plan.liquidElevationMm === 'number'
+      && Math.abs(plan.gasElevationMm - plan.liquidElevationMm) > 0.5;
+  }));
+}
+
 /** Why the drainage-first layout is compared, in a few words for the progress line (the first reason that holds). */
 function drainageFirstReason(facts: { objectiveCost: boolean; refrigerantLeftOut: number; drainsUnconnected: number; hops: number; clashes: number; blockers: number }): string {
   const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -689,11 +705,11 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
   const scene = applyDuctProposal(originalScene, ducts);
 
   let refrigerant: AutoRouteNetworkResult | null = null;
+  // The drains follow, but where they end is fixed: the main keeps off their drops, as it can move and they cannot.
+  const refrigerantScene = wantsRefrigerant ? [...scene.filter((element) => !replacedDrains.has(element.id)),
+    ...(services.condensate ? reservedDrainDrops(scene, { ...options.condensate, topZ: options.refrigerant.settings.ceilingLimitMm }) : [])] : scene;
   if (wantsRefrigerant) {
     progress({ stage: 'Routing refrigerant', completed: 0, total: 0, step: 'refrigerant' });
-    // The drains follow, but where they end is fixed: the main keeps off their drops, as it can move and they cannot.
-    const refrigerantScene = [...scene.filter((element) => !replacedDrains.has(element.id)),
-      ...(services.condensate ? reservedDrainDrops(scene, { ...options.condensate, topZ: options.refrigerant.settings.ceilingLimitMm }) : [])];
     const paired = await remembered('refrigerant', [refrigerantScene, options.refrigerant, options.duct?.settings, options.building?.key ?? null], () => planAutoRouteNetwork(refrigerantScene, {
       ...options.refrigerant,
       onProgress: (step) => progress({ stage: refrigerantWords('Refrigerant', step), completed: step.completed, total: step.total, step: 'refrigerant' }),
@@ -755,21 +771,69 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
   // result (Apply refuses on it), but the candidates are compared, and the retry decided, on everything else.
   const ductRefusal = incompleteDuctRouteRefusal({ services, ducts });
   const blockersOf = (result: UnifiedAutoRouteResult) => (result.blockingIssues ?? []).filter((issue) => issue !== ductRefusal);
+  // A pair laid on two levels low in the void lies in the height the drains fall through. Where they found no way past
+  // it (or it would have to hop over them at more than the odd crossing), the same order is worked out with the pair
+  // on one level high in the void, over the drains, and compared: clear, it is the answer, before any drainage-first
+  // layout (whose pair, stacked, may lie below the ceiling).
+  let leading = { result: baseline, refrigerant, condensate };
+  const inTrouble = (result: UnifiedAutoRouteResult, drains: CondensateGenerationResult | null) => blockersOf(result).length > 0
+    || result.clashes.some((clash) => !clash.resolvedByHop) || Boolean(drains && drains.metrics.unitsConnected < drains.metrics.unitsTotal);
+  if (wantsRefrigerant && condensate && refrigerant?.complete && options.refrigerant.settings.pairArrangement === 'two-levels'
+    && laidOnTwoLevels(refrigerant) && (inTrouble(baseline, condensate)
+      || condensate.hopProposals.length > 2 * Math.ceil(refrigerant.connectedIndoorIds.length / UNITS_PER_ACCEPTED_HOP))) {
+    options.onPartial?.({ ...baseline, ...(orientation ? { orientation } : {}) });
+    progress({ stage: 'The drains found no clear way past the low pair: comparing the pair high in the void, over them', completed: 0, total: 1, step: 'high-pair' });
+    const highPair = declareWork('high-pair', 'drainage-first');
+    beginWork(highPair);
+    const highOptions = { ...options.refrigerant, settings: { ...options.refrigerant.settings, pairArrangement: 'one-level-high' as const } };
+    const highPaired = await remembered('highRefrigerant', [refrigerantScene, highOptions, options.duct?.settings, options.building?.key ?? null], () => planAutoRouteNetwork(refrigerantScene, {
+      ...highOptions,
+      onProgress: (step) => progress({ ...step, stage: refrigerantWords('Refrigerant high in the void', step), step: 'high-pair' }),
+    }), declareWork('refrigerant', 'refrigerant', { alternate: 1, high: 1 }));
+    const highRefrigerant = services.gas && services.liquid ? highPaired : reduceRefrigerantResultToLine(highPaired, scene, services.gas ? 'gas' : 'liquid');
+    if (highRefrigerant.complete && !incompleteAutoRouteRefusal(highRefrigerant)) {
+      const highDrainScene = applyRefrigerantProposal(scene, highRefrigerant);
+      const highDrains = await remembered('highCondensate', [highDrainScene, options.condensate, highOptions.settings, options.duct?.settings, options.building?.key ?? null], () => generateCondensateNetwork(highDrainScene, {
+        settings: options.condensate.settings,
+        routingSettings: highOptions.settings,
+        walls: options.condensate.walls,
+        rooms: options.condensate.rooms,
+        unitIds: options.condensate.unitIds,
+        gullyIds: options.condensate.gullyIds,
+        onProgress: (step) => progress({ stage: `Drains under the high pair: ${step.stage}`, completed: step.completed, total: step.total, step: 'high-pair' }),
+      }), declareWork('condensate', 'condensate', { alternate: 1, high: 1 }));
+      const auditPiece = declareWork('audit', 'audit', { alternate: 1 });
+      beginWork(auditPiece);
+      const high = auditUnifiedCandidate(originalScene, {
+        services, ducts, refrigerant: highRefrigerant, condensate: highDrains, clashes: [],
+        issues: [...(ducts?.issues ?? []), ...highRefrigerant.issues, ...highDrains.issues,
+          'On two levels low in the void the pair lay across the drains, which fall through that height and found no clear way past it; so the pair runs on one level high in the void, over the drains, the liquid dipping under the gas at the branches.'],
+      }, options);
+      endWork(auditPiece);
+      candidates.push({ key: 'refrigerant-first-high', result: high });
+      // (The better of the two is what a drainage-first layout would have to beat.)
+      if (selectServiceRouteCandidate(candidates, options.refrigerant.objective).key === 'refrigerant-first-high') {
+        leading = { result: high, refrigerant: highRefrigerant, condensate: highDrains };
+      }
+    }
+    endWork(highPair);
+    lap('high-pair');
+  }
   // A second, bounded order reserves the less flexible gravity route first.
   // Ducts are held fixed; compare complete final assemblies, never independently
   // optimized service scores that ignore each other's physical space.
-  const retry = wantsRefrigerant && condensate && (blockersOf(baseline).length
-    || baseline.clashes.some(clash => !clash.resolvedByHop)
-    || condensate.hopProposals.length || condensate.metrics.unitsConnected < condensate.metrics.unitsTotal
-    || (refrigerant && !refrigerant.complete) || options.refrigerant.objective === 'cost');
+  const retry = wantsRefrigerant && leading.condensate && (blockersOf(leading.result).length
+    || leading.result.clashes.some(clash => !clash.resolvedByHop)
+    || leading.condensate.hopProposals.length || leading.condensate.metrics.unitsConnected < leading.condensate.metrics.unitsTotal
+    || (leading.refrigerant && !leading.refrigerant.complete) || options.refrigerant.objective === 'cost');
   // Why it would be compared: what the progress line says, and what the progress bar is told.
   const retryFacts = {
     objectiveCost: options.refrigerant.objective === 'cost',
-    refrigerantLeftOut: refrigerant && !refrigerant.complete ? refrigerant.unconnectedIndoorIds.length : 0,
-    drainsUnconnected: condensate ? condensate.metrics.unitsTotal - condensate.metrics.unitsConnected : 0,
-    hops: condensate?.hopProposals.length ?? 0,
-    clashes: baseline.clashes.filter((clash) => !clash.resolvedByHop).length,
-    blockers: blockersOf(baseline).length,
+    refrigerantLeftOut: leading.refrigerant && !leading.refrigerant.complete ? leading.refrigerant.unconnectedIndoorIds.length : 0,
+    drainsUnconnected: leading.condensate ? leading.condensate.metrics.unitsTotal - leading.condensate.metrics.unitsConnected : 0,
+    hops: leading.condensate?.hopProposals.length ?? 0,
+    clashes: leading.result.clashes.filter((clash) => !clash.resolvedByHop).length,
+    blockers: blockersOf(leading.result).length,
   };
   if (work.drainageFirst) {
     factWork('baseline-clashes', retryFacts.clashes);
@@ -778,7 +842,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
   }
   if (retry) {
     // (What is found so far can be looked at while the alternative is worked out.)
-    options.onPartial?.({ ...baseline, ...(orientation ? { orientation } : {}) });
+    options.onPartial?.({ ...leading.result, ...(orientation ? { orientation } : {}) });
     progress({ stage: `Comparing a drainage-first layout: ${drainageFirstReason(retryFacts)}`, completed: 0, total: 1, step: 'drainage-first' });
     const drainageFirst = work.drainageFirst ?? declareWork('drainage-first', 'drainage-first');
     beginWork(drainageFirst);
@@ -817,7 +881,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
   const selected = selectServiceRouteCandidate(candidates, options.refrigerant.objective);
   const result: UnifiedAutoRouteResult = {
     ...selected.result, ...(orientation ? { orientation } : {}),
-    coordination: { strategy: selected.key as 'refrigerant-first' | 'drainage-first', candidatesEvaluated: candidates.length },
+    coordination: { strategy: selected.key === 'drainage-first' ? 'drainage-first' : 'refrigerant-first', candidatesEvaluated: candidates.length },
   };
   // A turned cassette must lose every run it had: where a run of it is kept (its network kept as it is), route unturned.
   if (orientation?.turns.length && !turnsHold(drawnScene, result, orientation.turns)) {

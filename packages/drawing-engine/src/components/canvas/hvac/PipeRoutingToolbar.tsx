@@ -187,13 +187,21 @@ export function PipeRoutingToolbar(props: PipeRoutingToolbarProps) {
           <label className="flex items-center justify-between gap-4 text-xs text-slate-600">
             Auto route lays the pair
             <select aria-label="Pair arrangement" value={settings.pairArrangement}
-              onChange={event => setSettings({ pairArrangement: event.target.value as 'side-by-side' | 'liquid-under' | 'stacked' })}
+              onChange={event => setSettings({ pairArrangement: event.target.value as 'two-levels' | 'one-level-high' | 'stacked' })}
               className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-slate-800">
-              <option value="side-by-side">Side by side, in the void</option>
-              <option value="liquid-under">Side by side, liquid lower: no dips (deeper void)</option>
-              <option value="stacked">Stacked, gas over liquid</option>
+              <option value="two-levels">On two levels, low in the void</option>
+              <option value="one-level-high">On one level, high in the void</option>
+              <option value="stacked">Stacked, from the units' levels</option>
             </select>
           </label>
+          {settings.pairArrangement === 'two-levels' ? (
+            <>
+              <DefaultDistance label="Level gap between gas and liquid, at least" value={settings.pairLevelGapMinMm} min={0} max={1000}
+                onCommit={update('pairLevelGapMinMm')} badge="0: the insulations just clear of each other, by the gap between pipes. Never taken as less than touching." />
+              <DefaultDistance label="…and at most" value={settings.pairLevelGapMaxMm} min={0} max={1500}
+                onCommit={update('pairLevelGapMaxMm')} badge="No more of the void than the crossing needs: a practice value." />
+            </>
+          ) : null}
           <div className="col-span-full grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] items-start gap-x-6 gap-y-2 border-t border-slate-200 pt-2" data-testid="auto-turn-settings">
             <label className="flex items-center justify-between gap-4 text-xs text-slate-600">
               Auto route turns units: 4-way cassettes for shorter runs, ducted units to face their terminals

@@ -7,7 +7,7 @@ import { resolvePipeBendEdit } from './pipeBendEdit';
 import { resolvePipeEditFrame } from './pipeEditGeometry';
 import { buildPipeModelEdit, connectedPipeIds, editablePipeNodes, pipeEditControlIndices, validatePipeModelReplacement, type PipeModelEditResult } from './pipeEditModel';
 import type { PipeRouteNode3D } from './pipeRoute3d';
-import { DEFAULT_PIPE_ROUTING_SETTINGS, setActivePipeRoutingSettings } from './pipeRoutingSettings';
+import { DEFAULT_PIPE_ROUTING_SETTINGS, resolvePipeRoutingSettings, setActivePipeRoutingSettings } from './pipeRoutingSettings';
 import { buildRefrigerantPipePairVisual, buildRefrigerantPipeVisual, getRefrigerantPipeBundleSnapTargets } from './refrigerantPipePairModel';
 
 const point = (x: number, y: number, z = 2400) => ({ x, y, z });
@@ -160,7 +160,10 @@ describe('pipe editing model transactions', () => {
       position: { x: 6900, y: 2600 }, rotation: 180, width: 900, depth: 450, height: 1200, elevation: 0, mountType: 'floor' };
     outdoor.elevation += 1437 - getRefrigerantPipeBundleSnapTargets([outdoor])[0]!.gasElevationMm;
     const scene = [indoor, outdoor];
-    const result = await planAutoRouteNetwork(scene, { settings: DEFAULT_PIPE_ROUTING_SETTINGS, objective: 'balanced' });
+    // (On one level high in the void: each line's long straight stands between two risers, which is what is edited here.)
+    const settings = resolvePipeRoutingSettings({ pairArrangement: 'one-level-high' });
+    setActivePipeRoutingSettings(settings);
+    const result = await planAutoRouteNetwork(scene, { settings, objective: 'balanced' });
     expect(result.complete, result.issues.join(' ')).toBe(true);
     const generated = result.elementsToAdd.filter(element => element.type === 'refrigerant-pipe');
     for (const source of generated) {

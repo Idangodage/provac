@@ -35,6 +35,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   ELBOW_CLEARANCE: R('Elbow too close to a fitting'),
   ELEVATION_LOW_POCKET: R('Low pocket in the pipe'),
   ELEVATION_REVERSAL: R('Pipe goes up and down'),
+  DRAIN_CROSSING: R('Pipe raised over a drain'),
   EQ_LENGTH: R('Total pipe length over the limit'),
   FLOW_DIR: R('Flow direction reversed'),
   HEADER_LEVEL: R('Header outlets not level'),

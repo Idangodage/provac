@@ -56,11 +56,13 @@ export interface NetworkPipeLevelPlan extends NetworkLevelSummary {
   /** Gas and liquid at one level (side by side), Auto route still growing the network: the liquid's dips come when it is grown. */
   flatPending?: boolean;
   /**
-   * Side by side with the liquid just under the gas all along (pairArrangement 'liquid-under', sideBySideLiquidOffsetMm):
-   * each line on one level, a branch of either passing over or under the other line with no step. Its levels are kept
-   * whatever joins it; each unit's connection steps right after its stub.
+   * The pair laid on two levels (pairArrangement 'two-levels', pairLevelGapMm): each line on one level all along, a
+   * branch of either passing over or under the other line with no step. Its levels are kept whatever joins it; a
+   * unit's connection off its line's level steps right after its stub.
    */
   sideBySide?: boolean;
+  /** The outdoor units of the network (their ids): a line from a kit to any other unit is a branch to an indoor unit. */
+  outdoorUnitIds?: string[];
   lockedRoutes: Array<{ sourceIds: string[]; service: Service; nodes: PipeRouteNode3D[] }>;
 }
 
@@ -262,7 +264,7 @@ export interface NetworkPipeLevelOptions {
   deferRiserTurnOptimization?: boolean;
   /**
    * The corridor to use instead of searching for one (see corridorUnder); it must still fit. Both at one level: side by
-   * side (pairDips.ts). `sideBySide`: side by side with the liquid its offset under the gas (sideBySideLiquidOffsetMm).
+   * side (pairDips.ts). `sideBySide`: the pair laid on two levels, its own gap apart (pairLevelGapMm).
    */
   corridor?: { gas: number; liquid: number; sideBySide?: boolean };
 }
@@ -416,7 +418,7 @@ function computeNetworkPipeLevels(scene: HvacElement[], options: NetworkPipeLeve
   // serve every unit.)
   const growingFlat = !options.corridor && establishedFlat !== null
     && scope.some(element => record(element.properties.networkLevelPlan).flatPending === true);
-  // Side by side with the liquid under the gas, asked for or the one this network has: kept as it is, as strictly.
+  // The pair on two levels (its own gap apart), asked for or the one this network has: kept as it is, as strictly.
   const askedOffset = options.corridor?.sideBySide === true && Math.abs(options.corridor.gas - options.corridor.liquid) > EPS;
   const establishedOffset = !options.corridor && metadata.arrangement === 'side-by-side' && finite(metadata.gasElevationMm)
     && finite(metadata.liquidElevationMm) && Math.abs(metadata.gasElevationMm - metadata.liquidElevationMm) > EPS
@@ -425,13 +427,14 @@ function computeNetworkPipeLevels(scene: HvacElement[], options: NetworkPipeLeve
     && admissible(establishedFlat, 'gas') && admissible(establishedFlat, 'liquid') ? establishedFlat : null);
   if (options.corridor) {
     candidates.length = 0;
-    preferExisting(options.corridor.gas, options.corridor.liquid, flatLevel !== null);
+    // (A pair laid as one keeps its own gap, not the separation of two searched levels.)
+    preferExisting(options.corridor.gas, options.corridor.liquid, flatLevel !== null || askedOffset);
   } else if (growingFlat) {
     candidates.length = 0;
     preferExisting(establishedFlat, establishedFlat, true);
   } else if (establishedOffset) {
     candidates.length = 0;
-    preferExisting(establishedOffset.gas, establishedOffset.liquid);
+    preferExisting(establishedOffset.gas, establishedOffset.liquid, true);
   } else if (flatLevel !== null) {
     candidates.length = 0;
     preferExisting(flatLevel, flatLevel, true);
@@ -449,6 +452,7 @@ function computeNetworkPipeLevels(scene: HvacElement[], options: NetworkPipeLeve
       ?? scope.some(element => record(element.properties.networkLevelPlan).deferRiserTurnOptimization === true),
     ...(asked !== null || growingFlat || (flatLevel !== null && scope.some(element => record(element.properties.networkLevelPlan).flatPending === true)) ? { flatPending: true } : {}),
     ...(askedOffset || establishedOffset ? { sideBySide: true } : {}),
+    outdoorUnitIds: scope.filter(element => element.type === 'outdoor-unit').map(element => element.id),
     gasElevationMm: best?.gas ?? options.gasHostElevationMm,
     liquidElevationMm: best?.liquid ?? options.liquidHostElevationMm,
     clearGapMm: best ? Math.abs(best.gas - best.liquid) - gasRadius - liquidRadius : 0,
@@ -803,6 +807,35 @@ export function buildNetworkLevelRoute(inputRoute: Point2D[], corridor: number, 
   return { nodes: expand(nodes) };
 }
 
+/** Whether a line is a branch to an indoor unit: one end at the unit's connection, the other at a branch kit's outlet. */
+function isBranchToIndoorUnit(start: RefrigerantPipeConnection | null, end: RefrigerantPipeConnection | null, outdoorUnitIds: ReadonlySet<string>): boolean {
+  const atUnit = (connection: RefrigerantPipeConnection | null) => connection?.connectionKind === 'unit-port'
+    && !outdoorUnitIds.has(connection.sourceElementId ?? '');
+  const atKit = (connection: RefrigerantPipeConnection | null) => connection?.connectionKind === 'field-pipe' && typeof connection.terminalRole === 'string';
+  return (atUnit(start) && atKit(end)) || (atUnit(end) && atKit(start));
+}
+
+/**
+ * A branch to an indoor unit laid at a level of its own (`branchLevelMm`), where its network's level will not do: a
+ * drain crosses it there (refrigerantHopProposal.ts). It steps off its kit's level right after the kit's straight,
+ * runs at its own level to its unit and steps once more into the unit's connection: one rise and one fall on its
+ * path, no low point between, where a hop would rise, come down again and (under the unit's connection) rise once
+ * more. Kept at that level whenever the network's levels are laid again. Returns why it cannot be built, if not.
+ */
+export function branchAtOwnLevel(element: HvacElement, levelMm: number, settings: PipeRoutingSettings, outdoorUnitIds: ReadonlySet<string>):
+  { element?: HvacElement; issue?: string } {
+  if (element.type !== 'refrigerant-pipe') return { issue: 'Only a refrigerant line runs at a level of its own.' };
+  const entry = pipeEntry(element);
+  if (!isBranchToIndoorUnit(entry.start, entry.end, outdoorUnitIds)) return { issue: 'Only a branch from a kit to an indoor unit runs at a level of its own.' };
+  const built = buildNetworkLevelRoute(entry.routePoints, levelMm, { start: entry.start, end: entry.end, radiusMm: entry.radius, settings,
+    pipeDiameterMm: entry.socketPipeDiameterMm, minimumBendRadiusMm: entry.minimumBendRadiusMm, preferCornerRisers: false, risersAtUnits: true });
+  if (built.issue) return { issue: built.issue };
+  const min = Math.min(...built.nodes.map(node => node.z)); const max = Math.max(...built.nodes.map(node => node.z));
+  return { element: { ...element, elevation: min - entry.radius, height: max - min + entry.radius * 2,
+    properties: { ...element.properties, routeNodes3d: built.nodes, branchLevelMm: levelMm,
+      networkLevelPlan: { ...record(element.properties.networkLevelPlan), corridorElevationMm: levelMm } } } };
+}
+
 /** Pure atomic-update builder, used by proposal preview and acceptance. */
 export function networkFieldConnectionLevel(connection: RefrigerantPipeConnection, service: Service, plan: NetworkPipeLevelPlan): number {
   const corridor = service === 'gas' ? plan.gasElevationMm : plan.liquidElevationMm;
@@ -846,17 +879,20 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
     const entry = entries.get(element.id);
     if (entry?.locked) continue;
     if (entry) {
-      const corridor = entry.service === 'gas' ? plan.gasElevationMm : plan.liquidElevationMm;
       const resolveConnection = (connection: RefrigerantPipeConnection | null) => connection?.connectionKind === 'field-pipe'
         ? { ...connection, elevationMm: networkFieldConnectionLevel(connection, entry.service, plan) } : connection;
       const start = resolveConnection(entry.start); const end = resolveConnection(entry.end);
-      const preferCornerRisers = plan.cornerRisersByService?.[entry.service]
+      // (A branch to an indoor unit keeps a level of its own, if it was given one: branchAtOwnLevel.)
+      const own = element.properties.branchLevelMm;
+      const ownLevel = finite(own) && isBranchToIndoorUnit(start, end, new Set(plan.outdoorUnitIds ?? [])) ? own : null;
+      const corridor = ownLevel ?? (entry.service === 'gas' ? plan.gasElevationMm : plan.liquidElevationMm);
+      const preferCornerRisers = ownLevel !== null ? false : plan.cornerRisersByService?.[entry.service]
         ?? plan.preferCornerRisers ?? record(element.properties.networkLevelPlan).preferCornerRisers !== false;
       const level = (): { element?: HvacElement; issue?: string } => {
         const built = buildNetworkLevelRoute(entry.routePoints, corridor, { start, end, radiusMm: entry.radius, settings: plan.settings,
           pipeDiameterMm: entry.socketPipeDiameterMm, minimumBendRadiusMm: entry.minimumBendRadiusMm, preferCornerRisers,
-          deferRiserTurnOptimization: plan.deferRiserTurnOptimization, ...(sideBySide ? { risersAtUnits: true } : {}),
-          ...(pairExtent !== undefined ? { riserExtentMm: pairExtent } : {}) });
+          deferRiserTurnOptimization: plan.deferRiserTurnOptimization, ...(sideBySide || ownLevel !== null ? { risersAtUnits: true } : {}),
+          ...(pairExtent !== undefined && ownLevel === null ? { riserExtentMm: pairExtent } : {}) });
         if (built.issue) return { issue: `${element.label || entry.service}: ${built.issue}` };
         const min = Math.min(...built.nodes.map(node => node.z)); const max = Math.max(...built.nodes.map(node => node.z));
         return { element: { ...element, elevation: min - entry.radius, height: max - min + entry.radius * 2,
@@ -871,7 +907,7 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
       const levelled = session ? session.memo(LEVELLED_PIPES, element, [session.identity(entry), plan.id, num(corridor),
         num(plan.gasElevationMm), num(plan.liquidElevationMm), num(plan.clearGapMm), num(start?.elevationMm), num(end?.elevationMm),
         String(preferCornerRisers), plan.deferRiserTurnOptimization ? 'defer' : '', plan.flatPending ? 'flat' : '', num(pairExtent),
-        sideBySide ? 'side' : '', settingsKey].join('|'), level) : level();
+        sideBySide ? 'side' : '', ownLevel !== null ? 'own' : '', settingsKey].join('|'), level) : level();
       if (levelled.issue) { issues.push(levelled.issue); continue; }
       result.push(levelled.element!);
     } else if (element.type === 'refrigerant-branch-kit' && element.properties.networkLevelLocked !== true) {
@@ -888,14 +924,16 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
 }
 
 /**
- * How far under its gas a side-by-side pair's liquid runs, all along, with pairArrangement 'liquid-under' (mm, up to the
- * next 5): the planner's separation of two levels (the insulated radii and the clear gap a crossing keeps,
- * zOffsetClearanceMm), so a branch of either line passes over or under the other with nothing stepping.
+ * The gap between the levels of a pair laid on two levels (pairArrangement 'two-levels'), centre to centre (mm). The
+ * least: the insulations just clear of each other, by the pair's gap, up to the next 5 mm (or the larger figure set),
+ * never less than touching; the most as set. A branch of one line then passes over or under the other with nothing
+ * stepping, and no more of the void is taken than the crossing needs.
  */
-export function sideBySideLiquidOffsetMm(gasPipeMm: number, liquidPipeMm: number, settings: PipeRoutingSettings): number {
-  const gasRadius = (gasPipeMm + INSULATION_BOTH_SIDES_MM) / 2;
-  const liquidRadius = (liquidPipeMm + INSULATION_BOTH_SIDES_MM) / 2;
-  return Math.ceil((gasRadius + liquidRadius + Math.max(0, settings.defaultPipeGapMm, settings.zOffsetClearanceMm)) / 5) * 5;
+export function pairLevelGapMm(gasPipeMm: number, liquidPipeMm: number, settings: PipeRoutingSettings): { min: number; max: number } {
+  const touching = (gasPipeMm + liquidPipeMm + 2 * INSULATION_BOTH_SIDES_MM) / 2;
+  const justClear = Math.ceil((touching + Math.max(0, settings.defaultPipeGapMm)) / 5) * 5;
+  const min = Math.max(touching, settings.pairLevelGapMinMm > 0 ? settings.pairLevelGapMinMm : justClear);
+  return { min, max: Math.max(min, settings.pairLevelGapMaxMm) };
 }
 
 /** How far a side-by-side pair's liquid dips under its gas: clear of it, and deep enough for two full bends (mm, to 5). */

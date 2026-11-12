@@ -401,6 +401,7 @@ function toValidationRun(
     // geometry separately, without labelling every low point an unapproved trap.
     hasSagPocket: jsonBoolean(run.metadata, 'hasSagPocket'),
     legacyElevationBypassCount: jsonNumber(run.metadata, 'legacyElevationBypassCount'),
+    drainCrossingCount: jsonNumber(run.metadata, 'drainCrossingCount'),
     flowDirectionValid: jsonBoolean(run.metadata, 'flowDirectionValid'),
   };
 }

@@ -192,3 +192,80 @@ fewer candidates tried on building-as-drawn and mixed-3x3-c6. In the app (`D:\cl
 10/10): the corridor building on one level, every unit side by side, the gas never up and down, the checks naming the
 liquid's dips with the Fix (which starts Auto route on the system); then Route defaults "Side by side, liquid lower":
 gas 2835, liquid 2690, every unit, no path up and down, the checks naming none; Auto route about 19 s each.
+
+## The mains kept low: on two levels (12 November 2026)
+
+The request (11 November, three 3D pictures): the layout above is not site practice. With the pair high under the
+slab every unit gets two risers and the liquid dips at every branch. Two arrangements were asked for instead, both
+with the mains low, plus soft copper after the last refnet joint and drains from standard PVC fittings (plan:
+`pipe-levels-flex-copper-pvc-fittings.md`). This is the first step: **the pair on two levels, low in the void**, now
+the default; the level gap adjustable; and what it took to make the low pair reach its units past the ducts and the
+drains.
+
+What changed:
+- **Route defaults, "Auto route lays the pair"**: *On two levels, low in the void* (the default), *On one level, high
+  in the void* (the layout above), *Stacked, from the units' levels*. On two levels, two more figures: the level gap
+  between gas and liquid, at least (0: the insulations just clear of each other by the gap between pipes; never taken
+  as less than touching) and at most (300). `pipeRoutingSettings.ts` (`pairArrangement`, `pairLevelGapMinMm`,
+  `pairLevelGapMaxMm`), `pairLevelGapMm` in `networkPipeLevels.ts`. A drawing saved with the old default is read as
+  two levels.
+- **The levels are chosen, not fixed** (`twoLevelCorridor`, `autoRouteNetwork.ts`). Candidates come from the units'
+  own connection levels: each line at a connection level, or two full bends off one, or the level gap off the other
+  line. Kept: above the ceiling with its clearance; under the soffit with 150 mm left over the pair
+  (`DRAIN_PASS_OVER_MM`: a drain has to cross over it); the gap within its limits; every unit in reach (a hard-copper
+  step at a unit is nothing or two full bends); and, with the outdoor unit above the gas main, no unit's gas
+  connection above it too (the main between them would be a low pocket). Of those, **the lowest pair**, then the
+  fewest level changes (the gas's counted half as much again), the least vertical pipe, the smallest gap. For FDT28
+  cassettes in a 2400 to 2900 void: gas 2468, liquid 2567: the liquid runs level into every unit, the gas rises
+  141 mm at each; nothing dips, no path goes up and down.
+- **Where it cannot be**: units whose connections differ by less than two bends (a cassette and a ducted unit, 63
+  and 71 mm) have no such pair in hard copper; Auto route lays the pair on one level high in the void, as before,
+  and says so. A unit the low pair cannot reach starts the high pair too (round "high"), then stacked.
+- **A branch a drain crosses is raised, not hopped** (`branchAtOwnLevel`, `networkPipeLevels.ts`, used by
+  `refrigerantHopProposal.ts`). A pumped drain starts near 2800 and falls 1:100, so it falls through the height a low
+  pair runs at. A hop on a gas branch whose main lies under the unit's connection came down again and rose into the
+  unit: a low point between, refused. Now a branch from a kit to an indoor unit that a drain crosses rises once after
+  its kit's straight to the level the drain needs and stays there to its unit: one rise, one fall into the unit, no
+  low point, two elbows fewer than the hop. It keeps that level when the network's levels are laid again. A line
+  between two kits still hops; so does a branch the drain crosses on its kit's straight. Hops of a pair on two levels
+  rise each line from its own level (the same rise for both sent the upper one into the soffit).
+- **The drains decide** (`unifiedAutoRoute.ts`). Where the drains still find no clear way past the low pair (a
+  clash, a hop that cannot be built, or more than one crossing to hop for five units), the same order is worked out
+  with the pair on one level high in the void and compared, before any drainage-first layout; the answer says why.
+- **The plan search goes on where the simple routes are all blocked** (`obstacleAwareOrthogonalRoute.ts`,
+  `largeGrid`). It used to stop at its simple candidates once the grid of the obstacles' edges passed 6400 nodes:
+  about 40 obstacles, and a ceiling void with ducts has hundreds. Where none of those candidates is clear, what blocks
+  each grid node and edge is now marked once (each obstacle's own index ranges), a flood fill says at once when there
+  is no way at all, and the same search reads the marks; lines closer than 5 mm are one. Only then: a route the
+  simple candidates give is kept as it was (used everywhere, it changed networks that were fine, through the order
+  units are joined). Auto route asks for it (`LARGE_ROUTE_GRID`: 700 000 nodes, 30 000 states).
+- **A changed Route default is used** (`laidAlike`, `autoRouteNetwork.ts`). Auto route kept a network already in
+  the drawing when a new one cost no less, so after changing the arrangement or the gap limits nothing happened. Now
+  it keeps one only when it is laid as the settings ask (the same arrangement and, on two levels, the gap within the
+  limits); with the same settings it is kept as before.
+
+Measured: the golden test buildings (500 mm void):
+
+| building | before (11 Nov) | now |
+| --- | --- | --- |
+| cassettes-4 | one level high 2815; 54.4 m, 56 bends, 16 risers | **two levels low 2468 / 2567**; 49.7 m, 38 bends, 6 risers; 4 drains |
+| cassettes-6 | one level high 2815; 88.2 m, 94 bends, 28 risers | **two levels low**; 79.5 m, 62 bends, 11 risers; 6 drains, one branch raised over a drain (to approve) |
+| building-put-right (the user's, 1 November) | stacked 2355 / 2215, **85.4 m of mains below the ceiling** | **one level high 2840, all in the void**, 7 of 7, 7 drains; 146.7 m (was 125.3), over the ducts |
+| mixed-2x3-c4, mixed-3x3-c6 | one level high 2840 | the same arrangement (no hard two-level pair for cassettes with ducted units, said); +0.7 % pipe each: a branch route found where none was, the network grown a little differently |
+| building-as-drawn | one level high 2840 | the same network (a message more) |
+| ducted-1x5, 3x3, 1x11 | ducts only | unchanged |
+
+The corridor building (ten cassettes, five rooms each side of a 2 m corridor, as in the screenshots), in the app
+(`D:\claude-tmp-vrf-check\pipe-levels.mjs`): 15 of 15. Pipes only: every unit on two levels (gas 2468, liquid 2567), no path up and down, the checks naming none; the least gap typed as 120: laid again at gas 2468 / liquid 2689; one level high asked: laid again at 2815; with a floor gully and drains ticked: every unit low, all 10 drains (pumped), nothing below the ceiling, no clash; the one drain crossing a branch raised (gas 2468 up to 2777, down into its unit at 2609; liquid 2567 / 2773 / 2567), approved and applied, the checks naming no up and down; a branch dragged sideways stays connected. Auto route 13 to 18 s (pipes), 50 s with drains.
+
+Limits, said plainly:
+- In a 500 mm void the drains fall through the whole height a low pair can run at; with hard copper the pair cannot
+  sit low enough to pass under them everywhere, so a crossing is a raised branch (to approve, as a hop) or, where
+  that cannot be built, the high pair. Soft copper branches (next) let the pair sit lower; one level at the bottom of
+  the void (the other arrangement asked for, after that) lies under nearly every drain.
+- A void full of ducts (the test buildings' reach 2780 to 2840 under a 2900 soffit) leaves a low pair only the way
+  round them; with these units' connection levels (cassettes with ducted units) there is no hard-copper two-level
+  pair at all, and the pair is high.
+- A raised branch keeps its level even if the drain is later taken away (as a hop did).
+- The 12 "Branch too close to a fitting" errors the checks show on these networks were there before (the kit's
+  300 mm straight against the 500 mm joint spacing of the fallback profile); not changed here.

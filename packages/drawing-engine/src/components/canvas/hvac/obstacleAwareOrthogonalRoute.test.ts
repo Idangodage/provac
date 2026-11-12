@@ -147,6 +147,66 @@ describe('findObstacleAwareOrthogonalRoute', () => {
     expect(result?.points).toEqual([defaults.start, defaults.end]);
   });
 
+  // A ceiling void full of ducts: hundreds of boxes, the grid of their edges far over the cap.
+  const wall = (gap: { from: number; to: number } | null) => Array.from({ length: 70 }, (_unused, index) => {
+    const minY = -7000 + index * 200;
+    // (Staggered a little, as duct samples are: every box brings its own grid lines.)
+    return { minX: 2800 + index * 3, maxX: 3200 + index * 3, minY, maxY: minY + 200 };
+  }).filter(box => !gap || box.maxY <= gap.from || box.minY >= gap.to);
+  const far = { ...defaults, end: { x: 6000, y: 0 }, startStraightMm: 100, endStraightMm: 100, bendRadiusMm: 25 };
+
+  it('among many obstacles stops at the analytic candidates as before, unless asked to search the large grid', () => {
+    const obstacles = wall({ from: 4000, to: 4600 });
+    expect(findObstacleAwareOrthogonalRoute({ ...far, obstacles })).toBeNull();
+    const result = findObstacleAwareOrthogonalRoute({ ...far, obstacles, largeGrid: { maxGridNodes: 200_000, maxExpandedStates: 20_000 } });
+    expect(result).not.toBeNull();
+    const points = result!.points;
+    expect(points[0]).toEqual(far.start);
+    expect(points.at(-1)).toEqual(far.end);
+    // Through the one gap in the wall, square all the way, clear of every box and its elbow room.
+    expect(points.some(point => point.y >= 4000 + 25 && point.y <= 4600 - 25 && point.x > 2700 && point.x < 3500)).toBe(true);
+    for (let i = 1; i < points.length; i += 1) {
+      const a = points[i - 1]!; const b = points[i]!;
+      expect(a.x === b.x || a.y === b.y).toBe(true);
+      for (const box of obstacles) {
+        const inside = Math.max(a.x, b.x) > box.minX - 25 + 1e-6 && Math.min(a.x, b.x) < box.maxX + 25 - 1e-6
+          && Math.max(a.y, b.y) > box.minY - 25 + 1e-6 && Math.min(a.y, b.y) < box.maxY + 25 - 1e-6;
+        expect(inside).toBe(false);
+      }
+    }
+    expect(result!.lengthMm).toBeGreaterThanOrEqual(6000 + 2 * 4025);
+    expect(result!.lengthMm).toBeLessThanOrEqual(6000 + 2 * 4575);
+  });
+
+  it('the large grid finds what the small one finds', () => {
+    const obstacles = [
+      { minX: 1000, maxX: 1600, minY: -2000, maxY: 700 },
+      { minX: 2400, maxX: 3000, minY: -700, maxY: 2500 },
+      { minX: 3800, maxX: 4400, minY: -2000, maxY: 700 },
+    ];
+    const small = findObstacleAwareOrthogonalRoute({ ...far, obstacles });
+    const large = findObstacleAwareOrthogonalRoute({ ...far, obstacles, maxGridNodes: 1, largeGrid: { maxGridNodes: 200_000, maxExpandedStates: 20_000 } });
+    expect(small).not.toBeNull();
+    expect(large).toEqual(small);
+  });
+
+  it('a wall with no gap: no route, found out at once and not by opening every state', () => {
+    const obstacles = [...wall(null), { minX: 2700, maxX: 3500, minY: -30000, maxY: -6990 }, { minX: 2700, maxX: 3500, minY: 6990, maxY: 30000 },
+      // (Shut behind as well: nothing goes round the far ends.)
+      { minX: -30000, maxX: 3500, minY: -30100, maxY: -29900 }, { minX: -30000, maxX: 3500, minY: 29900, maxY: 30100 },
+      { minX: -30100, maxX: -29900, minY: -30100, maxY: 30100 }];
+    let checks = 0;
+    const result = findObstacleAwareOrthogonalRoute({ ...far, obstacles, acceptRoute: () => { checks += 1; return true; },
+      largeGrid: { maxGridNodes: 200_000, maxExpandedStates: 20_000 } });
+    expect(result).toBeNull();
+    expect(checks).toBe(0);
+  });
+
+  it('the large grid has its own cap', () => {
+    const obstacles = wall({ from: 4000, to: 4600 });
+    expect(findObstacleAwareOrthogonalRoute({ ...far, obstacles, largeGrid: { maxGridNodes: 100, maxExpandedStates: 20_000 } })).toBeNull();
+  });
+
   it.each([
     { startDirection: { x: 1, y: 1 } },
     { endDirection: { x: 0.8, y: 0.2 } },

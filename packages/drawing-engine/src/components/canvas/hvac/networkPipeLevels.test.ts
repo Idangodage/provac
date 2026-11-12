@@ -7,8 +7,8 @@ import {
   buildNetworkLevelRoute,
   corridorUnder,
   isNetworkLevelPlanCurrent,
+  pairLevelGapMm,
   planNetworkPipeLevels,
-  sideBySideLiquidOffsetMm,
 } from './networkPipeLevels';
 import { normalizePipeRouteNodes3d, type PipeRouteNode3D } from './pipeRoute3d';
 import { DEFAULT_PIPE_ROUTING_SETTINGS } from './pipeRoutingSettings';
@@ -435,13 +435,20 @@ describe('a side-by-side pair keeps its levels (11 November 2026)', () => {
     expect(excluded.issues.join(' ')).toMatch(/keeps its level \(2700 mm\)/);
   });
 
-  it('with the liquid under the gas: its offset is the insulated radii and the clear gap a crossing keeps, up to 5 mm', () => {
-    // 15.88 and 9.53 mm with 25.4 mm insulation: 33.34 + 30.16 + 75 = 138.5; 19.05: 34.93 + 30.16 + 75 = 140.1.
-    expect(sideBySideLiquidOffsetMm(15.875, 9.525, settings)).toBe(140);
-    expect(sideBySideLiquidOffsetMm(19.05, 9.525, settings)).toBe(145);
+  it("on two levels: the least gap is the insulations just clear by the pair's gap (to 5 mm), or the figure set, never less than touching", () => {
+    // 15.88 and 9.53 mm with 25.4 mm insulation touch at 33.34 + 30.16 = 63.5; just clear 88.9 -> 90. 19.05: 90.5 -> 95.
+    expect(pairLevelGapMm(15.875, 9.525, settings)).toEqual({ min: 90, max: 300 });
+    expect(pairLevelGapMm(19.05, 9.525, settings)).toEqual({ min: 95, max: 300 });
+    expect(pairLevelGapMm(15.875, 9.525, { ...settings, pairLevelGapMinMm: 120 })).toEqual({ min: 120, max: 300 });
+    expect(pairLevelGapMm(15.875, 9.525, { ...settings, pairLevelGapMinMm: 40 }).min).toBeCloseTo(63.5, 6);
+    expect(pairLevelGapMm(15.875, 9.525, { ...settings, pairLevelGapMinMm: 350 })).toEqual({ min: 350, max: 350 });
   });
 
-  it('with the liquid under the gas: each line level all along, kept whatever joins it, never re-levelled', () => {
+  it('on two levels: each line level all along, kept whatever joins it, never re-levelled; its own gap, not two searched levels', () => {
+    // (90 mm apart: under the 140 mm two searched levels keep.)
+    const close = planNetworkPipeLevels(scene, { ...base, corridor: { gas: 2700, liquid: 2610, sideBySide: true } });
+    expect(close).toMatchObject({ feasible: true, gasElevationMm: 2700, liquidElevationMm: 2610, sideBySide: true });
+    expect(planNetworkPipeLevels(scene, { ...base, corridor: { gas: 2700, liquid: 2610 } }).feasible).toBe(false);
     const offset = established({ gas: 2700, liquid: 2550, sideBySide: true });
     for (const element of offset) {
       expect((element.properties.networkLevelPlan as { arrangement: string }).arrangement).toBe('side-by-side');

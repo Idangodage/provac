@@ -23,6 +23,14 @@ export interface ObstacleAwareOrthogonalRouteOptions extends OrthogonalConnectio
   bendPenaltyMm?: number;
   maxGridNodes?: number;
   maxExpandedStates?: number;
+  /**
+   * Among many obstacles (a ceiling void full of ducts) the grid of their edges passes `maxGridNodes` and the search
+   * above stops at the analytic candidates. Where none of those is clear, with this the search goes on over that
+   * grid: what blocks each grid edge is worked out once, a way that does not exist is found out by a flood fill first,
+   * and the search itself is the same. (Only then: a route the simple candidates give is kept as it was, so a
+   * network grown from them grows as before.)
+   */
+  largeGrid?: { maxGridNodes: number; maxExpandedStates: number };
   /** Final physical geometry can reject a plan detour without blocking valid 3D crossings. */
   acceptRoute?: (points: readonly Point2D[]) => boolean;
   /** Bounds potentially expensive physical-geometry checks across alternate approaches. */
@@ -116,6 +124,173 @@ class SearchQueue {
   }
 }
 
+/** Lines of the large grid closer than this are one (mm): a flexible duct's samples give hundreds of near-equal edges. */
+const LARGE_GRID_LINE_MERGE_MM = 5;
+
+function mergedLines(sorted: number[], kept: Set<number>): number[] {
+  const lines: number[] = [];
+  for (const value of sorted) {
+    const last = lines.at(-1);
+    if (last === undefined || value - last >= LARGE_GRID_LINE_MERGE_MM) lines.push(value);
+    else if (kept.has(value)) {
+      if (kept.has(last)) lines.push(value);
+      else lines[lines.length - 1] = value;
+    }
+  }
+  return lines;
+}
+
+/** First index whose value is greater than `limit`. */
+function firstAbove(values: number[], limit: number): number {
+  let low = 0; let high = values.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (values[mid]! > limit) high = mid; else low = mid + 1;
+  }
+  return low;
+}
+
+/** First index whose value is not less than `limit`. */
+function firstAtLeast(values: number[], limit: number): number {
+  let low = 0; let high = values.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (values[mid]! >= limit) high = mid; else low = mid + 1;
+  }
+  return low;
+}
+
+// (Kept between searches: one search's tables are megabytes, and Auto route asks for hundreds.)
+let pooledCost = new Float64Array(0);
+let pooledPrevious = new Int32Array(0);
+let pooledMarks = new Uint8Array(0);
+
+/**
+ * The same search as below over a grid too large for it as written: there each step asks every obstacle whether it is
+ * crossed. Here what blocks a grid node and each grid edge is marked once (an obstacle's own index ranges), a flood
+ * fill says at once when the end cannot be reached at all, and the search then reads the marks.
+ */
+function searchLargeGrid(input: {
+  options: ObstacleAwareOrthogonalRouteOptions;
+  obstacles: OrthogonalRouteObstacle[];
+  best: ObstacleAwareOrthogonalRoute | null;
+  assess: (points: Point2D[]) => ObstacleAwareOrthogonalRoute;
+  accepted: (points: Point2D[]) => boolean;
+  bendPenalty: number;
+  radius: number;
+  startDirection: number;
+  endDirection: number;
+  incomingDirection: number;
+  xValues: number[];
+  yValues: number[];
+  maxGridNodes: number;
+  maxExpandedStates: number;
+}): ObstacleAwareOrthogonalRoute | null {
+  const { options, obstacles, assess, accepted, bendPenalty, radius, startDirection, endDirection, incomingDirection, xValues, yValues } = input;
+  let best = input.best;
+  const width = xValues.length; const height = yValues.length;
+  const count = width * height;
+  if (count > input.maxGridNodes) return best;
+  const startColumn = xValues.indexOf(options.start.x); const startRow = yValues.indexOf(options.start.y);
+  const endColumn = xValues.indexOf(options.end.x); const endRow = yValues.indexOf(options.end.y);
+  if (startColumn < 0 || startRow < 0 || endColumn < 0 || endRow < 0) return best;
+  const startNode = startRow * width + startColumn; const endNode = endRow * width + endColumn;
+  // Marks: 1 the node is inside an obstacle, 2 the edge to the next column is crossed by one, 4 the edge to the next row.
+  if (pooledMarks.length < count) pooledMarks = new Uint8Array(count);
+  const marks = pooledMarks.fill(0, 0, count);
+  for (const box of obstacles) {
+    const columnFrom = firstAbove(xValues, box.minX + EPS); const columnTo = firstAtLeast(xValues, box.maxX - EPS) - 1;
+    const rowFrom = firstAbove(yValues, box.minY + EPS); const rowTo = firstAtLeast(yValues, box.maxY - EPS) - 1;
+    for (let row = rowFrom; row <= rowTo; row += 1) {
+      const offset = row * width;
+      for (let column = columnFrom; column <= columnTo; column += 1) marks[offset + column]! |= 1;
+      // (An edge is crossed when it reaches into the obstacle: from the column before its first inside one.)
+      for (let column = Math.max(0, columnFrom - 1); column <= Math.min(width - 2, columnTo); column += 1) marks[offset + column]! |= 2;
+    }
+    for (let row = Math.max(0, rowFrom - 1); row <= Math.min(height - 2, rowTo); row += 1) {
+      const offset = row * width;
+      for (let column = columnFrom; column <= columnTo; column += 1) marks[offset + column]! |= 4;
+    }
+  }
+  if (marks[startNode]! & 1 || marks[endNode]! & 1) return best;
+  // Can the end be reached at all? (Any way round, whatever its bends: a flood fill from the start.)
+  if (pooledPrevious.length < count * 4) pooledPrevious = new Int32Array(count * 4);
+  const previous = pooledPrevious;
+  const queue = previous.subarray(0, count);
+  const seen = new Uint8Array(count);
+  let head = 0; let tail = 0;
+  queue[tail++] = startNode; seen[startNode] = 1;
+  while (head < tail && !seen[endNode]) {
+    const node = queue[head++]!;
+    const column = node % width; const row = (node - column) / width;
+    const visit = (next: number) => { if (!seen[next] && !(marks[next]! & 1)) { seen[next] = 1; queue[tail++] = next; } };
+    if (column + 1 < width && !(marks[node]! & 2)) visit(node + 1);
+    if (column > 0 && !(marks[node - 1]! & 2)) visit(node - 1);
+    if (row + 1 < height && !(marks[node]! & 4)) visit(node + width);
+    if (row > 0 && !(marks[node - width]! & 4)) visit(node - width);
+  }
+  if (!seen[endNode]) return best;
+  if (pooledCost.length < count * 4) pooledCost = new Float64Array(count * 4);
+  const cost = pooledCost.fill(Infinity, 0, count * 4);
+  previous.fill(-1, 0, count * 4);
+  const pointOf = (node: number): Point2D => ({ x: xValues[node % width]!, y: yValues[Math.floor(node / width)]! });
+  const search = new SearchQueue();
+  const initialState = count * 4;
+  search.push({ state: initialState, cost: 0, priority: distance(options.start, options.end) });
+  const endTravel = (endDirection + 2) % 4;
+  for (let expanded = 0; expanded < input.maxExpandedStates; expanded += 1) {
+    const current = search.pop();
+    if (!current) break;
+    if (best && current.priority > best.objectiveMm + EPS) break;
+    const initial = current.state === initialState;
+    if (!initial && current.cost > cost[current.state]! + EPS) continue;
+    const node = initial ? startNode : Math.floor(current.state / 4);
+    const heading = initial ? incomingDirection : current.state % 4;
+    const point = pointOf(node);
+    const column = node % width; const row = Math.floor(node / width);
+    for (let direction = 0; direction < 4; direction += 1) {
+      if ((initial && startDirection >= 0 && direction !== startDirection)
+        || (heading >= 0 && (direction === (heading + 2) % 4 || (!initial && direction === heading)))) continue;
+      const turn = heading >= 0 && heading !== direction;
+      const delta = DIRECTIONS[direction]!;
+      for (let x = column + delta.x, y = row + delta.y; x >= 0 && x < width && y >= 0 && y < height; x += delta.x, y += delta.y) {
+        const targetNode = y * width + x;
+        // (The edge just walked: marked at its lower end.)
+        const edge = delta.x !== 0 ? marks[y * width + Math.min(x, x - delta.x)]! & 2 : marks[Math.min(y, y - delta.y) * width + x]! & 4;
+        if (edge || marks[targetNode]! & 1) break;
+        const final = targetNode === endNode;
+        if (final && direction !== endTravel) continue;
+        const target = pointOf(targetNode);
+        const length = distance(point, target);
+        const required = initial && final ? Math.max(options.startStraightMm, options.endStraightMm) + (turn ? radius : 0)
+          : (initial ? options.startStraightMm + (turn ? radius : 0) : radius)
+            + (final ? options.endStraightMm : radius);
+        if (length < EPS || length + EPS < required) continue;
+        const nextCost = current.cost + length + (turn ? bendPenalty : 0);
+        const priority = nextCost + distance(target, options.end);
+        if (best && priority > best.objectiveMm + EPS) continue;
+        if (final) {
+          const points: Point2D[] = [{ ...options.end }];
+          let state = initial ? -1 : current.state;
+          while (state >= 0) { points.push(pointOf(Math.floor(state / 4))); state = previous[state]!; }
+          points.push({ ...options.start }); points.reverse();
+          if (!hasSelfIntersection(points) && accepted(points)) {
+            const candidate = assess(points);
+            if (!best || candidate.objectiveMm < best.objectiveMm - EPS
+              || (Math.abs(candidate.objectiveMm - best.objectiveMm) < EPS && candidate.bends < best.bends)) best = candidate;
+          }
+          continue;
+        }
+        const state = targetNode * 4 + direction;
+        if (nextCost >= cost[state]! - EPS) continue;
+        cost[state] = nextCost; previous[state] = initial ? -1 : current.state;
+        search.push({ state, cost: nextCost, priority });
+      }
+    }
+  }
+  return best;
+}
+
 /**
  * A bounded plan-space search for installable cardinal approaches. Straight
  * lengths include elbow setbacks. The objective is length plus a stated elbow
@@ -199,7 +374,15 @@ export function findObstacleAwareOrthogonalRoute(
   const unique = (values: number[]) => [...new Set(values)].sort((a, b) => a - b);
   const xValues = unique(xs); const yValues = unique(ys);
   const width = xValues.length; const height = yValues.length;
-  if (width * height > gridCap) return best;
+  if (width * height > gridCap) {
+    if (!options.largeGrid || best) return best;
+    // (The lines of the two ends are kept as they are; the obstacles' lines closer than a few millimetres are one.)
+    const endLines = (count: number) => new Set((count === 0 ? xs : ys).slice(0, 10));
+    return searchLargeGrid({ options, obstacles, best, assess, accepted, bendPenalty, radius,
+      startDirection, endDirection, incomingDirection,
+      xValues: mergedLines(xValues, endLines(0)), yValues: mergedLines(yValues, endLines(1)),
+      maxGridNodes: options.largeGrid.maxGridNodes, maxExpandedStates: options.largeGrid.maxExpandedStates });
+  }
   const nodes = yValues.flatMap(y => xValues.map(x => ({ x, y })));
   const startNode = nodes.findIndex(point => point.x === options.start.x && point.y === options.start.y);
   const endNode = nodes.findIndex(point => point.x === options.end.x && point.y === options.end.y);

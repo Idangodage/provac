@@ -9,7 +9,7 @@ import { validateHvacElementsAsVrf } from '../hooks/useVrfLiveValidation';
 
 import { planAutoRouteNetwork } from './autoRouteNetwork';
 import { hasNewNetworkPipeClash } from './networkPipeClearance';
-import { sideBySideLiquidOffsetMm } from './networkPipeLevels';
+import { pairLevelGapMm } from './networkPipeLevels';
 import { normalizePipeRouteNodes3d } from './pipeRoute3d';
 import { DEFAULT_PIPE_ROUTING_SETTINGS, resolvePipeRoutingSettings, setActivePipeRoutingSettings } from './pipeRoutingSettings';
 import { checkRefrigerantAboveCeiling, refrigerantBelowCeiling } from './refrigerantCeilingCheck';
@@ -77,11 +77,13 @@ describe('mains below the ceiling', () => {
   });
 });
 
-describe('Auto route lays the pair side by side', () => {
-  it('both lines at one level, in the void, every unit served, nothing touching', async () => {
+describe('Auto route lays the pair', () => {
+  it('on one level high in the void when asked to: both lines at one level, every unit served, nothing touching', async () => {
+    const settings = resolvePipeRoutingSettings({ pairArrangement: 'one-level-high' });
+    setActivePipeRoutingSettings(settings);
     const units = [cassette('c1', 2000, 2000), cassette('c2', 7000, 2000)];
     const scene = [outdoor(), ...units];
-    const result = await planAutoRouteNetwork(scene, { settings: DEFAULT_PIPE_ROUTING_SETTINGS, objective: 'balanced' });
+    const result = await planAutoRouteNetwork(scene, { settings, objective: 'balanced' });
     expect(result.complete, result.issues.join(' | ')).toBe(true);
     const plans = result.elementsToAdd.filter((element) => element.type === 'refrigerant-pipe')
       .map((element) => element.properties.networkLevelPlan as { gasElevationMm: number; liquidElevationMm: number; arrangement: string; flatPending?: boolean });
@@ -93,28 +95,99 @@ describe('Auto route lays the pair side by side', () => {
     expect(hasNewNetworkPipeClash(scene, result.elementsToAdd)).toBe(false);
   }, 120_000);
 
-  it('with the liquid just under the gas when asked to, in a void with room for it: each line level all along, no up and down, nothing touching', async () => {
-    // (Under a 3.1 m soffit: the liquid, 145 mm under the gas, clears the cassettes' tops.)
-    const settings = resolvePipeRoutingSettings({ pairArrangement: 'liquid-under', ceilingLimitMm: 3100 });
-    setActivePipeRoutingSettings(settings);
+  it('on two levels low in the void (the default): each line level all along, the lowest pair that reaches the units, above the ceiling, no up and down', async () => {
     const units = [cassette('c1', 2000, 2000), cassette('c2', 7000, 2000)];
     const scene = [outdoor(), ...units];
+    const settings = DEFAULT_PIPE_ROUTING_SETTINGS;
+    expect(settings.pairArrangement).toBe('two-levels');
     const result = await planAutoRouteNetwork(scene, { settings, objective: 'balanced' });
     expect(result.complete, result.issues.join(' | ')).toBe(true);
     const pipes = result.elementsToAdd.filter((element) => element.type === 'refrigerant-pipe');
-    const plans = pipes.map((element) => element.properties.networkLevelPlan as { gasElevationMm: number; liquidElevationMm: number; arrangement: string });
+    const plans = pipes.map((element) => element.properties.networkLevelPlan as { gasElevationMm: number; liquidElevationMm: number; arrangement: string; flatPending?: boolean });
     const ports = getRefrigerantPipeBundleSnapTargets(scene);
-    const offset = sideBySideLiquidOffsetMm(Math.max(...ports.map((port) => port.gasOuterDiameterMm ?? 15.875)),
+    const gap = pairLevelGapMm(Math.max(...ports.map((port) => port.gasOuterDiameterMm ?? 15.875)),
       Math.max(...ports.map((port) => port.liquidOuterDiameterMm ?? 9.525)), settings);
-    expect(plans.map((plan) => [plan.arrangement, plan.gasElevationMm - plan.liquidElevationMm])).toEqual(plans.map(() => ['side-by-side', offset]));
-    // No dip: no line goes above its level, and no path goes up and down (a main above the units is the arrangement).
+    const { gasElevationMm: gas, liquidElevationMm: liquid } = plans[0]!;
+    expect(plans.every((plan) => plan.arrangement === 'side-by-side' && plan.gasElevationMm === gas && plan.liquidElevationMm === liquid && !plan.flatPending)).toBe(true);
+    // Two levels, their gap within its limits. The lowest pair hard copper can step to (the drains pass over a low
+    // pair): the liquid at its units' connection level (no riser at them), the gas two full bends under its own.
+    expect(Math.abs(gas - liquid)).toBeGreaterThanOrEqual(gap.min - 1e-6);
+    expect(Math.abs(gas - liquid)).toBeLessThanOrEqual(gap.max + 1e-6);
+    const unitPort = getRefrigerantPipeBundleSnapTargets(units)[0]!;
+    expect(liquid).toBeCloseTo(unitPort.liquidElevationMm, 6);
+    expect(gas).toBeLessThan(liquid);
+    expect(unitPort.gasElevationMm - gas).toBeGreaterThan(130);
+    expect(unitPort.gasElevationMm - gas).toBeLessThan(150);
+    // Above the ceiling the cassettes hang in, under the soffit.
+    const ceiling = units[0]!.elevation;
+    expect(Math.min(gas, liquid)).toBeGreaterThan(ceiling);
+    expect(Math.max(gas, liquid)).toBeLessThanOrEqual(settings.ceilingLimitMm);
+    // No dip: no path goes up and down (a main above the units is the arrangement), and no line leaves its band.
     expect(result.metrics?.elevationReversalCount).toBe(0);
     for (const element of pipes) {
-      const level = element.properties.lineKind === 'gas' ? plans[0]!.gasElevationMm : plans[0]!.liquidElevationMm;
-      expect(normalizePipeRouteNodes3d(element.properties.routeNodes3d).every((node) => node.z <= level + 1e-6)).toBe(true);
+      const top = Math.max(element.properties.lineKind === 'gas' ? gas : liquid, element.properties.lineKind === 'gas' ? unitPort.gasElevationMm : unitPort.liquidElevationMm);
+      expect(normalizePipeRouteNodes3d(element.properties.routeNodes3d).every((node) => node.z <= top + 1e-6)).toBe(true);
     }
     expect(hasNewNetworkPipeClash(scene, result.elementsToAdd)).toBe(false);
   }, 120_000);
+
+  it('an outdoor unit above the void: the gas main is not put under the units\' connections (it would be a low pocket between them)', async () => {
+    const units = [cassette('c1', 2000, 2000), cassette('c2', 7000, 2000)];
+    const scene = [{ ...outdoor(), elevation: 3200 }, ...units];
+    const result = await planAutoRouteNetwork(scene, { settings: DEFAULT_PIPE_ROUTING_SETTINGS, objective: 'balanced' });
+    expect(result.complete, result.issues.join(' | ')).toBe(true);
+    const plan = result.elementsToAdd.find((element) => element.type === 'refrigerant-pipe')!.properties.networkLevelPlan as { gasElevationMm: number; liquidElevationMm: number; arrangement: string };
+    const unitPort = getRefrigerantPipeBundleSnapTargets(units)[0]!;
+    expect(plan.arrangement).toBe('side-by-side');
+    expect(plan.gasElevationMm).toBeGreaterThanOrEqual(unitPort.gasElevationMm - 0.5);
+    expect(result.issues.some((issue) => issue.includes('low pocket'))).toBe(false);
+  }, 120_000);
+
+  it('units whose connections differ by less than two bends: no two levels low for hard copper, so on one level high, and it says why', async () => {
+    // (50 mm apart: a hard-copper step is nothing or two full bends, about 125 to 140 mm.)
+    const scene = [outdoor(), cassette('c1', 2000, 2000), { ...cassette('c2', 7000, 2000), elevation: 2450 }];
+    const result = await planAutoRouteNetwork(scene, { settings: DEFAULT_PIPE_ROUTING_SETTINGS, objective: 'balanced' });
+    expect(result.complete, result.issues.join(' | ')).toBe(true);
+    const plans = result.elementsToAdd.filter((element) => element.type === 'refrigerant-pipe')
+      .map((element) => element.properties.networkLevelPlan as { gasElevationMm: number; liquidElevationMm: number; arrangement: string });
+    expect(plans.every((plan) => plan.arrangement === 'side-by-side' && plan.gasElevationMm === plan.liquidElevationMm)).toBe(true);
+    expect(result.issues.some((issue) => issue.includes('no two levels low in the void') && issue.includes('one level high in the void'))).toBe(true);
+    expect(hasNewNetworkPipeClash(scene, result.elementsToAdd)).toBe(false);
+  }, 120_000);
+
+  it('a network laid with other Route defaults is laid again, not kept for costing no more; with the same ones it is kept', async () => {
+    const units = [cassette('c1', 2000, 2000), cassette('c2', 7000, 2000)];
+    const scene = [outdoor(), ...units];
+    const first = await planAutoRouteNetwork(scene, { settings: DEFAULT_PIPE_ROUTING_SETTINGS, objective: 'balanced' });
+    expect(first.complete, first.issues.join(' | ')).toBe(true);
+    const drawn = [...scene, ...first.elementsToAdd];
+    const same = await planAutoRouteNetwork(drawn, { settings: DEFAULT_PIPE_ROUTING_SETTINGS, objective: 'balanced' });
+    expect(same.elementsToAdd).toEqual([]);
+    expect(same.issues.some((issue) => issue.includes('existing layout retained'))).toBe(true);
+    const levels = (result: typeof first) => result.elementsToAdd.find((element) => element.type === 'refrigerant-pipe')!
+      .properties.networkLevelPlan as { gasElevationMm: number; liquidElevationMm: number; arrangement: string };
+    // A larger least gap: laid again, its gap within the new limits (or, with none low, on one level and said why).
+    const wider = resolvePipeRoutingSettings({ pairLevelGapMinMm: 150 });
+    setActivePipeRoutingSettings(wider);
+    const again = await planAutoRouteNetwork(drawn, { settings: wider, objective: 'balanced' });
+    expect(again.complete, again.issues.join(' | ')).toBe(true);
+    expect(again.elementsToAdd.length).toBeGreaterThan(0);
+    const gap = Math.abs(levels(again).gasElevationMm - levels(again).liquidElevationMm);
+    expect(gap >= 150 - 0.5 || (gap < 0.5 && again.issues.some((issue) => issue.includes('no two levels low')))).toBe(true);
+    // On one level high asked for: laid again on one level.
+    const high = resolvePipeRoutingSettings({ pairArrangement: 'one-level-high' });
+    setActivePipeRoutingSettings(high);
+    const onOne = await planAutoRouteNetwork(drawn, { settings: high, objective: 'balanced' });
+    expect(onOne.elementsToAdd.length).toBeGreaterThan(0);
+    expect(levels(onOne).gasElevationMm).toBeCloseTo(levels(onOne).liquidElevationMm, 6);
+  }, 240_000);
+
+  it("drawings saved with the old default, or with the liquid lower, are laid on two levels", () => {
+    expect(resolvePipeRoutingSettings({ pairArrangement: 'side-by-side' as never }).pairArrangement).toBe('two-levels');
+    expect(resolvePipeRoutingSettings({ pairArrangement: 'liquid-under' as never }).pairArrangement).toBe('two-levels');
+    expect(resolvePipeRoutingSettings({ pairArrangement: 'one-level-high' }).pairArrangement).toBe('one-level-high');
+    expect(resolvePipeRoutingSettings({ pairArrangement: 'stacked' }).pairArrangement).toBe('stacked');
+  });
 
   it('stacked when asked to', async () => {
     const settings = resolvePipeRoutingSettings({ pairArrangement: 'stacked' });

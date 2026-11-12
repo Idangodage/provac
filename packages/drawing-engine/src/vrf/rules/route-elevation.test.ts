@@ -98,6 +98,26 @@ describe('route elevation screening', () => {
       .some((issue) => issue.code.startsWith('ELEVATION_'))).toBe(false);
   });
 
+  it('a line raised over a drain it was hopped for: said as information, not a fault; a low point is still a pocket', () => {
+    // A gas branch from its kit at 2468 over a drain at 2777 into its unit at 2609: one rise, one fall.
+    const element: HvacElement = {
+      id: 'branch', type: 'refrigerant-pipe', category: 'accessory', subtype: 'gas', modelLabel: 'Gas', position: { x: 0, y: 0 }, rotation: 0,
+      width: 300, depth: 40, height: 40, elevation: 2440, mountType: 'ceiling', label: 'Gas', supplyZoneRatio: 0,
+      properties: { routePoints: [{ x: 0, y: 0 }, { x: 300, y: 0 }], lineKind: 'gas', pipeDiameterMm: 15.88,
+        routeNodes3d: points(2468, 2777, 2777, 2609), condensateHops: [{ key: 'hop', networkId: 'drain', riseMm: 309 }] },
+    };
+    const raised = buildVrfValidationSnapshot(buildVrfDocumentFromHvacElements([element]));
+    expect(raised.runs[0]?.drainCrossingCount).toBe(1);
+    const issues = validateVrfNetwork(raised, PROJECT_FALLBACK_RULE_PROFILE).issues;
+    expect(issues.some((issue) => issue.code === 'ELEVATION_REVERSAL')).toBe(false);
+    expect(issues.find((issue) => issue.code === 'DRAIN_CROSSING')).toMatchObject({ level: 'information', message: expect.stringMatching(/over a drain/) });
+    // More ups and downs than crossings: the run check as before.
+    expect(report(run([2567, 2773, 2700, 2773, 2567], { id: 'liquid', systemType: 'refrigerant-liquid', lineKind: 'liquid', diameterMm: 9.52, drainCrossingCount: 1 }))
+      .issues.some((issue) => issue.code === 'ELEVATION_REVERSAL')).toBe(true);
+    // A hop that leaves a low point in the gas: still a pocket.
+    expect(report(run([2468, 2777, 2468, 2609], { drainCrossingCount: 1 })).issues.some((issue) => issue.code === 'ELEVATION_LOW_POCKET')).toBe(true);
+  });
+
   it('keeps an explicit engineering sag flag distinct from geometric screening and excludes drains', () => {
     expect(report(run([2600, 2300, 2600], { hasSagPocket: true })).issues).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: 'NO_SAG_TRAP', level: 'error' }),

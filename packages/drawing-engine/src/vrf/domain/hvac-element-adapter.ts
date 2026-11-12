@@ -96,6 +96,8 @@ interface PipeDescriptor {
   routePoints: Point2D[];
   explicitRoute3d: Vec3[];
   legacyElevationBypassCount?: number;
+  /** Drain crossings the line was raised for (refrigerantHopProposal.ts: its `condensateHops`). */
+  drainCrossingCount?: number;
   diameterMm: number;
   insulationThicknessMm: number | undefined;
   pipeKind: string;
@@ -317,6 +319,7 @@ function pipeDescriptors(elements: HvacElement[]): PipeDescriptor[] {
         legacyElevationBypassCount: spec.bypasses.filter((bypass) => (
           Math.abs(bypass.bypassElevationMm - bypass.baseElevationMm) >= 0.5
         )).length,
+        drainCrossingCount: Array.isArray(element.properties.condensateHops) ? element.properties.condensateHops.length : 0,
         diameterMm: spec.pipeDiameterMm,
         insulationThicknessMm: element.properties.insulated === false
           ? undefined
@@ -850,6 +853,7 @@ function addPipes(
         legacyElevationBypassCount: descriptor.explicitRoute3d.length < 2
           ? descriptor.legacyElevationBypassCount
           : undefined,
+        ...(descriptor.drainCrossingCount ? { drainCrossingCount: descriptor.drainCrossingCount } : {}),
         flowDirectionValid: descriptor.element.properties.flowDirectionValid,
       }),
     };
