@@ -129,6 +129,13 @@ export interface PipeRoutingSettings {
   pairLevelGapMinMm: number;
   /** Two levels: the most gap between the gas and liquid levels (mm). */
   pairLevelGapMaxMm: number;
+  /**
+   * Soft (annealed) copper from the last branch kit to the indoor unit (softCopper.ts): formed bends and offsets, no
+   * socket elbow near the unit. The lines that end at an indoor unit, of tube up to softCopperMaxDiameterMm.
+   */
+  softCopperBranches: boolean;
+  /** The largest tube (outside diameter, mm) run in soft copper; larger lines stay hard, in lengths. */
+  softCopperMaxDiameterMm: number;
   /** Clear space kept in front of a cassette's connection side when Auto route turns it (practice). */
   cassetteConnectionClearanceMm: number;
   /** Auto route turns a cassette only when that saves at least this much approach … */
@@ -169,6 +176,8 @@ export const DEFAULT_PIPE_ROUTING_SETTINGS: PipeRoutingSettings = {
   pairArrangement: 'two-levels',
   pairLevelGapMinMm: 0, // just clear
   pairLevelGapMaxMm: 300, // practice
+  softCopperBranches: true,
+  softCopperMaxDiameterMm: 15.88, // 5/8 in.: the largest tube usually coiled
   cassetteConnectionClearanceMm: 300, // practice
   autoTurnMinGainMm: 300, // practice
   autoTurnMinGainPercent: 5, // practice
@@ -226,6 +235,10 @@ export function resolvePipeRoutingSettings(
       }
       if (key === "autoTurnCassettes") {
         if (typeof value === "boolean") merged.autoTurnCassettes = value;
+        return;
+      }
+      if (key === "softCopperBranches") {
+        if (typeof value === "boolean") merged.softCopperBranches = value;
         return;
       }
       if (isFiniteNumber(value)) {

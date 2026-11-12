@@ -26,7 +26,7 @@
  * not block it) and against every other refrigerant run.
  */
 import type { HvacElement, Point2D } from '../../../../types';
-import { findNewNetworkPipeClashes } from '../networkPipeClearance';
+import { findNewNetworkPipeClashes, hasNewNetworkPipeClash } from '../networkPipeClearance';
 import { branchAtOwnLevel } from '../networkPipeLevels';
 import { pipeDesignSkeleton, pipeWithEditedNodes, validatePipeBendSpace } from '../pipeEditModel';
 import { normalizePipeRouteNodes3d, splitPipeRoute3dAtPlanInterval, type PipeRouteNode3D } from '../pipeRoute3d';
@@ -206,20 +206,49 @@ function constructibleRise(span: HopSpan, requiredRise: number, maxRise: number,
   return { riseMm: null };
 }
 
+/** How far apart the stations tried for a raised branch's step at its kit are (mm). */
+const KIT_STEP_SEARCH_MM = 150;
+
 /**
  * The least rise from `requiredRise` up at which this line, a branch to an indoor unit, can be laid at the hop's level
- * from its kit to its unit; null: it is no such branch, or it cannot be built so under `maxRise` (it hops instead).
+ * from its kit to its unit, and where its step at the kit goes: as close to the crossing as it can, else nearer the kit,
+ * the first clear of every other line (a step goes through the other levels of the network). Null: it is no such
+ * branch, or it cannot be built so under `maxRise` (it hops instead).
  */
-function branchRise(span: HopSpan, requiredRise: number, maxRise: number, outdoorUnitIds: ReadonlySet<string>): number | null {
+function branchRise(span: HopSpan, requiredRise: number, maxRise: number, outdoorUnitIds: ReadonlySet<string>, scene: readonly HvacElement[]):
+  { rise: number; stepMm: number } | null {
   const settings = getActivePipeRoutingSettings();
+  const latest = kitRiseWithin(span);
   for (let rise = Math.max(1, requiredRise); rise <= maxRise + 1e-6; rise += RISE_STEP_MM) {
-    const built = branchAtOwnLevel(span.site.element, span.site.baseZ + rise, settings, outdoorUnitIds);
-    // (Raised where the drains cross it, or not at all: a crossing on the kit's straight is hopped.)
-    if (built.element) return passesOver(built.element, span.proposals) ? rise : null;
-    // (No branch to a unit: no height makes it one.)
-    if (built.issue?.startsWith('Only ')) return null;
+    let built = false;
+    for (let stepMm = latest; stepMm >= 0; stepMm -= KIT_STEP_SEARCH_MM) {
+      const laid = branchAtOwnLevel(span.site.element, span.site.baseZ + rise, settings, outdoorUnitIds, stepMm);
+      // (No branch to a unit: no height makes it one.)
+      if (laid.issue?.startsWith('Only ')) return null;
+      if (!laid.element) continue;
+      built = true;
+      // (Raised where the drains cross it, or not at all: a crossing on the kit's straight is hopped.)
+      if (!passesOver(laid.element, span.proposals)) return null;
+      if (!hasNewNetworkPipeClash([...scene], [laid.element])) return { rise, stepMm };
+    }
+    // (Built at this rise but nowhere clear: a higher one does not help.)
+    if (built) return null;
   }
   return null;
+}
+
+/**
+ * How far from its kit a raised branch may run before it is up (mm): to the start of its crossings' window, from the
+ * kit's end of the line. It rises there, as late as it can: past its partner line, which runs beside it by the kit.
+ */
+function kitRiseWithin(span: HopSpan): number {
+  const plan = span.site.plan;
+  let before = 0;
+  for (let index = 1; index <= span.site.index; index += 1) before += distance(plan[index - 1]!, plan[index]!);
+  let total = 0;
+  for (let index = 1; index < plan.length; index += 1) total += distance(plan[index - 1]!, plan[index]!);
+  const kitAtStart = (span.site.element.properties.startConnection as { connectionKind?: unknown } | null | undefined)?.connectionKind === 'field-pipe';
+  return Math.max(0, kitAtStart ? before + span.from : total - (before + span.to));
 }
 
 /** Whether a line passes each of these crossings at the level its drain needs (its lowest there, within 30 mm). */
@@ -301,8 +330,9 @@ function buildHopGroup(
   }
   const riseOf = new Map<HopSpan, number>();
   const outdoorUnitIds = new Set(scene.filter((element) => element.type === 'outdoor-unit').map((element) => element.id));
-  /** The lines that hop (up and down again); the others are branches laid at the hop's level. */
+  /** The lines that hop (up and down again); the others are branches laid at the hop's level, stepping off their kits here. */
   const asHop = new Set<HopSpan>();
+  const stepOf = new Map<HopSpan, number>();
   for (const set of byLevel) {
     let rise = Math.max(...set.flatMap((span) => span.proposals.map((proposal) => proposal.requiredCentrelineZ - span.site.baseZ)));
     // (Lines at this level already clear of the drain stay as they are.)
@@ -311,8 +341,8 @@ function buildHopGroup(
     if (rise > maxRise) return { elements: [], reason: 'No room above the refrigerant run for a hop within the soffit.' };
     for (const span of set) {
       // (A branch to an indoor unit: at the hop's level all the way, where that can be built.)
-      const lifted = branchRise(span, rise, maxRise, outdoorUnitIds);
-      if (lifted !== null) { rise = Math.max(rise, lifted); continue; }
+      const lifted = branchRise(span, rise, maxRise, outdoorUnitIds, scene);
+      if (lifted !== null) { rise = Math.max(rise, lifted.rise); stepOf.set(span, lifted.stepMm); continue; }
       asHop.add(span);
       const buildable = constructibleRise(span, rise, maxRise, scene);
       if (buildable.riseMm === null) return { elements: [], reason: buildable.reason ?? 'No room above the refrigerant run for a buildable hop (elbows need more height than the soffit allows).' };
@@ -324,7 +354,7 @@ function buildHopGroup(
   const rise = Math.max(...riseOf.values());
   const elements: HvacElement[] = [];
   for (const [span, own] of riseOf) {
-    const branch = asHop.has(span) ? null : branchAtOwnLevel(span.site.element, span.site.baseZ + own, getActivePipeRoutingSettings(), outdoorUnitIds).element;
+    const branch = asHop.has(span) ? null : branchAtOwnLevel(span.site.element, span.site.baseZ + own, getActivePipeRoutingSettings(), outdoorUnitIds, stepOf.get(span)).element;
     const spliced = branch ? { element: branch } : spliceHop(span, own, scene);
     if (!spliced.element) return { elements: [], reason: spliced.reason };
     elements.push(withHopRecord(spliced.element, span.proposals, own));

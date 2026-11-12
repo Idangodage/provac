@@ -443,7 +443,8 @@ describe('branch-kit proposal flow orientation', () => {
     for (const element of insertion.elementsToAdd.filter(element => element.type === 'refrigerant-pipe')) {
       const nodes = normalizePipeRouteNodes3d(element.properties.routeNodes3d);
       expect(nodes.length).toBeGreaterThanOrEqual(2);
-      for (let i = 1; i < nodes.length; i += 1) {
+      // (Hard copper changes level plumb; a soft-copper branch by a formed offset: softCopperBranches.test.ts.)
+      if (element.properties.softCopper !== true) for (let i = 1; i < nodes.length; i += 1) {
         const a = nodes[i - 1]!; const b = nodes[i]!;
         expect(Math.abs(a.z - b.z) < 1e-6 || Math.hypot(a.x - b.x, a.y - b.y) < 1e-6).toBe(true);
       }

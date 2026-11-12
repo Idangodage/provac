@@ -97,7 +97,8 @@ describe('automatic network physical geometry', () => {
       expect(nodes.length).toBeGreaterThan(1);
       expect(element.properties.bypasses ?? []).toEqual([]);
       expect(element.properties.networkLevelPlan).not.toHaveProperty('deferRiserTurnOptimization');
-      for (let index = 1; index < nodes.length; index += 1) {
+      // (Hard copper changes level plumb; a soft-copper branch by a formed offset: softCopperBranches.test.ts.)
+      if (element.properties.softCopper !== true) for (let index = 1; index < nodes.length; index += 1) {
         if (Math.abs(nodes[index]!.z - nodes[index - 1]!.z) < 1e-6) continue;
         expect(nodes[index]!.x).toBeCloseTo(nodes[index - 1]!.x, 6);
         expect(nodes[index]!.y).toBeCloseTo(nodes[index - 1]!.y, 6);

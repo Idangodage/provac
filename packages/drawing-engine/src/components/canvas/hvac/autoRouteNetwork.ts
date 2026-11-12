@@ -12,8 +12,9 @@ import { connectionRatioMessage, connectionRatioProblems, type ConnectionRatio }
 import { coordinatedBranchApproachStations } from './coordinatedBranchStations';
 import { getActiveDuctSettings, setActiveDuctSettings, type DuctDesignSettings } from './duct/ductSettings';
 import { ductBoxesInScene, solidBoxesInScene } from './duct/ductVolumes';
-import { hasNewNetworkPipeClash } from './networkPipeClearance';
-import { applyNetworkPipeLevels, corridorUnder, hasNetworkCornerRiser, pairDipMm, pairLevelGapMm, planNetworkPipeLevels, riserBendExtentMm, settleSideBySide } from './networkPipeLevels';
+import { findNewNetworkPipeClashes, hasNewNetworkPipeClash } from './networkPipeClearance';
+import { applyNetworkPipeLevels, corridorUnder, hasNetworkCornerRiser, pairDipMm, pairLevelGapMm, planNetworkPipeLevels, riserBendExtentMm, settleSideBySide,
+  softenedLine } from './networkPipeLevels';
 import { buildNetworkRiserRefinements } from './networkRiserRefinement';
 import { findObstacleAwareOrthogonalRoute, type ObstacleAwareOrthogonalRoute,
   type ObstacleAwareOrthogonalRouteOptions, type OrthogonalRouteObstacle } from './obstacleAwareOrthogonalRoute';
@@ -29,6 +30,7 @@ import {
   type RefrigerantPipeBundleConnection,
 } from './refrigerantPipePairModel';
 import { inRoutingSession } from './routingSession';
+import { isSoftCopper } from './softCopper';
 import { ALL_PIPE_PORT_TYPES } from './unitPipePortModel';
 
 export interface AutoRouteNetworkProgress { completed: number; total: number; stage: string }
@@ -241,6 +243,28 @@ function replaceableExistingCircuit(scene: HvacElement[], system: System, option
 }
 /** How far the plan search goes among many obstacles: the grid of their edges, and the states it may open. */
 const LARGE_ROUTE_GRID = { maxGridNodes: 700_000, maxExpandedStates: 30_000 };
+/**
+ * A network with its branches soft copper (softCopper.ts): each line from a kit to an indoor unit within the size limit
+ * laid again with formed bends (softenedLine). The network is then checked against what stays (`others`: equipment,
+ * ducts, drains) as the final check does; a soft line in a clash the hard network did not have goes back to hard copper,
+ * and it is checked again, until it is clear. Auto route grows a network in hard copper and softens it once grown.
+ */
+export function softenBranches(generated: HvacElement[], others: HvacElement[], settings: PipeRoutingSettings, outdoorUnitIds: ReadonlySet<string>): HvacElement[] {
+  if (!settings.softCopperBranches) return generated;
+  let network = generated.map(element => softenedLine(element, settings, outdoorUnitIds) ?? element);
+  if (network.every((element, index) => element === generated[index])) return generated;
+  const pair = (ids: readonly string[]) => [...ids].sort().join('|');
+  const had = new Set(findNewNetworkPipeClashes(others, generated).map(clash => pair(clash.elementIds)));
+  for (let pass = 0; pass < 8; pass += 1) {
+    const softened = new Set(network.filter((element, index) => element !== generated[index]).map(element => element.id));
+    if (!softened.size) return generated;
+    const blamed = new Set(findNewNetworkPipeClashes(others, network).filter(clash => !had.has(pair(clash.elementIds)))
+      .flatMap(clash => clash.elementIds).filter(id => softened.has(id)));
+    if (!blamed.size) return network;
+    network = network.map((element, index) => (blamed.has(element.id) ? generated[index]! : element));
+  }
+  return generated;
+}
 function equipmentObstacles(units: Unit[], excludedIds: string[]): OrthogonalRouteObstacle[] {
   return units.flatMap(unit => !excludedIds.includes(unit.element.id) && unit.port.sourceBoundsMm
     ? [{ id: unit.element.id, ...unit.port.sourceBoundsMm }] : []);
@@ -418,7 +442,8 @@ function supportedIncumbentGeometry(members: HvacElement[], scene: HvacElement[]
     }
     const nodes = normalizePipeRouteNodes3d(pipe.properties.routeNodes3d);
     if (nodes.length < 2) return false;
-    for (let index = 1; index < nodes.length; index += 1) {
+    // (Level legs and plumb steps; a soft-copper line's formed offsets slope: softCopper.ts.)
+    if (!isSoftCopper(pipe)) for (let index = 1; index < nodes.length; index += 1) {
       const a = nodes[index - 1]!; const b = nodes[index]!;
       if (Math.hypot(a.x - b.x, a.y - b.y) > 0.5 && Math.abs(a.z - b.z) > 0.5) return false;
     }
@@ -1117,7 +1142,9 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
       if (!available.length) continue;
       const ordered = [...available].sort((a, b) => distance(b.port.point, system.outdoor.port.point) - distance(a.port.point, system.outdoor.port.point) || a.element.id.localeCompare(b.element.id));
       const seeds = [...new Map([ordered[0]!, ordered[1] ?? ordered[0]!, ordered.at(-1)!].map(unit => [unit.element.id, unit])).values()];
-      const { onProgress, ...startOptions } = options;
+      // (Grown in hard copper; its branches made soft once it is grown, below: softenBranches.)
+      const { onProgress, ...grownOptions } = options;
+      const startOptions = { ...grownOptions, settings: { ...options.settings, softCopperBranches: false } };
       const startTask = (seed: Unit, seedIndex: number, nearestFirst: boolean, corridor?: GrowNetworkTask['corridor'], taskOptions = startOptions): ParallelTask<'grow-network'> => ({ kind: 'grow-network',
         input: { baseline, system, allUnits, ordered, seedId: seed.element.id, seedIndex, nearestFirst, options: taskOptions, ductSettings: getActiveDuctSettings(), building: getActiveRoutingBuilding(), ...(corridor ? { corridor } : {}) } });
       // First the pair as asked: on two levels low in the void, going round what stands in its band; or on one level
@@ -1298,7 +1325,8 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
         issues.push(`${system.outdoor.element.label || system.outdoor.element.id}: no complete replacement with clear ports and buildable branch approaches was found${missingLabels.length ? ` for ${missingLabels.join(', ')}` : ''}; existing elements were preserved.`);
         continue;
       }
-      const added = finalizeGenerated(best.generated, system, best.connected, options, best.evaluation.score);
+      const added = finalizeGenerated(softenBranches(best.generated, baseline, options.settings, new Set([system.outdoor.element.id])),
+        system, best.connected, options, best.evaluation.score);
       const evaluationIndoorIds = missingIndoorIds.length ? best.connected : requiredIndoorIds;
       const committedEvaluation = evaluation([...baseline, ...added], system, evaluationIndoorIds, options);
       if (!committedEvaluation.feasible || hasNewNetworkPipeClash(baseline, added)) {

@@ -33,7 +33,7 @@ import type { HvacElement, Room, Wall } from '../../../types';
 import { incompleteAutoRouteRefusal } from './autoRouteCommand';
 import { incompleteDuctRouteRefusal, incompleteServiceRouteRefusal } from './autoRouteCompleteness';
 import { effectiveAutoRouteSettings, evaluateAutoRouteNetwork } from './autoRouteEvaluation';
-import { aggregateAutoRouteMetrics, planAutoRouteNetwork, replaceableGeneratedRefrigerantIds, type AutoRouteNetworkOptions, type AutoRouteNetworkResult } from './autoRouteNetwork';
+import { aggregateAutoRouteMetrics, planAutoRouteNetwork, replaceableGeneratedRefrigerantIds, softenBranches, type AutoRouteNetworkOptions, type AutoRouteNetworkResult } from './autoRouteNetwork';
 import { beginWork, declareWork, endWork, factWork, skipWork, withWorkLog, workHeard, type WorkEvent, type WorkFeatures } from './autoRouteWork';
 import { setActiveRoutingBuilding, type RoutingBuilding } from './buildingRoutingState';
 import { buildingCeiling } from './buildingSection';
@@ -54,8 +54,8 @@ import { findDuctClashes } from './duct/ductVolumes';
 import { findNewNetworkPipeClashes, listNetworkPipeLanes } from './networkPipeClearance';
 import { activeTaskRunner } from './parallel/taskRunner';
 import type { PoolReport } from './parallel/workerPool';
-import { getAutoRouteOwnership, retainGeneratedPipeEdit } from './pipeEditRetention';
-import { getActivePipeRoutingSettings, setActivePipeRoutingSettings } from './pipeRoutingSettings';
+import { autoRouteElementSignature, getAutoRouteOwnership, retainGeneratedPipeEdit } from './pipeEditRetention';
+import { getActivePipeRoutingSettings, setActivePipeRoutingSettings, type PipeRoutingSettings } from './pipeRoutingSettings';
 import { isRefrigerantBranchKitElement, resolveRefrigerantBranchKitLineSelection } from './refrigerantBranchKitModel';
 import { refrigerantBelowCeiling } from './refrigerantCeilingCheck';
 import { resolveRefrigerantPipeSpec } from './refrigerantPipePairModel';
@@ -460,10 +460,42 @@ export async function planUnifiedAutoRoute(drawnScene: HvacElement[], options: U
   // The building for this run only (put back after, whatever happens).
   const previousBuilding = setActiveRoutingBuilding(options.building ?? null);
   try {
-    return await inRoutingSession(() => withWorkLog(options.onWork, () => planUnified(drawnScene, options)));
+    // With drains in the run, pipes and drains are designed in hard copper and the pipes' branches made soft at the end,
+    // only where the soft shape touches nothing (softenSelected): the drains find their way past the same pipes as
+    // without soft copper.
+    const services = options.services;
+    const softAtEnd = services.condensate && (services.gas || services.liquid) && options.refrigerant.settings.softCopperBranches;
+    const planned = softAtEnd
+      ? { ...options, refrigerant: { ...options.refrigerant, settings: { ...options.refrigerant.settings, softCopperBranches: false } } } : options;
+    const result = await inRoutingSession(() => withWorkLog(options.onWork, () => planUnified(drawnScene, planned)));
+    return softAtEnd ? softenSelected(drawnScene, result, options.refrigerant.settings) : result;
   } finally {
     setActiveRoutingBuilding(previousBuilding);
   }
+}
+
+/**
+ * The chosen answer's refrigerant branches made soft copper where the soft shape touches nothing that stays: the
+ * equipment, the ducts and the drains of this answer (softenBranches). Each line changed keeps its record of what Auto
+ * route made, so it does not read as edited by hand.
+ */
+function softenSelected(drawnScene: HvacElement[], result: UnifiedAutoRouteResult, settings: PipeRoutingSettings): UnifiedAutoRouteResult {
+  const refrigerant = result.refrigerant;
+  if (!refrigerant?.elementsToAdd.length) return result;
+  const scene = result.orientation?.turns.length ? applyUnitTurns(drawnScene, result.orientation.turns) : drawnScene;
+  const removed = new Set([...refrigerant.removeElementIds, ...(result.condensate?.removeElementIds ?? [])]);
+  const others = [...applyDuctProposal(scene, result.ducts).filter((element) => !removed.has(element.id)), ...(result.condensate?.elementsToAdd ?? [])];
+  const outdoor = new Set(others.filter((element) => element.type === 'outdoor-unit').map((element) => element.id));
+  const softened = softenBranches(refrigerant.elementsToAdd, others, settings, outdoor);
+  if (softened === refrigerant.elementsToAdd) return result;
+  const stamped = softened.map((element, index) => {
+    if (element === refrigerant.elementsToAdd[index]) return element;
+    const { autoRouteNetwork: ownership, ...properties } = element.properties;
+    if (!ownership || typeof ownership !== 'object') return element;
+    const bare = { ...element, properties };
+    return { ...bare, properties: { ...properties, autoRouteNetwork: { ...(ownership as Record<string, unknown>), signature: autoRouteElementSignature(bare) } } };
+  });
+  return { ...result, refrigerant: { ...refrigerant, elementsToAdd: stamped } };
 }
 
 /** Codes of the duct shapes, as the progress bar's numbers carry them. */
@@ -825,7 +857,9 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
   const retry = wantsRefrigerant && leading.condensate && (blockersOf(leading.result).length
     || leading.result.clashes.some(clash => !clash.resolvedByHop)
     || leading.condensate.hopProposals.length || leading.condensate.metrics.unitsConnected < leading.condensate.metrics.unitsTotal
-    || (leading.refrigerant && !leading.refrigerant.complete) || options.refrigerant.objective === 'cost');
+    || (leading.refrigerant && !leading.refrigerant.complete) || options.refrigerant.objective === 'cost'
+    // (The pair went high, its liquid dipping at the branches: the drains laid first may leave it a clean way lower.)
+    || leading.result !== baseline);
   // Why it would be compared: what the progress line says, and what the progress bar is told.
   const retryFacts = {
     objectiveCost: options.refrigerant.objective === 'cost',

@@ -202,6 +202,15 @@ export function PipeRoutingToolbar(props: PipeRoutingToolbarProps) {
                 onCommit={update('pairLevelGapMaxMm')} badge="No more of the void than the crossing needs: a practice value." />
             </>
           ) : null}
+          <label className="flex items-center justify-between gap-4 text-xs text-slate-600">
+            Soft copper from the last branch kit to the indoor unit: formed bends, no elbows
+            <input type="checkbox" aria-label="Soft copper branches" checked={settings.softCopperBranches}
+              onChange={(event) => setSettings({ softCopperBranches: event.target.checked })} />
+          </label>
+          {settings.softCopperBranches ? (
+            <DefaultDistance label="…for tube up to" value={settings.softCopperMaxDiameterMm} min={6} max={54}
+              onCommit={update('softCopperMaxDiameterMm')} badge="Soft copper comes in coils up to about 16 mm (5/8 in.); larger tube is hard, in lengths." />
+          ) : null}
           <div className="col-span-full grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] items-start gap-x-6 gap-y-2 border-t border-slate-200 pt-2" data-testid="auto-turn-settings">
             <label className="flex items-center justify-between gap-4 text-xs text-slate-600">
               Auto route turns units: 4-way cassettes for shorter runs, ducted units to face their terminals

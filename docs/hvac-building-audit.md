@@ -269,3 +269,43 @@ Limits, said plainly:
 - A raised branch keeps its level even if the drain is later taken away (as a hop did).
 - The 12 "Branch too close to a fitting" errors the checks show on these networks were there before (the kit's
   300 mm straight against the 500 mm joint spacing of the fallback profile); not changed here.
+
+## Soft copper from the branch kit to the indoor unit (12 November 2026)
+
+Part B of the same request: after the refnet joint, soft (annealed) copper as a fitter runs it from a coil: smooth
+bends, an offset where the level changes, no elbow brazed near the unit. On by default, for tube up to 15.88 mm.
+
+What changed:
+- **Route defaults**: "Soft copper from the last branch kit to the indoor unit: formed bends, no elbows" (on) and
+  "…for tube up to" (15.88 mm). `pipeRoutingSettings.ts` (`softCopperBranches`, `softCopperMaxDiameterMm`).
+- **The rule** (`softCopper.ts`): a line from a branch kit's outlet to an indoor unit's connection, its tube within
+  the limit, is soft copper all along (`segmentMaterials` flexible, `fieldBendConstruction: 'formed-tube'`, marked
+  `softCopper`). Mains, lines between kits and larger lines stay hard (the line from the last kit to the furthest
+  unit keeps the main's size, 19.05 mm gas, and stays hard). The rule is applied wherever a line's levels are laid
+  and where a kit splits a run (`copperAsRuled`, `branchKitProposal.ts`: a piece that has become a main is hard
+  again and laid again). A line whose bends were chosen by hand keeps its choice.
+- **Formed offsets** (`formedOffset.ts`, `buildNetworkLevelRoute` `formedEnds`): a soft line's level change is two
+  formed bends with a sloped straight between, in place of a plumb step of two elbows: at 45 degrees where the
+  straight has room, steeper where it has not, never tighter than the bend radius allows (for an offset h at
+  centreline radius R the least run corner to corner is (2R - h) sqrt(h / (4R - h)); from h = 2R up it may be
+  plumb). The bend radius is the insulated diameter (as the 3D sweep and the clash check use it): about 60 mm for
+  9.52 and 67 mm for 15.88, over 4 times the tube.
+- **Grown in hard copper, made soft once grown** (`softenBranches`, `softenedLine`). Where the network's lines go
+  is chosen exactly as without soft copper (with soft copper during the growth the network scored differently and
+  grew other shapes, one of which left no drain a way past). Once grown, each branch is laid again in soft copper and
+  the network checked as the final check does; a soft line in a clash the hard network did not have goes back to
+  hard. With drains in the same run, pipes and drains are designed in hard copper and the branches made soft at the
+  very end, checked against the drains and ducts too (`softenSelected`, `unifiedAutoRoute.ts`), so the drains find
+  their way past the same pipes as before.
+- **A branch raised over a drain** (step A1) is plumb off its kit and formed into its unit; where it steps off its
+  kit is searched, as close to the crossing as it can be and else nearer the kit, for a station clear of every other
+  line (the step goes through the network's other level), and kept when the levels are laid again.
+- An existing network with soft branches is kept, as before, when Auto route runs again with the same settings (its
+  sloped legs were refused by the keep check); soft copper is clipped every 1 m (it sags), hard as before.
+- Where the pair went high (its liquid dipping at the branches) the drains-first layout is compared too.
+
+Measured: the golden test buildings give the same networks as step A1 (same levels, lengths, bends and risers counted on the network as grown; nothing below the ceiling; every drain), with the lines from the kits to the units soft copper: cassettes-4 7 of 14 lines, cassettes-6 11 of 22, mixed-2x3-c4 11 of 22, mixed-3x3-c6 17 of 34, building-put-right 13 of 26, building-as-drawn 13 of 26 (the rest: mains, lines between kits, and the 19.05 mm gas to the furthest unit). Ducted cases unchanged.
+
+In the app: 16 of 16 on the corridor building: 19 lines formed; elbow pairs left only at the outdoor unit's riser and on the furthest unit's 19.05 mm gas; the gap, one-level and drains steps as before (the drain crossing still a raised branch, approved and applied, the checks naming no up and down).
+
+Not done here: a bill of materials by coil length (the BOM panel lists supports and penetrations, no copper yet).

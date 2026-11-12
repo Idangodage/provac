@@ -3,6 +3,7 @@ import { isPointInPolygon } from '../../../utils/geometry';
 
 import { getActiveRoutingBuilding } from './buildingRoutingState';
 import { resolveCopperSocketElbow, resolveCopperSocketElbowMinimumRadius, usesCopperSocketElbows } from './copperSocketElbows';
+import { formedOffsetAt, leastFormedOffsetRunMm } from './formedOffset';
 import { withPairDips } from './pairDips';
 import { findSampledQuarterTurns } from './pipeRiserCornerProjection';
 import { generateRiserTurnAlternatives } from './pipeRiserOptimization';
@@ -15,6 +16,7 @@ import {
   type RefrigerantPipeConnection,
 } from './refrigerantPipePairModel';
 import { activeRoutingSession, memoTable } from './routingSession';
+import { isSoftCopper, isSoftCopperBranch, withSoftCopper } from './softCopper';
 
 type Service = 'gas' | 'liquid';
 const EPS = 0.5;
@@ -597,10 +599,20 @@ export function buildNetworkLevelRoute(inputRoute: Point2D[], corridor: number, 
   /** The bend room both lines of a side-by-side pair take, so they step at one station (else this line's own). */
   riserExtentMm?: number;
   /**
+   * A branch raised over a drain (branchAtOwnLevel): its level change off its kit is made this far from the kit, or at
+   * the nearest station with room for its bends (the hop code searches for a distance clear of other lines).
+   */
+  kitStepFromKitMm?: number;
+  /**
    * Side by side: a unit's connection steps right after its stub, never at a corner further on, so what runs through
    * the void runs at the corridor level and the void under it stays clear for the drains.
    */
   risersAtUnits?: boolean;
+  /**
+   * Soft copper (softCopper.ts): the level change at these ends is an offset of two formed bends (formedOffset.ts),
+   * at 45 degrees where a straight has room and steeper where it has not, in place of a plumb step of two elbows.
+   */
+  formedEnds?: { start?: boolean; end?: boolean };
   settings: PipeRoutingSettings;
 }): { nodes: PipeRouteNode3D[]; issue?: string; alternativeNodes?: PipeRouteNode3D[][] } {
   // Paired physical lanes already contain sampled circular elbows. Recover
@@ -648,8 +660,13 @@ export function buildNetworkLevelRoute(inputRoute: Point2D[], corridor: number, 
   const endProtected = straight(options.end);
   const needsStart = Math.abs(z0 - corridor) > 1e-6;
   const needsEnd = Math.abs(z1 - corridor) > 1e-6;
-  if ((needsStart && Math.abs(z0 - corridor) < radius * 2 - 1e-6)
-    || (needsEnd && Math.abs(z1 - corridor) < radius * 2 - 1e-6)) {
+  const formedStart = needsStart && options.formedEnds?.start === true;
+  const formedEnd = needsEnd && options.formedEnds?.end === true;
+  // (What follows for a plumb step is not asked of a formed offset.)
+  const plumbStart = needsStart && !formedStart;
+  const plumbEnd = needsEnd && !formedEnd;
+  if ((plumbStart && Math.abs(z0 - corridor) < radius * 2 - 1e-6)
+    || (plumbEnd && Math.abs(z1 - corridor) < radius * 2 - 1e-6)) {
     return { nodes: [], issue: 'The level difference is too small for two full-radius 90-degree bends. Keep the approach level or choose another corridor level.' };
   }
   // A corner can host the vertical stack itself: incoming horizontal -> Z ->
@@ -685,6 +702,18 @@ export function buildNetworkLevelRoute(inputRoute: Point2D[], corridor: number, 
   // Retain the straight-span solution when a corner cannot host both elbows.
   // Reserve both bend setbacks next to plan corners and between risers. Height
   // does not consume horizontal run: a tall outdoor rise stays localized.
+  /** The station with room for a step nearest `target`, within [minimum, maximum]. */
+  const nearestRiser = (target: number, minimum: number, maximum: number): number | null => {
+    let best: number | null = null;
+    for (let i = 1; i < lengths.length; i += 1) {
+      const lo = Math.max(minimum, lengths[i - 1]! + radius + setbackAt(i - 1));
+      const hi = Math.min(maximum, lengths[i]! - radius - setbackAt(i));
+      if (hi < lo - 1e-6) continue;
+      const at = Math.min(hi, Math.max(lo, target));
+      if (best === null || Math.abs(at - target) < Math.abs(best - target) - 1e-9) best = at;
+    }
+    return best;
+  };
   const findRiser = (fromEnd: boolean, minimum: number, maximum: number): number | null => {
     const candidates: number[] = [];
     for (let i = 1; i < lengths.length; i += 1) {
@@ -725,26 +754,60 @@ export function buildNetworkLevelRoute(inputRoute: Point2D[], corridor: number, 
       ? findRiser(false, outside + WALL_RISER_SETBACK_MM, total - endProtected)
       : findRiser(true, startProtected, outside - WALL_RISER_SETBACK_MM);
   };
-  const startAtWall = needsStart && outlines.length ? wallRiser(false) : null;
-  const endAtWall = needsEnd && outlines.length ? wallRiser(true) : null;
+  // Soft copper: the offset's two corners on the straight nearest its end that has room for them and for the straight
+  // each takes beside it; at 45 degrees if it fits, else steeper, down to the least run the bend radius allows (plumb
+  // from twice the radius up). `a`, `b`: the corners' stations, `a` the earlier along the route.
+  const formedOffsetOn = (fromEnd: boolean, height: number, minimum: number, maximum: number): { a: number; b: number } | null => {
+    const least = leastFormedOffsetRunMm(height, radius);
+    const wanted = Math.max(least, height);
+    const segments = lengths.map((_, index) => index).filter(index => index >= 1);
+    if (fromEnd) segments.reverse();
+    for (const index of segments) {
+      const from = lengths[index - 1]! + (index - 1 > 0 ? setbackAt(index - 1) : 0);
+      const to = lengths[index]! - (index < lengths.length - 1 ? setbackAt(index) : 0);
+      for (let step = 0; step <= 4; step += 1) {
+        const offset = formedOffsetAt(height, radius, wanted + (least - wanted) * (step / 4));
+        const low = Math.max(minimum, from + offset.tangentMm);
+        const high = Math.min(maximum, to - offset.tangentMm);
+        if (high - low < offset.runMm - 1e-6) continue;
+        return fromEnd ? { a: high - offset.runMm, b: high } : { a: low, b: low + offset.runMm };
+      }
+    }
+    return null;
+  };
+  const startOffset = formedStart ? formedOffsetOn(false, Math.abs(z0 - corridor), startProtected, total - endProtected) : null;
+  const endOffset = formedEnd ? formedOffsetOn(true, Math.abs(z1 - corridor), Math.max(startProtected, startOffset ? startOffset.b + radius : 0), total - endProtected) : null;
+  if ((formedStart && !startOffset) || (formedEnd && !endOffset)) {
+    return { nodes: [], issue: 'No straight has room for the formed offset of the level change. Extend the approach.' };
+  }
+  const startAtWall = plumbStart && outlines.length ? wallRiser(false) : null;
+  const endAtWall = plumbEnd && outlines.length ? wallRiser(true) : null;
   const atUnit = (connection?: RefrigerantPipeConnection | null) => options.risersAtUnits === true && connection?.connectionKind === 'unit-port';
-  const startAtUnit = needsStart && startAtWall === null && atUnit(options.start);
-  const endAtUnit = needsEnd && endAtWall === null && atUnit(options.end);
-  const startCorner = needsStart && startAtWall === null && options.preferCornerRisers !== false && !startAtUnit ? cornerStation(false) : null;
-  const endCorner = needsEnd && endAtWall === null && options.preferCornerRisers !== false && !endAtUnit ? cornerStation(true) : null;
+  const startAtUnit = plumbStart && startAtWall === null && atUnit(options.start);
+  const endAtUnit = plumbEnd && endAtWall === null && atUnit(options.end);
+  const startCorner = plumbStart && startAtWall === null && options.preferCornerRisers !== false && !startAtUnit ? cornerStation(false) : null;
+  const endCorner = plumbEnd && endAtWall === null && options.preferCornerRisers !== false && !endAtUnit ? cornerStation(true) : null;
+  const atKit = (connection?: RefrigerantPipeConnection | null) => connection?.connectionKind === 'field-pipe' && typeof connection.terminalRole === 'string';
+  const kitRiseAtStart = options.kitStepFromKitMm !== undefined && atKit(options.start);
+  const kitRiseAtEnd = options.kitStepFromKitMm !== undefined && atKit(options.end);
+  // (A plumb step at one end keeps clear of a formed offset at the other.)
+  const plumbFrom = Math.max(startProtected, startOffset ? startOffset.b + radius : 0);
+  const plumbTo = Math.min(total - endProtected, endOffset ? endOffset.a - radius : total);
   let bestStations: { start: number; end: number; corners: number; terminalTravel: number } | null = null;
   // Jointly choose the two terminal stations. Independent corner selection can
   // put both risers at the same corner or consume the straight between them.
   for (const useStartCorner of startCorner === null ? [false] : [true, false]) {
     for (const useEndCorner of endCorner === null ? [false] : [true, false]) {
-      const start = !needsStart ? 0 : startAtWall ?? (useStartCorner ? startCorner! : findRiser(false, startProtected,
-        Math.min(total - endProtected, useEndCorner ? endCorner! - radius * 2 : total)));
+      const start = !plumbStart ? 0 : startAtWall ?? (useStartCorner ? startCorner! : kitRiseAtStart
+        ? nearestRiser(options.kitStepFromKitMm!, startProtected, plumbTo)
+        : findRiser(false, startProtected, Math.min(plumbTo, useEndCorner ? endCorner! - radius * 2 : total)));
       if (start === null) continue;
-      const end = !needsEnd ? total : endAtWall ?? (useEndCorner ? endCorner! : findRiser(true,
-        Math.max(startProtected, needsStart ? start + radius * 2 : 0), total - endProtected));
-      if (end === null || (needsStart && needsEnd && end - start < radius * 2 - 1e-6)) continue;
+      const end = !plumbEnd ? total : endAtWall ?? (useEndCorner ? endCorner! : kitRiseAtEnd
+        ? nearestRiser(total - options.kitStepFromKitMm!, Math.max(plumbFrom, plumbStart ? start + radius * 2 : 0), total - endProtected)
+        : findRiser(true, Math.max(plumbFrom, plumbStart ? start + radius * 2 : 0), total - endProtected));
+      if (end === null || (plumbStart && plumbEnd && end - start < radius * 2 - 1e-6)) continue;
       const candidate = { start, end, corners: Number(useStartCorner) + Number(useEndCorner),
-        terminalTravel: (needsStart ? start : 0) + (needsEnd ? total - end : 0) };
+        terminalTravel: (plumbStart ? start : 0) + (plumbEnd ? total - end : 0) };
       if (!bestStations || candidate.corners > bestStations.corners
         || (candidate.corners === bestStations.corners && candidate.terminalTravel < bestStations.terminalTravel - 1e-6)) {
         bestStations = candidate;
@@ -755,7 +818,16 @@ export function buildNetworkLevelRoute(inputRoute: Point2D[], corridor: number, 
     return { nodes: [], issue: 'No straight approach can fit the socket clearances and vertical riser bends. Extend the approach.' };
   }
   const startStation = bestStations.start; const endStation = bestStations.end;
-  const stationValues = new Set([...lengths, ...(needsStart ? [startStation] : []), ...(needsEnd ? [endStation] : [])]);
+  const stationValues = new Set([...lengths, ...(plumbStart ? [startStation] : []), ...(plumbEnd ? [endStation] : []),
+    ...(startOffset ? [startOffset.a, startOffset.b] : []), ...(endOffset ? [endOffset.a, endOffset.b] : [])]);
+  /** The level at a station that is not a plumb step's. */
+  const levelAt = (s: number): number => {
+    if (startOffset && s < startOffset.b) return s <= startOffset.a ? z0 : z0 + (corridor - z0) * (s - startOffset.a) / (startOffset.b - startOffset.a);
+    if (plumbStart && s < startStation) return z0;
+    if (endOffset && s > endOffset.a) return s >= endOffset.b ? z1 : corridor + (z1 - corridor) * (s - endOffset.a) / (endOffset.b - endOffset.a);
+    if (plumbEnd && s > endStation) return z1;
+    return corridor;
+  };
   const pointAt = (s: number) => {
     let i = 1; while (i < lengths.length - 1 && lengths[i]! < s) i += 1;
     const t = (s - lengths[i - 1]!) / Math.max(lengths[i]! - lengths[i - 1]!, 1e-9);
@@ -764,9 +836,12 @@ export function buildNetworkLevelRoute(inputRoute: Point2D[], corridor: number, 
   let nodes: PipeRouteNode3D[] = [];
   for (const s of [...stationValues].sort((a, b) => a - b)) {
     const point = pointAt(s);
-    if (needsStart && s === startStation) nodes.push({ ...point, z: z0 }, { ...point, z: corridor });
-    else if (needsEnd && s === endStation) nodes.push({ ...point, z: corridor }, { ...point, z: z1 });
-    else nodes.push({ ...point, z: needsStart && s < startStation ? z0 : needsEnd && s > endStation ? z1 : corridor });
+    if (plumbStart && s === startStation) nodes.push({ ...point, z: z0 }, { ...point, z: corridor });
+    else if (plumbEnd && s === endStation) nodes.push({ ...point, z: corridor }, { ...point, z: z1 });
+    // (A formed offset with no run is a plumb step in formed bends.)
+    else if (startOffset && startOffset.b - startOffset.a < 1e-6 && s === startOffset.a) nodes.push({ ...point, z: z0 }, { ...point, z: corridor });
+    else if (endOffset && endOffset.b - endOffset.a < 1e-6 && s === endOffset.a) nodes.push({ ...point, z: corridor }, { ...point, z: z1 });
+    else nodes.push({ ...point, z: levelAt(s) });
   }
   // Port-spacing gathers can hide the first field corner from terminal-only
   // station selection. Examine the completed rise/turn sequence in either
@@ -777,7 +852,7 @@ export function buildNetworkLevelRoute(inputRoute: Point2D[], corridor: number, 
   // against equipment and pipe clearances, and can retain the straight fallback.
   let riserAlternatives: PipeRouteNode3D[][] | undefined;
   if (options.preferCornerRisers !== false && !options.deferRiserTurnOptimization && !startAtUnit && !endAtUnit
-    && startAtWall === null && endAtWall === null) {
+    && startAtWall === null && endAtWall === null && !startOffset && !endOffset) {
     const alternatives = generateRiserTurnAlternatives(nodes, {
       bendTakeoffMm: radius,
       startStraightMm: Math.max(0, startProtected - radius),
@@ -807,6 +882,12 @@ export function buildNetworkLevelRoute(inputRoute: Point2D[], corridor: number, 
   return { nodes: expand(nodes) };
 }
 
+/** Which ends of a line are at an indoor unit's connection (a soft line's formed ends there). */
+function unitEnds(start: RefrigerantPipeConnection | null, end: RefrigerantPipeConnection | null, outdoorUnitIds: readonly string[] = []): { start: boolean; end: boolean } {
+  const atUnit = (connection: RefrigerantPipeConnection | null) => connection?.connectionKind === 'unit-port' && !outdoorUnitIds.includes(connection.sourceElementId ?? '');
+  return { start: atUnit(start), end: atUnit(end) };
+}
+
 /** Whether a line is a branch to an indoor unit: one end at the unit's connection, the other at a branch kit's outlet. */
 function isBranchToIndoorUnit(start: RefrigerantPipeConnection | null, end: RefrigerantPipeConnection | null, outdoorUnitIds: ReadonlySet<string>): boolean {
   const atUnit = (connection: RefrigerantPipeConnection | null) => connection?.connectionKind === 'unit-port'
@@ -822,18 +903,47 @@ function isBranchToIndoorUnit(start: RefrigerantPipeConnection | null, end: Refr
  * path, no low point between, where a hop would rise, come down again and (under the unit's connection) rise once
  * more. Kept at that level whenever the network's levels are laid again. Returns why it cannot be built, if not.
  */
-export function branchAtOwnLevel(element: HvacElement, levelMm: number, settings: PipeRoutingSettings, outdoorUnitIds: ReadonlySet<string>):
-  { element?: HvacElement; issue?: string } {
+export function branchAtOwnLevel(element: HvacElement, levelMm: number, settings: PipeRoutingSettings, outdoorUnitIds: ReadonlySet<string>,
+  kitStepFromKitMm?: number): { element?: HvacElement; issue?: string } {
   if (element.type !== 'refrigerant-pipe') return { issue: 'Only a refrigerant line runs at a level of its own.' };
   const entry = pipeEntry(element);
   if (!isBranchToIndoorUnit(entry.start, entry.end, outdoorUnitIds)) return { issue: 'Only a branch from a kit to an indoor unit runs at a level of its own.' };
   const built = buildNetworkLevelRoute(entry.routePoints, levelMm, { start: entry.start, end: entry.end, radiusMm: entry.radius, settings,
-    pipeDiameterMm: entry.socketPipeDiameterMm, minimumBendRadiusMm: entry.minimumBendRadiusMm, preferCornerRisers: false, risersAtUnits: true });
+    pipeDiameterMm: entry.socketPipeDiameterMm, minimumBendRadiusMm: entry.minimumBendRadiusMm, preferCornerRisers: false, risersAtUnits: true,
+    ...(kitStepFromKitMm !== undefined ? { kitStepFromKitMm } : {}),
+    ...(isSoftCopper(element) ? { formedEnds: unitEnds(entry.start, entry.end, [...outdoorUnitIds]) } : {}) });
   if (built.issue) return { issue: built.issue };
   const min = Math.min(...built.nodes.map(node => node.z)); const max = Math.max(...built.nodes.map(node => node.z));
   return { element: { ...element, elevation: min - entry.radius, height: max - min + entry.radius * 2,
     properties: { ...element.properties, routeNodes3d: built.nodes, branchLevelMm: levelMm,
+      ...(kitStepFromKitMm !== undefined ? { branchKitStepMm: kitStepFromKitMm } : {}),
       networkLevelPlan: { ...record(element.properties.networkLevelPlan), corridorElevationMm: levelMm } } } };
+}
+
+/**
+ * A line as soft copper (softCopper.ts), laid again with formed bends at its own levels as last laid: Auto route grows a
+ * network in hard copper and makes its branches soft once it is grown, so where its lines go is chosen the same way
+ * whatever they are made of. On two levels a level change becomes a formed offset; on one level (its dips made) the
+ * shape stays and only its bends are formed (every plumb step there has room for two formed bends). Null: the rule
+ * does not make it soft, it is soft already, or it cannot be built so (it stays as it is).
+ */
+export function softenedLine(element: HvacElement, settings: PipeRoutingSettings, outdoorUnitIds: ReadonlySet<string>): HvacElement | null {
+  if (element.type !== 'refrigerant-pipe' || isSoftCopper(element) || !isSoftCopperBranch(element, outdoorUnitIds, settings)) return null;
+  const plan = record(element.properties.networkLevelPlan);
+  const soft = withSoftCopper(element, true);
+  if (soft === element) return null;
+  const flat = finite(plan.gasElevationMm) && finite(plan.liquidElevationMm) && Math.abs(plan.gasElevationMm - plan.liquidElevationMm) <= EPS;
+  if (flat || !finite(plan.corridorElevationMm)) return soft;
+  const entry = pipeEntry(element);
+  const ownLevel = finite(element.properties.branchLevelMm);
+  const built = buildNetworkLevelRoute(entry.routePoints, plan.corridorElevationMm, { start: entry.start, end: entry.end, radiusMm: entry.radius,
+    settings, minimumBendRadiusMm: entry.minimumBendRadiusMm, preferCornerRisers: plan.preferCornerRisers !== false && !ownLevel,
+    ...(plan.arrangement === 'side-by-side' || ownLevel ? { risersAtUnits: true } : {}),
+    ...(ownLevel && finite(element.properties.branchKitStepMm) ? { kitStepFromKitMm: element.properties.branchKitStepMm } : {}),
+    formedEnds: ownLevel ? unitEnds(entry.start, entry.end, [...outdoorUnitIds]) : { start: true, end: true } });
+  if (built.issue) return null;
+  const min = Math.min(...built.nodes.map(node => node.z)); const max = Math.max(...built.nodes.map(node => node.z));
+  return { ...soft, elevation: min - entry.radius, height: max - min + entry.radius * 2, properties: { ...soft.properties, routeNodes3d: built.nodes } };
 }
 
 /** Pure atomic-update builder, used by proposal preview and acceptance. */
@@ -888,15 +998,23 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
       const corridor = ownLevel ?? (entry.service === 'gas' ? plan.gasElevationMm : plan.liquidElevationMm);
       const preferCornerRisers = ownLevel !== null ? false : plan.cornerRisersByService?.[entry.service]
         ?? plan.preferCornerRisers ?? record(element.properties.networkLevelPlan).preferCornerRisers !== false;
+      // Soft copper (softCopper.ts): a line from a kit to an indoor unit, its tube within the limit, as the settings say
+      // now; one the rule made soft that has since become a main (a kit split it) is hard again. (A plan made before
+      // the rule knew its outdoor units changes nothing.)
+      const laid = plan.outdoorUnitIds ? withSoftCopper(element, isSoftCopperBranch(element, new Set(plan.outdoorUnitIds), plan.settings)) : element;
+      const soft = isSoftCopper(laid);
       const level = (): { element?: HvacElement; issue?: string } => {
         const built = buildNetworkLevelRoute(entry.routePoints, corridor, { start, end, radiusMm: entry.radius, settings: plan.settings,
-          pipeDiameterMm: entry.socketPipeDiameterMm, minimumBendRadiusMm: entry.minimumBendRadiusMm, preferCornerRisers,
+          pipeDiameterMm: soft ? undefined : entry.socketPipeDiameterMm, minimumBendRadiusMm: entry.minimumBendRadiusMm, preferCornerRisers,
           deferRiserTurnOptimization: plan.deferRiserTurnOptimization, ...(sideBySide || ownLevel !== null ? { risersAtUnits: true } : {}),
-          ...(pairExtent !== undefined && ownLevel === null ? { riserExtentMm: pairExtent } : {}) });
+          ...(pairExtent !== undefined && ownLevel === null ? { riserExtentMm: pairExtent } : {}),
+          ...(ownLevel !== null && finite(element.properties.branchKitStepMm) ? { kitStepFromKitMm: element.properties.branchKitStepMm } : {}),
+          // (A branch raised over a drain rises plumb off its kit, beside its partner line; into its unit, formed.)
+          ...(soft ? { formedEnds: ownLevel === null ? { start: true, end: true } : unitEnds(start, end, plan.outdoorUnitIds) } : {}) });
         if (built.issue) return { issue: `${element.label || entry.service}: ${built.issue}` };
         const min = Math.min(...built.nodes.map(node => node.z)); const max = Math.max(...built.nodes.map(node => node.z));
-        return { element: { ...element, elevation: min - entry.radius, height: max - min + entry.radius * 2,
-          properties: { ...element.properties, startConnection: start, endConnection: end, routeNodes3d: built.nodes,
+        return { element: { ...laid, elevation: min - entry.radius, height: max - min + entry.radius * 2,
+          properties: { ...laid.properties, startConnection: start, endConnection: end, routeNodes3d: built.nodes,
             networkLevelPlan: { version: 2, generated: true, transitionStyle: 'vertical-riser', preferCornerRisers, id: plan.id, corridorElevationMm: corridor,
               ...(plan.deferRiserTurnOptimization ? { deferRiserTurnOptimization: true } : {}),
               ...(plan.flatPending ? { flatPending: true } : {}),
@@ -907,7 +1025,7 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
       const levelled = session ? session.memo(LEVELLED_PIPES, element, [session.identity(entry), plan.id, num(corridor),
         num(plan.gasElevationMm), num(plan.liquidElevationMm), num(plan.clearGapMm), num(start?.elevationMm), num(end?.elevationMm),
         String(preferCornerRisers), plan.deferRiserTurnOptimization ? 'defer' : '', plan.flatPending ? 'flat' : '', num(pairExtent),
-        sideBySide ? 'side' : '', ownLevel !== null ? 'own' : '', settingsKey].join('|'), level) : level();
+        sideBySide ? 'side' : '', ownLevel !== null ? 'own' : '', soft ? 'soft' : laid === element ? '' : 'hard-again', settingsKey].join('|'), level) : level();
       if (levelled.issue) { issues.push(levelled.issue); continue; }
       result.push(levelled.element!);
     } else if (element.type === 'refrigerant-branch-kit' && element.properties.networkLevelLocked !== true) {

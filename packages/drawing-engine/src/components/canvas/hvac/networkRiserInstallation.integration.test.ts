@@ -164,7 +164,8 @@ function replan(fixture: ReturnType<typeof legacyRampScene>, scene = fixture.sce
 }
 
 describe('site-style network riser installation', () => {
-  beforeEach(() => setActivePipeRoutingSettings(DEFAULT_PIPE_ROUTING_SETTINGS));
+  // (Hard copper throughout: socket elbows and plumb risers. Soft branches have formed offsets: softCopperBranches.test.ts.)
+  beforeEach(() => setActivePipeRoutingSettings({ ...DEFAULT_PIPE_ROUTING_SETTINGS, softCopperBranches: false }));
 
   it('uses level distribution and monotone vertical risers between real outdoor and indoor ports', () => {
     const fixture = equipmentScene();

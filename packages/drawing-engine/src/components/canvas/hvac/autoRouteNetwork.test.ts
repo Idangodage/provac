@@ -39,7 +39,8 @@ function verifyPhysicalNetwork(scene: HvacElement[], added: HvacElement[], indoo
     expect(pipe.properties.endConnection).toBeTruthy();
     const nodes = normalizePipeRouteNodes3d(pipe.properties.routeNodes3d);
     expect(nodes.length).toBeGreaterThanOrEqual(2);
-    for (let index = 1; index < nodes.length; index += 1) {
+    // (Hard copper changes level plumb; a soft-copper branch by a formed offset: softCopperBranches.test.ts.)
+    if (pipe.properties.softCopper !== true) for (let index = 1; index < nodes.length; index += 1) {
       const a = nodes[index - 1]!; const b = nodes[index]!;
       expect(Math.hypot(a.x - b.x, a.y - b.y) < 1e-6 || Math.abs(a.z - b.z) < 1e-6).toBe(true);
     }

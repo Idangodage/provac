@@ -78,6 +78,7 @@ import {
   type RefrigerantPipeMaterial,
   type RefrigerantPipeSegmentConnection,
 } from './refrigerantPipePairModel';
+import { isSoftCopper, isSoftCopperBranch, withSoftCopper } from './softCopper';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -2074,6 +2075,28 @@ function buildBranchKitConnectionElements(
   return coordinated.issues.length ? [] : coordinated.elements;
 }
 
+/**
+ * The halves of a run a kit split, soft or hard copper as they now are (softCopper.ts): the half from the kit to an
+ * indoor unit soft, a half that has become a main hard. One that changes between the two is laid again at the plan's
+ * levels (formed offsets or plumb steps); on one level with its dips already made, only its marks change.
+ */
+function copperAsRuled(halves: HvacElement[], plan: NetworkPipeLevelPlan | undefined): HvacElement[] {
+  if (!plan?.outdoorUnitIds) return halves;
+  const outdoor = new Set(plan.outdoorUnitIds);
+  const relay: HvacElement[] = [];
+  const ruled = halves.map((half) => {
+    const next = withSoftCopper(half, isSoftCopperBranch(half, outdoor, plan.settings));
+    if (isSoftCopper(next) !== isSoftCopper(half)) relay.push(half);
+    return next;
+  });
+  const flatSettled = Math.abs(plan.gasElevationMm - plan.liquidElevationMm) <= 0.5 && !plan.flatPending;
+  if (!relay.length || flatSettled) return ruled;
+  const laid = applyNetworkPipeLevels(relay, plan);
+  if (laid.issues.length) return ruled;
+  const byId = new Map(laid.elements.map((element) => [element.id, element]));
+  return ruled.map((half) => byId.get(half.id) ?? half);
+}
+
 /** Identical branch geometry to commit, without host mutations or generated IDs. */
 export function buildBranchKitRoutePreview(
   proposal: BranchKitProposal,
@@ -2207,7 +2230,7 @@ function prepareBranchKitInsertion(
         makeId,
       );
       if (gasHalves && liquidHalves) {
-        elementsToAdd.push(...gasHalves, ...liquidHalves);
+        elementsToAdd.push(...copperAsRuled(gasHalves, proposal.levelPlan), ...copperAsRuled(liquidHalves, proposal.levelPlan));
         removeElementIds = [gasRun.id, liquidRun.id];
         gasKitElement.properties = {
           ...gasKitElement.properties,

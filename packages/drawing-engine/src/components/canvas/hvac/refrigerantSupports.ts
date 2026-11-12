@@ -2,7 +2,8 @@
  * Refrigerant line supports: a rubber-lined clip round the insulation on a
  * threaded rod from the soffit, along each level stretch. Practice spacing
  * (mounting guides of the VRF makers, not yet a loaded maker figure): 1.5 m up
- * to Ø19.05, 2 m above; the first and last 300 mm clear of a bend, a riser or
+ * to Ø19.05, 2 m above, 1 m on soft copper (it sags between clips:
+ * softCopper.ts); the first and last 300 mm clear of a bend, a riser or
  * a fitting, and each stretch held at least once. Derived from the route,
  * never stored, so the 3D and the BOM follow every edit.
  * Pure.
@@ -13,11 +14,13 @@ import { hangerTopAt } from './buildingUnderside';
 import type { DuctBomRow } from './duct/ductBom';
 import { normalizePipeRouteNodes3d } from './pipeRoute3d';
 import { resolveRefrigerantPipeSpec } from './refrigerantPipePairModel';
+import { isSoftCopper } from './softCopper';
 
 /** Clip spacing on a level stretch (mm, practice): up to this copper size … */
 const SMALL_PIPE_MAX_MM = 19.05;
 const SMALL_PIPE_SPACING_MM = 1500;
 const LARGE_PIPE_SPACING_MM = 2000;
+const SOFT_COPPER_SPACING_MM = 1000;
 /** The first and last clip of a stretch keep this far from its ends (mm, practice). */
 const CLEAR_OF_BENDS_MM = 300;
 /** A stretch shorter than this is held by the clips either side of it (mm). */
@@ -42,7 +45,8 @@ export function layoutRefrigerantSupports(element: HvacElement, soffitMm: number
   const nodes = normalizePipeRouteNodes3d(element.properties.routeNodes3d);
   if (nodes.length < 2) return [];
   const radius = spec.outerDiameterMm / 2;
-  const spacing = spec.pipeDiameterMm > SMALL_PIPE_MAX_MM + 0.01 ? LARGE_PIPE_SPACING_MM : SMALL_PIPE_SPACING_MM;
+  const spacing = isSoftCopper(element) ? SOFT_COPPER_SPACING_MM
+    : spec.pipeDiameterMm > SMALL_PIPE_MAX_MM + 0.01 ? LARGE_PIPE_SPACING_MM : SMALL_PIPE_SPACING_MM;
   const supports: RefrigerantSupport[] = [];
   // Level stretches: runs of level, collinear segments (a fitted arc's chords end a stretch: they are a bend).
   let index = 1;
@@ -92,7 +96,7 @@ export function refrigerantSupportBomRows(supports: readonly RefrigerantSupport[
   }
   const rows: DuctBomRow[] = [...clips].sort((p, q) => p[0] - q[0]).map(([size, count]) => ({
     category: 'Supports', description: 'Pipe clip, rubber-lined, round the insulated refrigerant line', size: `Ø${size}`,
-    quantity: count, unit: 'no.', basis: 'Level runs: 1.5 m spacing to Ø19.05, 2 m above; 300 mm clear of bends (practice)',
+    quantity: count, unit: 'no.', basis: 'Level runs: 1.5 m spacing to Ø19.05, 2 m above, 1 m on soft copper; 300 mm clear of bends (practice)',
   }));
   rows.push(
     { category: 'Supports', description: 'Threaded rod M8, soffit to refrigerant clip', size: 'M8', quantity: Math.round(rodMm / 100) / 10, unit: 'm', basis: 'Each clip to the soffit' },

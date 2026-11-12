@@ -206,6 +206,9 @@ describe('the supports', () => {
     expect(supports.map((support) => Math.round(support.point.x))).toEqual([300, 1633, 2967, 4300]);
     // Ø15.88 in 25.4 mm of insulation: the rod from 2833 mm up to the soffit.
     expect(supports[0]!.rodLengthMm).toBeCloseTo(2900 - (2800 + 66.675 / 2), 6);
+    // Soft copper is held every metre: it sags between clips.
+    const soft = pipe('soft', [[0, 0, 2800], [4600, 0, 2800]], { softCopper: true, fieldBendConstruction: 'formed-tube' });
+    expect(layoutRefrigerantSupports(soft, 2900).map((support) => Math.round(support.point.x))).toEqual([300, 1300, 2300, 3300, 4300]);
   });
 
   it('none on a riser or a jog too short to hold; the BOM counts clips by size, the rod and its anchors', () => {
