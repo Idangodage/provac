@@ -946,6 +946,31 @@ export function softenedLine(element: HvacElement, settings: PipeRoutingSettings
   return { ...soft, elevation: min - entry.radius, height: max - min + entry.radius * 2, properties: { ...soft.properties, routeNodes3d: built.nodes } };
 }
 
+/**
+ * A soft line made hard copper (the pipe card's "Socket elbows"): its marks taken off, its level changes laid again at
+ * its own levels as plumb steps with elbows (a formed offset's slope has no elbow made for it). On one level the shape
+ * stays (it was grown in hard copper) and only its bends become elbows. Why it cannot be, if not: a plumb step needs
+ * room for its two elbows.
+ */
+export function hardenedLine(element: HvacElement, settings: PipeRoutingSettings): { element?: HvacElement; issue?: string } {
+  if (element.type !== 'refrigerant-pipe') return { issue: 'Only a refrigerant line is laid in copper.' };
+  const hard = withSoftCopper(element, false);
+  if (hard === element) return { element };
+  const plan = record(element.properties.networkLevelPlan);
+  const flat = finite(plan.gasElevationMm) && finite(plan.liquidElevationMm) && Math.abs(plan.gasElevationMm - plan.liquidElevationMm) <= EPS;
+  if (flat || !finite(plan.corridorElevationMm)) return { element: hard };
+  const entry = pipeEntry(hard);
+  const ownLevel = finite(element.properties.branchLevelMm);
+  const built = buildNetworkLevelRoute(entry.routePoints, plan.corridorElevationMm, { start: entry.start, end: entry.end, radiusMm: entry.radius,
+    settings, pipeDiameterMm: entry.socketPipeDiameterMm, minimumBendRadiusMm: entry.minimumBendRadiusMm,
+    preferCornerRisers: plan.preferCornerRisers !== false && !ownLevel,
+    ...(plan.arrangement === 'side-by-side' || ownLevel ? { risersAtUnits: true } : {}),
+    ...(ownLevel && finite(element.properties.branchKitStepMm) ? { kitStepFromKitMm: element.properties.branchKitStepMm } : {}) });
+  if (built.issue) return { issue: `Socket elbows need room for two elbows at each change of level: ${built.issue}` };
+  const min = Math.min(...built.nodes.map(node => node.z)); const max = Math.max(...built.nodes.map(node => node.z));
+  return { element: { ...hard, elevation: min - entry.radius, height: max - min + entry.radius * 2, properties: { ...hard.properties, routeNodes3d: built.nodes } } };
+}
+
 /** Pure atomic-update builder, used by proposal preview and acceptance. */
 export function networkFieldConnectionLevel(connection: RefrigerantPipeConnection, service: Service, plan: NetworkPipeLevelPlan): number {
   const corridor = service === 'gas' ? plan.gasElevationMm : plan.liquidElevationMm;
@@ -998,10 +1023,9 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
       const corridor = ownLevel ?? (entry.service === 'gas' ? plan.gasElevationMm : plan.liquidElevationMm);
       const preferCornerRisers = ownLevel !== null ? false : plan.cornerRisersByService?.[entry.service]
         ?? plan.preferCornerRisers ?? record(element.properties.networkLevelPlan).preferCornerRisers !== false;
-      // Soft copper (softCopper.ts): a line from a kit to an indoor unit, its tube within the limit, as the settings say
-      // now; one the rule made soft that has since become a main (a kit split it) is hard again. (A plan made before
-      // the rule knew its outdoor units changes nothing.)
-      const laid = plan.outdoorUnitIds ? withSoftCopper(element, isSoftCopperBranch(element, new Set(plan.outdoorUnitIds), plan.settings)) : element;
+      // A line's copper (softCopper.ts) was decided when it was made, and is kept: a soft line's level changes are laid
+      // as formed offsets, a hard line's as plumb steps with elbows. (Laying the levels again changes no line's copper.)
+      const laid = element;
       const soft = isSoftCopper(laid);
       const level = (): { element?: HvacElement; issue?: string } => {
         const built = buildNetworkLevelRoute(entry.routePoints, corridor, { start, end, radiusMm: entry.radius, settings: plan.settings,
@@ -1025,7 +1049,7 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
       const levelled = session ? session.memo(LEVELLED_PIPES, element, [session.identity(entry), plan.id, num(corridor),
         num(plan.gasElevationMm), num(plan.liquidElevationMm), num(plan.clearGapMm), num(start?.elevationMm), num(end?.elevationMm),
         String(preferCornerRisers), plan.deferRiserTurnOptimization ? 'defer' : '', plan.flatPending ? 'flat' : '', num(pairExtent),
-        sideBySide ? 'side' : '', ownLevel !== null ? 'own' : '', soft ? 'soft' : laid === element ? '' : 'hard-again', settingsKey].join('|'), level) : level();
+        sideBySide ? 'side' : '', ownLevel !== null ? 'own' : '', soft ? 'soft' : '', settingsKey].join('|'), level) : level();
       if (levelled.issue) { issues.push(levelled.issue); continue; }
       result.push(levelled.element!);
     } else if (element.type === 'refrigerant-branch-kit' && element.properties.networkLevelLocked !== true) {

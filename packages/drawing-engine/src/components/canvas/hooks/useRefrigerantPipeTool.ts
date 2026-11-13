@@ -978,6 +978,8 @@ export function useRefrigerantPipeTool(
       flip: proposalFlipRef.current,
       proposalRadiusMm: resolveExtensionThresholdMm(),
       authoredRoute: routePointsRef.current,
+      // (Drawn in hard copper, the connection is hard copper, and checked so; else the Route defaults' rule decides.)
+      ...(pipeMaterialMode === 'hard' ? { connectionCopper: 'hard' as const } : {}),
     });
     proposalCost.record(hvacElements, performance.now() - startedAt);
     if (!proposal) {
@@ -1007,7 +1009,7 @@ export function useRefrigerantPipeTool(
       } : undefined,
     });
     return proposal;
-  }, [clearBranchKitProposal, hvacElements, isBranchProposalSuppressed, proposalCost, resolveExtensionThresholdMm]);
+  }, [clearBranchKitProposal, hvacElements, isBranchProposalSuppressed, pipeMaterialMode, proposalCost, resolveExtensionThresholdMm]);
 
   useEffect(() => {
     const plan = branchKitProposalRef.current?.levelPlan;

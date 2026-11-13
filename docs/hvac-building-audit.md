@@ -309,3 +309,39 @@ Measured: the golden test buildings give the same networks as step A1 (same leve
 In the app: 16 of 16 on the corridor building: 19 lines formed; elbow pairs left only at the outdoor unit's riser and on the furthest unit's 19.05 mm gas; the gap, one-level and drains steps as before (the drain crossing still a raised branch, approved and applied, the checks naming no up and down).
 
 Not done here: a bill of materials by coil length (the BOM panel lists supports and penetrations, no copper yet).
+
+## Re-audit of the low mains and soft copper (13 November 2026)
+
+The user asked for the work so far to be audited again end to end and its problems solved. Found (most serious
+first): the user's own building still got the high mains with liquid dips; every branch pipe was drawn at the program's
+default size (15.88 / 9.52) whatever its unit; joining a unit by hand turned other pipes soft; the pipe tool's Hard
+copper was ignored at a branch kit; the pipe card's bend choice did not hold; changing the soft-copper setting and
+running Auto route again kept the old network; with drains the reported numbers were those before softening; one
+building twice as slow since the low mains; an error "Adjacent joint spacing 300 mm is below 500 mm" on every network.
+Plan approved the same day: `C:\Users\idang\.claude\plans\audit-a1-b-fixes.md`.
+
+### Step 1: one rule for a pipe's copper
+
+- A pipe's copper is decided when it is made and kept afterwards. Laying a network's levels again keeps every line's
+  copper (`applyPreparedNetworkPipeLevels`, networkPipeLevels.ts): a soft line's level changes are formed offsets, a
+  hard line's plumb steps. Before, the soft rule was applied to every line laid again, so joining one unit by hand
+  turned three existing hard branches soft (measured on a network made with soft copper off).
+- Who decides: Auto route (grown hard, branches made soft once grown, as before); a kit's connection to a unit
+  (`buildBranchKitConnectionElements`: the Route defaults' rule, unless the pipe tool draws in Hard copper, which the
+  proposal now carries as `connectionCopper` and checks its route with, so what is offered is what is built); a kit
+  splitting a pipe (`halvesAsRuled`, branchKitProposal.ts: the half to the unit keeps the pipe's copper, a soft half
+  that has become a main between two kits is hard).
+- The pipe card's "Socket elbows" on a soft pipe makes it hard copper, its level changes laid again as plumb steps with
+  elbows (`hardenedLine`; refused with the reason where a step has no room for two elbows); "Formed bends" on a hard
+  pipe keeps it hard with formed bends. Both mark the line `fieldBendConstructionChosen`: no rule changes it later
+  (the mark was read by the rule but nothing set it).
+- Auto route records on each element the soft-copper settings it laid the network with (`autoRouteNetwork.copper`)
+  and keeps an existing network only if each branch is of the copper the settings now make it (`copperAsLaid`): with
+  soft copper turned off, or on, a network laid otherwise is laid again (before, it was kept). A hard branch where the
+  rule says soft is how a soft shape that would clash is kept: as laid when the record says soft copper was on.
+- With drains in the run the pipe planner is told to leave the softening to the end (`softenLater`) instead of being
+  given soft copper off, so the record says what the user set.
+
+Tests: softCopperBranches.test.ts (a unit joined by hand changes no other line; drawn in Hard copper its connection is
+hard; a network laid with other soft-copper settings is laid again, with the same kept; the card's socket elbows on a
+soft branch). Test buildings: the same networks; every Auto-routed element now carries the copper record.

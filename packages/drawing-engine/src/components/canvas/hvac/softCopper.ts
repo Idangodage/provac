@@ -8,9 +8,10 @@
  *
  * The rule here: a line from a branch kit's outlet to an indoor unit's connection, of tube no larger than the limit
  * set, is soft copper (Route defaults, on by default up to 15.88 mm). Everything else is hard: the mains, the lines
- * between two kits, and any larger line (the line from the last kit to the furthest unit keeps the main's size and so
- * may stay hard). A line made soft by the rule that later stops being such a branch (a kit split it) is hard again,
- * so the rule is applied wherever a line's levels are laid, not once at its making.
+ * between two kits, and any larger line. The rule decides when a line is made and the line keeps its copper after:
+ * a kit's connection to a unit (hard where the pipe tool draws in hard copper), Auto route's branches once grown. Laying
+ * a network's levels again changes no line's copper; a kit splitting a soft line keeps the half to the unit soft and
+ * makes the half that has become a main (between two kits) hard.
  *
  * In the model a soft line is soft copper all along (`segmentMaterials` 'flexible'), its bends formed at the tube's
  * bend radius (`fieldBendConstruction: 'formed-tube'`, drawn as swept tube), and it carries `softCopper: true`: the

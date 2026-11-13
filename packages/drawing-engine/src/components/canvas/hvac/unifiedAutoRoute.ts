@@ -465,8 +465,7 @@ export async function planUnifiedAutoRoute(drawnScene: HvacElement[], options: U
     // without soft copper.
     const services = options.services;
     const softAtEnd = services.condensate && (services.gas || services.liquid) && options.refrigerant.settings.softCopperBranches;
-    const planned = softAtEnd
-      ? { ...options, refrigerant: { ...options.refrigerant, settings: { ...options.refrigerant.settings, softCopperBranches: false } } } : options;
+    const planned = softAtEnd ? { ...options, refrigerant: { ...options.refrigerant, softenLater: true } } : options;
     const result = await inRoutingSession(() => withWorkLog(options.onWork, () => planUnified(drawnScene, planned)));
     return softAtEnd ? softenSelected(drawnScene, result, options.refrigerant.settings) : result;
   } finally {

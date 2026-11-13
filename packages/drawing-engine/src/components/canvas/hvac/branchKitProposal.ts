@@ -78,7 +78,7 @@ import {
   type RefrigerantPipeMaterial,
   type RefrigerantPipeSegmentConnection,
 } from './refrigerantPipePairModel';
-import { isSoftCopper, isSoftCopperBranch, withSoftCopper } from './softCopper';
+import { isKitToIndoorUnit, isSoftCopper, isSoftCopperBranch, withSoftCopper } from './softCopper';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -161,6 +161,11 @@ export interface BranchKitProposal {
   bendRadiusFactor?: number;
   /** Geometric drafting issues may be solved by another level/station. */
   failureReason?: 'approach' | 'interference' | 'levels' | 'station';
+  /**
+   * The copper its connection is drawn in (ProposeBranchKitOptions): 'hard', never soft copper; absent, the Route
+   * defaults' rule decides (softCopper.ts: soft from the kit to an indoor unit, within the size).
+   */
+  connectionCopper?: 'hard';
 }
 
 export interface ProposeBranchKitOptions {
@@ -175,6 +180,11 @@ export interface ProposeBranchKitOptions {
   bendRadiusFactor?: number;
   /** Bounded background network searches already evaluate several stations. */
   maxRecoveryStations?: number;
+  /**
+   * The copper the connection is drawn in: 'hard' (the pipe tool's Hard copper) keeps it out of soft copper, and the
+   * proposal is checked as it will be built so; absent, the Route defaults' rule decides.
+   */
+  connectionCopper?: 'hard';
 }
 
 /** The concrete element additions produced when a proposal is accepted. */
@@ -1376,6 +1386,7 @@ function proposeBranchKitAtStation(
     connectionType,
     ...(typeof options?.bendRadiusFactor === 'number' && Number.isFinite(options.bendRadiusFactor) && options.bendRadiusFactor > 0
       ? { bendRadiusFactor: options.bendRadiusFactor } : {}),
+    ...(options?.connectionCopper === 'hard' ? { connectionCopper: 'hard' as const } : {}),
     validity,
     violations,
     score,
@@ -2071,24 +2082,27 @@ function buildBranchKitConnectionElements(
     } as HvacElement;
   });
   if (!proposal.levelPlan) return connElements;
-  const coordinated = applyNetworkPipeLevels(connElements, proposal.levelPlan);
+  // The new lines' copper, decided here and kept from now on (softCopper.ts): a line from the kit to an indoor unit is
+  // soft copper where the Route defaults' rule says so, unless it is drawn in hard copper. (A plan made before the rule
+  // knew its outdoor units makes none soft.)
+  const plan = proposal.levelPlan;
+  const outdoor = new Set(plan.outdoorUnitIds ?? []);
+  const made = connElements.map((element) => withSoftCopper(element, proposal.connectionCopper !== 'hard'
+    && plan.outdoorUnitIds !== undefined && isSoftCopperBranch(element, outdoor, plan.settings)));
+  const coordinated = applyNetworkPipeLevels(made, plan);
   return coordinated.issues.length ? [] : coordinated.elements;
 }
 
 /**
- * The halves of a run a kit split, soft or hard copper as they now are (softCopper.ts): the half from the kit to an
- * indoor unit soft, a half that has become a main hard. One that changes between the two is laid again at the plan's
- * levels (formed offsets or plumb steps); on one level with its dips already made, only its marks change.
+ * The halves of a run a kit split (softCopper.ts): the half from the kit to an indoor unit keeps the run's copper; a
+ * soft half that has become a main (between two kits) is hard copper, laid again at the plan's levels (plumb steps); on
+ * one level with its dips already made, only its marks change. A line whose bends were chosen by hand keeps them.
  */
 function copperAsRuled(halves: HvacElement[], plan: NetworkPipeLevelPlan | undefined): HvacElement[] {
   if (!plan?.outdoorUnitIds) return halves;
   const outdoor = new Set(plan.outdoorUnitIds);
-  const relay: HvacElement[] = [];
-  const ruled = halves.map((half) => {
-    const next = withSoftCopper(half, isSoftCopperBranch(half, outdoor, plan.settings));
-    if (isSoftCopper(next) !== isSoftCopper(half)) relay.push(half);
-    return next;
-  });
+  const ruled = halves.map((half) => (isSoftCopper(half) && !isKitToIndoorUnit(half.properties, outdoor) ? withSoftCopper(half, false) : half));
+  const relay = ruled.filter((half, index) => half !== halves[index]);
   const flatSettled = Math.abs(plan.gasElevationMm - plan.liquidElevationMm) <= 0.5 && !plan.flatPending;
   if (!relay.length || flatSettled) return ruled;
   const laid = applyNetworkPipeLevels(relay, plan);

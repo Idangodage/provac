@@ -30,7 +30,7 @@ import {
   type RefrigerantPipeBundleConnection,
 } from './refrigerantPipePairModel';
 import { inRoutingSession } from './routingSession';
-import { isSoftCopper } from './softCopper';
+import { isKitToIndoorUnit, isSoftCopper, isSoftCopperBranch } from './softCopper';
 import { ALL_PIPE_PORT_TYPES } from './unitPipePortModel';
 
 export interface AutoRouteNetworkProgress { completed: number; total: number; stage: string }
@@ -46,6 +46,11 @@ export interface AutoRouteNetworkOptions {
   obstacles?: OrthogonalRouteObstacle[];
   /** Explicit scope: replace a complete, unlocked existing circuit in one undo step. */
   rebuildExisting?: boolean;
+  /**
+   * The caller makes the branches soft copper itself, once everything else is designed (the drains: unifiedAutoRoute.ts
+   * softenSelected): the network is given as grown, in hard copper where hard copper reaches.
+   */
+  softenLater?: boolean;
   onProgress?: (progress: AutoRouteNetworkProgress) => void;
 }
 type Evaluation = ReturnType<typeof evaluateAutoRouteNetwork>;
@@ -499,15 +504,40 @@ function pairLayout(elements: readonly HvacElement[]): { kind: string; gapMm: nu
   return { kind: kinds.size === 1 ? [...kinds][0]! : kinds.size ? 'mixed' : 'none', gapMm };
 }
 /**
- * Whether a network already in the drawing is laid as one made now would be: the same arrangement and, on two levels,
- * its gap within the limits set. A network laid otherwise (a Route defaults choice changed since) is not kept for
- * costing no more than the new one: Auto route was asked for the new settings.
+ * Whether a network's branches are of the copper the soft-copper settings now make them (softCopper.ts), line by line:
+ * a soft line the settings now make hard, or a hard one they make soft, says the settings changed since it was laid.
+ * (A hard line where the rule says soft is also how a soft shape that would clash is kept: Auto route records the
+ * settings it laid the network with, and a network laid with soft copper on, its size limit as now, is as laid. Lines
+ * whose bends were chosen by hand are as chosen.)
  */
-function laidAlike(incumbent: readonly HvacElement[], made: readonly HvacElement[], gap: { min: number; max: number }): boolean {
+function copperAsLaid(incumbent: readonly HvacElement[], settings: Pick<PipeRoutingSettings, 'softCopperBranches' | 'softCopperMaxDiameterMm'>,
+  outdoorUnitIds: ReadonlySet<string>): boolean {
+  const recorded = incumbent.map(element => record(record(element.properties.autoRouteNetwork).copper)).find(copper => typeof copper.soft === 'boolean');
+  const laidSoft = recorded?.soft === true;
+  const laidMax = typeof recorded?.maxMm === 'number' ? recorded.maxMm : Infinity;
+  for (const line of incumbent) {
+    if (line.type !== 'refrigerant-pipe' || line.properties.fieldBendConstructionChosen === true || !isKitToIndoorUnit(line.properties, outdoorUnitIds)) continue;
+    const soft = isSoftCopper(line);
+    const ruled = isSoftCopperBranch(line, outdoorUnitIds, settings);
+    if (soft && !ruled) return false;
+    const size = Number(line.properties.pipeDiameterMm);
+    if (!soft && ruled && (!laidSoft || size > laidMax + 0.02)) return false;
+  }
+  return true;
+}
+/**
+ * Whether a network already in the drawing is laid as one made now would be: the same arrangement and, on two levels,
+ * its gap within the limits set; its branches' copper by the same soft-copper settings. A network laid otherwise (a
+ * Route defaults choice changed since) is not kept for costing no more than the new one: Auto route was asked for the
+ * new settings.
+ */
+function laidAlike(incumbent: readonly HvacElement[], made: readonly HvacElement[], gap: { min: number; max: number },
+  settings: Pick<PipeRoutingSettings, 'softCopperBranches' | 'softCopperMaxDiameterMm'>, outdoorUnitIds: ReadonlySet<string>): boolean {
   const kept = pairLayout(incumbent);
   const now = pairLayout(made);
   if (kept.kind !== now.kind) return false;
-  return kept.kind !== 'two-levels' || (kept.gapMm >= gap.min - 0.5 && kept.gapMm <= gap.max + 0.5);
+  if (kept.kind === 'two-levels' && (kept.gapMm < gap.min - 0.5 || kept.gapMm > gap.max + 0.5)) return false;
+  return copperAsLaid(incumbent, settings, outdoorUnitIds);
 }
 export function aggregateAutoRouteMetrics(evaluations: Evaluation[]): Evaluation['metrics'] | null {
   if (!evaluations.length) return null;
@@ -968,7 +998,9 @@ function finalizeGenerated(generated: readonly HvacElement[], system: System, co
     next.properties.autoRouteNetwork = { version: 1, networkId, outdoorUnitId: system.outdoor.element.id,
       indoorUnitIds: [...connected].sort(), signature: autoRouteElementSignature(next), objective: options.objective,
       profileId: options.profile?.id ?? PROJECT_FALLBACK_RULE_PROFILE.id, rates: options.rates ? { ...options.rates } : undefined,
-      rebuildExisting: options.rebuildExisting === true, score };
+      rebuildExisting: options.rebuildExisting === true, score,
+      // (The soft-copper settings it was laid with: laid again when they change, laidAlike.)
+      copper: { soft: options.settings.softCopperBranches === true, maxMm: options.settings.softCopperMaxDiameterMm } };
     return next;
   });
 }
@@ -1306,7 +1338,7 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
       const gapLimits = pairLevelGapMm(Math.max(...systemPorts.map(port => port.gasOuterDiameterMm ?? 15.875)),
         Math.max(...systemPorts.map(port => port.liquidOuterDiameterMm ?? 9.525)), options.settings);
       if (best && incumbentMembers.length && supportedIncumbentGeometry(incumbentMembers, workingScene, options.settings)
-        && laidAlike(incumbentMembers, best.generated, gapLimits)
+        && laidAlike(incumbentMembers, best.generated, gapLimits, options.settings, new Set([system.outdoor.element.id]))
         && !crossesEquipment(incumbentMembers, allUnits) && !hasNewNetworkPipeClash(baseline, incumbentMembers)) {
         const incumbent = evaluation(workingScene, system, system.indoors.map(unit => unit.element.id), options);
         if (incumbent.feasible && incumbent.score <= best.evaluation.score + 1e-6) {
@@ -1325,7 +1357,7 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
         issues.push(`${system.outdoor.element.label || system.outdoor.element.id}: no complete replacement with clear ports and buildable branch approaches was found${missingLabels.length ? ` for ${missingLabels.join(', ')}` : ''}; existing elements were preserved.`);
         continue;
       }
-      const added = finalizeGenerated(softenBranches(best.generated, baseline, options.settings, new Set([system.outdoor.element.id])),
+      const added = finalizeGenerated(options.softenLater ? best.generated : softenBranches(best.generated, baseline, options.settings, new Set([system.outdoor.element.id])),
         system, best.connected, options, best.evaluation.score);
       const evaluationIndoorIds = missingIndoorIds.length ? best.connected : requiredIndoorIds;
       const committedEvaluation = evaluation([...baseline, ...added], system, evaluationIndoorIds, options);

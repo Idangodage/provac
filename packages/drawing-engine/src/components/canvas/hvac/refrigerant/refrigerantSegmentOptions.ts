@@ -34,6 +34,7 @@ import type { HvacElement } from '../../../../types';
 import { PROJECT_FALLBACK_RULE_PROFILE, type ManufacturerRuleProfile } from '../../../../vrf/rules/rule-profile';
 import { validateHvacElementsAsVrf } from '../../hooks/useVrfLiveValidation';
 import { resolveCopperSocketElbow } from '../copperSocketElbows';
+import { hardenedLine } from '../networkPipeLevels';
 import { readPipeDesign, insertDesignJoint, designWithNodePositions, designRouteNodes } from '../pipeDesignModel';
 import { resolvePipeEditFrame } from '../pipeEditGeometry';
 import {
@@ -57,6 +58,7 @@ import {
   resolveRefrigerantPipeSpec,
 } from '../refrigerantPipePairModel';
 import type { SegmentEvaluationLike, SegmentOptionLike } from '../segments/segmentProvider';
+import { isSoftCopper } from '../softCopper';
 import type { HvacUnitSystem } from '../units/hvacUnits';
 
 import {
@@ -380,9 +382,19 @@ function applyEdit(scene: readonly HvacElement[], edit: RefrigerantPieceEdit): E
       const element = find(edit.elementId);
       if (!element) return { ok: false, message: 'The line is no longer in the drawing.' };
       if (locked(element)) return { ok: false, message: 'This line is locked. Unlock it before changing its bends.' };
-      const next = edit.kind === 'construction'
-        ? withProperties(element, { fieldBendConstruction: edit.construction === 'formed-bend' ? 'formed-tube' : undefined })
-        : withProperties(element, { bendRadiusFactor: edit.factor, fieldBendConstruction: 'formed-tube' });
+      // (Chosen by hand: no rule changes the line's bends later, softCopper.ts.)
+      const chosen = { fieldBendConstructionChosen: true };
+      let next: HvacElement;
+      if (edit.kind === 'construction' && edit.construction !== 'formed-bend' && isSoftCopper(element)) {
+        // Socket elbows on soft copper: the line is hard copper now, its level changes plumb steps with elbows.
+        const hard = hardenedLine(element, getActivePipeRoutingSettings());
+        if (!hard.element) return { ok: false, message: hard.issue ?? 'This line cannot be laid in hard copper here.' };
+        next = withProperties(hard.element, chosen);
+      } else {
+        next = edit.kind === 'construction'
+          ? withProperties(element, { fieldBendConstruction: edit.construction === 'formed-bend' ? 'formed-tube' : undefined, ...chosen })
+          : withProperties(element, { bendRadiusFactor: edit.factor, fieldBendConstruction: 'formed-tube', ...chosen });
+      }
       const conflict = fittingConflict(element, next);
       if (conflict) return { ok: false, message: conflict };
       return {
