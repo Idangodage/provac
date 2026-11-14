@@ -875,7 +875,9 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
     beginWork(clearPiece);
     const keepOut = stuck.map((point, index) => ({ id: `drain-way-${index}`, minX: point.x - DRAIN_WAY_HALF_MM, minY: point.y - DRAIN_WAY_HALF_MM,
       maxX: point.x + DRAIN_WAY_HALF_MM, maxY: point.y + DRAIN_WAY_HALF_MM }));
-    const clearOptions = { ...options.refrigerant, obstacles: [...(options.refrigerant.obstacles ?? []), ...keepOut] };
+    // (Grown again from the start the first search settled on: only the keep-outs changed. Its later rounds run as ever.)
+    const clearOptions = { ...options.refrigerant, obstacles: [...(options.refrigerant.obstacles ?? []), ...keepOut],
+      ...(refrigerant?.winningStarts ? { preferredStarts: refrigerant.winningStarts } : {}) };
     const clearPaired = await remembered('clearRefrigerant', [refrigerantScene, clearOptions, options.duct?.settings, options.building?.key ?? null], () => planAutoRouteNetwork(refrigerantScene, {
       ...clearOptions,
       onProgress: (step) => progress({ ...step, stage: refrigerantWords('Refrigerant clear of the drains', step), step: 'high-pair' }),

@@ -2,7 +2,7 @@
  "note": "Fingerprints of Auto route on the benchmark set (autoRouteCorpus.golden.test.ts). Re-record only for a deliberate change of answers.",
  "cases": {
   "cassettes-4": {
-   "digest": "58790960b4c80f59a8fd543d",
+   "digest": "97ef82d8d289d9715217877a",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
@@ -12,7 +12,7 @@
     "ducts": "74234e98afe7498fb5daf1f3",
     "issues": "fd21dc9e733bf04ce1f6be07",
     "orientation": "bb6618aedab710cced5195e8",
-    "refrigerant": "8b375d433c26a956f4b8e7de",
+    "refrigerant": "d350412e45b9631d9f3f525a",
     "refrigerantBelowCeilingMm": "5feceb66ffc86f38d952786c",
     "services": "f4bee9a93c4c170ebd433a71"
    },
@@ -71,7 +71,7 @@
    }
   },
   "building-put-right": {
-   "digest": "b67f3954423fafbd0fc3b24b",
+   "digest": "da77ca3cadef320962d34cec",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
@@ -81,7 +81,7 @@
     "ducts": "96a85071ff53fff27478aed3",
     "issues": "c4f78f17f44ed6672b9e2d0e",
     "orientation": "827fc6b81faaae7b850d11b0",
-    "refrigerant": "29863e579ab17070bf7be820",
+    "refrigerant": "e1f3496b944b1753035cf7e2",
     "refrigerantBelowCeilingMm": "5feceb66ffc86f38d952786c",
     "services": "b9323bbc53c68fd672f38b1c"
    },
@@ -219,7 +219,7 @@
     "refrigerantScores": [
      495.39526133119176
     ],
-    "refrigerantCandidates": 96,
+    "refrigerantCandidates": 69,
     "drains": "7/7",
     "drainElements": 13,
     "clashes": 0,
@@ -228,7 +228,7 @@
    }
   },
   "building-as-drawn": {
-   "digest": "7e300fc207a52637a9c7b790",
+   "digest": "7a67fbbf4b6456b001361b90",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "2f91594847e6de3ab6557fef",
@@ -238,7 +238,7 @@
     "ducts": "0b951e444a376410b35b8e0e",
     "issues": "a1cc35ca0508f196907f661c",
     "orientation": "8c9859641994196340c7e8e4",
-    "refrigerant": "c4994d4ade0f28c6c4534d98",
+    "refrigerant": "c34a3d79d550a9ec46d25ee9",
     "refrigerantBelowCeilingMm": "5feceb66ffc86f38d952786c",
     "services": "b9323bbc53c68fd672f38b1c"
    },
@@ -337,7 +337,7 @@
     "refrigerantScores": [
      616.3425765807774
     ],
-    "refrigerantCandidates": 89,
+    "refrigerantCandidates": 47,
     "drains": "7/7",
     "drainElements": 13,
     "clashes": 2,
@@ -346,7 +346,7 @@
    }
   },
   "cassettes-6": {
-   "digest": "3c64c1795742fee0328b1e8b",
+   "digest": "c44ab5e3f66f55ca93649bd9",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
@@ -356,7 +356,7 @@
     "ducts": "74234e98afe7498fb5daf1f3",
     "issues": "4c0a12e26d187d14050f3773",
     "orientation": "71b95f97d2714730999c476a",
-    "refrigerant": "b5ad3482571e83b66da0a669",
+    "refrigerant": "34917e15baf49a90576cfe04",
     "refrigerantBelowCeilingMm": "5feceb66ffc86f38d952786c",
     "services": "f4bee9a93c4c170ebd433a71"
    },
@@ -595,7 +595,7 @@
    }
   },
   "mixed-2x3-c4": {
-   "digest": "e85264d21be59931aa70b709",
+   "digest": "9816be0a22ee5c9f2c2c795d",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
@@ -605,7 +605,7 @@
     "ducts": "d50206cda49e19cb3cfdeb1a",
     "issues": "6fdab0c2d34f1d98fbd09b20",
     "orientation": "44e84b4151e0f6d332e52786",
-    "refrigerant": "d655d558b8241b23ee5df8af",
+    "refrigerant": "a0923102ea977a71af4abff7",
     "refrigerantBelowCeilingMm": "5feceb66ffc86f38d952786c",
     "services": "b9323bbc53c68fd672f38b1c"
    },
@@ -724,7 +724,7 @@
    }
   },
   "mixed-3x3-c6": {
-   "digest": "fe052531de6638494fc63dbf",
+   "digest": "7f42efd103ca5b8b235c42d6",
    "sections": {
     "blockingDetails": "4f53cda18c2baa0c0354bb5f",
     "blockingIssues": "4f53cda18c2baa0c0354bb5f",
@@ -734,7 +734,7 @@
     "ducts": "d94d6852a574fe6ee03987c9",
     "issues": "c4d16b27f83c19de65af646d",
     "orientation": "edf3e0cbf9b0f81db0f3de4d",
-    "refrigerant": "a7eb0bb71196f8e6b4f9ac3b",
+    "refrigerant": "1b8ba685394888ea93882a3a",
     "refrigerantBelowCeilingMm": "5feceb66ffc86f38d952786c",
     "services": "b9323bbc53c68fd672f38b1c"
    },

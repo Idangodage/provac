@@ -59,8 +59,16 @@ export interface AutoRouteNetworkOptions {
   branchOwnLevelMm?: number;
   /** Set while a unit is tried with its branch on that level (attachUnitWithCoordination). */
   connectionLevelMm?: number;
+  /**
+   * By outdoor unit: the start an earlier search of the same drawing settled on (its result's `winningStarts`). The first
+   * round then grows from that start alone instead of every start (the pipes laid again clear of the drains, where only
+   * a few keep-outs changed); the later rounds run as ever where a unit is left out.
+   */
+  preferredStarts?: Readonly<Record<string, AutoRouteStart>>;
   onProgress?: (progress: AutoRouteNetworkProgress) => void;
 }
+/** One start of the network search: the unit the main is first laid to, and the order the rest are inserted in. */
+export interface AutoRouteStart { seedId: string; nearestFirst: boolean }
 type Evaluation = ReturnType<typeof evaluateAutoRouteNetwork>;
 export interface AutoRouteNetworkResult {
   elementsToAdd: HvacElement[];
@@ -75,6 +83,8 @@ export interface AutoRouteNetworkResult {
   evaluatedCandidates: number;
   /** Systems whose connection ratio is outside the project's range (indoor kW over outdoor kW). */
   connectionRatios?: ConnectionRatio[];
+  /** By outdoor unit: the first round's start its network came from, where no later round bettered it. */
+  winningStarts?: Record<string, AutoRouteStart>;
 }
 interface Unit { element: HvacElement; port: RefrigerantPipeBundleConnection }
 interface System { outdoor: Unit; indoors: Unit[] }
@@ -1348,12 +1358,16 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
           ...(low?.soft || oneLow?.soft ? { soft: true } : {}), ...(oneLow ? { lifts: true } : {}) }, flatOptions)
         : startTask(seed, seedIndex, nearestFirst));
       const runner = activeTaskRunner();
+      // (The start an earlier search of this drawing settled on, when it is one of these: the first round grows from it alone.)
+      const preferred = options.preferredStarts?.[system.outdoor.element.id];
+      const preferredAt = preferred ? seeds.findIndex((seed, seedIndex) => seed.element.id === preferred.seedId && (seedIndex % 2 === 1) === preferred.nearestFirst) : -1;
+      const firstSeeds = preferredAt >= 0 ? [preferredAt] : seeds.map((_, seedIndex) => seedIndex);
       // The progress bar's pieces: the first round of starts, and the rounds that run only when a unit is left out.
       const roundFeatures = (starts: number) => ({ units: ordered.length, starts, workers: runner.concurrency, sideBySide: flat ? 1 : 0,
         speculative: runner.speculate ? 1 : 0, existing: baseline.length });
       const spareStarts = Math.min(2, ordered.length - seeds.length);
       const pieces = {
-        first: declareWork('first', 'ref-round', roundFeatures(seeds.length)),
+        first: declareWork('first', 'ref-round', roundFeatures(firstSeeds.length)),
         leftOut: spareStarts > 0 ? declareWork('left-out', 'ref-round', roundFeatures(spareStarts), { maybe: true }) : null,
         twoLow: oneLow ? declareWork('two-low', 'ref-round', roundFeatures(seeds.length), { maybe: true }) : null,
         high: low || oneLow ? declareWork('high', 'ref-round', roundFeatures(seeds.length), { maybe: true }) : null,
@@ -1378,18 +1392,26 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
         ? (index: number, progress: TaskProgress) => taskWork(piece, offset + index, progress.completed, progress.total, progress.phase, progress.attempts) : undefined);
       beginWork(pieces.first);
       // The starts run at once; the answers are taken in their order, so ties are broken as one after another.
-      const started = runner.all(seeds.map((seed, seedIndex) => firstTask(seed, seedIndex, seedIndex % 2 === 1)),
-        reporter(seeds.length, `comparing ${seeds.length === 1 ? 'one network' : `${seeds.length} networks`} for ${system.outdoor.element.label || 'the outdoor unit'}`, pieces.first));
+      const started = runner.all(firstSeeds.map((seedIndex) => firstTask(seeds[seedIndex]!, seedIndex, seedIndex % 2 === 1)),
+        reporter(firstSeeds.length, `comparing ${firstSeeds.length === 1 ? 'one network' : `${firstSeeds.length} networks`} for ${system.outdoor.element.label || 'the outdoor unit'}`, pieces.first));
       // A spare worker meanwhile starts from the unit most often left out below (the furthest not started from), so
       // that start is already under way. Its answer is used only if the logic below asks for that very start; more
       // of them would only slow the others on the cores they share.
       const likely = runner.speculate ? ordered.find(unit => !seeds.includes(unit)) : undefined;
       const ahead: SpeculativeTask<'grow-network'> | undefined = likely && runner.speculate?.(firstTask(likely, seeds.length, false));
       let best: GrownNetwork['network'] = null;
-      for (const grown of await started) {
+      let bestStart: AutoRouteStart | null = null;
+      const firstGrown = await started;
+      for (let at = 0; at < firstGrown.length; at += 1) {
+        const grown = firstGrown[at]!;
         mergeSearchStats(searchStats, grown.stats);
-        if (grown.network && better(grown.network, best)) best = grown.network;
+        if (grown.network && better(grown.network, best)) {
+          best = grown.network;
+          const seedIndex = firstSeeds[at]!;
+          bestStart = { seedId: seeds[seedIndex]!.element.id, nearestFirst: seedIndex % 2 === 1 };
+        }
       }
+      const firstRoundBest = best;
       endWork(pieces.first);
       // A unit the bounded starts leave out (ducts or other units shaping the main past it) is often reached when the
       // main is laid out from it: one more start from each such unit, at most two. Nothing more runs when all are in.
@@ -1485,6 +1507,9 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
         }
         endWork(pieces.under);
       } else skipWork(pieces.under);
+      // (The first round's start this network came from, when no later round bettered it: a later search of the same
+      // drawing may begin from it alone, preferredStarts.)
+      if (best && best === firstRoundBest && bestStart) result.winningStarts = { ...(result.winningStarts ?? {}), [system.outdoor.element.id]: bestStart };
       // (What follows, to the network's end, is the progress bar's last piece of this outdoor unit.)
       beginWork(pieces.finish);
       const arrangements = new Set(best?.generated.map(element => record(element.properties.networkLevelPlan).arrangement) ?? []);

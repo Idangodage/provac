@@ -633,3 +633,26 @@ setting (4 lengths of 3/8 in become 7).
 Tests: refrigerantCopperBom.test.ts (packing, sizes, hard lengths and couplings, soft coils and offcuts, a line longer
 than a coil, flare and brazed ends, kit boxes), condensateStandardFittings.test.ts (drains under Drainage),
 pipeRoutingSettings.test.ts (the stock settings).
+
+## Speed: the user's building back towards two minutes (15 November 2026)
+
+Phase 1, part 4. Measured on the user's building (building-put-right, the test runner with one worker, on the charger;
+CPU profile from inside the run): 178 s, of which ducts 41, pipes 39, drains 34, and the pipes and drains laid again
+clear of the drains 62. The drain router was the hot spot: 57 s of the drains' 60 s over 61 searches (its search loop,
+edge evaluation, dominance checks and heap), with garbage collection on top.
+
+- **Drain router** (`condensateRouter.ts`), the same answers: the heap keeps keys, orders and states in parallel arrays;
+  the dominance fronts are flat [g, level] lists updated in place; whether a grid node lies on the network is cached per
+  node; walls are indexed like the services (`lazyBoxIndex`, candidates in list order, so every crossing list is the
+  same); service lengths are worked out once; a step's length is the difference along its grid line (what `Math.hypot`
+  gave). The drains' step 34 → 23 s.
+- **The pipes laid again clear of the drains** (`unifiedAutoRoute.ts`): the planner reports per outdoor unit the first
+  round's start its network came from (`winningStarts`), and the retry grows its first round from that start alone
+  (`preferredStarts`) instead of every start; its later rounds still run where a unit is left out. The retry 62 → 40 s.
+
+Result: 178 → 144 s on the user's building (golden runs: mixed-3x3-c6 207 → 109 s, cassettes-6 40 → 26 s). Every
+network and drain the same in all nine golden buildings; the golden master re-recorded only because its record now
+carries each network's winning start, and where the retry won it counts fewer candidates (building-put-right 96 → 69,
+building-as-drawn 89 → 47). In the app (the dev server, its worker pool, on the charger) the user's building now routes
+in 94 s, every service ticked (was about 3.1 min), the same answer: the pair on two levels low, 7 of 7 units and
+drains, nothing below the ceiling, nothing blocking Apply (driver low-mains-building.mjs 13/13).

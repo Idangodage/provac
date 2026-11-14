@@ -16,7 +16,7 @@
  * and the search is bounded by grid and expansion caps.
  */
 import type { Point2D } from '../../../../types';
-import { BoxIndex, type PlanBox } from '../spatial/boxIndex';
+import { BoxIndex, lazyBoxIndex, type PlanBox } from '../spatial/boxIndex';
 
 import { distance, EPS, pointToSegmentDistance as pointToSegmentPlanDistance, segmentIntersection, segmentSegmentDistance, simplifyPolyline } from './condensateGeometry';
 
@@ -128,45 +128,56 @@ function snapHeading(direction: Point2D): number {
   return best;
 }
 
+/**
+ * A binary min-heap on (key, insertion order): keys within 1e-9 are equal and the earlier pushed comes first. Its
+ * entries live in three parallel arrays (no object per entry: a search pushes hundreds of thousands).
+ */
 class MinHeap<T> {
-  private items: Array<{ key: number; order: number; value: T }> = [];
+  private keys: number[] = [];
+  private orders: number[] = [];
+  private values: T[] = [];
   private counter = 0;
-  get size(): number { return this.items.length; }
+  get size(): number { return this.keys.length; }
   push(key: number, value: T): void {
-    const item = { key, order: this.counter++, value };
-    this.items.push(item);
-    let index = this.items.length - 1;
+    const order = this.counter++;
+    let index = this.keys.length;
+    this.keys.push(key); this.orders.push(order); this.values.push(value);
     while (index > 0) {
       const parent = (index - 1) >> 1;
-      if (this.less(this.items[parent]!, item)) break;
-      this.items[index] = this.items[parent]!;
+      if (this.less(this.keys[parent]!, this.orders[parent]!, key, order)) break;
+      this.keys[index] = this.keys[parent]!; this.orders[index] = this.orders[parent]!; this.values[index] = this.values[parent]!;
       index = parent;
     }
-    this.items[index] = item;
+    this.keys[index] = key; this.orders[index] = order; this.values[index] = value;
   }
   pop(): T | undefined {
-    const top = this.items[0];
-    const last = this.items.pop();
-    if (!top || !last) return undefined;
-    if (this.items.length) {
+    if (!this.keys.length) return undefined;
+    const top = this.values[0];
+    const lastKey = this.keys.pop()!; const lastOrder = this.orders.pop()!; const lastValue = this.values.pop()!;
+    const size = this.keys.length;
+    if (size) {
       let index = 0;
       for (;;) {
         const left = index * 2 + 1;
         const right = left + 1;
-        let smallest = last;
+        let smallestKey = lastKey; let smallestOrder = lastOrder;
         let smallestIndex = -1;
-        if (left < this.items.length && this.less(this.items[left]!, smallest)) { smallest = this.items[left]!; smallestIndex = left; }
-        if (right < this.items.length && this.less(this.items[right]!, smallest)) { smallest = this.items[right]!; smallestIndex = right; }
+        if (left < size && this.less(this.keys[left]!, this.orders[left]!, smallestKey, smallestOrder)) {
+          smallestKey = this.keys[left]!; smallestOrder = this.orders[left]!; smallestIndex = left;
+        }
+        if (right < size && this.less(this.keys[right]!, this.orders[right]!, smallestKey, smallestOrder)) {
+          smallestIndex = right;
+        }
         if (smallestIndex < 0) break;
-        this.items[index] = smallest;
+        this.keys[index] = this.keys[smallestIndex]!; this.orders[index] = this.orders[smallestIndex]!; this.values[index] = this.values[smallestIndex]!;
         index = smallestIndex;
       }
-      this.items[index] = last;
+      this.keys[index] = lastKey; this.orders[index] = lastOrder; this.values[index] = lastValue;
     }
-    return top.value;
+    return top;
   }
-  private less(a: { key: number; order: number }, b: { key: number; order: number }): boolean {
-    return a.key < b.key - 1e-9 || (Math.abs(a.key - b.key) <= 1e-9 && a.order < b.order);
+  private less(aKey: number, aOrder: number, bKey: number, bOrder: number): boolean {
+    return aKey < bKey - 1e-9 || (Math.abs(aKey - bKey) <= 1e-9 && aOrder < bOrder);
   }
 }
 
@@ -228,6 +239,9 @@ function paddedBox(a: Point2D, b: Point2D, padMm: number): PlanBox {
 
 /** Slack on the padded boxes below the tests' own tolerances (0.6 mm on the network, 1 mm for parallel runs). */
 const INDEX_SLACK_MM = 2;
+
+/** The walls' index, one per wall list (a network's searches share the list). */
+const wallIndexOf = lazyBoxIndex<RouterWall>((wall) => paddedBox(wall.a, wall.b, INDEX_SLACK_MM));
 
 function manhattanToSegment(point: Point2D, a: Point2D, b: Point2D): number {
   const minX = Math.min(a.x, b.x);
@@ -435,7 +449,10 @@ function searchCondensateBranch(request: CondensateRouteRequest): CondensateRout
   // network's 0.6 mm): the indexes hand over just the segments a point or an edge can meet, in the lists' order, so
   // every first find, crossing list and running sum is the one a scan of every segment gives.
   const serviceIndex = new BoxIndex(services, (service) => paddedBox(service.a, service.b, service.halfWidthMm + INDEX_SLACK_MM));
+  const serviceLengths = services.map((service) => distance(service.a, service.b));
   const treeIndex = new BoxIndex(tree, (segment) => paddedBox(segment.a, segment.b, INDEX_SLACK_MM));
+  // (A wall is crossed only where an edge meets its plan line: within its box.)
+  const wallIndex = wallIndexOf(request.walls);
 
   // --- Tree targets ------------------------------------------------------
   const targetCache = new Map<number, RouteTarget | null>();
@@ -448,6 +465,15 @@ function searchCondensateBranch(request: CondensateRouteRequest): CondensateRout
       return projected.offset <= 0.6 && projected.station >= -0.6 && projected.station <= length + 0.6;
     });
     return segment ? { segment, station } : null;
+  };
+  /** Whether a grid node lies on the network (by node: a search asks of each node many times). */
+  const onTreeCache = new Map<number, boolean>();
+  const onTreeAt = (node: number): boolean => {
+    const cached = onTreeCache.get(node);
+    if (cached !== undefined) return cached;
+    const hit = onTree(nodePoint(node)) !== null;
+    onTreeCache.set(node, hit);
+    return hit;
   };
   const treeTargetAt = (node: number): RouteTarget | null => {
     if (targetCache.has(node)) return targetCache.get(node)!;
@@ -515,7 +541,8 @@ function searchCondensateBranch(request: CondensateRouteRequest): CondensateRout
     const levels: EdgeInfo['levels'] = [...bands];
     let cost = length;
     if (!blocked) {
-      for (const wall of request.walls) {
+      for (const wallAt of wallIndex.candidates(edgeMinX, edgeMinY, edgeMaxX, edgeMaxY)) {
+        const wall = request.walls[wallAt]!;
         const hit = segmentIntersection(a, b, wall.a, wall.b, false);
         if (hit) walls.push({ wallId: wall.id, point: hit.point });
       }
@@ -523,7 +550,7 @@ function searchCondensateBranch(request: CondensateRouteRequest): CondensateRout
       for (const serviceAt of serviceIndex.candidates(edgeMinX, edgeMinY, edgeMaxX, edgeMaxY)) {
         const service = services[serviceAt]!;
         const hit = segmentIntersection(a, b, service.a, service.b, false);
-        const serviceLength = distance(service.a, service.b);
+        const serviceLength = serviceLengths[serviceAt]!;
         if (hit && serviceLength > EPS) {
           // Parallel runs never intersect properly; a proper hit is a crossing.
           crossings.push({ serviceId: service.id, point: hit.point });
@@ -577,17 +604,33 @@ function searchCondensateBranch(request: CondensateRouteRequest): CondensateRout
   const heap = new MinHeap<State>();
   // At one place and heading, a route that got there for no more and is as high (the highest the drain can still be
   // there) makes another redundant: whatever lies ahead, it clears as well. Held down further is a different place to be.
-  const fronts = new Map<number, Array<{ g: number; level: number }>>();
+  // (Each front is a flat list of [g, level] pairs, kept in the order they came.)
+  const fronts = new Map<number, number[]>();
   const levelOf = (state: Pick<State, 'length' | 'heldDown'>) => (request.levelAt ? request.levelAt(state.length) - state.heldDown : 0);
-  const dominated = (node: number, heading: number, g: number, level: number, strictly: boolean) => (fronts.get(node * 4 + heading) ?? [])
-    .some((entry) => (strictly
-      ? (entry.g < g - 1e-9 && entry.level >= level - 1e-6) || (entry.g <= g + 1e-9 && entry.level > level + 1e-6)
-      : entry.g <= g + 1e-9 && entry.level >= level - 1e-6));
+  const dominated = (node: number, heading: number, g: number, level: number, strictly: boolean) => {
+    const front = fronts.get(node * 4 + heading);
+    if (!front) return false;
+    for (let at = 0; at < front.length; at += 2) {
+      const entryG = front[at]!; const entryLevel = front[at + 1]!;
+      if (strictly
+        ? (entryG < g - 1e-9 && entryLevel >= level - 1e-6) || (entryG <= g + 1e-9 && entryLevel > level + 1e-6)
+        : entryG <= g + 1e-9 && entryLevel >= level - 1e-6) return true;
+    }
+    return false;
+  };
   const remember = (node: number, heading: number, g: number, level: number) => {
     const key = node * 4 + heading;
-    const front = (fronts.get(key) ?? []).filter((entry) => !(g <= entry.g + 1e-9 && level >= entry.level - 1e-6));
-    front.push({ g, level });
-    fronts.set(key, front);
+    const front = fronts.get(key);
+    if (!front) { fronts.set(key, [g, level]); return; }
+    // (Those the new one makes redundant leave; it joins at the end.)
+    let kept = 0;
+    for (let at = 0; at < front.length; at += 2) {
+      const entryG = front[at]!; const entryLevel = front[at + 1]!;
+      if (g <= entryG + 1e-9 && level >= entryLevel - 1e-6) continue;
+      front[kept] = entryG; front[kept + 1] = entryLevel; kept += 2;
+    }
+    front.length = kept;
+    front.push(g, level);
   };
   const startHeading = snapHeading(request.startHeading);
   const startState: State = { node: startNode, heading: startHeading, g: 0, length: 0, bends: 0, heldDown: 0, parent: null, terminal: null };
@@ -623,7 +666,8 @@ function searchCondensateBranch(request: CondensateRouteRequest): CondensateRout
       if (edge.blocked) continue;
       const turned = state.parent !== null || heading !== startHeading ? heading !== state.heading : false;
       const g = state.g + edge.cost + (turned ? costs.bendPenaltyMm : 0);
-      const length = state.length + Math.hypot(gridX[ix]! - gridX[jx]!, gridY[iy]! - gridY[jy]!);
+      // (A step is along one grid line: its length is the one difference that is not zero, as Math.hypot gives it.)
+      const length = state.length + Math.abs(gridX[ix]! - gridX[jx]!) + Math.abs(gridY[iy]! - gridY[jy]!);
       // What it crosses on this edge: over a run it still clears, else under it, which holds the drain down from here on.
       let heldDown = state.heldDown;
       if (edge.levels.length) {
@@ -649,7 +693,7 @@ function searchCondensateBranch(request: CondensateRouteRequest): CondensateRout
         tryTerminal(nextState, target, costs.junctionPenaltyMm);
         continue;
       }
-      if (tree.length && onTree(nodePoint(next))) continue; // on the network but not admissible
+      if (tree.length && onTreeAt(next)) continue; // on the network but not admissible
       const level = levelOf(nextState);
       if (!dominated(next, heading, g, level, false)) {
         remember(next, heading, g, level);
