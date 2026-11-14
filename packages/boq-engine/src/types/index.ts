@@ -36,6 +36,9 @@ export interface BOQEditorProps {
   onSave?: (data: BOQData) => Promise<void>;
   onDataChange?: (data: BOQData) => void;
   className?: string;
+  /** Describes where the host actually persists the document. */
+  saveLocation?: "local" | "server";
+  readOnly?: boolean;
   /** Custom navigation links */
   backLink?: {
     href: string;
@@ -55,9 +58,9 @@ export interface BOQSummary {
   totalCategories: number;
 }
 
-export type BOQUnit = 'Nos' | 'Lot' | 'Sq.m' | 'M' | 'Kg' | 'Set';
+export type BOQUnit = "Nos" | "Lot" | "Sq.m" | "M" | "Kg" | "Set";
 
-export const BOQ_UNITS: BOQUnit[] = ['Nos', 'Lot', 'Sq.m', 'M', 'Kg', 'Set'];
+export const BOQ_UNITS: BOQUnit[] = ["Nos", "Lot", "Sq.m", "M", "Kg", "Set"];
 
 export interface BOQCurrency {
   code: string;
@@ -65,8 +68,8 @@ export interface BOQCurrency {
 }
 
 export const BOQ_CURRENCIES: BOQCurrency[] = [
-  { code: 'AED', name: 'UAE Dirham' },
-  { code: 'USD', name: 'US Dollar' },
-  { code: 'EUR', name: 'Euro' },
-  { code: 'SAR', name: 'Saudi Riyal' },
+  { code: "AED", name: "UAE Dirham" },
+  { code: "USD", name: "US Dollar" },
+  { code: "EUR", name: "Euro" },
+  { code: "SAR", name: "Saudi Riyal" },
 ];

@@ -41,15 +41,15 @@ export const pricingRouter = createTRPCRouter({
             ],
           }),
         },
-        orderBy: [{ category: "asc" }, { description: "asc" }],
+        orderBy: [{ category: "asc" }, { description: "asc" }, { id: "asc" }],
         take: input.limit + 1,
         ...(input.cursor && { cursor: { id: input.cursor }, skip: 1 }),
       });
 
       let nextCursor: string | undefined = undefined;
       if (rates.length > input.limit) {
-        const nextItem = rates.pop();
-        nextCursor = nextItem?.id;
+        rates.pop();
+        nextCursor = rates[rates.length - 1]?.id;
       }
 
       return { rates, nextCursor };

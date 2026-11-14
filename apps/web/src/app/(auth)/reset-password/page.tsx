@@ -7,157 +7,136 @@ import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
+import {
+  AuthNotice,
+  AuthShell,
+  AuthSubmit,
+  BackToSignIn,
+  PasswordField,
+} from "@/components/auth/AuthShell";
+
 const schema = z
   .object({
-    password: z.string().min(12, "Password must be at least 12 characters"),
+    password: z.string().min(12, "Use at least 12 characters."),
     confirmPassword: z.string(),
   })
   .refine((data) => data.password === data.confirmPassword, {
-    message: "Passwords don't match",
+    message: "The passwords don't match.",
     path: ["confirmPassword"],
   });
-
 type FormData = z.infer<typeof schema>;
 
 export default function ResetPasswordPage() {
   const router = useRouter();
-  const [email, setEmail] = useState<string>("");
-  const [token, setToken] = useState<string>("");
-  const [notice, setNotice] = useState<string | null>(null);
+  const [link, setLink] = useState<{ email: string; token: string } | null>(
+    null,
+  );
+  const [linkReady, setLinkReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-
+  const [busy, setBusy] = useState(false);
   const {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<FormData>({
-    resolver: zodResolver(schema),
-  });
-
+  } = useForm<FormData>({ resolver: zodResolver(schema) });
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    setEmail(params.get("email") ?? "");
-    setToken(params.get("token") ?? "");
+    const email = params.get("email");
+    const token = params.get("token");
+    if (email && token) setLink({ email, token });
+    setLinkReady(true);
   }, []);
-
   const onSubmit = async (data: FormData) => {
-    setIsLoading(true);
+    if (!link) return;
+    setBusy(true);
     setError(null);
-    setNotice(null);
-
-    if (!email || !token) {
-      setError("This reset link is invalid.");
-      setIsLoading(false);
-      return;
-    }
-
     try {
-      const res = await fetch("/api/auth/reset-password", {
+      const result = await fetch("/api/auth/reset-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: email.toLowerCase(),
-          token,
+          email: link.email.toLowerCase(),
+          token: link.token,
           password: data.password,
         }),
       });
-
-      if (res.status === 429) {
-        setError("Too many requests. Please try again later.");
+      if (!result.ok) {
+        setError(
+          result.status === 429
+            ? "Too many requests. Please try again later."
+            : result.status >= 500
+              ? "We couldn't update your password. Please try again."
+              : "This reset link is invalid or has expired. Request a new link.",
+        );
         return;
       }
-
-      if (!res.ok) {
-        setError("This reset link is invalid or expired.");
-        return;
-      }
-
-      setNotice("Password updated. Redirecting to sign in...");
-      router.push("/login?reset=1");
+      router.replace("/login?reset=1");
     } catch {
-      setError("Failed to reset password. Please try again.");
+      setError("We couldn't connect. Check your connection and try again.");
     } finally {
-      setIsLoading(false);
+      setBusy(false);
     }
   };
-
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50">
-      <div className="w-full max-w-md space-y-8 rounded-xl bg-white p-8 shadow-lg">
-        <div className="text-center">
-          <Link href="/" className="text-2xl font-bold text-blue-600">
-            ProvacX
-          </Link>
-          <h2 className="mt-4 text-2xl font-semibold text-gray-900">
-            Choose a new password
-          </h2>
-        </div>
-
-        <form onSubmit={handleSubmit(onSubmit)} className="mt-8 space-y-6">
-          {notice && (
-            <div className="rounded-md bg-blue-50 p-4 text-sm text-blue-700">
-              {notice}
-            </div>
-          )}
-          {error && (
-            <div className="rounded-md bg-red-50 p-4 text-sm text-red-600">
-              {error}
-            </div>
-          )}
-
-          <div className="space-y-4">
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-700">
-                New password
-              </label>
-              <input
-                {...register("password")}
-                type="password"
-                className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                placeholder="********"
-              />
-              <p className="mt-1 text-xs text-gray-500">
-                Use 12+ characters. A long passphrase is recommended.
-              </p>
-              {errors.password && (
-                <p className="mt-1 text-sm text-red-600">{errors.password.message}</p>
-              )}
-            </div>
-
-            <div>
-              <label htmlFor="confirmPassword" className="block text-sm font-medium text-gray-700">
-                Confirm password
-              </label>
-              <input
-                {...register("confirmPassword")}
-                type="password"
-                className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                placeholder="********"
-              />
-              {errors.confirmPassword && (
-                <p className="mt-1 text-sm text-red-600">
-                  {errors.confirmPassword.message}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 disabled:opacity-50"
-          >
-            {isLoading ? "Updating..." : "Update password"}
-          </button>
-        </form>
-
-        <p className="text-center text-sm text-gray-600">
-          <Link href="/login" className="text-blue-600 hover:underline">
-            Back to sign in
-          </Link>
+    <AuthShell
+      title="A fresh start."
+      description="Choose a new password for your ProvacX account."
+      footer={<BackToSignIn />}
+    >
+      {!linkReady ? (
+        <p role="status" className="text-sm text-slate-500">
+          Checking your reset link…
         </p>
-      </div>
-    </div>
+      ) : !link ? (
+        <div className="space-y-5">
+          <AuthNotice>
+            This reset link is incomplete. Request a new link to continue.
+          </AuthNotice>
+          <Link
+            href="/forgot-password"
+            className="inline-flex min-h-11 items-center rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2"
+          >
+            Request a new reset link
+          </Link>
+        </div>
+      ) : (
+        <form
+          onSubmit={handleSubmit(onSubmit)}
+          noValidate
+          className="space-y-5"
+          aria-label="Choose a new password"
+          aria-busy={busy}
+        >
+          {error && (
+            <AuthNotice>
+              {error}{" "}
+              <Link href="/forgot-password" className="font-semibold underline">
+                Get a reset link
+              </Link>
+            </AuthNotice>
+          )}
+          <PasswordField
+            {...register("password")}
+            id="reset-password"
+            label="New password"
+            autoComplete="new-password"
+            placeholder="Create a new password"
+            hint="Use at least 12 characters. A memorable passphrase works well."
+            error={errors.password?.message}
+          />
+          <PasswordField
+            {...register("confirmPassword")}
+            id="reset-confirm-password"
+            label="Confirm new password"
+            autoComplete="new-password"
+            placeholder="Enter your new password again"
+            error={errors.confirmPassword?.message}
+          />
+          <AuthSubmit busy={busy} busyLabel="Updating password…">
+            Update password
+          </AuthSubmit>
+        </form>
+      )}
+    </AuthShell>
   );
 }

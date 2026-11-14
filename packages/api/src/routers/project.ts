@@ -49,15 +49,16 @@ export const projectRouter = createTRPCRouter({
             },
           },
         },
-        orderBy: { updatedAt: "desc" },
+        orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
         take: input.limit + 1,
         ...(input.cursor && { cursor: { id: input.cursor }, skip: 1 }),
       });
 
       let nextCursor: string | undefined = undefined;
       if (projects.length > input.limit) {
-        const nextItem = projects.pop();
-        nextCursor = nextItem?.id;
+        projects.pop();
+        // The next request skips its cursor, so use the last visible row.
+        nextCursor = projects[projects.length - 1]?.id;
       }
 
       return { projects, nextCursor };

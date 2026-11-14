@@ -233,7 +233,9 @@ export interface EditorActions {
   setActiveTab: (tab: 'form' | 'editor' | 'preview') => void;
   
   // Persistence Actions
-  saveToLocalStorage: () => void;
+  documentKey: string | null;
+  openDocument: (key: string, form?: Partial<QuotationFormData>, boq?: BOQCategory[]) => boolean;
+  saveToLocalStorage: () => boolean;
   loadFromLocalStorage: () => boolean;
   exportToJSON: () => string;
   importFromJSON: (json: string) => boolean;
@@ -255,6 +257,7 @@ const MAX_HISTORY_LENGTH = 50;
 export const useEditorStore = create<EditorStore>()(
   immer((set, get) => ({
     ...initialState,
+    documentKey: null,
 
     // ========================================================================
     // Element Actions
@@ -581,6 +584,12 @@ export const useEditorStore = create<EditorStore>()(
     setFormData: (data) => {
       set((state) => {
         state.formData = { ...state.formData, ...data };
+        if (data.taxRate !== undefined) {
+          for (const category of state.boqData) for (const item of category.items) {
+            item.tax = data.taxRate;
+            item.total = item.quantity * item.unitPrice * (1 + item.tax / 100);
+          }
+        }
         state.isDirty = true;
       });
     },
@@ -660,19 +669,33 @@ export const useEditorStore = create<EditorStore>()(
       
       // Calculate totals
       let subtotal = 0;
+      let taxAmount = 0;
       boqData.forEach((category) => {
         category.items.forEach((item) => {
-          subtotal += item.total;
+          const base = item.quantity * item.unitPrice;
+          subtotal += base;
+          taxAmount += base * item.tax / 100;
         });
       });
+      if (!boqData.some((category) => category.items.length > 0)) {
+        subtotal = Math.max(0, formData.subtotal);
+        taxAmount = subtotal * formData.taxRate / 100;
+      }
       
-      const taxAmount = subtotal * (formData.taxRate / 100);
       const totalAmount = subtotal + taxAmount;
+
+      const textById: Record<string, string> = {
+        'date-ref': `Date: ${formData.quotationDate}\nQuotation No: ${formData.quotationNumber}\nValidity: ${formData.validityDays} days`,
+        'customer-details': `To:\n${formData.customerName}\n${formData.customerAddress}\n${formData.contactPerson ? `Attention: ${formData.contactPerson}` : ''}`,
+        'project-details': `Project: ${formData.projectName}\nLocation: ${formData.projectLocation}${formData.projectArea ? `\nArea: ${formData.projectArea}` : ''}`,
+        'terms-content': `Delivery: ${formData.deliveryPeriod || 'To be agreed'}\nWarranty: ${formData.warrantyTerms || 'To be agreed'}\nPayment: ${formData.paymentTerms || 'To be agreed'}\nCurrency: ${formData.currency}\nValidity: ${formData.validityDays} days`,
+      };
 
       set((state) => {
         state.formData.subtotal = subtotal;
         state.formData.taxAmount = taxAmount;
         state.formData.totalAmount = totalAmount;
+        for (const element of state.elements) if (element.type === 'text' && textById[element.id] !== undefined) element.content = textById[element.id]!;
         state.activeTab = 'editor';
         state.isDirty = true;
       });
@@ -692,6 +715,12 @@ export const useEditorStore = create<EditorStore>()(
     // Persistence Actions
     // ========================================================================
 
+    openDocument: (key, form = {}, boq = []) => {
+      if (get().documentKey !== key && get().isDirty) get().saveToLocalStorage();
+      set(() => ({ ...initialState, documentKey: key, formData: { ...initialFormData, ...form }, boqData: boq, elements: [], history: [], historyIndex: -1 }));
+      return get().loadFromLocalStorage();
+    },
+
     saveToLocalStorage: () => {
       const state = get();
       const data = {
@@ -701,24 +730,28 @@ export const useEditorStore = create<EditorStore>()(
         footerConfig: state.footerConfig,
         formData: state.formData,
         boqData: state.boqData,
+        savedAt: new Date().toISOString(),
       };
       
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+        localStorage.setItem(state.documentKey ?? STORAGE_KEY, JSON.stringify(data));
         set((s) => {
           s.isDirty = false;
           s.lastSaved = new Date().toISOString();
         });
+        return true;
       } catch (error) {
         console.error('Failed to save to localStorage:', error);
+        return false;
       }
     },
 
     loadFromLocalStorage: () => {
       try {
-        const data = localStorage.getItem(STORAGE_KEY);
+        const data = localStorage.getItem(get().documentKey ?? STORAGE_KEY);
         if (data) {
           const parsed = JSON.parse(data);
+          if (!parsed || !Array.isArray(parsed.elements) || !parsed.formData || typeof parsed.formData !== 'object' || !Array.isArray(parsed.boqData)) return false;
           set((state) => {
             if (parsed.elements) state.elements = parsed.elements;
             if (parsed.pageConfig) state.pageConfig = parsed.pageConfig;
@@ -727,6 +760,7 @@ export const useEditorStore = create<EditorStore>()(
             if (parsed.formData) state.formData = parsed.formData;
             if (parsed.boqData) state.boqData = parsed.boqData;
             state.isDirty = false;
+            state.lastSaved = typeof parsed.savedAt === 'string' ? parsed.savedAt : null;
           });
           return true;
         }

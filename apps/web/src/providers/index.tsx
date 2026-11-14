@@ -28,13 +28,13 @@ export function Providers({ children }: ProvidersProps) {
 
   return (
     <SessionProvider>
-      <OrganizationProvider>
-        <trpc.Provider client={trpcClient} queryClient={queryClient}>
-          <QueryClientProvider client={queryClient}>
+      <trpc.Provider client={trpcClient} queryClient={queryClient}>
+        <QueryClientProvider client={queryClient}>
+          <OrganizationProvider>
             {children}
-          </QueryClientProvider>
-        </trpc.Provider>
-      </OrganizationProvider>
+          </OrganizationProvider>
+        </QueryClientProvider>
+      </trpc.Provider>
     </SessionProvider>
   );
 }

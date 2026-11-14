@@ -1,30 +1,27 @@
 "use client";
 
+import { AlertCircle, ArrowLeft, Loader2, RefreshCw } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState, useEffect, useMemo } from "react";
+import { useMemo, useRef } from "react";
 
-import DrawingEditorWrapper from "@/components/editors/DrawingEditorWrapper";
 import { trpc } from "@/lib/trpc";
+import { useWorkspaceOrganization } from "@/lib/use-workspace-organization";
 
-function parseCanvasData(input: unknown): unknown {
-  if (!input) return undefined;
-  if (typeof input !== "string") return input;
-
-  try {
-    return JSON.parse(input);
-  } catch {
-    return undefined;
-  }
-}
+const DrawingEditorWrapper = dynamic(
+  () => import("@/components/editors/DrawingEditorWrapper"),
+  { ssr: false, loading: () => <CanvasLoading /> },
+);
 
 function CanvasLoading() {
   return (
-    <div className="flex h-screen items-center justify-center bg-[#f6f1e7]">
-      <div className="text-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-amber-400 border-t-transparent mx-auto mb-4" />
-        <p className="text-slate-500">Loading drawing canvas...</p>
-      </div>
+    <div
+      role="status"
+      className="flex min-h-[65dvh] items-center justify-center gap-3 text-sm text-slate-500"
+    >
+      <Loader2 size={20} className="animate-spin text-teal-700" aria-hidden />
+      Opening your drawing workspace…
     </div>
   );
 }
@@ -32,55 +29,118 @@ function CanvasLoading() {
 export default function DrawingPage() {
   const params = useParams();
   const projectId = params.id as string;
-  const [mounted, setMounted] = useState(false);
-
-  // Get project details
-  const { data: project, isLoading: projectLoading } = trpc.project.getById.useQuery(
+  const workspace = useWorkspaceOrganization();
+  const options = {
+    enabled: workspace.isReady && !!projectId,
+    refetchOnWindowFocus: false,
+  };
+  const projectQuery = trpc.project.getById.useQuery(
     { id: projectId },
-    { enabled: !!projectId }
+    options,
   );
-  const { data: drawings, isLoading: drawingsLoading } =
-    trpc.drawing.listByProject.useQuery(
-      { projectId },
-      { enabled: !!projectId }
-    );
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  const latestDrawing = drawings?.[0];
-  // Parse once per canvasData identity: re-parsing in the render body would
-  // mint a new object identity every render and re-trigger the editor's
-  // loadData effect, snapping in-progress edits back to last-saved positions.
-  const initialData = useMemo(
-    () => parseCanvasData(latestDrawing?.canvasData),
-    [latestDrawing?.canvasData]
+  const drawingsQuery = trpc.drawing.listByProject.useQuery(
+    { projectId },
+    options,
   );
+  const latestDrawing = drawingsQuery.data?.[0];
+  const openedDocument = useRef<{
+    projectId: string;
+    projectName: string;
+    data: unknown;
+    drawingId?: string;
+    updatedAt?: Date;
+  } | null>(null);
+  const canvas = useMemo(() => {
+    try {
+      const raw = latestDrawing?.canvasData;
+      if (raw === null || raw === undefined)
+        return { data: undefined, error: false };
+      const parsed: unknown = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        return { data: undefined, error: true };
+      return { data: parsed, error: false };
+    } catch {
+      return { data: undefined, error: true };
+    }
+  }, [latestDrawing?.canvasData]);
 
-  if (projectLoading || drawingsLoading || !mounted) {
-    return <CanvasLoading />;
-  }
-
-  if (!project) {
+  const error =
+    workspace.error ||
+    projectQuery.error ||
+    drawingsQuery.error ||
+    canvas.error;
+  if (
+    workspace.isReady &&
+    projectQuery.data &&
+    drawingsQuery.data &&
+    !canvas.error &&
+    openedDocument.current?.projectId !== projectId
+  )
+    openedDocument.current = {
+      projectId,
+      projectName: projectQuery.data.name,
+      data: canvas.data,
+      drawingId: latestDrawing?.id,
+      updatedAt: latestDrawing?.updatedAt,
+    };
+  const document =
+    openedDocument.current?.projectId === projectId
+      ? openedDocument.current
+      : null;
+  if (error && !document)
     return (
-      <div className="flex h-screen items-center justify-center bg-[#f6f1e7]">
-        <div className="text-center">
-          <h2 className="text-xl font-semibold text-slate-900">Project not found</h2>
-          <Link href="/dashboard" className="mt-4 block text-amber-700 hover:underline">
-            Go to Dashboard
+      <div className="workspace-panel mx-auto max-w-xl p-8">
+        <AlertCircle size={24} className="mb-4 text-red-600" aria-hidden />
+        <h1 className="text-lg font-semibold text-slate-900">
+          Your drawing couldn’t be opened
+        </h1>
+        <p className="mt-2 text-sm leading-relaxed text-slate-500">
+          {canvas.error
+            ? "The saved drawing needs attention before editing. Your existing data has been preserved."
+            : projectQuery.error?.data?.code === "NOT_FOUND"
+              ? "This project is unavailable in the selected workspace. Check the workspace or return to your projects."
+              : "Check your connection and try again. We’ll keep the editor closed until your saved drawing can be loaded."}
+        </p>
+        <div className="mt-6 flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              void workspace.refetch();
+              void projectQuery.refetch();
+              void drawingsQuery.refetch();
+            }}
+            className="workspace-button-primary"
+          >
+            <RefreshCw size={15} aria-hidden />
+            Try again
+          </button>
+          <Link href="/dashboard" className="workspace-button-secondary">
+            <ArrowLeft size={15} aria-hidden />
+            Projects
           </Link>
         </div>
       </div>
     );
-  }
+  if (!document) return <CanvasLoading />;
 
   return (
     <DrawingEditorWrapper
+      key={`${workspace.organizationId}-${projectId}`}
       projectId={projectId}
-      projectName={project.name}
-      initialData={initialData}
-      drawingId={latestDrawing?.id}
+      projectName={projectQuery.data?.name || document.projectName}
+      initialData={document.data}
+      drawingId={document.drawingId}
+      drawingUpdatedAt={document.updatedAt}
+      loadWarning={
+        error
+          ? "We couldn’t refresh this project. Your open drawing and changes are preserved."
+          : undefined
+      }
+      onRetryLoad={() => {
+        void workspace.refetch();
+        void projectQuery.refetch();
+        void drawingsQuery.refetch();
+      }}
     />
   );
 }

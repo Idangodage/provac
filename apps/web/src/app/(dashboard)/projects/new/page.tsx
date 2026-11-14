@@ -1,54 +1,117 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Check,
+  ClipboardList,
+  DraftingCompass,
+  FileText,
+  Loader2,
+  LockKeyhole,
+} from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
+import { AuthInput, AuthNotice } from "@/components/auth/AuthShell";
+import { getOrganizationId } from "@/lib/organization-context";
 import { trpc } from "@/lib/trpc";
+import { useWorkspaceOrganization } from "@/lib/use-workspace-organization";
 
 const projectSchema = z.object({
-  name: z.string().min(1, "Project name is required").max(200),
-  description: z.string().max(1000).optional(),
-  clientName: z.string().max(200).optional(),
-  clientEmail: z.string().email().optional().or(z.literal("")),
-  location: z.string().max(500).optional(),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Give your project a name.")
+    .max(200, "Use no more than 200 characters."),
+  description: z
+    .string()
+    .max(1000, "Use no more than 1,000 characters.")
+    .optional(),
+  clientName: z
+    .string()
+    .max(200, "Use no more than 200 characters.")
+    .optional(),
+  clientEmail: z
+    .string()
+    .email("Enter a valid client email.")
+    .optional()
+    .or(z.literal("")),
+  location: z.string().max(500, "Use no more than 500 characters.").optional(),
   workflow: z.enum(["FULL", "BOQ", "QUICK"]).default("FULL"),
 });
-
 type ProjectFormData = z.infer<typeof projectSchema>;
+const workflows = [
+  {
+    id: "FULL",
+    name: "Design first",
+    icon: DraftingCompass,
+    description: "Start with equipment, ductwork and your drawing layout.",
+    next: "Drawing workspace",
+  },
+  {
+    id: "BOQ",
+    name: "Quantities first",
+    icon: ClipboardList,
+    description: "Begin with a bill of quantities and develop your estimate.",
+    next: "Bill of quantities",
+  },
+  {
+    id: "QUICK",
+    name: "Document first",
+    icon: FileText,
+    description: "Start with a covering letter. Add project quantities later.",
+    next: "Covering letter",
+  },
+] as const;
 
 export default function NewProjectPage() {
   const router = useRouter();
+  const utils = trpc.useUtils();
   const [error, setError] = useState<string | null>(null);
-
-  const { data: organizations, isLoading } = trpc.user.getOrganizations.useQuery();
-  const orgId = organizations?.[0]?.id;
-
-  const createProject = trpc.project.create.useMutation({
-    onSuccess: (project) => {
-      router.push(`/projects/${project.id}/drawing`);
-    },
-    onError: (err) => {
-      setError(err.message);
-    },
-  });
-
+  const {
+    organization,
+    isLoading,
+    isReady,
+    error: organizationError,
+    refetch,
+  } = useWorkspaceOrganization();
   const {
     register,
     handleSubmit,
+    watch,
     formState: { errors },
   } = useForm<ProjectFormData>({
     resolver: zodResolver(projectSchema),
-    defaultValues: {
-      workflow: "FULL",
-    },
+    defaultValues: { workflow: "FULL" },
   });
-
+  const selectedWorkflow =
+    workflows.find((workflow) => workflow.id === watch("workflow")) ??
+    workflows[0];
+  const projectName = watch("name");
+  const createProject = trpc.project.create.useMutation({
+    onSuccess: (project) => {
+      // A request can finish after the user switches to another workspace.
+      if (getOrganizationId() !== project.organizationId) return;
+      void utils.project.list.invalidate();
+      const destination =
+        project.workflow === "FULL"
+          ? "drawing"
+          : project.workflow === "QUICK"
+            ? "covering-letter"
+            : "boq";
+      router.push(`/projects/${project.id}/${destination}`);
+    },
+    onError: (issue) => setError(issue.message),
+  });
   const onSubmit = (data: ProjectFormData) => {
-    if (!orgId) {
-      setError("No organization found. Please create one first.");
+    if (!isReady || !organization) {
+      setError("Choose an organization before creating a project.");
       return;
     }
     setError(null);
@@ -58,164 +121,317 @@ export default function NewProjectPage() {
     });
   };
 
-  if (isLoading) {
+  if (isLoading)
     return (
-      <div className="flex h-64 items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
+      <div
+        role="status"
+        className="workspace-page flex min-h-64 items-center justify-center gap-3 text-sm text-slate-500"
+      >
+        <Loader2 size={18} className="animate-spin" aria-hidden="true" />
+        Preparing your workspace…
       </div>
     );
-  }
-
-  if (!orgId) {
+  if (organizationError)
     return (
-      <div className="flex h-64 items-center justify-center">
-        <p className="text-gray-500">No organization found. Please create one first.</p>
+      <div className="workspace-page max-w-xl space-y-4 py-10">
+        <AuthNotice>
+          We couldn’t load your organization. Your project hasn’t been created.
+        </AuthNotice>
+        <button
+          type="button"
+          onClick={() => void refetch()}
+          className="workspace-button-secondary"
+        >
+          Try again
+        </button>
       </div>
     );
-  }
+  if (!organization)
+    return (
+      <div className="workspace-page max-w-xl py-10">
+        <div className="workspace-panel space-y-5 p-8">
+          <Building2 size={28} className="text-teal-700" aria-hidden="true" />
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-950">
+            Create your organization first.
+          </h1>
+          <p className="text-sm leading-6 text-slate-500">
+            Your organization keeps your projects and team together.
+          </p>
+          <Link
+            href="/onboarding/organization"
+            className="workspace-button-primary"
+          >
+            Set up organization
+            <ArrowRight size={16} aria-hidden="true" />
+          </Link>
+        </div>
+      </div>
+    );
+  if (organization.role === "VIEWER")
+    return (
+      <div className="workspace-page max-w-xl py-10">
+        <div className="workspace-panel space-y-5 p-8">
+          <LockKeyhole size={28} className="text-teal-700" aria-hidden="true" />
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-950">
+            You have view access.
+          </h1>
+          <p className="text-sm leading-6 text-slate-500">
+            Ask an owner or administrator to update your role to create projects
+            in {organization.name}.
+          </p>
+          <Link href="/dashboard" className="workspace-button-secondary">
+            Back to projects
+          </Link>
+        </div>
+      </div>
+    );
 
   return (
-    <div className="mx-auto max-w-2xl">
+    <div className="workspace-page">
+      <Link
+        href="/dashboard"
+        className="mb-7 inline-flex items-center gap-2 rounded text-xs font-medium text-slate-500 transition hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+      >
+        <ArrowLeft size={14} aria-hidden="true" />
+        All projects
+      </Link>
       <div className="mb-8">
-        <h1 className="text-2xl font-bold text-gray-900">Create New Project</h1>
-        <p className="mt-2 text-gray-600">
-          Start a new HVAC design project
+        <p className="workspace-eyebrow mb-2">A new beginning</p>
+        <h1 className="text-3xl font-semibold tracking-tight text-slate-950">
+          Set your next project in motion.
+        </h1>
+        <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-500">
+          A few details, a clear starting point. You can build out the rest as
+          your project develops.
         </p>
       </div>
-
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 rounded-lg bg-white p-6 shadow">
-        {error && (
-          <div className="rounded-md bg-red-50 p-4 text-sm text-red-600">
-            {error}
-          </div>
-        )}
-
-        <div>
-          <label htmlFor="name" className="block text-sm font-medium text-gray-700">
-            Project Name *
-          </label>
-          <input
-            {...register("name")}
-            type="text"
-            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-            placeholder="Office Building HVAC System"
-          />
-          {errors.name && (
-            <p className="mt-1 text-sm text-red-600">{errors.name.message}</p>
-          )}
-        </div>
-
-        <div>
-          <label htmlFor="description" className="block text-sm font-medium text-gray-700">
-            Description
-          </label>
-          <textarea
-            {...register("description")}
-            rows={3}
-            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-            placeholder="Brief description of the project..."
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="clientName" className="block text-sm font-medium text-gray-700">
-              Client Name
-            </label>
-            <input
-              {...register("clientName")}
-              type="text"
-              className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-              placeholder="ABC Corporation"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="clientEmail" className="block text-sm font-medium text-gray-700">
-              Client Email
-            </label>
-            <input
-              {...register("clientEmail")}
-              type="email"
-              className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-              placeholder="client@example.com"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label htmlFor="location" className="block text-sm font-medium text-gray-700">
-            Project Location
-          </label>
-          <input
-            {...register("location")}
-            type="text"
-            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-            placeholder="123 Main Street, City, Country"
-          />
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            Workflow Type
-          </label>
-          <div className="grid grid-cols-3 gap-4">
-            <label className="flex cursor-pointer items-center rounded-lg border border-gray-300 p-4 hover:bg-gray-50 has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50">
-              <input
-                {...register("workflow")}
-                type="radio"
-                value="FULL"
-                className="sr-only"
-              />
-              <div>
-                <p className="font-medium text-gray-900">Full Workflow</p>
-                <p className="text-xs text-gray-500">Drawing → BOQ → Pricing → Proposal</p>
+      <form
+        onSubmit={handleSubmit(onSubmit)}
+        noValidate
+        aria-label="Create project"
+        aria-busy={createProject.isPending}
+      >
+        <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_280px]">
+          <div className="space-y-6">
+            {error && <AuthNotice>{error}</AuthNotice>}
+            <section
+              className="workspace-panel p-5 sm:p-7"
+              aria-labelledby="workflow-heading"
+            >
+              <div className="mb-5 flex items-start gap-3">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-semibold text-slate-500">
+                  01
+                </span>
+                <div>
+                  <h2
+                    id="workflow-heading"
+                    className="text-sm font-semibold text-slate-900"
+                  >
+                    Choose your starting point
+                  </h2>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">
+                    Every workflow belongs to the same project workspace.
+                  </p>
+                </div>
               </div>
-            </label>
-
-            <label className="flex cursor-pointer items-center rounded-lg border border-gray-300 p-4 hover:bg-gray-50 has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50">
-              <input
-                {...register("workflow")}
-                type="radio"
-                value="BOQ"
-                className="sr-only"
-              />
-              <div>
-                <p className="font-medium text-gray-900">BOQ Only</p>
-                <p className="text-xs text-gray-500">Manual BOQ entry</p>
+              <fieldset>
+                <legend className="sr-only">Project workflow</legend>
+                <div className="grid gap-3 md:grid-cols-3">
+                  {workflows.map((workflow) => {
+                    const Icon = workflow.icon;
+                    const selected = selectedWorkflow.id === workflow.id;
+                    return (
+                      <label
+                        key={workflow.id}
+                        className={`relative flex cursor-pointer flex-col rounded-xl border p-4 transition focus-within:outline-none focus-within:ring-2 focus-within:ring-teal-600 focus-within:ring-offset-2 ${selected ? "border-teal-600 bg-teal-50/60" : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"}`}
+                      >
+                        <input
+                          {...register("workflow")}
+                          type="radio"
+                          value={workflow.id}
+                          className="sr-only"
+                        />
+                        <span
+                          className={`mb-5 flex h-9 w-9 items-center justify-center rounded-lg ${selected ? "bg-teal-100 text-teal-800" : "bg-slate-100 text-slate-500"}`}
+                        >
+                          <Icon size={19} aria-hidden="true" />
+                        </span>
+                        <span className="text-sm font-semibold text-slate-900">
+                          {workflow.name}
+                        </span>
+                        <span className="mt-2 text-xs leading-5 text-slate-500">
+                          {workflow.description}
+                        </span>
+                        {selected && (
+                          <span className="absolute right-3 top-3 flex h-5 w-5 items-center justify-center rounded-full bg-teal-700 text-white">
+                            <Check size={12} aria-hidden="true" />
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            </section>
+            <section
+              className="workspace-panel p-5 sm:p-7"
+              aria-labelledby="details-heading"
+            >
+              <div className="mb-6 flex items-start gap-3">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-semibold text-slate-500">
+                  02
+                </span>
+                <div>
+                  <h2
+                    id="details-heading"
+                    className="text-sm font-semibold text-slate-900"
+                  >
+                    Project details
+                  </h2>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">
+                    Only the project name is required.
+                  </p>
+                </div>
               </div>
-            </label>
-
-            <label className="flex cursor-pointer items-center rounded-lg border border-gray-300 p-4 hover:bg-gray-50 has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50">
-              <input
-                {...register("workflow")}
-                type="radio"
-                value="QUICK"
-                className="sr-only"
-              />
-              <div>
-                <p className="font-medium text-gray-900">Quick Quote</p>
-                <p className="text-xs text-gray-500">Fast estimate</p>
+              <div className="space-y-5">
+                <AuthInput
+                  {...register("name")}
+                  id="project-name"
+                  label="Project name *"
+                  autoComplete="off"
+                  maxLength={200}
+                  placeholder="e.g. Riverside Office · HVAC Fit-out"
+                  error={errors.name?.message}
+                  required
+                />
+                <div className="grid gap-5 sm:grid-cols-2">
+                  <AuthInput
+                    {...register("clientName")}
+                    id="project-client"
+                    label="Client name"
+                    autoComplete="organization"
+                    placeholder="Company or client"
+                    error={errors.clientName?.message}
+                  />
+                  <AuthInput
+                    {...register("clientEmail")}
+                    id="project-client-email"
+                    label="Client email"
+                    type="email"
+                    inputMode="email"
+                    autoComplete="email"
+                    placeholder="client@company.com"
+                    error={errors.clientEmail?.message}
+                  />
+                </div>
+                <AuthInput
+                  {...register("location")}
+                  id="project-location"
+                  label="Project location"
+                  autoComplete="street-address"
+                  placeholder="Site address or city"
+                  error={errors.location?.message}
+                />
+                <div>
+                  <label
+                    htmlFor="project-description"
+                    className="mb-2 block text-sm font-medium text-slate-700"
+                  >
+                    Brief / project notes
+                  </label>
+                  <textarea
+                    {...register("description")}
+                    id="project-description"
+                    rows={3}
+                    maxLength={1000}
+                    aria-invalid={Boolean(errors.description)}
+                    aria-describedby={
+                      errors.description
+                        ? "project-description-error"
+                        : undefined
+                    }
+                    className="workspace-input resize-y"
+                    placeholder="Scope, design intent or anything your team should know…"
+                  />
+                  {errors.description && (
+                    <p
+                      id="project-description-error"
+                      className="mt-2 text-xs text-red-700"
+                    >
+                      {errors.description.message}
+                    </p>
+                  )}
+                </div>
               </div>
-            </label>
+            </section>
+            <div className="flex flex-col-reverse justify-end gap-3 border-t border-slate-200 pt-5 sm:flex-row">
+              <Link
+                href="/dashboard"
+                className="workspace-button-secondary justify-center"
+              >
+                Cancel
+              </Link>
+              <button
+                type="submit"
+                disabled={!isReady || createProject.isPending}
+                className="workspace-button-primary justify-center"
+              >
+                {createProject.isPending ? (
+                  <Loader2
+                    size={16}
+                    className="animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <ArrowRight size={16} aria-hidden="true" />
+                )}
+                {createProject.isPending
+                  ? "Creating project…"
+                  : "Create project"}
+              </button>
+            </div>
           </div>
-        </div>
-
-        <div className="flex justify-end gap-4 pt-4">
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="rounded-lg border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-50"
+          <aside
+            className="workspace-panel hidden overflow-hidden xl:block"
+            aria-label="Project setup summary"
           >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={createProject.isPending}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 disabled:opacity-50"
-          >
-            {createProject.isPending ? "Creating..." : "Create Project"}
-          </button>
+            <div className="border-b border-slate-100 px-5 py-4">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                At a glance
+              </h2>
+            </div>
+            <div className="space-y-6 p-5">
+              <div>
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  Project
+                </p>
+                <p className="mt-2 break-words text-sm font-semibold text-slate-900">
+                  {projectName?.trim() || "Your next project"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  Organization
+                </p>
+                <p className="mt-2 break-words text-sm text-slate-700">
+                  {organization.name}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  Opens after creation
+                </p>
+                <p className="mt-2 flex items-center gap-2 text-sm text-teal-800">
+                  <selectedWorkflow.icon size={16} aria-hidden="true" />
+                  {selectedWorkflow.next}
+                </p>
+              </div>
+            </div>
+            <div className="border-t border-slate-100 bg-slate-50 px-5 py-4 text-xs leading-5 text-slate-500">
+              You can return to all your project tools from the project
+              overview.
+            </div>
+          </aside>
         </div>
       </form>
     </div>
