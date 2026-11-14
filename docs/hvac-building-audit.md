@@ -602,3 +602,34 @@ then now:
   straights; fewer 45s, since a branch now ends straight over its main (the plan lead-in was the wye's).
 
 Tests: condensateStandardFittings.test.ts; the tests that described a wye ask for wyes (fittingSet 'wyes').
+
+## Bill of materials: copper and PVC (14 November 2026)
+
+Phase 1, part 3. The copper the refrigerant pipework is bought as (`refrigerant/refrigerantCopperBom.ts`), read from
+the lines as drawn, hand edits included; shown folded in Systems → Pipes ("Copper bill of materials", with Copy CSV)
+and, with the ducts and the drains, in the project's table in Systems → Ducts (now "Project bill of materials").
+
+- **Hard copper**, per tube size: the metres drawn, and the straight lengths bought (Route defaults "Hard copper
+  length", 5.8 m): each piece of tube between two fittings (socket elbows, kits, accessories; a bend formed in hard
+  tube is part of its piece) is cut from a length, longest first; a piece longer than a length is whole lengths joined
+  by couplings.
+- **Soft copper**, per tube size: each soft line is one piece without a joint, packed into the fewest coils (Route
+  defaults "Soft copper coil length", 15 m), the offcuts listed; a line longer than a coil is named under Issues.
+- **Fittings and joints**: socket elbows 90 and 45, couplings, a flare nut at each line end on an indoor unit, the
+  inline accessories; brazed joints (two per elbow, coupling and brazed accessory, one per line end at a kit or an
+  outdoor unit, one where two lines meet).
+- **Branch kits** by the maker's box: a gas kit and a liquid kit at one split are one box (`branchKitType`), which holds
+  both joints and the reducers to the pipe sizes. **Insulation** per tube size and wall, fittings included.
+- Sizes are the ACR series' (a drawn 9.525 and 9.52 are one size) and read as the pieces' cards do, "Ø9.52 (3/8″)";
+  stock lengths are in the basis text, so they read in feet in IP.
+- **Drains**: the drainage bill of materials (standard fittings by maker and model, stock lengths, cut pieces) also in
+  the project table, under Drainage.
+
+On cassettes-4 after Auto route: hard 3/8 in 11.8 m in 3 lengths, hard 3/4 in 10.9 m in 2 lengths and a coupling (its
+7.6 m main bent on site), soft 1/4 in 14.7 m in one coil and soft 3/8 in 15.5 m in two (offcuts 14 m and 0.55 m), 4
+elbows, 8 flare nuts, 30 brazed joints, 3 kit boxes. In the app on six cassettes: the two tables and the 3 m length
+setting (4 lengths of 3/8 in become 7).
+
+Tests: refrigerantCopperBom.test.ts (packing, sizes, hard lengths and couplings, soft coils and offcuts, a line longer
+than a coil, flare and brazed ends, kit boxes), condensateStandardFittings.test.ts (drains under Drainage),
+pipeRoutingSettings.test.ts (the stock settings).

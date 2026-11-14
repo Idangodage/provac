@@ -143,6 +143,10 @@ export interface PipeRoutingSettings {
   softCopperBranches: boolean;
   /** The largest tube (outside diameter, mm) run in soft copper; larger lines stay hard, in lengths. */
   softCopperMaxDiameterMm: number;
+  /** Bill of materials: soft copper comes in coils this long (mm); each soft line, one piece, is cut from a coil. */
+  softCopperCoilLengthMm: number;
+  /** Bill of materials: hard copper comes in straight lengths this long (mm). */
+  hardCopperStockLengthMm: number;
   /** Clear space kept in front of a cassette's connection side when Auto route turns it (practice). */
   cassetteConnectionClearanceMm: number;
   /** Auto route turns a cassette only when that saves at least this much approach … */
@@ -185,6 +189,8 @@ export const DEFAULT_PIPE_ROUTING_SETTINGS: PipeRoutingSettings = {
   pairLevelGapMaxMm: 300, // practice
   softCopperBranches: true,
   softCopperMaxDiameterMm: 15.88, // 5/8 in.: the largest tube usually coiled
+  softCopperCoilLengthMm: 15000, // 15 m coils: a common supply (set to the supplier's)
+  hardCopperStockLengthMm: 5800, // 5.8 m straight lengths: a common supply (set to the supplier's)
   cassetteConnectionClearanceMm: 300, // practice
   autoTurnMinGainMm: 300, // practice
   autoTurnMinGainPercent: 5, // practice

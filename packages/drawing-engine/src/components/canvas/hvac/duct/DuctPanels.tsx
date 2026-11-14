@@ -14,7 +14,10 @@ import { shallow } from 'zustand/shallow';
 
 import { useSmartDrawingStore } from '../../../../store';
 import type { HvacElement } from '../../../../types';
+import { buildCondensateBom, condensateBomAsProjectRows } from '../condensate/condensateBom';
+import { isCondensateElement } from '../condensate/condensateTypes';
 import { useBuildingLevels } from '../drawingBuilding';
+import { refrigerantCopperBomRows } from '../refrigerant/refrigerantCopperBom';
 import { layoutRefrigerantSupports, refrigerantSupportBomRows } from '../refrigerantSupports';
 import { refrigerantPenetrationBomRows, servicePenetrations, servicePenetrationScheduleRows } from '../servicePenetrations';
 import { pressureClassText, sizesText, type HvacQuantity } from '../units/hvacUnits';
@@ -136,7 +139,7 @@ export function SettingNumber({ settingKey, label, step, min, max, unit = 'mm', 
   );
 }
 
-function BomTable({ rows }: { rows: DuctBomRow[] }) {
+export function BomTable({ rows }: { rows: DuctBomRow[] }) {
   const units = useHvacUnits();
   if (rows.length === 0) return <p className="text-xs text-slate-500">Nothing to schedule.</p>;
   return (
@@ -905,8 +908,10 @@ export function DuctToolSection() {
 
 export function DuctSystemsSection() {
   const units = useHvacUnits();
-  const { hvacElements, ductSettings, setDuctSettings } = useSmartDrawingStore((state) => ({
+  const { hvacElements, ductSettings, setDuctSettings, coilMm, lengthMm, condensateSettings } = useSmartDrawingStore((state) => ({
     hvacElements: state.hvacElements, ductSettings: state.ductSettings, setDuctSettings: state.setDuctSettings,
+    coilMm: state.pipeRoutingSettings.softCopperCoilLengthMm, lengthMm: state.pipeRoutingSettings.hardCopperStockLengthMm,
+    condensateSettings: state.condensateSettings,
   }), shallow);
   const plans = usePlans();
   const building = useDuctBuilding();
@@ -914,14 +919,17 @@ export function DuctSystemsSection() {
   const buildingLevels = useBuildingLevels();
   const rodsUnderside = useSmartDrawingStore((state) => state.buildingParts);
   const pipePenetrations = useMemo(() => servicePenetrations(hvacElements, building), [hvacElements, building]);
+  // The project's: ducts, the refrigerant's penetrations, supports and copper (refrigerantCopperBom.ts), the drains.
   const bom = useMemo(() => [...buildDuctBom(
     plans,
     plans.map((plan) => getDuctSupportPlan(plan, hvacElements, ductSettings)),
     hvacElements.filter(isDuctTerminalElement),
   ), ...refrigerantPenetrationBomRows(pipePenetrations),
-    ...refrigerantSupportBomRows(hvacElements.flatMap((element) => layoutRefrigerantSupports(element, resolveSoffitZ(ductSettings))))],
+    ...refrigerantSupportBomRows(hvacElements.flatMap((element) => layoutRefrigerantSupports(element, resolveSoffitZ(ductSettings)))),
+    ...refrigerantCopperBomRows(hvacElements, { softCoilLengthMm: coilMm, hardStockLengthMm: lengthMm }),
+    ...condensateBomAsProjectRows(buildCondensateBom(hvacElements.filter(isCondensateElement), condensateSettings, building.walls))],
   // (The rods' anchors change with the building's parts: buildingUnderside.ts.)
-  [plans, hvacElements, ductSettings, pipePenetrations, rodsUnderside]);
+  [plans, hvacElements, ductSettings, pipePenetrations, rodsUnderside, coilMm, lengthMm, condensateSettings, building]);
   const schedule = useMemo(() => buildDuctFabricationSchedule(plans), [plans]);
   const penetrationRows = useMemo(() => {
     const labels = new Map(hvacElements.map((element) => [element.id, element.label || element.id]));
@@ -1208,7 +1216,7 @@ export function DuctSystemsSection() {
         <label className="text-xs"><input type="checkbox" checked={ductSettings.showSupports} onChange={(event) => setDuctSettings({ showSupports: event.target.checked })} /> supports</label>
       </Row>
       <details open>
-        <summary className="cursor-pointer text-xs font-medium text-slate-700">Project duct BOM ({plans.length} run{plans.length === 1 ? '' : 's'})</summary>
+        <summary className="cursor-pointer text-xs font-medium text-slate-700">Project bill of materials ({plans.length} duct run{plans.length === 1 ? '' : 's'}, refrigerant, drains)</summary>
         <BomTable rows={bom} />
         <div className="flex flex-wrap gap-2 pt-1">
           <CopyButton text={ductBomToCsv(bom, units.system)} label="Copy BOM CSV" />

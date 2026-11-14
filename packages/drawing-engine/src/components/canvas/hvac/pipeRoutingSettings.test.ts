@@ -16,6 +16,15 @@ describe('VRF production compliance defaults', () => {
     expect(DEFAULT_PIPE_ROUTING_SETTINGS.enableRealTeeTopology).toBe(true);
   });
 
+  it('copper stock for the bill of materials: 15 m soft coils and 5.8 m hard lengths, kept as set', () => {
+    expect(DEFAULT_PIPE_ROUTING_SETTINGS.softCopperCoilLengthMm).toBe(15000);
+    expect(DEFAULT_PIPE_ROUTING_SETTINGS.hardCopperStockLengthMm).toBe(5800);
+    const resolved = resolvePipeRoutingSettings({ softCopperCoilLengthMm: 30000, hardCopperStockLengthMm: 3000 });
+    expect([resolved.softCopperCoilLengthMm, resolved.hardCopperStockLengthMm]).toEqual([30000, 3000]);
+    // (Drawings saved before: the defaults.)
+    expect(resolvePipeRoutingSettings({ defaultPipeGapMm: 30 }).hardCopperStockLengthMm).toBe(5800);
+  });
+
   it('backfills the new port-stub default when loading legacy settings', () => {
     const resolved = resolvePipeRoutingSettings({ defaultPipeGapMm: 30 });
     expect(resolved.defaultPipeGapMm).toBe(30);

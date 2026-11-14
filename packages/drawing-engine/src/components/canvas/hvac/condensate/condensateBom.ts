@@ -4,6 +4,7 @@
  */
 import type { HvacElement } from '../../../../types';
 import { drainFittingsAsBuilt } from '../buildingSection';
+import type { DuctBomRow } from '../duct/ductBom';
 import { getActiveDuctBuilding, type DuctWall } from '../duct/ductBuilding';
 import { inchFractionText, toDisplay, toDisplayText, unitLabel, type HvacUnitSystem } from '../units/hvacUnits';
 
@@ -174,6 +175,16 @@ export function condensateBomRowIn(row: CondensateBomRow, system: HvacUnitSystem
   return row.unit === 'm'
     ? { ...row, description, quantity: Math.round(toDisplay('length', row.quantity, system) * 100) / 100, unit: unitLabel('length', system) }
     : { ...row, description };
+}
+
+/** The drains' rows as the project's bill of materials lists them (Systems, ducts' panel), under Drainage. */
+export function condensateBomAsProjectRows(rows: readonly CondensateBomRow[]): DuctBomRow[] {
+  const basis: Record<CondensateBomRow['category'], string> = {
+    Pipe: 'Drain pipe as drawn', Fitting: 'Drain fittings as drawn', Insulation: 'Drain insulation as drawn',
+    Support: 'Drain supports as drawn', Termination: 'Drain termination as drawn',
+  };
+  return rows.map((row) => ({ category: 'Drainage', description: row.description, size: row.size, quantity: row.quantity,
+    unit: row.unit === 'm' ? 'm' : 'no.', basis: basis[row.category] }));
 }
 
 export function condensateBomToCsv(rows: readonly CondensateBomRow[], system: HvacUnitSystem = 'si'): string {

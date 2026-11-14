@@ -8,7 +8,7 @@ import type { HvacElement } from '../../../../types';
 import { DEFAULT_PIPE_ROUTING_SETTINGS, setActivePipeRoutingSettings } from '../pipeRoutingSettings';
 import { buildHvacElementMesh } from '../three3d/buildHvacElementMesh';
 
-import { buildCondensateBom } from './condensateBom';
+import { buildCondensateBom, condensateBomAsProjectRows } from './condensateBom';
 import { relieveShortJogs } from './condensateElements';
 import { generateCondensateNetwork, type CondensateGenerationResult } from './condensateGenerator';
 import { resolveCondensateSettings, type CondensateDesignSettings, DEFAULT_CONDENSATE_SETTINGS } from './condensateSettings';
@@ -212,6 +212,17 @@ describe('a drain network from standard fittings', () => {
     expect(descriptions.some((text) => /stock lengths \(3 m, cut pieces packed\)/.test(text))).toBe(true);
     expect(descriptions.some((text) => /cut pieces \(\d+ to \d+ mm\)/.test(text))).toBe(true);
     expect(descriptions.some((text) => /wye/i.test(text))).toBe(false);
+  });
+
+  it('the drains in the project’s bill of materials, under Drainage', () => {
+    const result = run(scene());
+    const drains = buildCondensateBom([...scene(), ...result.elementsToAdd], resolveCondensateSettings({}));
+    const rows = condensateBomAsProjectRows(drains);
+    expect(rows).toHaveLength(drains.length);
+    expect(rows.every((row) => row.category === 'Drainage')).toBe(true);
+    const lengths = rows.find((row) => /stock lengths/.test(row.description))!;
+    expect(lengths.unit).toBe('no.');
+    expect(rows.find((row) => /Equal tee/.test(row.description))).toMatchObject({ basis: 'Drain fittings as drawn', unit: 'no.' });
   });
 
   it('draws the tee, its branch up, in 3D', () => {

@@ -17,7 +17,8 @@ import { RADIUS_TAKEOFF, formatRadiusRatio } from './ductRadiusTakeoff';
 import type { DuctSupportPlan } from './ductSupports';
 import { readDuctTerminalSpec, TERMINAL_FILTER_LABELS, TERMINAL_FILTER_THICKNESS_MM, terminalLabel } from './ductTerminals';
 
-export type DuctBomCategory = 'Sheet metal' | 'Fabricated pieces' | 'Accessories' | 'Joints' | 'Connections' | 'Insulation' | 'Air terminals' | 'Flexible duct' | 'Wall penetrations' | 'Supports' | 'Issues';
+export type DuctBomCategory = 'Sheet metal' | 'Fabricated pieces' | 'Accessories' | 'Joints' | 'Connections' | 'Insulation' | 'Air terminals' | 'Flexible duct'
+  | 'Wall penetrations' | 'Supports' | 'Refrigerant copper' | 'Branch kits' | 'Drainage' | 'Issues';
 
 export interface DuctBomRow {
   category: DuctBomCategory;

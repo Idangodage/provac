@@ -81,6 +81,7 @@ import {
   DEFAULT_PIPE_ROUTING_SETTINGS,
   type PipeRoutingSettings,
 } from "./canvas/hvac/pipeRoutingSettings";
+import { RefrigerantCopperBomSection } from "./canvas/hvac/refrigerant/RefrigerantCopperBomSection";
 import { refrigerantPieceRows } from "./canvas/hvac/refrigerant/RefrigerantSegmentCard";
 import { copperInchLabel } from "./canvas/hvac/refrigerant/refrigerantPieceFigures";
 import {
@@ -4325,7 +4326,7 @@ export function PropertiesPanel({
             <CollapsibleSection key={systemPage} title={systemItems.find((item) => item.id === systemPage)!.label} icon={systemItems.find((item) => item.id === systemPage)!.icon}>
               {systemPage === "ducts" && <DuctSystemsSection />}
               {systemPage === "air-systems" && <AirSystemsSection />}
-              {systemPage === "pipes" && <RefrigerantPipeToolSection />}
+              {systemPage === "pipes" && <><RefrigerantPipeToolSection /><RefrigerantCopperBomSection /></>}
               {systemPage === "drainage" && <CondensateDrainageSection profile={vrfRuleProfile} />}
               {systemPage === "design" && <HvacDesignSection />}
             </CollapsibleSection>

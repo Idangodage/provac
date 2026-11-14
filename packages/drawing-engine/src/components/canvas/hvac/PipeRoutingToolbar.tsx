@@ -209,9 +209,15 @@ export function PipeRoutingToolbar(props: PipeRoutingToolbarProps) {
               onChange={(event) => setSettings({ softCopperBranches: event.target.checked })} />
           </label>
           {settings.softCopperBranches ? (
-            <DefaultDistance label="…for tube up to" value={settings.softCopperMaxDiameterMm} min={6} max={54}
-              onCommit={update('softCopperMaxDiameterMm')} badge="Soft copper comes in coils up to about 16 mm (5/8 in.); larger tube is hard, in lengths." />
+            <>
+              <DefaultDistance label="…for tube up to" value={settings.softCopperMaxDiameterMm} min={6} max={54}
+                onCommit={update('softCopperMaxDiameterMm')} badge="Soft copper comes in coils up to about 16 mm (5/8 in.); larger tube is hard, in lengths." />
+              <DefaultDistance label="Soft copper coil length" value={settings.softCopperCoilLengthMm} min={3000} max={50000}
+                onCommit={update('softCopperCoilLengthMm')} badge="The bill of materials cuts each soft line, one piece without a joint, from coils this long: set it to what your supplier sells." />
+            </>
           ) : null}
+          <DefaultDistance label="Hard copper length" value={settings.hardCopperStockLengthMm} min={1000} max={6000}
+            onCommit={update('hardCopperStockLengthMm')} badge="The bill of materials cuts hard tube from straight lengths this long: set it to what your supplier sells." />
           <div className="col-span-full grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] items-start gap-x-6 gap-y-2 border-t border-slate-200 pt-2" data-testid="auto-turn-settings">
             <label className="flex items-center justify-between gap-4 text-xs text-slate-600">
               Auto route turns units: 4-way cassettes for shorter runs, ducted units to face their terminals
