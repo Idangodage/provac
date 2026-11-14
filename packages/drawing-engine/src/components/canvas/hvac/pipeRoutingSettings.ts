@@ -49,6 +49,9 @@ export const DEFAULT_PIPE_ROUTING_ELEVATION_MM = 2600;
  * engine ({@link ./branchKitProposal}) to keep a proposed tee clear of unit
  * bodies, run ends and other kits.
  */
+/** How Auto route lays a gas and liquid pair in the ceiling void (PipeRoutingSettings.pairArrangement). */
+export type PairArrangement = 'two-levels' | 'one-level-low' | 'one-level-high' | 'stacked';
+
 export interface PipeRoutingSettings {
   /** Inspection presentation only; fitting insulation is still part of the installation. */
   fittingDisplay: 'copper' | 'insulated';
@@ -117,11 +120,15 @@ export interface PipeRoutingSettings {
    * - 'two-levels': gas and liquid on two levels, low in the void, as close to the units' connection levels as the
    *   pipes' crossing allows (pairLevelGapMinMm to pairLevelGapMaxMm): a branch of either line passes over or under
    *   the other, nothing steps or dips, and a line at its units' connection level needs no riser at them;
+   * - 'one-level-low': side by side on one level, low in the void, just above the ceiling: at each branch the kit of
+   *   the line further from the unit faces its own outer side and its branch rises right after the kit's straight,
+   *   over both mains, to the unit's connection level, and runs level to the unit; the nearer line runs level and rises
+   *   into the unit. No line comes down again, nothing dips (Route defaults "Option 1");
    * - 'one-level-high': side by side on one level high in the void, over what stands below; the liquid dips under
    *   the gas where a branch crosses it. What Auto route falls back to where a low pair cannot reach every unit;
    * - 'stacked': two levels chosen from the units' alone (they may lie below the ceiling): the last resort.
    */
-  pairArrangement: 'two-levels' | 'one-level-high' | 'stacked';
+  pairArrangement: PairArrangement;
   /**
    * Two levels: the least gap between the gas and liquid levels, centre to centre (mm). 0: just clear of each other
    * (both insulated radii and the pair's gap). Never taken as less than touching.
@@ -229,7 +236,7 @@ export function resolvePipeRoutingSettings(
       }
       if (key === "pairArrangement") {
         // (Drawings saved before 11 November 2026 say 'side-by-side', the default then, or 'liquid-under': two levels now.)
-        if (value === 'two-levels' || value === 'one-level-high' || value === 'stacked') merged.pairArrangement = value;
+        if (value === 'two-levels' || value === 'one-level-low' || value === 'one-level-high' || value === 'stacked') merged.pairArrangement = value;
         else if ((value as unknown) === 'side-by-side' || (value as unknown) === 'liquid-under') merged.pairArrangement = 'two-levels';
         return;
       }

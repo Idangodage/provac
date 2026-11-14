@@ -58,6 +58,12 @@ export interface NetworkPipeLevelPlan extends NetworkLevelSummary {
   /** Gas and liquid at one level (side by side), Auto route still growing the network: the liquid's dips come when it is grown. */
   flatPending?: boolean;
   /**
+   * One level, low in the void (pairArrangement 'one-level-low'): nothing dips. At each branch the kit of the line further
+   * from the unit faces its own outer side and that branch rises right after the kit's straight to the unit's connection
+   * level, over both mains (branchKitProposal.ts); the nearer line runs level and rises into its unit.
+   */
+  lifts?: boolean;
+  /**
    * The pair laid on two levels (pairArrangement 'two-levels', pairLevelGapMm): each line on one level all along, a
    * branch of either passing over or under the other line with no step. Its levels are kept whatever joins it; a
    * unit's connection off its line's level steps right after its stub.
@@ -268,7 +274,7 @@ export interface NetworkPipeLevelOptions {
    * The corridor to use instead of searching for one (see corridorUnder); it must still fit. Both at one level: side by
    * side (pairDips.ts). `sideBySide`: the pair laid on two levels, its own gap apart (pairLevelGapMm).
    */
-  corridor?: { gas: number; liquid: number; sideBySide?: boolean };
+  corridor?: { gas: number; liquid: number; sideBySide?: boolean; lifts?: boolean };
   /** The copper the new connection is drawn in ('hard': the pipe tool's Hard copper); absent, the Route defaults' rule. */
   connectionCopper?: 'hard';
 }
@@ -463,6 +469,8 @@ function computeNetworkPipeLevels(scene: HvacElement[], options: NetworkPipeLeve
       ?? scope.some(element => record(element.properties.networkLevelPlan).deferRiserTurnOptimization === true),
     ...(asked !== null || growingFlat || (flatLevel !== null && scope.some(element => record(element.properties.networkLevelPlan).flatPending === true)) ? { flatPending: true } : {}),
     ...(askedOffset || establishedOffset ? { sideBySide: true } : {}),
+    // (One level low: asked with the corridor, or the network's own record of how it was laid.)
+    ...((asked !== null && options.corridor?.lifts === true) || (asked === null && establishedFlat !== null && metadata.lifts === true) ? { lifts: true } : {}),
     outdoorUnitIds: scope.filter(element => element.type === 'outdoor-unit').map(element => element.id),
     gasElevationMm: best?.gas ?? options.gasHostElevationMm,
     liquidElevationMm: best?.liquid ?? options.liquidHostElevationMm,
@@ -949,7 +957,7 @@ export function softenedLine(element: HvacElement, settings: PipeRoutingSettings
     settings, minimumBendRadiusMm: entry.minimumBendRadiusMm, preferCornerRisers: plan.preferCornerRisers !== false && !ownLevel,
     ...(plan.arrangement === 'side-by-side' || ownLevel ? { risersAtUnits: true } : {}),
     ...(ownLevel && finite(element.properties.branchKitStepMm) ? { kitStepFromKitMm: element.properties.branchKitStepMm } : {}),
-    formedEnds: ownLevel ? unitEnds(entry.start, entry.end, [...outdoorUnitIds]) : { start: true, end: true } });
+    formedEnds: ownLevel && element.properties.branchLift !== true ? unitEnds(entry.start, entry.end, [...outdoorUnitIds]) : { start: true, end: true } });
   if (built.issue) return null;
   const min = Math.min(...built.nodes.map(node => node.z)); const max = Math.max(...built.nodes.map(node => node.z));
   return { ...soft, elevation: min - entry.radius, height: max - min + entry.radius * 2, properties: { ...soft.properties, routeNodes3d: built.nodes } };
@@ -1042,8 +1050,10 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
           deferRiserTurnOptimization: plan.deferRiserTurnOptimization, ...(sideBySide || ownLevel !== null ? { risersAtUnits: true } : {}),
           ...(pairExtent !== undefined && ownLevel === null ? { riserExtentMm: pairExtent } : {}),
           ...(ownLevel !== null && finite(element.properties.branchKitStepMm) ? { kitStepFromKitMm: element.properties.branchKitStepMm } : {}),
-          // (A branch raised over a drain rises plumb off its kit, beside its partner line; into its unit, formed.)
-          ...(soft ? { formedEnds: ownLevel === null ? { start: true, end: true } : unitEnds(start, end, plan.outdoorUnitIds) } : {}) });
+          // (A branch raised over a drain rises plumb off its kit, beside its partner line; into its unit, formed. One
+          // lifted at its kit, one level low, rises formed there too: nothing stands beside it on its outer side.)
+          ...(soft ? { formedEnds: ownLevel === null || element.properties.branchLift === true ? { start: true, end: true }
+            : unitEnds(start, end, plan.outdoorUnitIds) } : {}) });
         if (built.issue) return { issue: `${element.label || entry.service}: ${built.issue}` };
         const min = Math.min(...built.nodes.map(node => node.z)); const max = Math.max(...built.nodes.map(node => node.z));
         return { element: { ...laid, elevation: min - entry.radius, height: max - min + entry.radius * 2,
@@ -1051,6 +1061,7 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
             networkLevelPlan: { version: 2, generated: true, transitionStyle: 'vertical-riser', preferCornerRisers, id: plan.id, corridorElevationMm: corridor,
               ...(plan.deferRiserTurnOptimization ? { deferRiserTurnOptimization: true } : {}),
               ...(plan.flatPending ? { flatPending: true } : {}),
+              ...(plan.lifts ? { lifts: true } : {}),
               gasElevationMm: plan.gasElevationMm, liquidElevationMm: plan.liquidElevationMm,
               clearGapMm: plan.clearGapMm, arrangement: sideBySide ? 'side-by-side' : plan.gasElevationMm >= plan.liquidElevationMm ? 'gas-above' : 'liquid-above' },
           } } };
@@ -1058,7 +1069,7 @@ function applyPreparedNetworkPipeLevels(elements: HvacElement[], plan: NetworkPi
       const levelled = session ? session.memo(LEVELLED_PIPES, element, [session.identity(entry), plan.id, num(corridor),
         num(plan.gasElevationMm), num(plan.liquidElevationMm), num(plan.clearGapMm), num(start?.elevationMm), num(end?.elevationMm),
         String(preferCornerRisers), plan.deferRiserTurnOptimization ? 'defer' : '', plan.flatPending ? 'flat' : '', num(pairExtent),
-        sideBySide ? 'side' : '', ownLevel !== null ? 'own' : '', soft ? 'soft' : '', settingsKey].join('|'), level) : level();
+        sideBySide ? 'side' : '', plan.lifts ? 'lifts' : '', ownLevel !== null ? 'own' : '', soft ? 'soft' : '', settingsKey].join('|'), level) : level();
       if (levelled.issue) { issues.push(levelled.issue); continue; }
       result.push(levelled.element!);
     } else if (element.type === 'refrigerant-branch-kit' && element.properties.networkLevelLocked !== true) {
@@ -1093,11 +1104,15 @@ export function pairDipMm(gasRadiusMm: number, liquidRadiusMm: number, settings:
   return { dipMm: Math.ceil(Math.max(gasRadiusMm + liquidRadiusMm + Math.max(0, settings.defaultPipeGapMm), 2 * bendMm) / 5) * 5, bendMm };
 }
 
-/** The liquid of a side-by-side network dipped where it meets the gas, and the network no longer waiting for that. */
+/**
+ * The liquid of a side-by-side network dipped where it meets the gas, and the network no longer waiting for that. Laid
+ * on one level low (its lines' plans say `lifts`), nothing dips: its branches rose over the mains as they were made.
+ */
 export function settleSideBySide(elements: readonly HvacElement[], settings: PipeRoutingSettings, level: number): HvacElement[] {
   const radius = (service: Service) => Math.max(1, ...elements.filter(element => element.type === 'refrigerant-pipe')
     .map(element => resolveRefrigerantPipeSpec(element.properties)).filter(spec => spec.lineKind === service).map(spec => spec.outerDiameterMm / 2));
-  const dipped = withPairDips(elements, {
+  const lifts = elements.some(element => element.type === 'refrigerant-pipe' && record(element.properties.networkLevelPlan).lifts === true);
+  const dipped = lifts ? elements : withPairDips(elements, {
     corridorZ: level, ...pairDipMm(radius('gas'), radius('liquid'), settings), kitClearanceMm: settings.defaultBranchKitClearanceMm,
   });
   return dipped.map(element => {

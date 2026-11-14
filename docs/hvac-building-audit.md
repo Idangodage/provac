@@ -490,3 +490,35 @@ only the FDU224's 19.05 gas hard). Applied, three things the checks and a second
   over itself in plan (each line on its own level), so its plan spacing is no measure of it; the rule now leaves out a
   pair whose lines are at least half their spacing apart in height (`document-validation-adapter.ts`). Clashes are
   checked on their own.
+
+## One level, low in the void: Option 1 (14 November 2026)
+
+Phase 1 of the roadmap the user approved on 14 November (plan `C:\Users\idang\.claude\plans\modular-imagining-turtle.md`),
+the last arrangement of the 11 November programme: Route defaults "Auto route lays the pair: On one level, low in the
+void" (`pairArrangement: 'one-level-low'`). Two levels low stays the default.
+
+- **Where it runs** (`oneLevelLowCorridor`, autoRouteNetwork.ts): gas and liquid side by side just above the ceiling,
+  its clear space kept, to the next 5 mm (2465 mm under a 2400 ceiling), with room over it for the drains. Every
+  unit's two connections must stand far enough above it for a branch to rise over the mains (`oneLevelLift`: the
+  branch's insulated radius, the larger main's and the pair gap; two full bends where the line is hard copper), since
+  either line may be the one further from its unit.
+- **At each branch** (branchKitProposal.ts): the kit of the line further from the unit faces its own outer side
+  (`faceAway`). The pair's route is laid as before, to where that outlet would face the unit; then that line's last leg
+  is moved out to its kit's real outlet and the leg before it carried on over both mains (`liftedBranchTail`). It
+  rises right after the kit's straight to the unit's connection level (`branchLevelMm`, `branchLift`; plumb in hard
+  copper, a formed offset in soft) and runs level into the unit. The nearer line runs level from its kit and rises
+  into its unit. Nothing dips (`settleSideBySide` makes no dips for a network laid with `lifts`), no line comes down
+  again, and the pair's last leg along the run is long enough for the rise (`liftRoomMm`).
+- **Where it cannot**, Auto route says why and lays the pair on two levels low, else one level high: on the user's
+  building "the FDUM140's gas connection would stand 81 mm over the pair, less than the 94 mm its branch needs to rise
+  over the mains", so it gets the same two levels low as by default.
+- The checks: a branch lifted at its kit is not held to the side-by-side spacing (it crosses over to its kit's outer
+  side by design); its rise and level run are no up and down.
+
+Measured: six cassettes, everything ticked: one level at 2465, five branches lifted, 72.8 m (the same as two levels),
+53 bends, 14 risers, all six drains, no clash, nothing blocking, the checks clean, Auto route again keeps it; 17 s on
+the charger. The default answers are unchanged (golden master verified on cassettes-4, cassettes-6, building-put-right).
+
+Tests: oneLevelLow.test.ts (cassettes: one low level, lifted branches, nothing below the level, no branch coming down,
+no clash; a ducted unit too low: two levels and the reason), useVrfLiveValidation.test.ts (a lifted branch and the
+spacing rule).

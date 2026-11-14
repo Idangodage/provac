@@ -629,13 +629,20 @@ const DRAIN_WAY_HALF_MM = 450;
 /** A place that near a unit's refrigerant connection is the unit's own rise: the pipes are not kept from it (mm). */
 const UNIT_CONNECTION_KEEP_MM = 1200;
 
-/** The pair as Auto route laid it on two levels (low in the void): its pipes say so. */
-function laidOnTwoLevels(refrigerant: AutoRouteNetworkResult | null): boolean {
+/** How a pair laid low was laid, in words that open a sentence. */
+function laidAsked(refrigerant: AutoRouteNetworkResult | null): string {
+  const lifted = refrigerant?.elementsToAdd.some((element) => element.type === 'refrigerant-pipe'
+    && (element.properties.networkLevelPlan as { lifts?: unknown } | undefined)?.lifts === true);
+  return lifted ? 'On one level low in the void' : 'On two levels low in the void';
+}
+
+/** The pair as Auto route laid it low in the void, on two levels or on one (its branches lifted): its pipes say so. */
+function laidLowInVoid(refrigerant: AutoRouteNetworkResult | null): boolean {
   return Boolean(refrigerant?.elementsToAdd.some((element) => {
     if (element.type !== 'refrigerant-pipe') return false;
-    const plan = element.properties.networkLevelPlan as { arrangement?: unknown; gasElevationMm?: unknown; liquidElevationMm?: unknown } | undefined;
+    const plan = element.properties.networkLevelPlan as { arrangement?: unknown; gasElevationMm?: unknown; liquidElevationMm?: unknown; lifts?: unknown } | undefined;
     return plan?.arrangement === 'side-by-side' && typeof plan.gasElevationMm === 'number' && typeof plan.liquidElevationMm === 'number'
-      && Math.abs(plan.gasElevationMm - plan.liquidElevationMm) > 0.5;
+      && (Math.abs(plan.gasElevationMm - plan.liquidElevationMm) > 0.5 || plan.lifts === true);
   }));
 }
 
@@ -908,8 +915,9 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
   // it (or it would have to hop over them at more than the odd crossing), the same order is worked out with the pair
   // on one level high in the void, over the drains, and compared: clear, it is the answer, before any drainage-first
   // layout (whose pair, stacked, may lie below the ceiling).
-  if (wantsRefrigerant && condensate && refrigerant?.complete && options.refrigerant.settings.pairArrangement === 'two-levels'
-    && laidOnTwoLevels(refrigerant) && leading.condensate && (inTrouble(leading.result, leading.condensate)
+  const askedLow = options.refrigerant.settings.pairArrangement === 'two-levels' || options.refrigerant.settings.pairArrangement === 'one-level-low';
+  if (wantsRefrigerant && condensate && refrigerant?.complete && askedLow
+    && laidLowInVoid(refrigerant) && leading.condensate && (inTrouble(leading.result, leading.condensate)
       || leading.condensate.hopProposals.length > 2 * Math.ceil(refrigerant.connectedIndoorIds.length / UNITS_PER_ACCEPTED_HOP))) {
     options.onPartial?.({ ...leading.result, ...(orientation ? { orientation } : {}) });
     progress({ stage: 'The drains found no clear way past the low pair: comparing the pair high in the void, over them', completed: 0, total: 1, step: 'high-pair' });
@@ -937,7 +945,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
       const high = auditUnifiedCandidate(originalScene, {
         services, ducts, refrigerant: highRefrigerant, condensate: highDrains, clashes: [],
         issues: [...(ducts?.issues ?? []), ...highRefrigerant.issues, ...highDrains.issues,
-          'On two levels low in the void the pair lay across the drains, which fall through that height and found no clear way past it; so the pair runs on one level high in the void, over the drains, the liquid dipping under the gas at the branches.'],
+          `${laidAsked(refrigerant)} the pair lay across the drains, which fall through that height and found no clear way past it; so the pair runs on one level high in the void, over the drains, the liquid dipping under the gas at the branches.`],
       }, options);
       endWork(auditPiece);
       candidates.push({ key: 'refrigerant-first-high', result: high });

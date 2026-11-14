@@ -42,6 +42,7 @@ import {
   networkFieldConnectionLevel,
   planNetworkPipeLevels,
   replanNetworkPipeRisers,
+  riserBendExtentMm,
   type NetworkPipeLevelPlan,
 } from './networkPipeLevels';
 import { buildOrthogonalConnectionRouteCandidates, type OrthogonalConnectionRouteOptions } from './orthogonalConnectionRoute';
@@ -65,6 +66,7 @@ import {
 } from './refrigerantBranchKitModel';
 import { portLineSizes, resizedLine, ruledLineSize } from './refrigerantLineSizes';
 import {
+  DEFAULT_REFRIGERANT_PIPE_INSULATION_THICKNESS_MM,
   buildRefrigerantPipeElement,
   buildRefrigerantPipeElements,
   findNearestRefrigerantPipeBundleSegmentTarget,
@@ -169,6 +171,14 @@ export interface BranchKitProposal {
   connectionCopper?: 'hard';
   /** Its connection's lines on levels of their own (ProposeBranchKitOptions). */
   connectionLevelsMm?: { gas: number; liquid: number };
+  /**
+   * One level low (its level plan's `lifts`, Route defaults "Option 1"): the line whose kit is further from the unit.
+   * Its kit faces its own outer side; its branch leaves the kit along the run, rises right after the kit's straight to
+   * the unit's connection level, crosses over both mains and runs level to the unit. `virtualOutletPoint` is where its
+   * outlet would be facing the unit (on the other main's lane): the pair's route is laid to it, then this line's last
+   * leg is moved out to the real outlet (liftedBranchTail).
+   */
+  lift?: { line: 'gas' | 'liquid'; virtualOutletPoint: Point2D };
 }
 
 export interface ProposeBranchKitOptions {
@@ -324,6 +334,8 @@ interface PlaceKitParams {
   flip: boolean;
   /** Direction from the tee station toward the outdoor-unit side of the run. */
   upstreamDirection?: Point2D | null;
+  /** The branch outlet on the side away from `faceToward` (one level low: the kit further from the unit). */
+  faceAway?: boolean;
 }
 
 /**
@@ -405,7 +417,7 @@ function placeKitOnLineSegment(params: PlaceKitParams): BranchKitGhost | null {
   const compareBranchSide = (
     left: (typeof evaluated)[number],
     right: (typeof evaluated)[number],
-  ) => left.faceScore - right.faceScore || left.rollDeg - right.rollDeg;
+  ) => (params.faceAway ? right.faceScore - left.faceScore : left.faceScore - right.faceScore) || left.rollDeg - right.rollDeg;
   let chosen: (typeof evaluated)[number];
   if (params.upstreamDirection) {
     evaluated.sort((left, right) => {
@@ -1323,6 +1335,10 @@ function proposeBranchKitAtStation(
   const coordinatedNudge = Math.abs(coordinatedScalar - desiredScalar) > 1;
   gasSegment = segmentAtScalar(gasSegment, coordinatedScalar, runDirection);
   liquidSegment = segmentAtScalar(liquidSegment, coordinatedScalar, runDirection);
+  // One level low (Route defaults "Option 1", the network's levels laid so): the kit of the line further from the unit
+  // faces its own outer side, its branch to be lifted over both mains (liftedBranchTail); nothing dips.
+  const liftLine: 'gas' | 'liquid' | null = levelPlan.lifts === true && Math.abs(levelPlan.gasElevationMm - levelPlan.liquidElevationMm) <= 0.5
+    ? (distance(gasStationPoint, faceToward) > distance(liquidStationPoint, faceToward) ? 'gas' : 'liquid') : null;
   const gasGhost = placeKitOnLineSegment({
     lineKind: 'gas',
     segment: gasSegment,
@@ -1330,6 +1346,7 @@ function proposeBranchKitAtStation(
     clearanceMm,
     flip,
     upstreamDirection,
+    faceAway: liftLine === 'gas',
   });
   const liquidGhost = placeKitOnLineSegment({
     lineKind: 'liquid',
@@ -1338,7 +1355,15 @@ function proposeBranchKitAtStation(
     clearanceMm,
     flip,
     upstreamDirection,
+    faceAway: liftLine === 'liquid',
   });
+  // (Where that outlet would be facing the unit: its outlet mirrored across its kit's run.)
+  const lift = liftLine && gasGhost && liquidGhost ? (() => {
+    const far = liftLine === 'gas' ? gasGhost : liquidGhost;
+    const across = { x: -runDirection.y, y: runDirection.x };
+    const side = dot(subtract(far.branchOutletPoint, far.stationPoint), across);
+    return { line: liftLine, virtualOutletPoint: subtract(far.branchOutletPoint, scale(across, 2 * side)) };
+  })() : null;
 
   const violations: string[] = [];
   let validity: BranchKitProposalValidity = 'valid';
@@ -1398,6 +1423,7 @@ function proposeBranchKitAtStation(
       ? { bendRadiusFactor: options.bendRadiusFactor } : {}),
     ...(options?.connectionCopper === 'hard' ? { connectionCopper: 'hard' as const } : {}),
     ...(options?.connectionLevelsMm ? { connectionLevelsMm: { ...options.connectionLevelsMm } } : {}),
+    ...(lift ? { lift } : {}),
     validity,
     violations,
     score,
@@ -1938,8 +1964,8 @@ export function getBranchKitApproachRouteOptions(
   startBundle: RefrigerantPipeBundleConnection,
   settingsOverride?: PipeRoutingSettings,
 ): OrthogonalConnectionRouteOptions {
-  const gasOutlet = proposal.gasGhost.branchOutletPoint;
-  const liquidOutlet = proposal.liquidGhost.branchOutletPoint;
+  const gasOutlet = proposal.lift?.line === 'gas' ? proposal.lift.virtualOutletPoint : proposal.gasGhost.branchOutletPoint;
+  const liquidOutlet = proposal.lift?.line === 'liquid' ? proposal.lift.virtualOutletPoint : proposal.liquidGhost.branchOutletPoint;
   const settings = settingsOverride ?? proposal.levelPlan?.settings ?? getActivePipeRoutingSettings();
   const physicalRadius = Math.max(proposal.target.gasOuterDiameterMm, proposal.target.liquidOuterDiameterMm,
     startBundle.gasOuterDiameterMm ?? 0, startBundle.liquidOuterDiameterMm ?? 0) * Math.max(1, settings.bendRadiusFactor, proposal.bendRadiusFactor ?? 0);
@@ -1957,7 +1983,9 @@ export function getBranchKitApproachRouteOptions(
   const startStraight = startBundle.connectionKind === 'unit-port'
     ? getUnitPortApproachStraightMm(startBundle, approachSpacing, physicalRadius, settings.minimumPortStubMm)
     : settings.defaultBranchKitClearanceMm;
-  const endStraight = settings.defaultBranchKitClearanceMm;
+  // (One level low: the lifted line rises after the kit's straight, before the pair turns over the mains: room there
+  // for its rise, plumb or formed, and its bends.)
+  const endStraight = settings.defaultBranchKitClearanceMm + (proposal.lift ? liftRoomMm(proposal, startBundle, settings) : 0);
   const outletDirection = normalize(
     add(proposal.gasGhost.branchOutletDirection, proposal.liquidGhost.branchOutletDirection),
   );
@@ -2000,6 +2028,49 @@ function buildBranchConnectionRouteCandidates(
   return buildOrthogonalConnectionRouteCandidates(options);
 }
 
+/**
+ * One level low: the run a lifted line takes, after its kit's straight and before it turns over the mains, to rise to
+ * its unit's connection level (mm): the rise itself (a formed offset at 45 degrees takes about as much run) and two
+ * bends' room (a plumb step's elbows, a formed offset's tangents).
+ */
+function liftRoomMm(proposal: BranchKitProposal, startBundle: RefrigerantPipeBundleConnection, settings: PipeRoutingSettings): number {
+  if (!proposal.lift) return 0;
+  const gas = proposal.lift.line === 'gas';
+  const pipe = (gas ? startBundle.gasOuterDiameterMm : startBundle.liquidOuterDiameterMm) ?? (gas ? 15.875 : 9.525);
+  const rise = (gas ? startBundle.gasElevationMm : startBundle.liquidElevationMm) - (gas ? proposal.target.gasElevationMm : proposal.target.liquidElevationMm);
+  return Math.max(0, rise) + 2 * riserBendExtentMm(pipe / 2 + DEFAULT_REFRIGERANT_PIPE_INSULATION_THICKNESS_MM, settings, pipe) + 1;
+}
+
+/**
+ * One level low: a lifted line's route moved out to its kit's real outlet (its kit facing its own outer side). The
+ * line was laid with the pair to where the outlet would face the unit; its last leg (along the run, into the outlet) and
+ * the bend before it are moved by `shift`, across the run, and the leg before them, which comes across the run towards
+ * the mains, is carried on over them by as much. Null where that leg does not come across the run that way (the pair
+ * arrives along the run): there the line cannot be lifted so.
+ */
+export function liftedBranchTail(points: readonly Point2D[], shift: Point2D, runDirection: Point2D): Point2D[] | null {
+  if (points.length < 3) return null;
+  const across = lengthOf(shift);
+  if (across < 1e-6) return [...points];
+  const along = normalize(runDirection);
+  const out = scale(shift, 1 / across);
+  const parallel = (a: Point2D, b: Point2D, direction: Point2D) => {
+    const step = subtract(b, a); const length = lengthOf(step);
+    return length > 1e-6 && Math.abs(step.x * direction.y - step.y * direction.x) / length < 1e-3;
+  };
+  // The last leg: the points from the end back while each step runs along the run.
+  let lastLeg = points.length - 1;
+  while (lastLeg > 0 && parallel(points[lastLeg - 1]!, points[lastLeg]!, along)) lastLeg -= 1;
+  if (lastLeg === points.length - 1) return null;
+  // The bend before it, back to where the route still runs straight across the run.
+  let bendStart = lastLeg;
+  while (bendStart > 0 && !parallel(points[bendStart - 1]!, points[bendStart]!, out)) bendStart -= 1;
+  if (bendStart === 0) return null;
+  const incoming = subtract(points[bendStart]!, points[bendStart - 1]!);
+  if (dot(incoming, out) <= 0) return null;
+  return dedupeConsecutive([...points.slice(0, bendStart + 1), ...points.slice(bendStart).map((point) => add(point, shift))]);
+}
+
 function buildBranchKitConnectionElements(
   proposal: BranchKitProposal,
   startBundle: RefrigerantPipeBundleConnection,
@@ -2010,8 +2081,11 @@ function buildBranchKitConnectionElements(
 ): HvacElement[] {
   const routeClass =
     startBundle.connectionKind === 'unit-port' ? 'indoor-connection' : 'sub-branch';
-  const gasOutlet = proposal.gasGhost.branchOutletPoint;
-  const liquidOutlet = proposal.liquidGhost.branchOutletPoint;
+  // (One level low, only to an indoor unit: the lifted line laid with the pair to where its outlet would face the unit.)
+  const lift = routeClass === 'indoor-connection' ? proposal.lift : undefined;
+  if (proposal.lift && !lift) return [];
+  const gasOutlet = lift?.line === 'gas' ? lift.virtualOutletPoint : proposal.gasGhost.branchOutletPoint;
+  const liquidOutlet = lift?.line === 'liquid' ? lift.virtualOutletPoint : proposal.liquidGhost.branchOutletPoint;
   const centerline = proposal.connectionRoute
     ?? buildBranchConnectionRouteCandidates(proposal, startBundle, authoredRoute)[0];
   if (!centerline) return [];
@@ -2101,7 +2175,27 @@ function buildBranchKitConnectionElements(
   // knew its outdoor units makes none soft.)
   const plan = proposal.levelPlan;
   const outdoor = new Set(plan.outdoorUnitIds ?? []);
-  const made = connElements.map((element) => withSoftCopper(element, proposal.connectionCopper !== 'hard'
+  // One level low: the lifted line's last leg moved out to its kit's real outlet, the leg before it carried on over both
+  // mains; it rises right after the kit's straight to its unit's connection level and runs level to the unit.
+  const lifted = lift ? connElements.map((element) => {
+    if (element.properties.lineKind !== lift.line) return element;
+    const realOutlet = lift.line === 'gas' ? proposal.gasGhost.branchOutletPoint : proposal.liquidGhost.branchOutletPoint;
+    const points = liftedBranchTail(readRoutePoints(element), subtract(realOutlet, lift.virtualOutletPoint), proposal.runDirection);
+    if (!points) return null;
+    const terminal = lift.line === 'gas' ? gasBranchConnection : liquidBranchConnection;
+    const portLevel = lift.line === 'gas' ? startBundle.gasElevationMm : startBundle.liquidElevationMm;
+    const shift = subtract(realOutlet, lift.virtualOutletPoint);
+    const end = (element.properties.endConnection ?? {}) as Record<string, unknown>;
+    const start = (element.properties.startConnection ?? {}) as Record<string, unknown>;
+    const atKitEnd = end.sourceElementId === terminal.sourceElementId;
+    const guide = Array.isArray(element.properties.authoredCenterlineRoute) ? element.properties.authoredCenterlineRoute as Point2D[] : null;
+    return { ...element, properties: { ...element.properties, routePoints: points,
+      ...(guide ? { authoredCenterlineRoute: liftedBranchTail(guide, shift, proposal.runDirection) ?? guide } : {}),
+      ...(atKitEnd ? { endConnection: { ...end, portPoint: { ...realOutlet } } } : { startConnection: { ...start, portPoint: { ...realOutlet } } }),
+      branchLevelMm: portLevel, branchKitStepMm: Math.max(0, plan.settings.defaultBranchKitClearanceMm), branchLift: true } } as HvacElement;
+  }) : connElements;
+  if (lifted.some((element) => element === null)) return [];
+  const made = (lifted as HvacElement[]).map((element) => withSoftCopper(element, proposal.connectionCopper !== 'hard'
     && plan.outdoorUnitIds !== undefined && isSoftCopperBranch(element, outdoor, plan.settings)))
     // (On levels of their own: each line laid at its level, applyNetworkPipeLevels reading `branchLevelMm`.)
     .map((element) => (proposal.connectionLevelsMm ? { ...element, properties: { ...element.properties,

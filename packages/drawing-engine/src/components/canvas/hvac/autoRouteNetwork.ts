@@ -502,7 +502,7 @@ export function supportedIncumbentGeometry(members: HvacElement[], scene: HvacEl
   }
   return members.every(element => element.type === 'refrigerant-pipe' || element.type === 'refrigerant-branch-kit');
 }
-/** How a network's pair is laid, as its pipes' level plans say: on one level, on two levels (their gap), stacked. */
+/** How a network's pair is laid, as its pipes' level plans say: on one level (low, its branches lifted, or high), on two levels (their gap), stacked. */
 function pairLayout(elements: readonly HvacElement[]): { kind: string; gapMm: number } {
   const kinds = new Set<string>();
   let gapMm = 0;
@@ -511,7 +511,7 @@ function pairLayout(elements: readonly HvacElement[]): { kind: string; gapMm: nu
     const plan = record(element.properties.networkLevelPlan);
     if (typeof plan.gasElevationMm !== 'number' || typeof plan.liquidElevationMm !== 'number') { kinds.add('unplanned'); continue; }
     const apart = Math.abs(plan.gasElevationMm - plan.liquidElevationMm);
-    kinds.add(plan.arrangement === 'side-by-side' ? (apart < 0.5 ? 'one-level' : 'two-levels') : 'stacked');
+    kinds.add(plan.arrangement === 'side-by-side' ? (apart < 0.5 ? (plan.lifts === true ? 'one-level-low' : 'one-level') : 'two-levels') : 'stacked');
     gapMm = Math.max(gapMm, apart);
   }
   return { kind: kinds.size === 1 ? [...kinds][0]! : kinds.size ? 'mixed' : 'none', gapMm };
@@ -778,6 +778,61 @@ function twoLevelCorridor(baseline: HvacElement[], system: System, indoors: read
     .filter(solid => solid.mark !== 'equipment casing')
     .map(solid => ({ minX: solid.bounds.minX, minY: solid.bounds.minY, maxX: solid.bounds.maxX, maxY: solid.bounds.maxY }));
   return { gas: best.gas, liquid: best.liquid, tall, soft };
+}
+/**
+ * How far over a pair laid on one level low a unit's connection must stand, line by line (mm): the branch of the line
+ * further from the unit rises right after its kit's straight to the unit's connection level, over the other main and
+ * its own (its insulated radius, the larger main's and the pair's gap); in hard copper that rise takes two full bends.
+ * Either line may be the one further from its unit (which side of the mains the unit lies), so both must have it.
+ */
+function oneLevelLift(unit: Unit, line: 'gas' | 'liquid', mainRadius: { gas: number; liquid: number }, settings: PipeRoutingSettings): number {
+  const pipe = (line === 'gas' ? unit.port.gasOuterDiameterMm : unit.port.liquidOuterDiameterMm) ?? (line === 'gas' ? 15.875 : 9.525);
+  const radius = (pipe + 50.8) / 2;
+  const over = radius + Math.max(mainRadius.gas, mainRadius.liquid) + Math.max(0, settings.defaultPipeGapMm);
+  const soft = settings.softCopperBranches && softCopperSize(pipe, settings);
+  return Math.max(over, soft ? 0 : 2 * riserBendExtentMm(radius, settings, pipe) + 1);
+}
+/**
+ * Where a pair laid on one level low in the void runs (pairArrangement 'one-level-low', Route defaults "Option 1"): gas
+ * and liquid side by side just above the ceiling (its clear space kept), to the next 5 mm, with room over it for the
+ * drains (DRAIN_PASS_OVER_MM) and every unit's connections far enough above it for its branch to rise over the mains
+ * and keep rising (oneLevelLift): no line comes down again. With the outdoor unit's connection above the main no unit's
+ * gas connection may be above it too (the gas between them a low pocket). What stands in its band is gone round: its
+ * plan box comes back with the level. Else why not, in words.
+ */
+function oneLevelLowCorridor(baseline: HvacElement[], system: System, indoors: readonly Unit[], settings: PipeRoutingSettings):
+  { level: number; tall: OrthogonalRouteObstacle[]; soft: boolean } | { reason: string } {
+  if (!indoors.length) return { reason: 'no indoor unit to reach' };
+  const ports = [system.outdoor.port, ...indoors.map(unit => unit.port)];
+  const mainRadius = { gas: (Math.max(...ports.map(port => port.gasOuterDiameterMm ?? 15.875)) + 50.8) / 2,
+    liquid: (Math.max(...ports.map(port => port.liquidOuterDiameterMm ?? 9.525)) + 50.8) / 2 };
+  const radius = Math.max(mainRadius.gas, mainRadius.liquid);
+  const clear = Math.max(0, settings.defaultPipeGapMm);
+  const ceiling = getActiveRoutingBuilding()?.voidBottomMm ?? buildingCeiling(baseline).ceilingMm;
+  const level = Math.ceil((ceiling + radius + clear) / 5) * 5;
+  if (level + radius > settings.ceilingLimitMm - DRAIN_PASS_OVER_MM + 1e-6) return { reason: 'the void leaves no room over a low pair for the drains' };
+  if (system.outdoor.port.gasElevationMm > level + 0.5 && indoors.some(unit => unit.port.gasElevationMm > level + 0.5)) {
+    return { reason: 'a low gas main would leave a pocket between the outdoor unit\'s connection and the units\'' };
+  }
+  const short = indoors.flatMap(unit => (['gas', 'liquid'] as const).flatMap((line) => {
+    const port = line === 'gas' ? unit.port.gasElevationMm : unit.port.liquidElevationMm;
+    const need = oneLevelLift(unit, line, mainRadius, settings);
+    return port - level >= need - 1e-6 ? [] : [`${unit.element.label || unit.element.id}'s ${line} connection would stand ${Math.round(port - level)} mm over the pair, less than the ${Math.round(need)} mm its branch needs to rise over the mains`];
+  }));
+  if (short.length) return { reason: `at ${Math.round(level)} mm, ${short.slice(0, 2).join('; ')}${short.length > 2 ? `; ${short.length - 2} more` : ''}` };
+  // (A rise only soft copper makes, too short for two full bends: the network is grown with its branches soft.)
+  const hardSettings = { ...settings, softCopperBranches: false };
+  const soft = indoors.some(unit => (['gas', 'liquid'] as const).some((line) => {
+    const port = line === 'gas' ? unit.port.gasElevationMm : unit.port.liquidElevationMm;
+    return port - level < oneLevelLift(unit, line, mainRadius, hardSettings) - 1e-6;
+  }));
+  const low = level - radius - clear;
+  const high = level + radius + clear;
+  const tall = solidBoxesInScene(baseline, getActiveDuctSettings())
+    .filter(solid => solid.bounds.maxZ > low + 1e-6 && solid.bounds.minZ < high - 1e-6)
+    .filter(solid => solid.mark !== 'equipment casing')
+    .map(solid => ({ minX: solid.bounds.minX, minY: solid.bounds.minY, maxX: solid.bounds.maxX, maxY: solid.bounds.maxY }));
+  return { level, tall, soft };
 }
 /**
  * Where a side-by-side pair runs: in the void, over what it can clear, under the soffit. Low enough for no more
@@ -1113,7 +1168,7 @@ export interface GrowNetworkTask {
    * The main's levels: side by side (on one level, or `sideBySide` on two levels, their own gap apart), or under the ducts
    * (corridorUnder, see planNetwork); otherwise chosen from the units'.
    */
-  corridor?: { gas: number; liquid: number; sideBySide?: boolean; soft?: boolean };
+  corridor?: { gas: number; liquid: number; sideBySide?: boolean; soft?: boolean; lifts?: boolean };
 }
 
 /** What a start grew (null: nothing feasible): the elements it added in scene order, and what its search rejected. */
@@ -1270,22 +1325,27 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
       // First the pair as asked: on two levels low in the void, going round what stands in its band; or on one level
       // high in the void, going round what is too tall to pass over. (Stacked: the levels searched from the units'.)
       const asked = options.settings.pairArrangement;
-      const lowSearch = asked === 'two-levels' ? twoLevelCorridor(baseline, system, ordered, options.settings) : null;
+      // (One level low asked: where it cannot reach every unit, the other low arrangement, two levels, is tried next.)
+      const oneLowSearch = asked === 'one-level-low' ? oneLevelLowCorridor(baseline, system, ordered, options.settings) : null;
+      const oneLow = oneLowSearch && !('reason' in oneLowSearch) ? oneLowSearch : null;
+      const lowSearch = asked === 'two-levels' || (asked === 'one-level-low' && !oneLow) ? twoLevelCorridor(baseline, system, ordered, options.settings) : null;
       const low = lowSearch && !('reason' in lowSearch) ? lowSearch : null;
       // (Levels only soft branches reach: grown with its branches soft, as the Route defaults have them. A unit the low
       // levels cannot reach has its branch on the level one level high would run at, off its kit: branchOwnLevelMm.)
       const highLevel = low ? sideBySideCorridor(baseline, system, ordered, options.settings) : null;
       const lowOptions = { ...(low?.soft ? { ...grownOptions, settings: options.settings } : startOptions),
         ...(highLevel ? { branchOwnLevelMm: highLevel.level } : {}) };
-      // (No two levels low in this void: on one level high in it, as when that is asked for.)
-      const level = asked === 'one-level-high' || (asked === 'two-levels' && !low) ? sideBySideCorridor(baseline, system, ordered, options.settings) : null;
-      const flat = low ? { gas: low.gas, liquid: low.liquid, tall: low.tall }
+      // (No low pair in this void: on one level high in it, as when that is asked for.)
+      const level = asked === 'one-level-high' || ((asked === 'two-levels' || asked === 'one-level-low') && !oneLow && !low)
+        ? sideBySideCorridor(baseline, system, ordered, options.settings) : null;
+      const flat = oneLow ? { gas: oneLow.level, liquid: oneLow.level, tall: oneLow.tall }
+        : low ? { gas: low.gas, liquid: low.liquid, tall: low.tall }
         : level ? { gas: level.level, liquid: level.level, tall: level.tall } : null;
       const withTall = (tall: OrthogonalRouteObstacle[], base = startOptions) => (tall.length ? { ...base, obstacles: [...(base.obstacles ?? []), ...tall] } : base);
-      const flatOptions = withTall(flat?.tall ?? [], low ? lowOptions : startOptions);
+      const flatOptions = withTall(flat?.tall ?? [], low ? lowOptions : oneLow?.soft ? { ...grownOptions, settings: options.settings } : startOptions);
       const firstTask = (seed: Unit, seedIndex: number, nearestFirst: boolean) => (flat
         ? startTask(seed, seedIndex, nearestFirst, { gas: flat.gas, liquid: flat.liquid, ...(low ? { sideBySide: true } : {}),
-          ...(low?.soft ? { soft: true } : {}) }, flatOptions)
+          ...(low?.soft || oneLow?.soft ? { soft: true } : {}), ...(oneLow ? { lifts: true } : {}) }, flatOptions)
         : startTask(seed, seedIndex, nearestFirst));
       const runner = activeTaskRunner();
       // The progress bar's pieces: the first round of starts, and the rounds that run only when a unit is left out.
@@ -1295,7 +1355,8 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
       const pieces = {
         first: declareWork('first', 'ref-round', roundFeatures(seeds.length)),
         leftOut: spareStarts > 0 ? declareWork('left-out', 'ref-round', roundFeatures(spareStarts), { maybe: true }) : null,
-        high: low ? declareWork('high', 'ref-round', roundFeatures(seeds.length), { maybe: true }) : null,
+        twoLow: oneLow ? declareWork('two-low', 'ref-round', roundFeatures(seeds.length), { maybe: true }) : null,
+        high: low || oneLow ? declareWork('high', 'ref-round', roundFeatures(seeds.length), { maybe: true }) : null,
         stacked: flat ? declareWork('stacked', 'ref-round', roundFeatures(seeds.length), { maybe: true }) : null,
         stackedLeftOut: flat && spareStarts > 0 ? declareWork('stacked-left-out', 'ref-round', roundFeatures(spareStarts), { maybe: true }) : null,
         under: declareWork('under', 'ref-round', roundFeatures(Math.min(2, ordered.length)), { maybe: true }),
@@ -1351,10 +1412,25 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
         if (grown.network && better(grown.network, best)) best = grown.network;
       }
       if (pieces.leftOut && leftOut.length) endWork(pieces.leftOut);
-      // On two levels low in the void a unit still left out (what stands in the pair's band leaves it no way round):
-      // the pair on one level high in the void instead, over what stands below (the same starts).
+      // On one level low a unit still left out: the pair on two levels low in the void instead (the same starts).
+      const oneLowReached = best;
+      const twoLow = oneLow && ordered.some(unit => !oneLowReached?.connected.includes(unit.element.id))
+        ? twoLevelCorridor(baseline, system, ordered, options.settings) : null;
+      if (twoLow && !('reason' in twoLow)) {
+        if (pieces.twoLow) beginWork(pieces.twoLow);
+        const twoOptions = withTall(twoLow.tall, twoLow.soft ? { ...grownOptions, settings: options.settings } : startOptions);
+        for (const grown of await runner.all(seeds.map((seed, seedIndex) => startTask(seed, seeds.length + 16 + seedIndex, seedIndex % 2 === 1,
+          { gas: twoLow.gas, liquid: twoLow.liquid, sideBySide: true, ...(twoLow.soft ? { soft: true } : {}) }, twoOptions)),
+        reporter(seeds.length, 'the pair on two levels, low in the void', pieces.twoLow))) {
+          mergeSearchStats(searchStats, grown.stats);
+          if (grown.network && better(grown.network, best)) best = grown.network;
+        }
+        if (pieces.twoLow) endWork(pieces.twoLow);
+      } else if (pieces.twoLow) skipWork(pieces.twoLow);
+      // Low in the void a unit still left out (what stands in the pair's band leaves it no way round): the pair on one
+      // level high in the void instead, over what stands below (the same starts).
       const lowReached = best;
-      if (low && ordered.some(unit => !lowReached?.connected.includes(unit.element.id))) {
+      if ((low || oneLow) && ordered.some(unit => !lowReached?.connected.includes(unit.element.id))) {
         if (pieces.high) beginWork(pieces.high);
         const corridor = sideBySideCorridor(baseline, system, ordered, options.settings);
         for (const grown of await runner.all(seeds.map((seed, seedIndex) => startTask(seed, seeds.length + 12 + seedIndex, seedIndex % 2 === 1,
@@ -1417,13 +1493,24 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
         const stacked = arrangements.has('liquid-above') ? 'liquid over gas' : 'gas over liquid';
         issues.push(asked === 'two-levels'
           ? `${systemLabel}: neither on two levels low in the void nor on one level high in it could the pair reach every unit, so its levels are taken from the units' alone, ${stacked}.`
-          : `${systemLabel}: side by side the pair could not reach every unit, so it is stacked, ${stacked}.`);
+          : asked === 'one-level-low'
+            ? `${systemLabel}: neither low in the void (on one level or two) nor on one level high in it could the pair reach every unit, so its levels are taken from the units' alone, ${stacked}.`
+            : `${systemLabel}: side by side the pair could not reach every unit, so it is stacked, ${stacked}.`);
       } else if (asked === 'two-levels' && best) {
         const plan = record(best.generated.find(element => element.type === 'refrigerant-pipe')?.properties.networkLevelPlan);
         if (typeof plan.gasElevationMm === 'number' && typeof plan.liquidElevationMm === 'number' && Math.abs(plan.gasElevationMm - plan.liquidElevationMm) < 0.5) {
           issues.push(low
             ? `${systemLabel}: on two levels low in the void the pair could not reach every unit (what stands in its way leaves no way round), so it runs on one level high in the void, the liquid dipping under the gas at the branches.`
             : `${systemLabel}: no two levels low in the void suit every unit (${lowSearch && 'reason' in lowSearch ? lowSearch.reason : 'none was searched'}), so the pair runs on one level high in the void, the liquid dipping under the gas at the branches.`);
+        }
+      } else if (asked === 'one-level-low' && best) {
+        // (One level low asked and not laid so: which arrangement it fell back to, and why.)
+        const plan = record(best.generated.find(element => element.type === 'refrigerant-pipe')?.properties.networkLevelPlan);
+        if (plan.lifts !== true && typeof plan.gasElevationMm === 'number' && typeof plan.liquidElevationMm === 'number') {
+          const why = oneLowSearch && 'reason' in oneLowSearch ? oneLowSearch.reason : 'what stands in its way leaves no way round';
+          const now = Math.abs(plan.gasElevationMm - plan.liquidElevationMm) < 0.5
+            ? 'on one level high in the void, the liquid dipping under the gas at the branches' : 'on two levels low in the void';
+          issues.push(`${systemLabel}: on one level low in the void the pair could not reach every unit (${why}), so it runs ${now}.`);
         }
       }
       const previousIndoorIds = new Set([...existingCircuit.indoorIds,

@@ -159,6 +159,21 @@ describe('validateHvacElementsAsVrf', () => {
     expect(validateHvacElementsAsVrf(pair).issues.map((issue) => issue.code)).toContain('pipe-pair-separation');
   });
 
+  it('does not hold a branch lifted at its kit (one level low) to the side-by-side spacing', () => {
+    const pair = buildRefrigerantPipeElements(
+      [{ x: 0, y: 0 }, { x: 3000, y: 0 }, { x: 3000, y: 2000 }],
+      { bundleId: 'bundle-1' },
+    ).map((partial, index) => ({ id: `pair-pipe-${index}`, ...partial })) as HvacElement[];
+    const liquid = pair.find((element) => element.properties.lineKind === 'liquid')!;
+    liquid.properties = {
+      ...liquid.properties,
+      routePoints: (liquid.properties.routePoints as Point2D[]).map((point) => ({ x: point.x + 80, y: point.y + 80 })),
+    };
+    expect(validateHvacElementsAsVrf(pair).issues.map((issue) => issue.code)).toContain('pipe-pair-separation');
+    liquid.properties = { ...liquid.properties, branchLift: true };
+    expect(validateHvacElementsAsVrf(pair).issues.map((issue) => issue.code)).not.toContain('pipe-pair-separation');
+  });
+
   it('flags PORT_STUB when a route leaves a unit port perpendicular to its normal', () => {
     const unit = outdoorUnit('odu-1');
     const target = getRefrigerantPipeBundleSnapTargets([unit])

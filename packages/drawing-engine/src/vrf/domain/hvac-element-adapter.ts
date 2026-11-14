@@ -874,6 +874,8 @@ function addPipes(
           : undefined,
         ...(descriptor.drainCrossingCount ? { drainCrossingCount: descriptor.drainCrossingCount } : {}),
         ...(descriptor.ownLevelRiseCount ? { ownLevelRiseCount: descriptor.ownLevelRiseCount } : {}),
+        // (One level low: a branch lifted at its kit leaves its partner there, crossing over the mains to its kit's outer side.)
+        ...(descriptor.element.properties.branchLift === true ? { branchLift: true } : {}),
         flowDirectionValid: descriptor.element.properties.flowDirectionValid,
       }),
     };

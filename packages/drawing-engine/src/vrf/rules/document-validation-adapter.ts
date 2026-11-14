@@ -774,7 +774,10 @@ function toValidationPair(
   if (!pair || !gasRunId || !liquidRunId) return null;
   const gasDirection = runDirection(document, gasRunId);
   const liquidDirection = runDirection(document, liquidRunId);
-  const measured = pair.separationMm > 0
+  // (One level low: a branch lifted at its kit crosses over the mains to its kit's outer side and leaves its partner
+  // there, as laid: no side-by-side spacing to keep.)
+  const lifted = [gasRunId, liquidRunId].some((id) => jsonBoolean(document.pipeRuns[id]?.metadata, 'branchLift') === true);
+  const measured = pair.separationMm > 0 && !lifted
     ? measuredPairSeparationMm(
         runPlanPoints(document, gasRunId),
         runPlanPoints(document, liquidRunId),

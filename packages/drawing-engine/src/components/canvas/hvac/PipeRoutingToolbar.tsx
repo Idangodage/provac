@@ -7,7 +7,7 @@ import type { ManufacturerRuleProfile } from '../../../vrf/rules';
 import { fromMillimeters, getUnitLabel, toMillimeters, type LinearUnit } from '../scale';
 
 import { AutoRouteAction } from './AutoRouteAction';
-import type { PipeRoutingSettings } from './pipeRoutingSettings';
+import type { PairArrangement, PipeRoutingSettings } from './pipeRoutingSettings';
 import type { RefrigerantPipeAngleMode, RefrigerantPipeLineMode, RefrigerantPipeMaterial } from './refrigerantPipePairModel';
 
 interface PipeRoutingToolbarProps {
@@ -187,9 +187,10 @@ export function PipeRoutingToolbar(props: PipeRoutingToolbarProps) {
           <label className="flex items-center justify-between gap-4 text-xs text-slate-600">
             Auto route lays the pair
             <select aria-label="Pair arrangement" value={settings.pairArrangement}
-              onChange={event => setSettings({ pairArrangement: event.target.value as 'two-levels' | 'one-level-high' | 'stacked' })}
+              onChange={event => setSettings({ pairArrangement: event.target.value as PairArrangement })}
               className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-slate-800">
               <option value="two-levels">On two levels, low in the void</option>
+              <option value="one-level-low">On one level, low in the void</option>
               <option value="one-level-high">On one level, high in the void</option>
               <option value="stacked">Stacked, from the units' levels</option>
             </select>
