@@ -83,6 +83,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   CD_ENVELOPE: C('Drain below the ceiling'),
   CD_FALL_MIN: C('Drain fall too shallow'),
   CD_JOIN_FROM_TOP: C('Branch joins below the main’s crown'),
+  CD_FITTING_GAP: C('Drain fittings too close for a pipe'),
   CD_OPEN_END: C('Drain ends open'),
   CD_PUMP_LIFT: C('Lift beyond the pump’s head'),
   CD_RUN_LENGTH: C('Long horizontal drain'),

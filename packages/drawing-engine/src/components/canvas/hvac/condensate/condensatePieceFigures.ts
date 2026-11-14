@@ -76,7 +76,7 @@ export interface CondensatePieceFigures {
   lift: { liftMm: number; pumpHeadMm: number; unitLabel: string; status: FigureStatus } | null;
   connection: { unitLabel: string; pumped: boolean; hoseMm: number; trapDepthMm: number | null } | null;
   bend: { angleDeg: number; elbow: string | null } | null;
-  end: { kind: 'wye' | 'through' | 'drop'; into: string } | null;
+  end: { kind: 'wye' | 'tee' | 'through' | 'drop'; into: string } | null;
   fitting: { label: string; note: string | null } | null;
   termination: { kind: CondensateTerminationKind; gullyLabel: string; trap: CondensateTerminalTrap; airBreakMm: number; inletLevelMm: number; dropMm: number } | null;
   crossings: Array<{ relation: CondensateCrossing['relation']; serviceIds: string[]; gapMm: number }>;
@@ -277,7 +277,8 @@ export function condensatePieceFigures(
       const gully = next.drainEnd?.gullyId ? scene.find((candidate) => candidate.id === next.drainEnd!.gullyId) : undefined;
       end = { kind: 'drop', into: gully ? gully.label || gully.id : 'the termination' };
     } else {
-      end = { kind: piece.fittings.some((fitting) => fitting.kind === 'wye') ? 'wye' : 'through', into: next ? `CD ${next.nominalSize} ${next.segmentRole === 'unit-branch' ? 'branch' : 'main'}` : 'the main' };
+      end = { kind: piece.fittings.some((fitting) => fitting.kind === 'tee') ? 'tee' : piece.fittings.some((fitting) => fitting.kind === 'wye') ? 'wye' : 'through',
+        into: next ? `CD ${next.nominalSize} ${next.segmentRole === 'unit-branch' ? 'branch' : 'main'}` : 'the main' };
     }
   }
   const fitting = piece.kind === 'eye' || piece.kind === 'vent' || piece.kind === 'sleeve'

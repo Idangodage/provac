@@ -26,7 +26,8 @@ function cassette(id: string, x: number, y: number): HvacElement {
   };
 }
 
-const settings = resolveCondensateSettings({ soffitMm: 3400 });
+// (Wyes and long bends: the pieces of a branch diving into its main at 45 degrees; standard fittings in condensateStandardFittings.test.ts.)
+const settings = resolveCondensateSettings({ soffitMm: 3400, fittingSet: 'wyes' });
 
 /** Three pumped cassettes draining to a floor gully: two branches into one main, a third main, the drop. */
 function network(): HvacElement[] {

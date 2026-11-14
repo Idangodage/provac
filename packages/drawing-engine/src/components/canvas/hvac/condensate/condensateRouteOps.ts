@@ -11,7 +11,7 @@
 import type { HvacElement, Point2D } from '../../../../types';
 
 import { closestOnSegment, distance, simplifyPolyline, sub } from './condensateGeometry';
-import { readCondensatePipeSpec } from './condensateTypes';
+import { isCondensateJunctionFitting, readCondensatePipeSpec } from './condensateTypes';
 
 export type PlanRoute = Point2D[];
 
@@ -175,7 +175,7 @@ export const WYE_END_MARGIN_MM = 150;
 export function wyeSlideFor(pipe: HvacElement, network: readonly HvacElement[], routes: ReadonlyMap<string, PlanRoute>): WyeSlide | null {
   const spec = readCondensatePipeSpec(pipe);
   const nodeId = spec.drainEnd?.kind === 'junction' ? spec.drainEnd.nodeId : undefined;
-  if (!nodeId || !spec.fittings.some((fitting) => fitting.kind === 'wye')) return null;
+  if (!nodeId || !spec.fittings.some((fitting) => isCondensateJunctionFitting(fitting.kind))) return null;
   const through = network.find((candidate) => candidate.id !== pipe.id && readCondensatePipeSpec(candidate).drainEnd?.nodeId === nodeId);
   const downstream = network.find((candidate) => readCondensatePipeSpec(candidate).drainStart?.nodeId === nodeId);
   if (!through || !downstream) return null;

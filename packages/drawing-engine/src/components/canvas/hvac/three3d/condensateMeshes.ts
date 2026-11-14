@@ -113,6 +113,35 @@ function addFittingMesh(group: THREE.Group, fitting: CondensateFitting, runRadiu
       if (stub) group.add(stub);
       break;
     }
+    case 'tee': {
+      // A tee from the top: its run along the main, its branch straight up into the branch's drop.
+      const body = cylinderBetween(at.clone().addScaledVector(axis, -socketRadius * 1.5), at.clone().addScaledVector(axis, socketRadius * 1.5), socketRadius, CONDENSATE_3D_COLORS.pvc, name);
+      if (body) group.add(body);
+      const up = unit(fitting.branchAxis, new THREE.Vector3(0, 0, 1));
+      const stub = cylinderBetween(at, at.clone().addScaledVector(up, socketRadius * 2.2), socketRadius * 0.95, CONDENSATE_3D_COLORS.pvc, `${name}-branch`);
+      if (stub) group.add(stub);
+      break;
+    }
+    case 'socket': {
+      // A coupler: a short collar over the run, its two sockets and stop.
+      const half = Math.max(12, (fitting.part?.socketDepthMm ?? 20) + (fitting.part?.zRunMm ?? 1.5));
+      const collar = cylinderBetween(at.clone().addScaledVector(axis, -half), at.clone().addScaledVector(axis, half), runRadius * 1.04, CONDENSATE_3D_COLORS.pvc, name);
+      if (collar) group.add(collar);
+      break;
+    }
+    case 'reducer': {
+      // A reducer: a cone from the larger pipe (downstream) to the smaller.
+      const length = Math.max(24, (fitting.part?.socketDepthMm ?? 20) + (fitting.part?.branchSocketDepthMm ?? 18));
+      const delta = axis.clone().multiplyScalar(length);
+      const geometry = new THREE.CylinderGeometry(socketRadius, socketRadius * 0.8, length, 20, 1, false);
+      const cone = new THREE.Mesh(geometry, material(CONDENSATE_3D_COLORS.pvc));
+      cone.position.copy(at.clone().addScaledVector(axis, -length / 2));
+      cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.clone().normalize());
+      cone.name = name;
+      cone.renderOrder = 18;
+      group.add(cone);
+      break;
+    }
     case 'cleanout': {
       const cap = cylinderBetween(at.clone().addScaledVector(axis, -socketRadius * 0.4), at.clone().addScaledVector(axis, socketRadius * 0.9), socketRadius * 1.05, CONDENSATE_3D_COLORS.cap, name);
       if (cap) group.add(cap);
@@ -167,7 +196,6 @@ function addFittingMesh(group: THREE.Group, fitting: CondensateFitting, runRadiu
     }
     case 'stack-wye':
     case 'tundish':
-    case 'reducer':
     case 'elbow-45':
     case 'elbow-90':
     default: {
@@ -193,8 +221,8 @@ function ringAt(point: THREE.Vector3, axis: THREE.Vector3, radius: number, tube:
   return ring;
 }
 
-/** How far each corner is cut back so a bend of `bendRadius` fits (never more than 45 % of a leg). */
-function cornerTrims(points: THREE.Vector3[], bendRadius: number): number[] {
+/** How far each corner is cut back so a bend of `bendRadius` (or the corner's own) fits (never more than 45 % of a leg). */
+function cornerTrims(points: THREE.Vector3[], bendRadius: number, radiusAt?: (index: number) => number): number[] {
   const trims = points.map(() => 0);
   for (let index = 1; index < points.length - 1; index += 1) {
     const before = points[index]!.clone().sub(points[index - 1]!);
@@ -204,7 +232,7 @@ function cornerTrims(points: THREE.Vector3[], bendRadius: number): number[] {
     if (lengthBefore < 1e-6 || lengthAfter < 1e-6) continue;
     const angle = before.angleTo(after);
     if (angle < THREE.MathUtils.degToRad(2)) continue;
-    trims[index] = Math.min(bendRadius * Math.tan(angle / 2), lengthBefore * 0.45, lengthAfter * 0.45);
+    trims[index] = Math.min((radiusAt?.(index) ?? bendRadius) * Math.tan(angle / 2), lengthBefore * 0.45, lengthAfter * 0.45);
   }
   return trims;
 }
@@ -230,8 +258,24 @@ function sweptPath(points: THREE.Vector3[], bendRadius: number): THREE.CurvePath
 }
 
 /** Insulated run: straight tubes between trimmed corners and a swept tube through each bend. */
-function addInsulatedRun(group: THREE.Group, points: THREE.Vector3[], radius: number, color: string, roughness: number): void {
-  const trims = cornerTrims(points, radius * 2 * BEND_RADIUS_FACTOR);
+/**
+ * The centreline radius a corner's bend is drawn at: from standard fittings its part's (a short 90 tight, a long one
+ * its catalogue radius, a 45 between); otherwise the long sweep every bend had.
+ */
+function bendRadiusAt(corner: THREE.Vector3, fittings: readonly CondensateFitting[], radius: number): number {
+  const sweep = radius * 2 * BEND_RADIUS_FACTOR;
+  const fitting = fittings.find((candidate) => (candidate.kind === 'elbow-90' || candidate.kind === 'elbow-45') && candidate.part
+    && Math.hypot(candidate.point.x - corner.x, candidate.point.y - corner.y, candidate.point.z - corner.z) < 1);
+  const part = fitting?.part;
+  if (!part) return sweep;
+  if (part.catalogueKind === 'bend-90-short') return radius * 1.1;
+  if (part.catalogueKind === 'bend-45') return radius * 1.6;
+  return Math.max(radius * 1.5, part.radiusMm ?? sweep);
+}
+
+function addInsulatedRun(group: THREE.Group, points: THREE.Vector3[], radius: number, color: string, roughness: number,
+  fittings: readonly CondensateFitting[] = []): void {
+  const trims = cornerTrims(points, radius * 2 * BEND_RADIUS_FACTOR, (index) => bendRadiusAt(points[index]!, fittings, radius));
   for (let index = 1; index < points.length; index += 1) {
     const a = points[index - 1]!;
     const b = points[index]!;
@@ -362,7 +406,7 @@ export function addCondensatePipeMeshes(group: THREE.Group, element: HvacElement
   const [hose, rigid] = splitAtLength(nodes.map(vec), spec.drainHoseLengthMm);
   if (hose.length >= 2) addDrainHose(group, hose, pipeRadius * 0.95);
   if (rigid.length >= 2) {
-    addInsulatedRun(group, rigid, radius, color, insulated ? 0.92 : 0.6);
+    addInsulatedRun(group, rigid, radius, color, insulated ? 0.92 : 0.6, spec.fittings);
     // PVC socket where the rigid pipe starts (on the riser spigot after a hose).
     const first = rigid[0]!;
     const direction = rigid[1]!.clone().sub(first).normalize();

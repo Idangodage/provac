@@ -26,6 +26,7 @@ import { getActiveDuctBuilding } from '../duct/ductBuilding';
 import type { SegmentFocus } from '../segments/segmentUiStore';
 
 import {
+  isCondensateJunctionFitting,
   condensateInsulatedRadiusMm,
   isCondensatePipe,
   readCondensatePipeSpec,
@@ -254,7 +255,7 @@ function buildRun(element: HvacElement): CondensateRun | null {
     let back = nodes.length - 2;
     while (back > 0 && isVertical(nodes[back]!, last)) back -= 1;
     const tailPath = slice(nodes, total - Math.min(endReach, total), total);
-    const wye = spec.fittings.find((fitting) => fitting.kind === 'wye') ?? null;
+    const wye = spec.fittings.find((fitting) => isCondensateJunctionFitting(fitting.kind)) ?? null;
     drafts.push({
       key: 'end', kind: 'end', path: tailPath, point: wye ? { ...wye.point } : { ...last }, from: { ...last }, to: { ...last },
       lengthMm: 0, planLengthMm: 0, stationMm: total, fallMm: 0, angleDeg: null, fittings: wye ? [wye] : [],
@@ -284,7 +285,7 @@ function assignFittings(drafts: Draft[], fittings: readonly CondensateFitting[],
   const pathPieces = drafts.filter((draft) => draft.kind === 'connection' || draft.kind === 'riser' || draft.kind === 'leg' || draft.kind === 'bend');
   for (const fitting of fittings) {
     // Eyes, vents, sleeves and the wye are pieces (or part of one) of their own.
-    if (fitting.kind === 'cleanout' || fitting.kind === 'air-vent' || fitting.kind === 'wall-sleeve' || fitting.kind === 'wye') continue;
+    if (fitting.kind === 'cleanout' || fitting.kind === 'air-vent' || fitting.kind === 'wall-sleeve' || isCondensateJunctionFitting(fitting.kind)) continue;
     let best: { draft: Draft; d: number } | null = null;
     for (const draft of pathPieces) {
       // A plan bend owns the elbow at its corner; otherwise the nearest stretch, whole (untrimmed).

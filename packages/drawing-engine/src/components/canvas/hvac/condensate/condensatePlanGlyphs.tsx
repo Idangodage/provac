@@ -67,6 +67,28 @@ export function FittingGlyph({ fitting, hpx }: { fitting: CondensateFitting; hpx
           <path d={`M${-4 * s} ${-3 * s} L0 0 L${-4 * s} ${3 * s} M0 0 L${5 * s} 0`} fill="none" stroke={stroke} strokeWidth={1.3 * s} />
         </g>
       );
+    case 'tee':
+      // A tee from the top: the branch comes down into it (a dot in a circle, the main through it).
+      return (
+        <g transform={`translate(${x} ${y}) rotate(${angle})`} data-drain-fitting="tee">
+          <circle r={6 * s} fill="#fff" stroke={stroke} strokeWidth={1.2 * s} />
+          <path d={`M${-6 * s} 0 L${6 * s} 0`} fill="none" stroke={stroke} strokeWidth={1.3 * s} />
+          <circle r={2 * s} fill={stroke} />
+        </g>
+      );
+    case 'socket':
+      // A coupler where two stock lengths join: two short ticks across the run.
+      return (
+        <g transform={`translate(${x} ${y}) rotate(${angle})`} data-drain-fitting="socket">
+          <path d={`M${-1.5 * s} ${-4.5 * s} L${-1.5 * s} ${4.5 * s} M${1.5 * s} ${-4.5 * s} L${1.5 * s} ${4.5 * s}`} stroke={stroke} strokeWidth={1.1 * s} />
+        </g>
+      );
+    case 'reducer':
+      return (
+        <g transform={`translate(${x} ${y}) rotate(${angle})`} data-drain-fitting="reducer">
+          <path d={`M${-5 * s} ${-3 * s} L${4 * s} ${-5 * s} L${4 * s} ${5 * s} L${-5 * s} ${3 * s} Z`} fill="#fff" stroke={stroke} strokeWidth={1.2 * s} />
+        </g>
+      );
     case 'cleanout':
       return (
         <g transform={`translate(${x} ${y})`}>

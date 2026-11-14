@@ -50,7 +50,7 @@ describe('the condensate segment card', () => {
     expect(card.model(scene, focusOn(run.id, 'riser'))!.head.detail).toMatch(/of \d+ mm pump head/);
     expect(card.model(scene, focusOn(run.id, 'start'))!.head.title).toBe('Pumped hose · C-1');
     expect(card.model(scene, focusOn(run.id, 'bend:1'))!.head.title).toBe('Elbow 90°');
-    expect(card.model(scene, focusOn(branch('c-2').id, 'end'))!.head.title).toBe('Wye into CD 32 main');
+    expect(card.model(scene, focusOn(branch('c-2').id, 'end'))!.head.title).toBe('Tee into CD 32 main');
     const drop = scene.find((element) => element.type === 'condensate-pipe' && readCondensatePipeSpec(element).segmentRole === 'drop')!;
     expect(card.model(scene, focusOn(drop.id, 'termination'))!.head.title).toBe('Floor gully · FG');
   });

@@ -2,7 +2,7 @@ import type { HvacElement, Point2D } from '../../../types';
 
 import { getIndoorUnitDrainPort } from './condensate/condensatePorts';
 import { condensateSocketExitLength } from './condensate/condensateSocketClearance';
-import { readCondensatePipeSpec, type CondensateConnection } from './condensate/condensateTypes';
+import { isCondensateJunctionFitting, readCondensatePipeSpec, type CondensateConnection } from './condensate/condensateTypes';
 import { compileCopperSocketElbowRoute } from './copperSocketElbowRoute';
 import { resolveCopperSocketElbowMinimumRadius, usesCopperSocketElbows } from './copperSocketElbows';
 import { getActiveDuctSettings } from './duct/ductSettings';
@@ -371,7 +371,7 @@ function condensateLane(element: HvacElement, nodes: Vec3[]): PipeLane[] {
       const binding = end === 'start' ? spec.drainStart : spec.drainEnd;
       if (binding?.kind !== 'junction' || !binding.nodeId) return [];
       const point = lane[end].point;
-      return spec.fittings.filter(fitting => fitting.kind === 'wye'
+      return spec.fittings.filter(fitting => isCondensateJunctionFitting(fitting.kind)
         && Math.hypot(point.x - fitting.point.x, point.y - fitting.point.y) <= TOLERANCE_MM
         && Math.abs(point.z - fitting.point.z - fitting.outerDiameterMm / 2) <= TOLERANCE_MM)
         .map(fitting => ({ end, nodeId: binding.nodeId!, centre: fitting.point, radius: fitting.outerDiameterMm / 2 }));

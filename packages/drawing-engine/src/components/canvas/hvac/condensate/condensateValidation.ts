@@ -6,6 +6,7 @@
  *  CD_ADVERSE_FALL  a run rises in the flow direction (outside a pump riser)
  *  CD_FALL_MIN      a run falls less than the minimum
  *  CD_JOIN_FROM_TOP a branch enters a main below its crown
+ *  CD_FITTING_GAP   from standard fittings, two fittings stand closer than their sockets allow a pipe between
  *  CD_SIZE_DECREASE a pipe is smaller than a pipe feeding it
  *  CD_SIZE_CAPACITY a pipe is smaller than the capacity table requires
  *  CD_PUMP_LIFT     a lift exceeds the pump head / rises too far from the unit
@@ -31,7 +32,9 @@ import { buildCondensateSink, connectedUnitIdsOf, deriveCondensateEnvelope, UNIT
 import { minimumInnerDiameterForCapacity } from './condensatePipeCatalog';
 import { CONDENSATE_INDOOR_UNIT_TYPES, getIndoorUnitDrainPort } from './condensatePorts';
 import type { CondensateDesignSettings } from './condensateSettings';
+import { drainCutPiecesByPipe } from './condensateStandardFittings';
 import {
+  isCondensateJunctionFitting,
   CONDENSATE_TUNDISH_HEIGHT_MM,
   condensateInsulatedRadiusMm,
   getCondensateOwnership,
@@ -118,6 +121,8 @@ export function validateCondensateNetwork(scene: readonly HvacElement[], options
     byStartNode.set(nodeId, list);
   }
   const unitsById = new Map(scene.filter((element) => CONDENSATE_INDOOR_UNIT_TYPES.has(element.type)).map((element) => [element.id, element]));
+  // (From standard fittings: the pipe cut between each two fittings, its ends in the tee or reducer at its junctions.)
+  const cuts = drainCutPiecesByPipe([...specs].map(([id, spec]) => ({ id, spec })));
   const envelope = deriveCondensateEnvelope(scene, settings, options.routingSettings);
   const minimumSlope = settings.minSlopePercent - 0.02;
 
@@ -174,9 +179,17 @@ export function validateCondensateNetwork(scene: readonly HvacElement[], options
         `${label} ${where} where ${(Math.max(...deleted) / 1000).toFixed(2)} m was deleted: the water does not reach a termination.`,
         'Point at the gap to reconnect it, or draw it from its open end.'));
     }
+    // From standard fittings: no two fittings closer than their sockets allow a pipe between them.
+    const tight = (cuts.get(pipe.id) ?? []).filter((piece) => !piece.fits);
+    if (tight.length) {
+      const worst = tight.reduce((a, b) => (a.visibleMm < b.visibleMm ? a : b));
+      issues.push(issue('CD_FITTING_GAP', 'warning', pipe.id,
+        `${label}: ${tight.length === 1 ? 'two fittings stand' : `${tight.length} pairs of fittings stand`} closer than their sockets allow a pipe between them (${Math.abs(worst.visibleMm)} mm short).`,
+        'Move one of the fittings, or route the drain again.', true));
+    }
     // Branch into the crown of the main.
     for (const fitting of spec.fittings) {
-      if (fitting.kind !== 'wye') continue;
+      if (!isCondensateJunctionFitting(fitting.kind)) continue;
       const end = nodes[nodes.length - 1];
       if (end && end.z < fitting.point.z + fitting.outerDiameterMm / 2 - 1) {
         issues.push(issue('CD_JOIN_FROM_TOP', 'error', pipe.id, `${label} enters its main below the crown; water can back up into the branch.`, 'Branches must join mains from the top.', true));

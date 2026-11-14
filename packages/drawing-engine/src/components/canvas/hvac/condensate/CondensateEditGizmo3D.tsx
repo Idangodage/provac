@@ -27,7 +27,7 @@ import { isUnitBranchSpec } from './condensateEditing';
 import { condensateFocusAtPoint } from './condensatePieces';
 import { fixedPrefixLength } from './condensateRouteOps';
 import type { CondensateDesignSettings } from './condensateSettings';
-import { isCondensatePipe, readCondensatePipeSpec, type Point3 } from './condensateTypes';
+import { isCondensateJunctionFitting, isCondensatePipe, readCondensatePipeSpec, type Point3 } from './condensateTypes';
 
 type Surface = 'xy' | 'xz' | 'yz';
 type Constraint = Surface | 'x' | 'y' | 'z';
@@ -170,7 +170,7 @@ export function CondensateEditGizmo3D(props: {
           handles.push({ key: 'riser-top', kind: 'riser-top', index: 2, at: { ...top }, lock: 'vertical' });
         }
       }
-      if (spec.drainEnd?.kind === 'junction' && spec.fittings.some((fitting) => fitting.kind === 'wye')) {
+      if (spec.drainEnd?.kind === 'junction' && spec.fittings.some((fitting) => isCondensateJunctionFitting(fitting.kind))) {
         handles.push({ key: 'wye', kind: 'wye', index: last, at: { ...route[last]!, z: nodes[nodes.length - 1]!.z }, lock: 'plan' });
       }
       const projected = handles.map((handle) => {
@@ -353,7 +353,7 @@ export function CondensateEditGizmo3D(props: {
           const tint = handle.kind === 'wye' ? { fill: '#fff7ed', stroke: '#c2410c' } : { fill: '#ecfeff', stroke: '#0e7490' };
           return (
             <g key={handle.key} {...common}>
-              <title>{handle.kind === 'wye' ? 'Slide the wye along its main' : 'Drag the riser foot (within reach of the outlet)'}</title>
+              <title>{handle.kind === 'wye' ? 'Slide the junction (wye or tee) along its main' : 'Drag the riser foot (within reach of the outlet)'}</title>
               <circle cx={x} cy={y} r={11} fill="rgba(0,0,0,0.001)" />
               <rect x={x - 5} y={y - 5} width={10} height={10} transform={`rotate(45 ${x} ${y})`} fill={tint.fill} stroke={tint.stroke} strokeWidth={1.6} />
             </g>

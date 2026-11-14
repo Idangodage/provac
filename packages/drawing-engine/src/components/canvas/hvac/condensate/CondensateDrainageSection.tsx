@@ -82,8 +82,10 @@ function SettingRow({ label, value, unit, step, modified, source, onCommit }: {
  * drains of another series re-sized to it (one undo).
  */
 function DrainPipeSeries() {
-  const { pipeSystem, setSettings, hvacElements } = useSmartDrawingStore((state) => ({
-    pipeSystem: state.condensateSettings.pipeSystem, setSettings: state.setCondensateSettings, hvacElements: state.hvacElements,
+  const { pipeSystem, fittingSet, stockLengthMm, setSettings, hvacElements } = useSmartDrawingStore((state) => ({
+    pipeSystem: state.condensateSettings.pipeSystem, fittingSet: state.condensateSettings.fittingSet ?? 'standard',
+    stockLengthMm: state.condensateSettings.pipeStockLengthMm ?? 3000,
+    setSettings: state.setCondensateSettings, hvacElements: state.hvacElements,
   }), shallow);
   const system = useHvacUnitSystem();
   const [declined, setDeclined] = useState<string | null>(null);
@@ -98,6 +100,23 @@ function DrainPipeSeries() {
           onChange={(event) => setSettings({ pipeSystem: event.target.value as typeof pipeSystem })}
           className="min-w-0 max-w-[60%] rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs">
           {Object.values(CONDENSATE_PIPE_SYSTEMS).map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+        </select>
+      </label>
+      <label className="flex items-center justify-between gap-2 text-xs text-slate-600" title="What new drains are built from: the pipe's standard solvent-weld fittings (tees with the branch dropping in from the top, short and long 90° and 45° bends, reducers, couplers), pipes cut to the fittings; or 45° wyes and long bends drawn swept">Fittings
+        <select value={fittingSet} aria-label="Drain fittings" data-testid="condensate-fitting-set"
+          onChange={(event) => setSettings({ fittingSet: event.target.value as typeof fittingSet })}
+          className="min-w-0 max-w-[60%] rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs">
+          <option value="standard">Standard tees and bends</option>
+          <option value="wyes">Wyes and long bends</option>
+        </select>
+      </label>
+      <label className="flex items-center justify-between gap-2 text-xs text-slate-600" title="The length the drain pipe is bought in: couplers join it, the bill of materials counts it">Pipe stock length
+        <select value={String(stockLengthMm)} aria-label="Drain pipe stock length" data-testid="condensate-stock-length"
+          onChange={(event) => setSettings({ pipeStockLengthMm: Number(event.target.value) })}
+          className="min-w-0 max-w-[60%] rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs">
+          {[...new Set([2000, 3000, 4000, 6000, stockLengthMm])].sort((a, b) => a - b).map((length) => (
+            <option key={length} value={String(length)}>{length / 1000} m</option>
+          ))}
         </select>
       </label>
       {offered ? (

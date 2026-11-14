@@ -256,7 +256,7 @@ export function useCondensateEditing(options: {
         const final = previewRef.current?.result;
         if (final) {
           const labels: Record<DragKind, string> = {
-            bend: 'Move drain bend', leg: 'Move drain leg', body: 'Move drain run', foot: 'Move riser', wye: 'Slide drain wye', 'riser-top': 'Set riser height',
+            bend: 'Move drain bend', leg: 'Move drain leg', body: 'Move drain run', foot: 'Move riser', wye: 'Slide drain junction', 'riser-top': 'Set riser height',
           };
           const label = drag.kind !== 'riser-top' && levelMoved && !planMoved ? 'Set drain level limit' : labels[drag.kind];
           commitCondensateEdit(final, label, [drag.pipeId]);
@@ -521,7 +521,7 @@ export function CondensateEditHandles({ api, pipe, hpx, settings }: {
 
       {wye ? (
         <g style={{ cursor: 'grab', pointerEvents: 'auto' }} data-condensate-wye="1" onPointerDown={(event) => api.beginDrag('wye', last, event)}>
-          <title>Slide the wye along its main</title>
+          <title>Slide the junction (wye or tee) along its main</title>
           <circle cx={route[last]!.x} cy={route[last]!.y} r={hpx(11)} fill="rgba(0,0,0,0.001)" />
           <rect x={route[last]!.x - hpx(5)} y={route[last]!.y - hpx(5)} width={hpx(10)} height={hpx(10)} transform={`rotate(45 ${route[last]!.x} ${route[last]!.y})`}
             fill="#fff7ed" stroke="#c2410c" strokeWidth={hpx(1.6)} />

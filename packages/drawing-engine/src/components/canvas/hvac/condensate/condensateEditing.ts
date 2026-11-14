@@ -21,6 +21,7 @@ import { getIndoorUnitDrainPort } from './condensatePorts';
 import { fixedPrefixLength, reendRoute, restartRoute, tidyRoute, type PlanRoute } from './condensateRouteOps';
 import { formatFallRatio, type CondensateDesignSettings } from './condensateSettings';
 import {
+  isCondensateJunctionFitting,
   getCondensateOwnership,
   isCondensatePipe,
   readCondensateGullySpec,
@@ -160,7 +161,7 @@ export function unitRoutesFromPipes(
     if (drainStart?.kind === 'junction' && drainStart.nodeId) startByNode.set(drainStart.nodeId, pipe);
     if (drainEnd?.kind === 'junction' && drainEnd.nodeId) inflow.set(drainEnd.nodeId, [...(inflow.get(drainEnd.nodeId) ?? []), pipe]);
   }
-  const hasWye = (pipe: HvacElement) => spec(pipe).fittings.some((fitting) => fitting.kind === 'wye');
+  const hasWye = (pipe: HvacElement) => spec(pipe).fittings.some((fitting) => isCondensateJunctionFitting(fitting.kind));
   const arrivesThrough = (pipe: HvacElement) => {
     const nodeId = spec(pipe).drainEnd?.nodeId;
     const list = nodeId ? inflow.get(nodeId) ?? [] : [];

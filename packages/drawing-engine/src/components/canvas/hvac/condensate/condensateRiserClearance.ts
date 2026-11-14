@@ -9,6 +9,11 @@ const dot = (a: Point3, b: Point3) => a.x * b.x + a.y * b.y + a.z * b.z;
 
 /** Analytical closest distance between two finite segments, including risers and points. */
 export function condensateSegmentDistance(a: Point3, b: Point3, c: Point3, d: Point3): number {
+  return condensateSegmentClosest(a, b, c, d).distance;
+}
+
+/** condensateSegmentDistance, with where along each segment (0 at its start, 1 at its end) the closest points are. */
+export function condensateSegmentClosest(a: Point3, b: Point3, c: Point3, d: Point3): { distance: number; s: number; t: number } {
   const u = sub(b, a); const v = sub(d, c); const w = sub(a, c);
   const uu = dot(u, u); const vv = dot(v, v); const uv = dot(u, v);
   const uw = dot(u, w); const vw = dot(v, w);
@@ -22,7 +27,7 @@ export function condensateSegmentDistance(a: Point3, b: Point3, c: Point3, d: Po
     if (t < 0) { t = 0; s = clamp(-uw / uu); }
     else if (t > 1) { t = 1; s = clamp((uv - uw) / uu); }
   }
-  return Math.hypot(w.x + s * u.x - t * v.x, w.y + s * u.y - t * v.y, w.z + s * u.z - t * v.z);
+  return { distance: Math.hypot(w.x + s * u.x - t * v.x, w.y + s * u.y - t * v.y, w.z + s * u.z - t * v.z), s, t };
 }
 
 /**

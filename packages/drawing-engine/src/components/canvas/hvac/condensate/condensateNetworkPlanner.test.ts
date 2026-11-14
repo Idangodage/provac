@@ -129,7 +129,7 @@ describe('generateCondensateNetwork — single termination', () => {
   });
 
   it('enters every branch into the crown of its main through a wye', () => {
-    const result = run(scene);
+    const result = run(scene, { fittingSet: 'wyes' });
     const wyes = result.elementsToAdd.flatMap((element) => readCondensatePipeSpec(element).fittings.filter((fitting) => fitting.kind === 'wye')
       .map((fitting) => ({ fitting, nodes: readCondensatePipeSpec(element).routeNodes3d })));
     expect(wyes.length).toBeGreaterThanOrEqual(2);

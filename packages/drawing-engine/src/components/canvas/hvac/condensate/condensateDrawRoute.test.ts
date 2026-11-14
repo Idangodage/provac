@@ -10,7 +10,7 @@ import { generateCondensateNetwork } from './condensateGenerator';
 import { seatedRiserFoot } from './condensateNetworkPlanner';
 import { condensateRunOf } from './condensatePieces';
 import { resolveCondensateSettings } from './condensateSettings';
-import { getCondensateOwnership, isCondensatePipe, readCondensatePipeSpec } from './condensateTypes';
+import { getCondensateOwnership, isCondensateJunctionFitting, isCondensatePipe, readCondensatePipeSpec } from './condensateTypes';
 import { validateCondensateNetwork } from './condensateValidation';
 
 function cassette(id: string, x: number, y: number): HvacElement {
@@ -62,7 +62,7 @@ const squareVia = (from: Point2D, to: Point2D): Point2D[] => (Math.abs(from.y - 
 beforeEach(() => setActivePipeRoutingSettings(DEFAULT_PIPE_ROUTING_SETTINGS));
 
 describe('the drain tool', () => {
-  it('a unit that drains nowhere, drawn into a drain of a network: its branch joins with a wye, the network solved', () => {
+  it('a unit that drains nowhere, drawn into a drain of a network: its branch joins the main (a tee from the top), the network solved', () => {
     const base = network([cassette('c-1', 0, 0), cassette('c-2', 3000, 0), gully('fg', 6500, 3400)]);
     const scene = [...base, cassette('c-9', 4200, 1300)];
     const offered = unitStart(scene, 'c-9');
@@ -88,7 +88,7 @@ describe('the drain tool', () => {
     const networkId = getCondensateOwnership(pipes(base)[0]!)!.networkId;
     expect(getCondensateOwnership(branch)?.networkId).toBe(networkId);
     expect(pipes(after).every((pipe) => getCondensateOwnership(pipe)?.unitIds.includes('c-9') || !readCondensatePipeSpec(pipe).upstreamUnitIds.includes('c-9'))).toBe(true);
-    expect(pipes(after).some((pipe) => readCondensatePipeSpec(pipe).fittings.some((fitting) => fitting.kind === 'wye'))).toBe(true);
+    expect(pipes(after).some((pipe) => readCondensatePipeSpec(pipe).fittings.some((fitting) => isCondensateJunctionFitting(fitting.kind)))).toBe(true);
     expect(drawn.note).toMatch(/levels solved for the .+ fall/);
     expect(errors(after)).toEqual(errors(base));
   });

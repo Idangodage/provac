@@ -36,13 +36,14 @@ import {
   type ServiceSegment,
 } from './condensateEnvironment';
 import { add, closestOnSegment, distance, dot, normalize, pointToSegmentDistance, scale, segmentIntersection, segmentSegmentDistance, simplifyPolylineWithin, sub } from './condensateGeometry';
-import { selectCondensatePipeSize, type CondensatePipeSize } from './condensatePipeCatalog';
+import { getCondensatePipeSystem, selectCondensatePipeSize, type CondensatePipeSize } from './condensatePipeCatalog';
 import type { IndoorDrainPort } from './condensatePorts';
 import { maxFeasibleSlope, solveProfile, type ProfileNode, type ProfileSolution } from './condensateProfileSolver';
 import { condensateSegmentDistance, riserTopBelowPipe } from './condensateRiserClearance';
 import { routeCondensateBranch, type RouteTarget, type RouterBox, type RouterServiceLine, type RouterTreeSegment } from './condensateRouter';
 import type { CondensateDesignSettings } from './condensateSettings';
 import { condensateSocketExitLength } from './condensateSocketClearance';
+import { catalogPart, leastFittingSpacingMm, teePart } from './condensateStandardFittings';
 import type { Point3 } from './condensateTypes';
 
 // ---------------------------------------------------------------------------
@@ -438,9 +439,12 @@ class NetBuilder {
  * against the unit face or beside the unit's own refrigerant stubs is often the
  * only one that climbs clear of them.
  */
+const RISER_FOOT_ALONG_MM = [150, 100, 60, 220, 280] as const;
+/** The nearest a pumped unit's riser foot stands out from its outlet (mm): a foot tight against the unit face. */
+export const LEAST_RISER_FOOT_ALONG_MM = Math.min(...RISER_FOOT_ALONG_MM);
 const RISER_FOOT_OFFSETS: ReadonlyArray<readonly [number, number]> = (() => {
   const offsets: Array<[number, number]> = [];
-  for (const along of [150, 100, 60, 220, 280]) {
+  for (const along of RISER_FOOT_ALONG_MM) {
     for (const across of [0, 25, -25, 60, -60, 110, -110, 160, -160, 220, -220, 260, -260]) offsets.push([along, across]);
   }
   return offsets.sort((a, b) => Math.hypot(a[0] - 150, a[1]) - Math.hypot(b[0] - 150, b[1])
@@ -712,8 +716,23 @@ function sinkLowerZ(sink: CondensateSink, lower: number): number {
   return Math.max(lower, sink.terminalZ + sink.minimumDropMm);
 }
 
+/**
+ * How far a branch's level stands over its main's centre where it joins (mm). With wyes: the two radii and the socket
+ * allowance. From standard fittings the branch drops plumb into a tee from the top: the bend at the top of its drop and
+ * the tee's branch socket, centre to centre, with a pipe home in both (condensateStandardFittings.ts), if that is more.
+ */
 function joinDropMm(settings: CondensateDesignSettings, mainOd = DEFAULT_NOMINAL.outerDiameterMm, branchOd = DEFAULT_NOMINAL.outerDiameterMm): number {
-  return mainOd / 2 + branchOd / 2 + settings.joinSocketAllowanceMm;
+  const wye = mainOd / 2 + branchOd / 2 + settings.joinSocketAllowanceMm;
+  if (settings.fittingSet !== 'standard') return wye;
+  const sizes = getCondensatePipeSystem(settings.pipeSystem).sizes;
+  if (!sizes.length) return wye;
+  const nominal = (od: number) => sizes.reduce((best, size) => (Math.abs(size.outerDiameterMm - od) < Math.abs(best.outerDiameterMm - od) ? size : best)).nominalSize;
+  const branch = nominal(branchOd);
+  const bend = catalogPart(settings.pipeSystem, 'bend-90-short', branch);
+  const tee = teePart(settings.pipeSystem, nominal(mainOd), branch);
+  if (!bend || !tee) return wye;
+  return Math.max(wye, leastFittingSpacingMm({ zMm: bend.zRunMm, socketDepthMm: bend.socketDepthMm },
+    { zMm: tee.zBranchMm ?? tee.zRunMm, socketDepthMm: tee.branchSocketDepthMm ?? tee.socketDepthMm }));
 }
 
 /** Inserts a routed branch into the network. */
@@ -746,10 +765,11 @@ function insertBranch(
     const down = net.nodes.get(up.down!)!;
     const flow = normalize(sub(down.point, up.point));
     let junctionPoint = target.point;
-    // 45° wye lead-in: enter the main in the direction of flow.
+    // 45° wye lead-in: enter the main in the direction of flow. (Not from standard fittings: the branch drops plumb
+    // into a tee's top from whichever side it comes, so it ends straight over the main without a bend in plan.)
     const last = points[points.length - 1];
     const previous = points.length >= 2 ? points[points.length - 2] : plan.stubEnd;
-    if (last && previous) {
+    if (last && previous && settings.fittingSet !== 'standard') {
       const approach = distance(previous, last);
       const downstreamRoom = distance(target.point, down.point) - settings.junctionSpacingMm / 2;
       const leadIn = Math.min(LEAD_IN_MM, approach / 2, downstreamRoom);

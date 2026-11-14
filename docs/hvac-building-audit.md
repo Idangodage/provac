@@ -522,3 +522,83 @@ the charger. The default answers are unchanged (golden master verified on casset
 Tests: oneLevelLow.test.ts (cassettes: one low level, lifted branches, nothing below the level, no branch coming down,
 no clash; a ducted unit too low: two levels and the reason), useVrfLiveValidation.test.ts (a lifted branch and the
 spacing rule).
+
+## Drains from standard PVC fittings: Part C (14 November 2026)
+
+Phase 1, part 2. Drain settings: "Fittings: Standard tees and bends" (the default, `fittingSet: 'standard'`) or "Wyes
+and long bends" (as before), and "Pipe stock length" (3 m by default). From standard fittings each fitting is the
+catalogue part of the drain pipe's own range (`pvcFittingCatalog.ts`: JIS K 6743 Sekisui Eslon, ASTM D2466 Charlotte,
+NF EN 1329-1 Nicoll; figures a range does not publish are marked planning figures, never passed off as catalogue):
+
+- **Junctions**: a tee (a reducing tee where the branch is smaller) with its branch up; the branch keeps its plumb drop
+  and drops into the tee from the top, so water in the main cannot back up into an idle branch. The drain solver keeps
+  the height the drop needs (`joinDropMm`: the bend at its top and the tee's branch socket, centre to centre, with a pipe
+  home in both: 96 mm for 32 mm EN) where the wye needed 52. The branch ends straight over the main from whichever side
+  it comes: the 45 degree lead-in in plan was the wye's (entering in the direction of flow), so it is not made for a tee.
+- **Turns** (`bendFitting`): 45 or 90 degrees, as near as the turn is. A 90 turning along the level, or from falling to
+  running along, is a long bend; one turning down into a drop, or on a pumped riser (up into it, over at its top), a
+  short bend (DWV practice, IPC 706.3). A range with no long 90 makes it of two 45s; a range with no reducing tee of the
+  sizes, of a tee and a reducer (each counted as bought). A pumped unit's hose makes its own turns: no bend is bought
+  there.
+- **Size changes**: a reducer where a main grows at a junction. **Stock lengths**: a socket (coupler) at each stock
+  length along a straight; where the last piece would be too short to push home into its sockets, the last coupler
+  moves back. **Rodding eyes**: closed with the range's cap.
+- **Offsets** (`roomyOffsetDive`): a 45 degree offset keeps a straight before it for the fitting at its start and
+  after it for the one at its end (a tee's run must be entered straight); one too short for its two 45s with a pipe
+  between is not made: the run falls steeper instead. A plumb drop in an offset is none, or long enough for the short
+  bend at its top and the 45 below it; with too little run left for the 45s the whole step is plumb.
+- **Short legs** (`relieveShortJogs`): a level leg between two turns too short for their two bends with a pipe between
+  is taken out, each point keeping its level. At a pump riser's top, a leg that runs back over the hose's stub: the
+  riser moves back along the stub to the leg's end (the hose takes the shorter stub; never nearer the unit than the
+  planner's nearest riser foot, 60 mm). Otherwise, in this order: the long leg beside it moves across by its length and
+  the leg beyond meets it again (a 90 degree leg stretches or shrinks, a 45 degree one slides along to keep its angle);
+  the corner is cut at 45 degrees where the diagonal has room for its two bends; the long leg moves away instead, the
+  short leg lengthened to fit. A short last leg after a drop into a tee's run: the drop slides back along the run
+  before it. Each repair is made only where its new legs keep clear as the drain router keeps a route clear
+  (`relieveDrainJogs`): of the other drains of every network (two that meet at a junction touch there), the
+  refrigerant and other services (a unit's own within its connection zone need only their radii) and solid bodies.
+  Where none is clear the leg stays and the checks name it. (Without that rule the first version moved a branch's last
+  run onto another branch on cassettes-6: the layout was blocked and a worse one won.)
+- **Cut lengths** (`drainCutPieces`, `drainCutPiecesByPipe`): every piece of pipe between two fittings, cut to their
+  laying lengths (centre to the socket's bottom), a branch measured to its tee's centre. The checks name any two
+  fittings closer than their sockets allow a pipe between them (`CD_FITTING_GAP`, warning).
+- **Shown**: tees (branch up), couplers and reducers in 3D, the bends drawn at their parts' radii (a short 90 tight, a
+  long one its catalogue radius); plan symbols for tee, coupler and reducer; the piece card names the part, its maker
+  and model and its laying length, and a leg's couplers; the bill of materials lists the parts bought by maker and model,
+  the stock lengths the cut pieces are packed into (largest first), and the cut pieces.
+
+Every place that knew a junction as a wye now knows the tee too (`isCondensateJunctionFitting`): the clash check's
+joint allowance (the branch's drop meets the main at its crown), the join-from-top check, sliding a junction along its
+main (plan and 3D), the pieces and cards.
+
+The tee's drop needs more height than the wye's dive, so the drains' mains sit lower where branches join, and they
+meet the low pair in other places. On the user's building that gave the first layout two hops of the pipes over drains
+(the pipes laid again clear of the drains ran only where a drain had no way past at all). Now a hop counts too: where the
+drains got past only by hops, the pipes are laid again clear of those places and compared (`stuckAt`, unifiedAutoRoute.ts),
+and a layout without hops ranks first, as before.
+
+Golden master re-recorded. Refrigerant and ducts identical in every building but building-as-drawn; the drains, step 4
+then now:
+
+| Building | Drains | Drain length | Hops | Fittings now (catalogue parts) |
+| --- | --- | --- | --- | --- |
+| cassettes-4 | 4 of 4 | 25.6 → 25.7 m | 0 | 3 tees, 13 short and 4 long 90s, 2 45s, 3 sockets, 3 caps |
+| cassettes-6 | 6 of 6 | 35.4 → 37.6 m | 2 (as before) | 5 tees, 18 short and 13 long 90s, 3 45s, 3 sockets, 3 caps |
+| mixed-2x3-c4 | 6 of 6 | 45.2 → 45.3 m | 0 | 5 tees, 18 short and 11 long 90s, 2 45s, 7 sockets, 3 caps |
+| mixed-3x3-c6 | 9 of 9 | 76.7 → 76.9 m | 0 | 8 tees, 26 short and 10 long 90s, 4 45s, 13 sockets, 4 caps |
+| building-put-right | 7 of 7 | 63.7 → 64.0 m | 0 | 6 tees, 19 short and 11 long 90s, 2 45s, 10 sockets, 3 caps |
+| building-as-drawn | 7 of 7 | 58.2 → 81.9 m | 0 → 4 | 6 tees, 19 short and 10 long 90s, 15 sockets, 3 caps |
+
+- No two fittings closer than a pipe between them allows in any building but one place on cassettes-6: a 54 mm leg at
+  a pump riser's top, back over a 100 mm stub, where taking it out, cutting it or lengthening it would each bring the
+  drain too near the next unit's riser or pipes. The check names it (`CD_FITTING_GAP`, a warning).
+- building-put-right: the same pipes as before (165.0 m, 66 bends, 18 risers, two levels low, nothing below the
+  ceiling), its drains 0.3 m longer for the tees' drops.
+- building-as-drawn (drawn with a unit turned away and a drain that cannot fall): its drains now pass the low pair by
+  four approved hops, so it stays low (2460/2555) where before the drains found no way past it and the pair went high
+  with the liquid dipping: cost index 284.8 → 260.1, bends 104 → 77, risers 33 → 22, pipes 139.5 → 151.3 m; the drains
+  go round the low pipes, 24 m longer.
+- The other buildings: the same drains, a little longer where branches drop into tees and offsets keep their
+  straights; fewer 45s, since a branch now ends straight over its main (the plan lead-in was the wye's).
+
+Tests: condensateStandardFittings.test.ts; the tests that described a wye ask for wyes (fittingSet 'wyes').

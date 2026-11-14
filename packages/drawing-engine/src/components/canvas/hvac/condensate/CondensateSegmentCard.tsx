@@ -128,6 +128,12 @@ function stat(value: string, unit: string, title: string, status?: FigureStatus 
   );
 }
 
+/** A catalogue part's name on a card (pvcFittingCatalog.ts kinds). */
+const PART_WORD: Record<string, string> = {
+  tee: 'Equal tee', 'reducing-tee': 'Reducing tee', 'bend-90-short': '90° bend, short', 'bend-90-long': '90° bend, long radius',
+  'bend-45': '45° bend', 'bend-45-long': '45° bend, long radius', socket: 'Socket', reducer: 'Reducer', cap: 'Cap',
+};
+
 const MARGIN_TEXT: Record<FigureStatus, string> = { ok: '100 mm or more to spare', near: 'under 100 mm to spare', over: 'under 40 mm to spare' };
 
 /** The piece in one strip: what matters for its kind first. */
@@ -163,7 +169,10 @@ function FigureStrip({ figures, piece, system }: { figures: CondensatePieceFigur
     if (margin) stats.push(<span key="m" className="ml-auto">{margin}</span>);
   } else if (figures.end) {
     const end = figures.end;
-    stats.push(<span key="k">{stat(end.kind === 'wye' ? 'Wye' : end.kind === 'drop' ? 'Drop' : 'Joint', '', end.kind === 'wye' ? `Joins ${end.into} from the top (45°), so water cannot back up into it` : end.kind === 'drop' ? `Turns down into the drop to ${end.into}` : `Continues as ${end.into}`)}</span>);
+    stats.push(<span key="k">{stat(end.kind === 'wye' ? 'Wye' : end.kind === 'tee' ? 'Tee' : end.kind === 'drop' ? 'Drop' : 'Joint', '',
+      end.kind === 'wye' ? `Joins ${end.into} from the top (45°), so water cannot back up into it`
+        : end.kind === 'tee' ? `Drops into ${end.into} through a tee from the top, so water cannot back up into it`
+          : end.kind === 'drop' ? `Turns down into the drop to ${end.into}` : `Continues as ${end.into}`)}</span>);
     stats.push(<span key="s">{size}</span>);
     if (margin) stats.push(<span key="m" className="ml-auto">{margin}</span>);
   } else if (figures.termination) {
@@ -176,6 +185,16 @@ function FigureStrip({ figures, piece, system }: { figures: CondensatePieceFigur
     stats.push(<span key="f">{stat(figures.fitting.label, '', figures.fitting.note ?? figures.fitting.label)}</span>);
     stats.push(<span key="s">{size}</span>);
   }
+  // From standard fittings: the part this piece is made with (its bend or tee), what to buy and its laying length;
+  // on a leg, the couplers where its stock lengths join.
+  const part = piece.fittings.find((fitting) => fitting.part && (fitting.kind === 'elbow-90' || fitting.kind === 'elbow-45' || fitting.kind === 'tee'))?.part;
+  if (part) {
+    const z = part.catalogueKind === 'tee' || part.catalogueKind === 'reducing-tee' ? part.zBranchMm ?? part.zRunMm : part.zRunMm;
+    stats.push(<span key="part" data-testid="condensate-segment-part">{stat(part.count > 1 ? `${part.count} × ${part.bought?.[0]?.model ?? 'parts'}` : part.model ?? PART_WORD[part.catalogueKind] ?? part.catalogueKind,
+      `Z ${number(z)}`, `${PART_WORD[part.catalogueKind] ?? part.catalogueKind}${part.branchSize ? ` ${part.size} × ${part.branchSize}` : ` ${part.size}`} — ${part.maker}${part.model ? ` ${part.model}` : ''} (${part.standard}): laying length ${number(z)} mm, socket ${number(part.socketDepthMm)} mm${part.note ? `; ${part.note}` : ''}${part.basis === 'planning' ? ' (planning figures: not in the maker’s sheets)' : ''}`)}</span>);
+  }
+  const couplers = piece.kind === 'leg' ? piece.fittings.filter((fitting) => fitting.kind === 'socket').length : 0;
+  if (couplers) stats.push(<span key="sockets">{stat(`${couplers}`, couplers === 1 ? 'socket' : 'sockets', `${couplers} coupler${couplers === 1 ? '' : 's'} where stock lengths join`)}</span>);
   if (figures.capacity && figures.capacity.status !== 'ok') {
     stats.push(<span key="q">{stat(flowNumber(figures.capacity.designLitresPerHour, system, 1),
       `of ${flowNumber(figures.capacity.capacityLitresPerHour, system, 0)} ${unitLabel('flow', system)}`, 'Design flow against what it carries at its fall', figures.capacity.status)}</span>);
@@ -413,7 +432,7 @@ function EditPanel({ host, scene, element, run, piece, figures, route, options, 
     );
   }
   if (piece.kind === 'end' && has('wye')) {
-    blocks.push(<EditBlock key="wye" title="Slide the wye along its main"><div className="px-1">{chipRow('wye')}</div></EditBlock>);
+    blocks.push(<EditBlock key="wye" title={`Slide the ${piece.fittings.some((fitting) => fitting.kind === 'tee') ? 'tee' : 'wye'} along its main`}><div className="px-1">{chipRow('wye')}</div></EditBlock>);
   }
   if (piece.kind === 'termination' && run.spec.drainEnd?.gullyId) {
     const gully = scene.find((candidate) => candidate.id === run.spec.drainEnd!.gullyId);
@@ -465,6 +484,7 @@ function titleOf(piece: CondensatePiece, figures: CondensatePieceFigures, run: C
       return { title: `Elbow ${number(piece.angleDeg ?? 0)}°`, detail: `${role.toLowerCase()} · in plan` };
     case 'end':
       return figures.end?.kind === 'wye' ? { title: `Wye into ${figures.end.into}`, detail: 'joins from the top' }
+        : figures.end?.kind === 'tee' ? { title: `Tee into ${figures.end.into}`, detail: 'drops in from the top' }
         : figures.end?.kind === 'drop' ? { title: `Into the drop to ${figures.end.into}`, detail: `@ ${metres(piece.from.z)}` }
           : { title: `Joins ${figures.end?.into ?? 'the main'}`, detail: `@ ${metres(piece.from.z)}` };
     case 'termination':
@@ -524,7 +544,8 @@ export function condensatePieceRows(element: HvacElement): SegmentPieceRow[] {
     key: piece.key,
     tag: pieceTag(piece),
     title: piece.kind === 'connection' ? (run.spec.pumped ? 'Pumped hose' : 'Outlet stub')
-      : piece.kind === 'end' ? (piece.fittings.some((fitting) => fitting.kind === 'wye') ? 'Wye into its main' : 'Joint')
+      : piece.kind === 'end' ? (piece.fittings.some((fitting) => fitting.kind === 'tee') ? 'Tee into its main'
+        : piece.fittings.some((fitting) => fitting.kind === 'wye') ? 'Wye into its main' : 'Joint')
         : `${KIND_WORD[piece.kind]}${NUMBERED.has(piece.kind) && piece.kind !== 'bend' ? ` ${piece.ordinal}` : ''}`,
     detail: piece.kind === 'bend' ? `${number(piece.angleDeg ?? 0)}°`
       : piece.kind === 'riser' ? `↑ ${number(piece.lengthMm)} mm`

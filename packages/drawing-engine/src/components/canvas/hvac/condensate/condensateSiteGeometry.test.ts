@@ -151,7 +151,8 @@ describe('condensate drains built like site practice', () => {
 
   it('makes level changes as 45° offsets: branches enter mains from above at 45°, never by a plumb step', () => {
     const scene = [cassette('c-1', 0, 0), cassette('c-2', 3000, 0), cassette('c-3', 0, 3000), gully('fg', 6500, 3400)];
-    const result = run(scene);
+    // (Wyes and long bends: a branch dives into its main at 45 degrees. From standard fittings it drops into a tee.)
+    const result = run(scene, { fittingSet: 'wyes' });
     const settings = resolveCondensateSettings({});
     let joins = 0;
     for (const element of result.elementsToAdd) {

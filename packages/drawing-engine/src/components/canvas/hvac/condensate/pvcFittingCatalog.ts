@@ -76,7 +76,7 @@ export const PVC_FITTING_RANGES: Record<CondensatePipeSystemId, PvcFittingRange>
   'bs-en-1329': {
     pipeSystem: 'bs-en-1329', maker: 'Nicoll (Aliaxis)', range: 'PVC waste fittings, solvent weld', standard: 'NF EN 1329-1',
     sourceUrl: 'https://medias.groupe-samse.fr/Fiche_technique/Fiche_technique_804.pdf',
-    note: 'Bends and tees as published; sockets (couplers), reducers, caps, the 21.5 mm size and the long-radius bends of 50 and 63 mm are planning figures.',
+    note: 'Bends and tees as published; the couplers’ sockets as Nicoll’s coupler sheet (fiche technique 945, M2F to M2L: 23, 27, 32 and 38.5 mm, as the bends’); their 3 mm stop, reducers, caps, the 21.5 mm size and the long-radius bends of 50 and 63 mm are planning figures.',
   },
 };
 

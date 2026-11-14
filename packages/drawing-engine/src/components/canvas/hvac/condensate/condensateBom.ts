@@ -9,6 +9,7 @@ import { inchFractionText, toDisplay, toDisplayText, unitLabel, type HvacUnitSys
 
 import { getCondensatePipeSystem } from './condensatePipeCatalog';
 import type { CondensateDesignSettings } from './condensateSettings';
+import { drainCutPiecesByPipe, stockLengthsFor } from './condensateStandardFittings';
 import { layoutCondensateSupportsForScene } from './condensateSupports';
 import { isCondensateGully, isCondensatePipe, readCondensateGullySpec, readCondensatePipeSpec, type CondensateFittingKind } from './condensateTypes';
 
@@ -22,6 +23,8 @@ export interface CondensateBomRow {
 
 const FITTING_LABELS: Record<CondensateFittingKind, string> = {
   wye: '45° wye (branch from top)',
+  tee: 'Tee (branch from the top)',
+  socket: 'Socket (coupler)',
   'elbow-90': '90° bend (long radius)',
   'elbow-45': '45° bend',
   cleanout: 'Rodding eye / cleanout',
@@ -35,7 +38,19 @@ const FITTING_LABELS: Record<CondensateFittingKind, string> = {
   reducer: 'Reducer',
 };
 
-const STOCK_LENGTH_M = 3;
+/** What a catalogue part is called on the bill (pvcFittingCatalog.ts kinds). */
+const CATALOGUE_LABELS: Record<string, string> = {
+  tee: 'Equal tee (branch from the top)',
+  'reducing-tee': 'Reducing tee (branch from the top)',
+  'bend-90-short': '90° bend, short',
+  'bend-90-long': '90° bend, long radius',
+  'bend-45': '45° bend',
+  'bend-45-long': '45° bend, long radius',
+  socket: 'Socket (coupler)',
+  reducer: 'Reducer',
+  cap: 'Cap (rodding eye)',
+};
+
 const WASTE_FACTOR = 1.1;
 
 function length3(nodes: Array<{ x: number; y: number; z: number }>): number {
@@ -54,20 +69,36 @@ export function buildCondensateBom(
   walls: readonly DuctWall[] = getActiveDuctBuilding().walls,
 ): CondensateBomRow[] {
   const pipes = elements.filter(isCondensatePipe);
-  const pipeRows = new Map<string, { system: string; size: string; lengthMm: number; insulationMm: number; insulationThickness: number }>();
+  const pipeRows = new Map<string, { system: string; size: string; lengthMm: number; insulationMm: number; insulationThickness: number; cuts: number[] }>();
   const fittingRows = new Map<string, number>();
+  const partRows = new Map<string, { label: string; size: string; count: number }>();
   const hoseRows = new Map<string, number>();
+  // Standard fittings: each drain's cut pieces, its ends in the tee or reducer at its junctions.
+  const cuts = drainCutPiecesByPipe(pipes.map((pipe) => ({ id: pipe.id, spec: readCondensatePipeSpec(pipe) })));
   for (const pipe of pipes) {
     const spec = readCondensatePipeSpec(pipe);
     if (spec.drainHoseLengthMm > 0) hoseRows.set(spec.nominalSize, (hoseRows.get(spec.nominalSize) ?? 0) + 1);
     const system = getCondensatePipeSystem(spec.pipeSystem);
     const key = `${system.id}|${spec.nominalSize}`;
-    const row = pipeRows.get(key) ?? { system: system.label, size: spec.nominalSize, lengthMm: 0, insulationMm: 0, insulationThickness: spec.insulationThicknessMm };
+    const row = pipeRows.get(key) ?? { system: system.label, size: spec.nominalSize, lengthMm: 0, insulationMm: 0, insulationThickness: spec.insulationThicknessMm, cuts: [] };
     const length = length3(spec.routeNodes3d);
     row.lengthMm += length;
     if (spec.insulationThicknessMm > 0) row.insulationMm += length;
+    row.cuts.push(...(cuts.get(pipe.id) ?? []).map((piece) => Math.max(0, piece.cutMm)));
     pipeRows.set(key, row);
     for (const fitting of drainFittingsAsBuilt(spec.fittings, walls)) {
+      if (fitting.part) {
+        // (What is bought: a fitting made of parts counts each part.)
+        for (const item of fitting.part.bought ?? [{ catalogueKind: fitting.part.catalogueKind, size: fitting.part.size, branchSize: fitting.part.branchSize, model: fitting.part.model }]) {
+          const label = `${CATALOGUE_LABELS[item.catalogueKind] ?? item.catalogueKind}${item.model ? ` (${fitting.part.maker} ${item.model})` : ''}`;
+          const size = item.branchSize ? `${item.size} x ${item.branchSize}` : item.size;
+          const partKey = `${label}|${size}`;
+          const entry = partRows.get(partKey) ?? { label, size, count: 0 };
+          entry.count += 1;
+          partRows.set(partKey, entry);
+        }
+        continue;
+      }
       const fittingKey = `${fitting.kind}|${fitting.nominalSize}`;
       fittingRows.set(fittingKey, (fittingRows.get(fittingKey) ?? 0) + 1);
     }
@@ -76,7 +107,15 @@ export function buildCondensateBom(
   for (const row of [...pipeRows.values()].sort((a, b) => a.system.localeCompare(b.system) || a.size.localeCompare(b.size, undefined, { numeric: true }))) {
     const metres = row.lengthMm / 1000;
     rows.push({ category: 'Pipe', description: `${row.system} pipe (installed length)`, size: row.size, quantity: Math.round(metres * 100) / 100, unit: 'm' });
-    rows.push({ category: 'Pipe', description: `${row.system} stock lengths (${STOCK_LENGTH_M} m, +10 % waste)`, size: row.size, quantity: Math.ceil((metres * WASTE_FACTOR) / STOCK_LENGTH_M), unit: 'lengths' });
+    const stockMetres = settings.pipeStockLengthMm / 1000;
+    if (row.cuts.length) {
+      // Standard fittings: the cut pieces, packed into the stock lengths they are cut from.
+      rows.push({ category: 'Pipe', description: `${row.system} stock lengths (${stockMetres} m, cut pieces packed)`, size: row.size, quantity: stockLengthsFor(row.cuts, settings.pipeStockLengthMm), unit: 'lengths' });
+      const cuts = row.cuts.filter((cut) => cut > 0);
+      if (cuts.length) rows.push({ category: 'Pipe', description: `${row.system} cut pieces (${Math.round(Math.min(...cuts))} to ${Math.round(Math.max(...cuts))} mm)`, size: row.size, quantity: cuts.length, unit: 'no.' });
+    } else {
+      rows.push({ category: 'Pipe', description: `${row.system} stock lengths (${stockMetres} m, +10 % waste)`, size: row.size, quantity: Math.ceil((metres * WASTE_FACTOR) / stockMetres), unit: 'lengths' });
+    }
     if (row.insulationMm > 0) {
       rows.push({ category: 'Insulation', description: `${row.insulationThickness} mm closed-cell insulation`, size: row.size, quantity: Math.round((row.insulationMm / 1000) * 100) / 100, unit: 'm' });
     }
@@ -84,6 +123,9 @@ export function buildCondensateBom(
   for (const [key, count] of [...fittingRows].sort(([a], [b]) => a.localeCompare(b))) {
     const [kind, size] = key.split('|') as [CondensateFittingKind, string];
     rows.push({ category: 'Fitting', description: FITTING_LABELS[kind] ?? kind, size, quantity: count, unit: 'no.' });
+  }
+  for (const entry of [...partRows.values()].sort((a, b) => a.label.localeCompare(b.label) || a.size.localeCompare(b.size, undefined, { numeric: true }))) {
+    rows.push({ category: 'Fitting', description: entry.label, size: entry.size, quantity: entry.count, unit: 'no.' });
   }
   for (const [size, count] of [...hoseRows].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))) {
     rows.push({ category: 'Fitting', description: 'Flexible drain hose + 2 clamps (unit connection)', size, quantity: count, unit: 'no.' });

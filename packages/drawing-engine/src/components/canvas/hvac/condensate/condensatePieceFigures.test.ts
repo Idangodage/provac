@@ -16,7 +16,8 @@ function cassette(id: string, x: number, y: number): HvacElement {
   };
 }
 
-const settings = resolveCondensateSettings({ soffitMm: 3400 });
+// (Wyes and long bends: a branch diving into its main at 45 degrees; standard fittings in condensateStandardFittings.test.ts.)
+const settings = resolveCondensateSettings({ soffitMm: 3400, fittingSet: 'wyes' });
 let scene: HvacElement[];
 let baseline: CondensateBaseline | null;
 const pipeWhere = (match: (element: HvacElement) => boolean) => scene.find((element) => element.type === 'condensate-pipe' && match(element))!;

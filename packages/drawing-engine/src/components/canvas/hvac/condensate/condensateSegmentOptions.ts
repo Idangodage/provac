@@ -37,6 +37,7 @@ import { getIndoorUnitDrainPort } from './condensatePorts';
 import { fixedPrefixLength, insertRouteVertex, offsetRouteLeg, removeRouteVertex, slideWyeRoutes, wyeSlideFor, type PlanRoute } from './condensateRouteOps';
 import { formatFallRatio } from './condensateSettings';
 import {
+  isCondensateJunctionFitting,
   getCondensateOwnership,
   readCondensateGullySpec,
   type CondensateTerminalTrap,
@@ -85,7 +86,7 @@ function actionOf(option: CondensateSegmentOption): string {
     case 'level-cap': return option.id === 'level-cap:auto' ? 'Drain level limit removed' : 'Drain level limit';
     case 'lift': return option.id === 'lift:auto' ? 'Riser height automatic' : `Riser height ${option.title.replace(/ mm$/, '')} mm`;
     case 'offset': return 'Move drain leg';
-    case 'wye': return 'Slide drain wye';
+    case 'wye': return 'Slide drain junction';
     case 'add-bend': return 'Add drain bend';
     case 'remove-bend': return 'Remove drain bend';
     case 'eye': return option.id === 'eye:remove' ? 'Remove rodding eye' : 'Add rodding eye';
@@ -344,7 +345,7 @@ export function condensatePieceOptions(
   }
 
   // ---- How it ends: a wye slid along its main.
-  if (piece.kind === 'end' && piece.fittings.some((fitting) => fitting.kind === 'wye') && session) {
+  if (piece.kind === 'end' && piece.fittings.some((fitting) => isCondensateJunctionFitting(fitting.kind)) && session) {
     const slide = wyeSlideFor(element, session.model.pipes, session.model.routes);
     if (slide) {
       const [p, q] = slide.line;

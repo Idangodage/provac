@@ -855,18 +855,14 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
   let leading = { result: baseline, refrigerant, condensate };
   const inTrouble = (result: UnifiedAutoRouteResult, drains: CondensateGenerationResult | null) => blockersOf(result).length > 0
     || result.clashes.some((clash) => !clash.resolvedByHop) || Boolean(drains && drains.metrics.unitsConnected < drains.metrics.unitsTotal);
-  // Where the drains met the pipes and had no way past (a crossing with no clearance over or under, or a hop with no room
-  // under the soffit, or one that cannot be built there), the pipes are laid again keeping clear of those places, then the
-  // drains after them: compared like the others, first (clear, the high pair is not worked out), and before any
-  // drainage-first layout (which may put the mains below the ceiling).
-  const stuckAt = (result: UnifiedAutoRouteResult, drains: CondensateGenerationResult | null): Point2D[] => {
-    // (A hop proposed that could not be built, too near a bend or a port, leaves its line in an unresolved clash.)
-    const unresolved = new Set(result.clashes.filter((clash) => !clash.resolvedByHop).flatMap((clash) => clash.elementIds));
-    return [
-      ...(drains?.crossings ?? []).filter((crossing) => crossing.relation === 'unresolved' && !crossing.overBody).map((crossing) => crossing.point),
-      ...(drains?.hopProposals ?? []).filter((proposal) => !proposal.withinSoffit || unresolved.has(proposal.refrigerantElementId))
-        .map((proposal) => proposal.point)];
-  };
+  // Where the drains met the pipes and had no way past (a crossing with no clearance over or under), or got past only by a
+  // hop of the pipes over them (a hop is fittings and an approval: it may stand where nothing better is, but a layout
+  // without it ranks first), the pipes are laid again keeping clear of those places, then the drains after them: compared
+  // like the others, first (clear, the high pair is not worked out), and before any drainage-first layout (which may put
+  // the mains below the ceiling).
+  const stuckAt = (_result: UnifiedAutoRouteResult, drains: CondensateGenerationResult | null): Point2D[] => [
+    ...(drains?.crossings ?? []).filter((crossing) => crossing.relation === 'unresolved' && !crossing.overBody).map((crossing) => crossing.point),
+    ...(drains?.hopProposals ?? []).map((proposal) => proposal.point)];
   // (Not where the trouble is at a unit's own connection, its rise into the unit: keeping clear of that would keep the
   // pipes from the unit itself.)
   const unitConnections = getRefrigerantPipeBundleSnapTargets(scene.filter((element) => element.category === 'indoor-unit'))

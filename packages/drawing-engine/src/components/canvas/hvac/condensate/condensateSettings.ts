@@ -23,12 +23,24 @@ export interface CondensateCapacityRow {
   minInnerDiameterMm: number;
 }
 
+/**
+ * What a drain is built from: 'standard', the pipe system's standard solvent-weld fittings (tees with the branch
+ * dropping in from the top, short and long 90 degree and 45 degree bends, reducers, couplers at the stock lengths' joints;
+ * pvcFittingCatalog.ts), its pipes cut to the fittings' laying lengths; 'wyes', 45 degree wyes and long bends drawn as
+ * swept, with no catalogue parts.
+ */
+export type CondensateFittingSet = 'standard' | 'wyes';
+
 export interface CondensateDesignSettings {
   /** Minimum fall on every gravity run (%). */
   minSlopePercent: number;
   /** Fall used wherever the available head allows it (%). */
   preferredSlopePercent: number;
   pipeSystem: CondensatePipeSystemId;
+  /** What the drains are built from (CondensateFittingSet). */
+  fittingSet: CondensateFittingSet;
+  /** The length the drain pipe is bought in (mm): couplers join it, the bill of materials counts it. */
+  pipeStockLengthMm: number;
   /** Closed-cell anti-sweat insulation on indoor runs (mm, 0 = uninsulated). */
   insulationThicknessMm: number;
   /** Ceiling plane (top of ceiling tiles) in mm above FFL; null = auto-derive. */
@@ -110,6 +122,8 @@ export const DEFAULT_CONDENSATE_SETTINGS: CondensateDesignSettings = {
   minSlopePercent: 1,
   preferredSlopePercent: 2,
   pipeSystem: 'bs-en-1329',
+  fittingSet: 'standard',
+  pipeStockLengthMm: 3000,
   insulationThicknessMm: 9,
   ceilingPlaneMm: null,
   soffitMm: null,
@@ -210,6 +224,8 @@ export function resolveCondensateSettings(input?: Partial<CondensateDesignSettin
     minSlopePercent,
     preferredSlopePercent: Math.max(minSlopePercent, clampNumber(raw.preferredSlopePercent, d.preferredSlopePercent, 0.25, 10)),
     pipeSystem,
+    fittingSet: raw.fittingSet === 'wyes' || raw.fittingSet === 'standard' ? raw.fittingSet : d.fittingSet,
+    pipeStockLengthMm: clampNumber(raw.pipeStockLengthMm, d.pipeStockLengthMm, 1000, 12000),
     insulationThicknessMm: clampNumber(raw.insulationThicknessMm, d.insulationThicknessMm, 0, 50),
     ceilingPlaneMm: nullableNumber(raw.ceilingPlaneMm, d.ceilingPlaneMm, 0, 100000),
     soffitMm: nullableNumber(raw.soffitMm, d.soffitMm, 0, 100000),

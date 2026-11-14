@@ -20,6 +20,10 @@ export type CondensatePipeSystemId = 'bs-en-1329' | 'jis-vp' | 'astm-sch40';
 export type CondensateSegmentRole = 'unit-branch' | 'main' | 'lift' | 'drop' | 'terminal';
 export type CondensateFittingKind =
   | 'wye'
+  /** A junction from standard fittings: a tee, its branch up, the branch dropping into it from the top. */
+  | 'tee'
+  /** A coupler joining two stock lengths of pipe (standard fittings). */
+  | 'socket'
   | 'elbow-90'
   | 'elbow-45'
   | 'cleanout'
@@ -38,6 +42,35 @@ export interface Point3 {
   z: number;
 }
 
+/**
+ * The catalogue part a fitting is built from where the drain is made of standard fittings (condensateSettings
+ * `fittingSet: 'standard'`, pvcFittingCatalog.ts): what is bought, and the dimensions that set the pipe's cut lengths.
+ * A fitting the range does not make is made of `count` parts (a long bend of two 45s, a reducing tee of a tee and a
+ * reducer): its laying lengths are the whole's.
+ */
+export interface CondensateFittingPart {
+  /** pvcFittingCatalog.ts PvcFittingKind: 'tee', 'reducing-tee', 'bend-90-short', 'bend-90-long', 'bend-45', 'socket', 'reducer', 'cap'. */
+  catalogueKind: string;
+  size: string;
+  branchSize?: string;
+  model?: string;
+  maker: string;
+  standard: string;
+  /** Laying length (centre to the socket's bottom) along the run, and along the branch or second arm (mm). */
+  zRunMm: number;
+  zBranchMm?: number;
+  socketDepthMm: number;
+  branchSocketDepthMm?: number;
+  /** A long bend's centreline radius (mm). */
+  radiusMm?: number;
+  basis: 'published' | 'planning';
+  /** How many catalogue parts make it (1 when the range makes it). */
+  count: number;
+  /** The parts bought to make it, in the order the water meets them (one, or two for a fitting made of parts). */
+  bought?: Array<{ catalogueKind: string; size: string; branchSize?: string; model?: string }>;
+  note?: string;
+}
+
 export interface CondensateFitting {
   id: string;
   kind: CondensateFittingKind;
@@ -50,6 +83,8 @@ export interface CondensateFitting {
   /** Axis of the branch arm (wye) or the trap / vent outlet. */
   branchAxis?: Point3;
   note?: string;
+  /** Standard fittings: the catalogue part (what is bought, and its laying lengths). */
+  part?: CondensateFittingPart;
 }
 
 /**
@@ -191,10 +226,44 @@ function readConnection(value: unknown): CondensateConnection | null {
   };
 }
 
+/** Where a branch joins a main: a wye (wyes and long bends) or a tee from the top (standard fittings). */
+export function isCondensateJunctionFitting(kind: CondensateFittingKind): boolean {
+  return kind === 'wye' || kind === 'tee';
+}
+
 const FITTING_KINDS = new Set<CondensateFittingKind>([
-  'wye', 'elbow-90', 'elbow-45', 'cleanout', 'air-vent', 'p-trap', 'tundish', 'hepvo',
+  'wye', 'tee', 'socket', 'elbow-90', 'elbow-45', 'cleanout', 'air-vent', 'p-trap', 'tundish', 'hepvo',
   'stack-wye', 'wall-sleeve', 'terminal-outlet', 'reducer',
 ]);
+
+/** A stored catalogue part, field by field (an open bag: anything malformed drops the part, not the fitting). */
+function readFittingPart(value: unknown): CondensateFittingPart | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.catalogueKind !== 'string' || typeof raw.size !== 'string' || !finite(raw.zRunMm) || !finite(raw.socketDepthMm)) return null;
+  return {
+    catalogueKind: raw.catalogueKind,
+    size: raw.size,
+    ...(typeof raw.branchSize === 'string' ? { branchSize: raw.branchSize } : {}),
+    ...(typeof raw.model === 'string' ? { model: raw.model } : {}),
+    maker: typeof raw.maker === 'string' ? raw.maker : '',
+    standard: typeof raw.standard === 'string' ? raw.standard : '',
+    zRunMm: raw.zRunMm,
+    ...(finite(raw.zBranchMm) ? { zBranchMm: raw.zBranchMm } : {}),
+    socketDepthMm: raw.socketDepthMm,
+    ...(finite(raw.branchSocketDepthMm) ? { branchSocketDepthMm: raw.branchSocketDepthMm } : {}),
+    ...(finite(raw.radiusMm) ? { radiusMm: raw.radiusMm } : {}),
+    basis: raw.basis === 'planning' ? 'planning' : 'published',
+    count: finite(raw.count) && raw.count >= 1 ? Math.round(raw.count) : 1,
+    ...(Array.isArray(raw.bought) ? { bought: (raw.bought as unknown[]).flatMap((item) => {
+      const entry = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      return typeof entry.catalogueKind === 'string' && typeof entry.size === 'string'
+        ? [{ catalogueKind: entry.catalogueKind, size: entry.size, ...(typeof entry.branchSize === 'string' ? { branchSize: entry.branchSize } : {}),
+          ...(typeof entry.model === 'string' ? { model: entry.model } : {}) }] : [];
+    }) } : {}),
+    ...(typeof raw.note === 'string' ? { note: raw.note } : {}),
+  };
+}
 
 function readFittings(value: unknown): CondensateFitting[] {
   if (!Array.isArray(value)) return [];
@@ -213,6 +282,7 @@ function readFittings(value: unknown): CondensateFitting[] {
       ...(readPoint3(raw.axis) ? { axis: readPoint3(raw.axis)! } : {}),
       ...(readPoint3(raw.branchAxis) ? { branchAxis: readPoint3(raw.branchAxis)! } : {}),
       ...(typeof raw.note === 'string' ? { note: raw.note } : {}),
+      ...(readFittingPart(raw.part) ? { part: readFittingPart(raw.part)! } : {}),
     });
   }
   return fittings;
