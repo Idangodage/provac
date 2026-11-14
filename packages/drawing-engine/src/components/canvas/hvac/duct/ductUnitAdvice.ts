@@ -5,16 +5,17 @@
  *    the quarter turn that puts them ahead of their collars;
  *  - too few terminals for the unit's airflow (every neck over its velocity
  *    limit): how many it needs at each catalogue neck, and a proposal that
- *    adds them, spread evenly over the free ceiling, and re-necks the ones
- *    there, so each neck stays within the limit.
+ *    adds them in rows ahead of the collar, and re-necks the ones there, so
+ *    each neck stays within the limit; supply diffusers laid out for the air
+ *    they throw (ASHRAE's ADPI, ductAirDistribution.ts).
  * Pure: elements in, advice and elements out.
  */
 import { DEFAULT_AC_EQUIPMENT_LIBRARY, type AcEquipmentDefinition } from '../../../../data/ac-equipment-library';
 import type { HvacElement, Point2D, Room } from '../../../../types';
 import { isPointInPolygon } from '../../../../utils/geometry';
-
 import { isCondensateGully, isCondensatePipe } from '../condensate/condensateTypes';
 
+import { airDistribution, edgeDistanceMm, polygonAreaM2, typicalThrowM, type AirDistribution } from './ductAirDistribution';
 import { resolveUnitAirPorts, type DuctAirPort } from './ductAirPorts';
 import type { DuctDesignSettings } from './ductSettings';
 import { neckVelocityMs } from './ductSizing';
@@ -134,6 +135,10 @@ export interface TerminalProposal {
   add: HvacElement[];
   /** The service's terminals there, as they will be: in the unit's air system, a smaller neck made the chosen one. */
   updates: HvacElement[];
+  /** Supply diffusers: the air distribution the proposal gives the room (null: no typical throw for the face, or no room). */
+  air: AirDistribution | null;
+  /** The room ahead of the supply collar takes one row of diffusers only: the unit's place is what limits the air. */
+  oneRowAhead?: boolean;
 }
 
 /** Clear distances the proposal keeps (mm, practice): from walls, the unit, other bodies, and the other service. */
@@ -149,19 +154,23 @@ const ROW_TOLERANCE_MM = 1200;
 const ROW_STEP_MM = 50;
 /** The step of the candidate positions (a ceiling-tile module). */
 const GRID_STEP_MM = 300;
+/** Laid out for the air: up to this many more diffusers than the necks need, in up to this many rows. */
+const EXTRA_FOR_AIR = 4;
+const ROWS_FOR_AIR = 3;
 
 /**
  * The terminals one service of a unit needs for its airflow, at the largest
  * catalogue neck of their face: the ones there re-necked to it, the rest
  * added as a designer lays them out: in a row parallel to the collar's face
  * with the service's terminals already there, in its free places (see
- * rowPlaces); where no row takes them, each where it is farthest from the
- * service's other terminals. Always inside the room of the unit (or of its
- * terminals), at least 1.5 m ahead of the service's collar (a duct leaves a
- * collar forwards), clear of the walls, the unit, other equipment and, where
- * the room allows, the other service's terminals (supply and return apart, so
- * the air does not short-circuit). Null when nothing is short or there is no
- * room to place in.
+ * rowsLayout); supply diffusers with a typical throw in the rows, and the
+ * number, that give the room the most even air (rowsForAir); where no row
+ * takes them, each where it is farthest from the service's other terminals.
+ * Always inside the room of the unit (or of its terminals), at least 1.5 m
+ * ahead of the service's collar (a duct leaves a collar forwards), clear of
+ * the walls, the unit, other equipment and, where the room allows, the other
+ * service's terminals (supply and return apart, so the air does not
+ * short-circuit). Null when nothing is short or there is no room to place in.
  */
 export function proposeTerminals(
   scene: readonly HvacElement[], rooms: readonly Room[], unitId: string, terminalIds: readonly string[], service: DuctService,
@@ -175,7 +184,7 @@ export function proposeTerminals(
   const shortfall = terminalShortfall(own, service, airflowM3h, settings);
   if (!shortfall) return null;
   const neckMm = shortfall.needed[0]!.neckMm;
-  const total = Math.max(own.length, shortfall.needed[0]!.count);
+  const minimum = Math.max(own.length, shortfall.needed[0]!.count);
   const kind = mostCommon(own.map((element) => readDuctTerminalSpec(element)!.kind));
   const definition = catalogueTerminals(kind, service).find((entry) => (entry.defaultProperties!.terminal as { neckDiameterMm: number }).neckDiameterMm === neckMm);
   if (!definition) return null;
@@ -185,7 +194,6 @@ export function proposeTerminals(
   const roomOf = (point: Point2D) => rooms.find((room) => room.vertices.length >= 3 && isPointInPolygon(point, room.vertices));
   const unitRoom = roomOf(centreOf(unit));
   const places = unitRoom ? [unitRoom] : [...new Set(own.map((element) => roomOf(centreOf(element))).filter((room): room is Room => Boolean(room)))];
-  const count = total - own.length;
   const halfFace = Math.max(definition.widthMm, definition.depthMm) / 2;
   // Bodies in the ceiling plane: units and terminals (pipes, kits, drains and ducts run in the void above it).
   const others = scene.filter((element) => element.id !== unit.id && !ids.has(element.id) && element.width > 0 && element.depth > 0
@@ -197,14 +205,25 @@ export function proposeTerminals(
   const ahead = (point: Point2D) => !collar
     || (point.x - collar.lip.x) * collar.normal.x + (point.y - collar.lip.y) * collar.normal.y >= AHEAD_OF_COLLAR_MM;
   const gap = halfFace * 2 + BODY_CLEARANCE_MM;
-  const fits = (point: Point2D, room: Room) => isPointInPolygon(point, room.vertices) && edgeDistance(point, room.vertices) >= WALL_CLEARANCE_MM
+  const fits = (point: Point2D, room: Room) => isPointInPolygon(point, room.vertices) && edgeDistanceMm(point, room.vertices) >= WALL_CLEARANCE_MM
     && rectangleDistance(point, unit) >= UNIT_CLEARANCE_MM + halfFace
     && others.every((element) => rectangleDistance(point, element) >= BODY_CLEARANCE_MM + halfFace);
   const placed: Point2D[] = own.map(centreOf);
-  // A row first, as a designer lays them out: the service's terminals evenly along a line parallel to the collar's
-  // face, where its terminals already are, else halfway across the room ahead of it. The terminals there move onto
-  // their places in it (a proposal, shown before it is applied); the new ones take its free places.
-  const row = count > 0 && collar && unitRoom ? rowLayout(collar, unitRoom, placed, total, count, gap, (point) => fits(point, unitRoom)) : null;
+  // The air supply diffusers give the room, where their face has a typical throw (ASHRAE's ADPI).
+  const loadWm2 = unitRoom && service === 'supply' ? roomLoadWm2(unit, airflowM3h, unitRoom) : null;
+  const judge = (points: readonly Point2D[]) => (unitRoom && loadWm2 !== null ? airDistribution(points, kind, neckMm, airflowM3h, unitRoom.vertices, loadWm2) : null);
+  const thrown = loadWm2 !== null && typicalThrowM(kind, neckMm, airflowM3h / minimum) !== null;
+  // Rows first, as a designer lays them out, parallel to the collar's face: supply diffusers with a throw in the rows,
+  // and the number, that give the room the most even air; others in one row where the service's terminals already
+  // are, else halfway across the room ahead of the collar. The terminals there move onto their places in it (a
+  // proposal, shown before it is applied); the new ones take its free places.
+  const forAir = thrown && minimum > own.length && collar && unitRoom
+    ? rowsForAir(collar, unitRoom, placed, minimum, gap, (point) => fits(point, unitRoom), judge) : null;
+  const total = forAir?.total ?? minimum;
+  const count = total - own.length;
+  const rowAhead = !forAir && count > 0 && collar && unitRoom ? singleRowAhead(collar, unitRoom, placed) : null;
+  const row = forAir ?? (rowAhead !== null && collar && unitRoom
+    ? rowsLayout(collar, unitRoom, placed, [{ ahead: rowAhead, count: total }], count, gap, (point) => fits(point, unitRoom)) : null);
 
   // The service's terminals there: each joins the unit's air system, one with a smaller neck takes the catalogue
   // entry with the chosen neck, and one on the row moves onto its place (each centred where it then is).
@@ -270,74 +289,158 @@ export function proposeTerminals(
     }
   }
   if (!add.length && !updates.length) return null;
-  return { unitId, service, neckMm, total: own.length + add.length, current: own.length, add, updates };
+  const settled = [...own.map((element, index) => row?.snapped[index] ?? centreOf(element)), ...add.map(centreOf)];
+  return {
+    unitId, service, neckMm, total: own.length + add.length, current: own.length, add, updates, air: judge(settled),
+    ...(forAir?.oneRowAhead ? { oneRowAhead: true } : {}),
+  };
+}
+
+/** A room's cooling load (W/m²): the unit's cooling capacity, else its air at a 10 K difference, over the room's area. */
+function roomLoadWm2(unit: HvacElement, airflowM3h: number, room: Room): number | null {
+  const area = polygonAreaM2(room.vertices);
+  if (!(area > 0)) return null;
+  const capacityKw = unit.properties.capacityKw;
+  const watts = typeof capacityKw === 'number' && capacityKw > 0 ? capacityKw * 1000 : (airflowM3h * 1.2 * 1006 * 10) / 3600;
+  return watts / area;
+}
+
+/** A layout's places: the new terminals, and where each terminal already there moves (null: it stays). */
+interface RowsPlacement { add: Point2D[]; snapped: Array<Point2D | null> }
+
+/**
+ * The depth of one row of terminals: where the service's terminals already
+ * are (at least 2.5 m ahead; the median of theirs), else halfway across the
+ * room ahead of the collar. Null when the room gives no row that far ahead.
+ */
+function singleRowAhead(collar: DuctAirPort, room: Room, existing: readonly Point2D[]): number | null {
+  const aheadOf = (point: Point2D) => (point.x - collar.lip.x) * collar.normal.x + (point.y - collar.lip.y) * collar.normal.y;
+  const reach = Math.max(...room.vertices.map(aheadOf)) - WALL_CLEARANCE_MM;
+  const already = existing.map(aheadOf).filter((value) => value >= ROW_MIN_AHEAD_MM).sort((a, b) => a - b);
+  const ahead = Math.min(already.length ? already[Math.floor(already.length / 2)]! : Math.max(ROW_MIN_AHEAD_MM, reach / 2), reach);
+  return ahead < ROW_MIN_AHEAD_MM ? null : ahead;
 }
 
 /**
- * A row of `total` terminals: a line parallel to the collar's face, where the
- * service's terminals already are (at least 2.5 m ahead; the median of
- * theirs), else halfway across the room ahead of the collar; across the
- * longest stretch of the room there, cut into `total` equal strips, a place
- * at the middle of each (each terminal serving an equal share of the room).
- * A terminal near the row moves onto the nearest free place (where it fits);
- * the new ones take the free places left, those farthest from the terminals
- * first, each moved along the row (up to a quarter of the spacing) where a
- * wall or equipment is too near its place. Null when no row fits.
+ * Rows of terminals parallel to the collar's face, each at its depth ahead
+ * of the collar with its number of places: across the longest stretch of the
+ * room there, cut into equal strips, a place at the middle of each (each
+ * terminal serving an equal share of the room). A terminal near a row moves
+ * onto the nearest free place of the row nearest it (where it fits); the new
+ * ones (`count`) take the free places left, those farthest from the terminals
+ * first, each moved along its row (up to a quarter of the spacing) where a
+ * wall or equipment is too near its place. Null when a row finds no stretch.
  */
-function rowLayout(collar: DuctAirPort, room: Room, existing: readonly Point2D[], total: number, count: number, gap: number,
-  fits: (point: Point2D) => boolean): { add: Point2D[]; snapped: Array<Point2D | null> } | null {
+function rowsLayout(collar: DuctAirPort, room: Room, existing: readonly Point2D[], rows: ReadonlyArray<{ ahead: number; count: number }>,
+  count: number, gap: number, fits: (point: Point2D) => boolean): RowsPlacement | null {
   const n = collar.normal;
   const t = { x: -n.y, y: n.x };
   const lip = collar.lip;
   const aheadOf = (point: Point2D) => (point.x - lip.x) * n.x + (point.y - lip.y) * n.y;
   const acrossOf = (point: Point2D) => (point.x - lip.x) * t.x + (point.y - lip.y) * t.y;
   const at = (ahead: number, across: number): Point2D => ({ x: lip.x + n.x * ahead + t.x * across, y: lip.y + n.y * ahead + t.y * across });
-  const reach = Math.max(...room.vertices.map(aheadOf)) - WALL_CLEARANCE_MM;
-  const already = existing.map(aheadOf).filter((value) => value >= ROW_MIN_AHEAD_MM).sort((a, b) => a - b);
-  const ahead = Math.min(already.length ? already[Math.floor(already.length / 2)]! : Math.max(ROW_MIN_AHEAD_MM, reach / 2), reach);
-  if (ahead < ROW_MIN_AHEAD_MM) return null;
   const span = Math.max(...room.vertices.map((vertex) => Math.hypot(vertex.x - lip.x, vertex.y - lip.y))) + 1000;
-  let best: { from: number; to: number } | null = null;
-  let run: { from: number; to: number } | null = null;
-  for (let across = -span; across <= span; across += ROW_STEP_MM) {
-    if (isPointInPolygon(at(ahead, across), room.vertices)) {
-      run = run ? { from: run.from, to: across } : { from: across, to: across };
-      if (!best || run.to - run.from > best.to - best.from) best = { ...run };
-    } else run = null;
+  const lines: Array<{ ahead: number; spacing: number }> = [];
+  const slots: Array<{ row: number; across: number }> = [];
+  for (const row of rows) {
+    let best: { from: number; to: number } | null = null;
+    let run: { from: number; to: number } | null = null;
+    for (let across = -span; across <= span; across += ROW_STEP_MM) {
+      if (isPointInPolygon(at(row.ahead, across), room.vertices)) {
+        run = run ? { from: run.from, to: across } : { from: across, to: across };
+        if (!best || run.to - run.from > best.to - best.from) best = { ...run };
+      } else run = null;
+    }
+    if (!best || best.to <= best.from || row.count < 1) return null;
+    const spacing = (best.to - best.from) / row.count;
+    for (let index = 0; index < row.count; index += 1) slots.push({ row: lines.length, across: best.from + (index + 0.5) * spacing });
+    lines.push({ ahead: row.ahead, spacing });
   }
-  if (!best || best.to <= best.from) return null;
-  const spacing = (best.to - best.from) / total;
-  const slots = Array.from({ length: total }, (_, index) => best!.from + (index + 0.5) * spacing);
-  // The terminals near the row onto their nearest free places (where they fit there), nearest first.
+  // The terminals near a row onto their nearest free places (where they fit there), nearest first.
   const taken = new Set<number>();
   const snapped: Array<Point2D | null> = existing.map(() => null);
-  const near = existing.map((point, index) => ({ point, index })).filter(({ point }) => Math.abs(aheadOf(point) - ahead) <= ROW_TOLERANCE_MM)
-    .map(({ point, index }) => {
-      const slot = slots.reduce((winner, candidate, k) => (Math.abs(candidate - acrossOf(point)) < Math.abs(slots[winner]! - acrossOf(point)) ? k : winner), 0);
-      return { index, slot, off: Math.abs(slots[slot]! - acrossOf(point)) };
-    }).sort((a, b) => a.off - b.off);
+  const near = existing.flatMap((point, index) => {
+    const row = lines.reduce((winner, line, k) => (Math.abs(line.ahead - aheadOf(point)) < Math.abs(lines[winner]!.ahead - aheadOf(point)) ? k : winner), 0);
+    if (Math.abs(aheadOf(point) - lines[row]!.ahead) > ROW_TOLERANCE_MM) return [];
+    const slot = slots.reduce((winner, candidate, k) => (candidate.row === row
+      && (winner < 0 || Math.abs(candidate.across - acrossOf(point)) < Math.abs(slots[winner]!.across - acrossOf(point))) ? k : winner), -1);
+    return [{ index, slot, off: Math.abs(slots[slot]!.across - acrossOf(point)) }];
+  }).sort((a, b) => a.off - b.off);
   for (const { index, slot, off } of near) {
-    if (taken.has(slot) || off >= spacing / 2) continue;
-    const point = at(ahead, slots[slot]!);
+    const { row, across } = slots[slot]!;
+    if (taken.has(slot) || off >= lines[row]!.spacing / 2) continue;
+    const point = at(lines[row]!.ahead, across);
     if (!fits(point)) continue;
     taken.add(slot);
     snapped[index] = point;
   }
   const settled = existing.map((point, index) => snapped[index] ?? point);
-  const fromSettled = (slot: number) => nearest(at(ahead, slot), settled);
+  const fromSettled = (slot: { row: number; across: number }) => nearest(at(lines[slot.row]!.ahead, slot.across), settled);
   const free = slots.filter((_, k) => !taken.has(k)).sort((a, b) => fromSettled(b) - fromSettled(a));
   const add: Point2D[] = [];
   for (const slot of free) {
     if (add.length >= count) break;
+    const { ahead, spacing } = lines[slot.row]!;
     const shifts = [0];
     for (let shift = 150; shift <= spacing / 4; shift += 150) shifts.push(shift, -shift);
     for (const shift of shifts) {
-      const point = at(ahead, slot + shift);
+      const point = at(ahead, slot.across + shift);
       const clear = (other: Point2D) => Math.hypot(point.x - other.x, point.y - other.y) >= gap;
       if (fits(point) && settled.every(clear) && add.every(clear)) { add.push(point); break; }
     }
   }
   return { add, snapped };
+}
+
+/**
+ * Supply diffusers laid out for the air they throw: one to three rows
+ * parallel to the collar's face (one row where the service's terminals are,
+ * halfway, nearest the collar or farthest from it; several cutting the room
+ * ahead of the collar, or the band rows may take, into equal strips), from
+ * the fewest diffusers the necks allow up to four more. The layout whose
+ * diffusers' T50/L lie within ASHRAE's range for the room's load, else
+ * nearest it on average; then the fewest diffusers, the fewest rows, and the
+ * T50/L nearest the best. Null when no layout places them all.
+ */
+function rowsForAir(collar: DuctAirPort, room: Room, existing: readonly Point2D[], minimum: number, gap: number,
+  fits: (point: Point2D) => boolean, judge: (points: readonly Point2D[]) => AirDistribution | null): (RowsPlacement & { total: number; oneRowAhead: boolean }) | null {
+  const aheadOf = (point: Point2D) => (point.x - collar.lip.x) * collar.normal.x + (point.y - collar.lip.y) * collar.normal.y;
+  const far = Math.max(...room.vertices.map(aheadOf));
+  const reach = far - WALL_CLEARANCE_MM;
+  if (reach < ROW_MIN_AHEAD_MM) return null;
+  const clamp = (value: number) => Math.round(Math.min(Math.max(value, ROW_MIN_AHEAD_MM), reach));
+  const one = singleRowAhead(collar, room, existing);
+  const depthChoices = (rows: number): number[][] => {
+    const choices = rows === 1
+      ? [one ?? far / 2, far / 2, ROW_MIN_AHEAD_MM, reach].map((depth) => [clamp(depth)])
+      : [Array.from({ length: rows }, (_, k) => clamp(((k + 0.5) * far) / rows)),
+        Array.from({ length: rows }, (_, k) => clamp(ROW_MIN_AHEAD_MM + (k * (reach - ROW_MIN_AHEAD_MM)) / (rows - 1)))];
+    // Rows too close to hold their terminals apart are not rows.
+    const apart = choices.filter((depths) => depths.every((depth, k) => k === 0 || depth - depths[k - 1]! >= gap));
+    return apart.filter((depths, index) => apart.findIndex((other) => other.every((depth, k) => Math.abs(depth - depths[k]!) < 100)) === index);
+  };
+  let best: { placement: RowsPlacement; total: number; key: number[] } | null = null;
+  for (let total = minimum; total <= minimum + EXTRA_FOR_AIR; total += 1) {
+    for (let rows = 1; rows <= Math.min(ROWS_FOR_AIR, total); rows += 1) {
+      for (const depths of depthChoices(rows)) {
+        const plan = depths.map((ahead, k) => ({ ahead, count: Math.floor(total / rows) + (k < total % rows ? 1 : 0) }));
+        const placement = rowsLayout(collar, room, existing, plan, total - existing.length, gap, fits);
+        if (!placement || placement.add.length < total - existing.length) continue;
+        const air = judge([...existing.map((point, index) => placement.snapped[index] ?? point), ...placement.add]);
+        if (!air) continue;
+        const middle = (air.ratio[0] + air.ratio[1]) / 2;
+        const key = [Math.round((air.badness / air.total) * 20) / 20, total, rows, Math.abs(Math.log(middle / air.guide.bestRatio))];
+        if (!best || firstSmaller(key, best.key)) best = { placement, total, key };
+      }
+    }
+  }
+  return best ? { ...best.placement, total: best.total, oneRowAhead: !depthChoices(2).length } : null;
+}
+
+/** Whether `a` comes first in order of its keys, the first that differ deciding. */
+function firstSmaller(a: readonly number[], b: readonly number[]): boolean {
+  const k = a.findIndex((value, index) => value !== b[index]);
+  return k >= 0 && a[k]! < b[k]!;
 }
 
 function pick(source: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
@@ -351,18 +454,4 @@ function rectangleDistance(point: Point2D, element: Pick<HvacElement, 'position'
   const dx = Math.max(element.position.x - point.x, 0, point.x - (element.position.x + element.width));
   const dy = Math.max(element.position.y - point.y, 0, point.y - (element.position.y + element.depth));
   return Math.hypot(dx, dy);
-}
-
-/** Plan distance from a point to the nearest edge of a polygon. */
-function edgeDistance(point: Point2D, vertices: readonly Point2D[]): number {
-  let least = Number.POSITIVE_INFINITY;
-  for (let index = 0; index < vertices.length; index += 1) {
-    const a = vertices[index]!;
-    const b = vertices[(index + 1) % vertices.length]!;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / Math.max(dx * dx + dy * dy, 1e-9)));
-    least = Math.min(least, Math.hypot(point.x - (a.x + dx * t), point.y - (a.y + dy * t)));
-  }
-  return least;
 }

@@ -19,6 +19,7 @@ import { goToElement } from './checks/designCheckUiStore';
 import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
 import { farAssignments } from './duct/airSystemAssignment';
 import { assignmentWallsOf, reassignToNearestUnits } from './duct/airSystemController';
+import { airDistributionText } from './duct/ductAirDistribution';
 import type { AutoRouteDuctAdvice, AutoRouteDuctUnit } from './duct/ductAutoRoute';
 import { formatCost } from './duct/ductEconomics';
 import { proposeTerminals } from './duct/ductUnitAdvice';
@@ -194,9 +195,13 @@ function UnitAdvice({ unit, onRouteAgain }: { unit: AutoRouteDuctUnit; onRouteAg
               <button type="button" onClick={() => useTerminalProposalStore.getState().setProposal(null)}
                 className={`${adviceButton} border border-amber-300 bg-white text-amber-900 hover:bg-amber-100`}><X size={12} aria-hidden="true" /> Cancel</button>
               <p className="w-full text-[10px] text-amber-800">{open.total} × {neck(open.neckMm)} in all: {open.add.length} new (dashed on the drawing){open.updates.length ? `, ${open.updates.length} there ${open.updates.length === 1 ? 'joins' : 'join'} the unit's air system at ${neck(open.neckMm)}` : ''}.</p>
+              {open.air
+                ? <p className={`w-full text-[10px] ${open.air.verdict === 'even' ? 'text-amber-800' : 'font-medium text-amber-950'}`} data-testid="auto-route-proposal-air">
+                  {units.text(airDistributionText(open.air, open.oneRowAhead))}</p>
+                : null}
             </div>
             : <button type="button" onClick={() => propose(advice)} data-testid="auto-route-propose-terminals"
-              title="Show where the terminals would go: spread over the free ceiling of the unit's room, clear of walls, units and the other service"
+              title="Show where the terminals would go: in rows ahead of the unit's collar, clear of walls, units and the other service; supply diffusers laid out for the air they throw (ASHRAE's ADPI)"
               className={`${adviceButton} bg-amber-600 text-white hover:bg-amber-700`}><LayoutGrid size={12} aria-hidden="true" /> Propose terminals</button>}
       </div>;
     })}
