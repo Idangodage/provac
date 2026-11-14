@@ -56,6 +56,23 @@ describe('connection ratio: the indoor units over the outdoor unit', () => {
     expect(connectionRatioProblems([outdoor, ...indoors], { connectionRatioMinPercent: 50, connectionRatioMaxPercent: 250 })).toEqual([]);
   });
 
+  it("by the makers' capacity index when every unit has one (typed in Properties), else by nominal kW", () => {
+    // Indices on another maker's scale (2.8 kW: 25, 14 kW: 125, 22.4 kW: 200; the outdoor unit 280): 550 of 280.
+    const indexOfKw = (kw: unknown) => (kw === 2.8 ? 25 : kw === 14 ? 125 : 200);
+    const indexed = [{ ...outdoor, properties: { ...outdoor.properties, capacityIndex: 280 } },
+      ...indoors.map((indoor) => ({ ...indoor, properties: { ...indoor.properties, capacityIndex: indexOfKw(indoor.properties.capacityKw) } }))];
+    const [ratio] = connectionRatioProblems(indexed, range);
+    expect(ratio).toMatchObject({ byIndex: { indoor: 550, outdoor: 280 }, indoorKw: expect.closeTo(61.6, 9) });
+    expect(Math.round(ratio!.percent)).toBe(196);
+    expect(connectionRatioMessage(ratio!)).toBe('MHI Outdoor VRF — FDC280KXZE1 (3D) is too small for its system: its 7 indoor units total a capacity index of 550: '
+      + '196 % of its 280 (allowed 50–130 %). Use a larger outdoor unit, or split the indoor units over two systems.');
+    // One indoor unit without an index: by kW, as before.
+    const partly = indexed.map((element, index) => (index === 2 ? { ...element, properties: { ...element.properties, capacityIndex: undefined } } : element));
+    const [byKw] = connectionRatios(partly, range);
+    expect(byKw!.byIndex).toBeUndefined();
+    expect(byKw!.percent).toBeCloseTo(220, 6);
+  });
+
   it('a warning on the outdoor unit in the live checks', () => {
     const issue = validateHvacElementsAsVrf([outdoor, ...indoors]).issues.find((entry) => entry.code === 'CONNECTION_RATIO');
     expect(issue).toMatchObject({ level: 'warning', entityId: outdoor.id });
