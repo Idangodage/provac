@@ -3141,13 +3141,118 @@ main Apply still refuses an incomplete preview.
 - **The refrigerant route search plans in plan without seeing the ducts**; only the 3D check rejects a crossing. In a
   dense ceiling it relies on the extra starts, and a unit still left out says why. The plan's deeper option (the
   search seeing the ducts' true footprints, the main above the duct layer, branch positions further along) was not
-  needed on this building and is not built.
+  needed on this building and is not built. Closed by later work (14 November 2026: see the next section).
 - **A terminal beside or behind a collar** in a layout that is otherwise ahead is not reached (the turn advice covers a
-  unit turned away from all of them).
+  unit turned away from all of them). Closed 14 November 2026: reached round the unit (next section).
 - **The terminal proposal** lays a row ahead of the collar, and spreads the rest over the free ceiling where no row
-  takes them all; it does not model throw or coverage, and uses the largest catalogue neck of the face.
-- **The connection ratio** uses nominal kW, not the makers' capacity indices (absent from the library).
+  takes them all; it does not model throw or coverage, and uses the largest catalogue neck of the face. Closed
+  14 November 2026: laid out for the air it throws (next section).
+- **The connection ratio** uses nominal kW, not the makers' capacity indices (absent from the library). Closed
+  14 November 2026: by index where the units have one (next section).
 - **Auto route on this building** takes about 3.5 minutes as drawn and 4 put right (in tests).
+
+## The user's building: the open items closed (14 November 2026)
+
+**The request:** "if you have not done completely, you do the every thing pending works very professional and very
+smart way completely as your recommended way. i need to stop the continuation of this chat series." Plan:
+`C:\Users\idang\.claude\plans\auto-route-missing-services-closeout.md`.
+
+What the 24 October section left open, as it stands now:
+
+| Open item | Now |
+|---|---|
+| The refrigerant plan search does not see the ducts | **Closed by later work.** The plan search gets the footprint of every duct, unit and building keep-out at the pipe level (`tall` boxes in `twoLevelCorridor` and `sideBySideCorridor`, autoRouteNetwork.ts); the mains run low, by the user's decision of 11 November, which replaces this plan's "main above the ducts"; a branch rising over its unit's ducts is the pipes work's (pipe-levels re-audit). |
+| A terminal beside or behind a collar, others ahead | **Reached round the unit** (below). |
+| The terminal proposal does not model throw or coverage | **Laid out for the air it throws** (below). |
+| The connection ratio uses nominal kW | **By capacity index where the units have one** (below). |
+
+### A terminal behind its collar, the others ahead
+
+- A duct leaves a collar forwards, so the routing graph spans what is ahead of the collar. A terminal with every runout
+  position behind it was unreachable: no layout, and the only advice a turn.
+- Now, where no quarter turn puts every terminal of the unit ahead (terminals on more than one side), and the graph
+  ahead leaves a terminal with no way in, the graph is built again spanning behind the collar too, with grid lines past
+  the unit's casing (an obstacle): a branch goes round the unit (`buildRoutingGraph`, `ServiceCtx.reachBehind`).
+- Where one turn puts them all ahead, nothing changes: no layout, "turn" advice, and Auto route's auto-turn turns it
+  (the FDU224 as drawn).
+- Its duct doubles back by definition. The existing rule keeps that as a warning where no layout reaches the terminal
+  straight, now saying why: "SAD-3 is behind the supply collar: its duct goes round the unit to reach it (it doubles back
+  672 mm). No layout that fits reaches it straight." (`behindCollar` on the issue.)
+- A designed unit whose ducts go round it is advised the quarter turn that puts more of its terminals ahead (one click,
+  never automatic).
+- Every other graph is the one ahead of the collar, unchanged (golden corpus identical).
+
+### Supply diffusers laid out for the air (ASHRAE ADPI)
+
+- **The criterion.** ASHRAE's Air Diffusion Performance Index selection guide (Handbook — Fundamentals, Space Air
+  Diffusion; as reproduced in Price's and Holyoake's engineering guides): a ceiling diffuser's isothermal throw to
+  0.25 m/s (T50) over its characteristic length L, the distance to the nearest wall or half the way to its nearest
+  neighbour. Circular, square-cone and square-plaque diffusers: T50/L 0.8 best; an ADPI of 80 or better within 0.7–1.2
+  at 190 W/m², 0.5–1.5 at 130 W/m², 0.7–1.3 at 60 W/m² (90 or better) and at 250 W/m² (70 or better). The room's load:
+  the unit's cooling capacity (else its air at 10 K) over the room's area.
+- **The throw.** Typical catalogue values of 600 × 600 four-way diffusers (Nailor UNI2-SQ, centreline), fitted
+  T50 = 0.0211 · Q^0.762 · (D/250)^−0.24 m (Q m³/h, D neck mm): 6 % rms over 50 published points; KOOLAIR KCD-Q's own
+  figures within 3–17 %. Round faces use the same curve; perforated and slot faces have none, and keep the one row.
+  The chosen supplier's data replaces it, as its sizes replace the typical terminal sizes (`ductAirDistribution.ts`).
+- **The layout.** `rowsForAir` tries one to three rows parallel to the collar's face (one where the service's
+  terminals are, halfway, nearest the collar or farthest from it; several cutting the room ahead into equal strips),
+  from the fewest diffusers the necks allow up to four more; it takes the layout within the range, else the nearest on
+  average, then the fewest diffusers and rows. The terminals there snap onto their rows as before; the return grilles
+  keep the one row.
+- **What it says.** Under the proposal, in the panel: "Air: each diffuser throws about 2.8 m and has 2.4 m to its
+  nearest wall or neighbour (T/L 1.2): within ASHRAE's 0.5–1.5 at about 109 W/m², an ADPI of 80 or better." — or what
+  is wrong and what puts it right.
+- **The user's building.** Every ducted unit stands mid-room with its supply collar facing a wall about 4 m away, so the
+  ceiling ahead of the collar takes one row only: the FDU224's six Ø300 throw about 3.0 m with 1.4 m to the nearest wall
+  or neighbour (T/L 2.1, ASHRAE asks 0.5–1.5 at 146 W/m²); the FDUM140s' T/L 2.1 and 1.8 (0.7–1.2 at 164–194 W/m²).
+  "Expect draughts … The room ahead of the supply collar takes one row only: moving the unit back towards the wall
+  behind it, or turning it to face the larger part of the room, gives them room." The rows moved as far from the wall
+  as the collar allows (the FDU224's from 1.2 m off it to 1.7 m; the bottom-left FDUM140's from 1.0 m to 1.7 m).
+
+### The connection ratio by capacity index
+
+- When the outdoor unit and every indoor unit of a system have a Capacity Index (Properties), the ratio is taken by
+  index, the basis VRF makers give the range on; otherwise by nominal kW, as before. The message says which: "… its 7
+  indoor units total a capacity index of 550: 196 % of its 280 (allowed 50–130 %) …".
+- The library's MHI model numbers are their capacities in tenths of a kW (FDT28: 2.8 kW), so for its units the two
+  agree: the user's 220 % stands.
+
+### Verified
+
+- **Tests (new):** `ductBehindCollar` 2 (an FDUM140 with a diffuser behind its supply collar among its grilles:
+  designed, every terminal served, the one behind round the unit, a warning that names it, no errors, no turn advised;
+  the turn advised to a unit reached round itself, not for a plain doubling back); `ductAirDistribution` 6 (the throw
+  curve against the catalogue, the guide's rows, the characteristic length, the verdicts, a long room laid down its
+  middle within the range, the user's hall: one row, draughts said); `connectionRatio` + 1 (by index when every unit
+  has one, else by kW). This chat's earlier tests unchanged and passing (`ductUnitAdvice` 9, the turned FDU224 designed
+  from its proposed terminals; `ductAutoRouteAdvice` 2).
+- **Full suite** (7761c46 with these changes): 382 files, 3,295 tests, all pass; the six gated files skipped.
+- **Golden corpus:** 9/9 identical, on 3597188 and again on 7761c46: the new graph acts only where a terminal had no
+  way in, the proposals are not part of Auto route's result, and a ratio by kW is unchanged.
+- **Duct benchmark:** 42/44; the two over budget are "line of 8 on the axis" (80 s against 30 s), as since 11 November
+  (79–84 s).
+- **The user's building** (`autoRouteBuilding`, on request): 3/3. As advised, with the new proposals: three layouts, 7 of
+  7 on refrigerant, every drain, no clashes, applied. Put right: the same. As drawn: once its one stale line was
+  updated (the bottom-left FDUM140 designed since 3 November, the same on 7761c46 alone), every expectation of
+  24 October holds.
+- **In the app** (`D:\claude-tmp-vrf-check\closeout-air.mjs`, dev server :3000, the project restored): 10/10. A: the FDUM140 with a diffuser behind its supply
+  collar among its grilles is designed in 16 s, the one behind reached by a branch down the side of the room, clear of
+  the unit and the return trunk; the review panel says "SAD-3 is behind the supply collar: its duct goes round the unit
+  to reach it (it doubles back 1161 mm). No layout that fits reaches it straight."; no errors, applied (12 duct runs);
+  pictures `closeout-behind-plan`, `closeout-behind-iso-framed`. B: the top hall, the FDU224 turned: "Propose terminals"
+  draws four Ø300 dashed in one row, "Add 4 terminals and route again" is offered, and the panel reads "Air: each
+  diffuser throws about 3.0 m but has only 1.4 m to its nearest wall or neighbour (T/L 2.1, all 6 of them). ASHRAE's
+  guide asks 0.5–1.5 at about 146 W/m² for an ADPI of 80 or better: expect draughts … The room ahead of the supply
+  collar takes one row only: moving the unit back towards the wall behind it, or turning it to face the larger part of
+  the room, gives them room."; picture `closeout-hall-proposal`.
+
+### Known limits
+
+- **Throws are typical**, from one maker's catalogue checked against a second; a project's chosen diffusers throw what
+  their supplier publishes. Perforated and slot faces have no curve here.
+- **The ADPI guide** is for cooling, sedentary occupancy and ceilings of about 2.4–3 m (its own scope); heating throws
+  are not checked, and a proposal does not choose two- or three-way patterns.
+- **A unit reached round itself** keeps the turn as advice only; Auto route's auto-turn acts on units with no layout.
 
 ## The unit panel, redesigned (24 October 2026)
 
