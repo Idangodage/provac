@@ -402,6 +402,7 @@ function toValidationRun(
     hasSagPocket: jsonBoolean(run.metadata, 'hasSagPocket'),
     legacyElevationBypassCount: jsonNumber(run.metadata, 'legacyElevationBypassCount'),
     drainCrossingCount: jsonNumber(run.metadata, 'drainCrossingCount'),
+    ownLevelRiseCount: jsonNumber(run.metadata, 'ownLevelRiseCount'),
     flowDirectionValid: jsonBoolean(run.metadata, 'flowDirectionValid'),
   };
 }
@@ -694,24 +695,72 @@ function planDistanceToPolyline(point: Point2Like, points: readonly Vec3[]): num
   return best;
 }
 
+/** The height of a polyline where it passes nearest a plan point (the nearest segment's height there). */
+function heightNearestInPlan(point: Point2Like, points: readonly Vec3[]): number {
+  let best = Number.POSITIVE_INFINITY;
+  let z = points[0]?.z ?? 0;
+  for (let index = 1; index < points.length; index += 1) {
+    const from = points[index - 1]!;
+    const to = points[index]!;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const lengthSq = dx * dx + dy * dy;
+    const t = lengthSq <= 1e-12
+      ? 0
+      : Math.max(0, Math.min(1, ((point.x - from.x) * dx + (point.y - from.y) * dy) / lengthSq));
+    const distance = Math.hypot(point.x - (from.x + dx * t), point.y - (from.y + dy * t));
+    if (distance < best - 1e-9) { best = distance; z = from.z + (to.z - from.z) * t; }
+  }
+  return z;
+}
+
+/** The height of a polyline at a fraction of its plan length. */
+function heightAtArcLength(points: readonly Vec3[], fraction: number): number | null {
+  if (points.length < 2) return null;
+  let total = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    total += Math.hypot(points[index]!.x - points[index - 1]!.x, points[index]!.y - points[index - 1]!.y);
+  }
+  if (total <= 1e-9) return null;
+  let remaining = total * Math.max(0, Math.min(1, fraction));
+  for (let index = 1; index < points.length; index += 1) {
+    const from = points[index - 1]!;
+    const to = points[index]!;
+    const segment = Math.hypot(to.x - from.x, to.y - from.y);
+    if (segment <= 1e-9) continue;
+    if (remaining <= segment) return from.z + (to.z - from.z) * (remaining / segment);
+    remaining -= segment;
+  }
+  return points[points.length - 1]!.z;
+}
+
 /**
  * Measured pair separation: median plan-space offset between the gas and
  * liquid centerlines sampled away from the ends. The port fan-in/fan-out
  * legs intentionally deviate from the routed spacing (unit ports sit at the
  * manufacturer's own spacing), so end-node distance is not a valid signal.
+ * A pair laid on two levels (each line on a level of its own, at least half its
+ * spacing apart in height at every sample, Route defaults "On two levels") is not
+ * a side-by-side assembly: its lines may cross each other in plan, so its plan
+ * spacing is no measure of it (null: the rule stays silent; clashes are checked
+ * on their own).
  */
 function measuredPairSeparationMm(
   gasPoints: readonly Vec3[],
   liquidPoints: readonly Vec3[],
+  requiredMm: number,
 ): number | null {
   if (gasPoints.length < 2 || liquidPoints.length < 2) return null;
-  const offsets = [0.3, 0.5, 0.7]
-    .map((fraction) => planPointAtArcLength(gasPoints, fraction))
-    .filter((sample): sample is Point2Like => sample !== null)
-    .map((sample) => planDistanceToPolyline(sample, liquidPoints))
-    .filter((value) => Number.isFinite(value))
-    .sort((left, right) => left - right);
-  if (offsets.length === 0) return null;
+  const samples = [0.3, 0.5, 0.7].flatMap((fraction) => {
+    const point = planPointAtArcLength(gasPoints, fraction);
+    const z = heightAtArcLength(gasPoints, fraction);
+    if (!point || z === null) return [];
+    const plan = planDistanceToPolyline(point, liquidPoints);
+    return Number.isFinite(plan) ? [{ plan, rise: Math.abs(z - heightNearestInPlan(point, liquidPoints)) }] : [];
+  });
+  if (samples.length === 0) return null;
+  if (samples.every((sample) => sample.rise >= requiredMm / 2)) return null;
+  const offsets = samples.map((sample) => sample.plan).sort((left, right) => left - right);
   return offsets[Math.floor(offsets.length / 2)]!;
 }
 
@@ -729,6 +778,7 @@ function toValidationPair(
     ? measuredPairSeparationMm(
         runPlanPoints(document, gasRunId),
         runPlanPoints(document, liquidRunId),
+        pair.separationMm,
       )
     : null;
   return {

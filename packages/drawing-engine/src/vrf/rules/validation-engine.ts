@@ -93,6 +93,8 @@ export interface ValidationRunInput {
   legacyElevationBypassCount?: number;
   /** Drain crossings the line was raised over (approved refrigerant hops). */
   drainCrossingCount?: number;
+  /** 1 for a branch laid on a level of its own, above both its ends (over a drain or its unit's ducts): its rise and fall. */
+  ownLevelRiseCount?: number;
   flowDirectionValid?: boolean;
 }
 
@@ -322,7 +324,16 @@ function validateRun(run: ValidationRunInput, profile: ManufacturerRuleProfile):
       run.id,
       'Review the complete outdoor-to-indoor elevation profile and selected manufacturer oil-return requirements. Geometry alone does not establish oil retention; retain any required trap.',
     ));
-  } else if (upAndDown && (run.drainCrossingCount ?? 0) >= elevation.elevationReversals) {
+  } else if (upAndDown && !run.drainCrossingCount && (run.ownLevelRiseCount ?? 0) >= elevation.elevationReversals) {
+    // A branch laid on a level of its own (Auto route: over its unit's ducts, or a drain, in its way at the mains'
+    // level), with no low point: its rise off the kit and its fall into the unit, said, not a fault.
+    issues.push(makeIssue(
+      'OWN_LEVEL_BRANCH',
+      'information',
+      `Laid on a level of its own, over what stands between its branch kit and its unit, then down into the unit: ${elevation.excessVerticalTravelMm.toFixed(0)} mm of vertical pipe more than a level run, no low point.`,
+      run.id,
+    ));
+  } else if (upAndDown && (run.drainCrossingCount ?? 0) + (run.ownLevelRiseCount ?? 0) >= elevation.elevationReversals) {
     // Raised over a drain (an approved crossing), with no low point: what the crossing takes, said, not a fault.
     issues.push(makeIssue(
       'DRAIN_CROSSING',
@@ -648,16 +659,22 @@ export function validateVrfNetwork(
       issues.push(makeIssue('pipe-pair-separation', 'warning', 'Gas/liquid pair separation differs from its assembly setting.', pair.id));
     }
   }
-  const totalActualLengthMm = snapshot.runs.reduce(
-    (sum, run) => sum + routeLength(run.nodePositions),
-    0,
-  );
+  // The maker's total piping length is one way: each pair counted once, as the longer of its lines (the gas and the
+  // liquid of a pair run side by side), as Auto route reads the same limit (autoRouteEvaluation.ts). Drains are not
+  // refrigerant piping.
+  const lineTotals = new Map<string, number>();
+  for (const run of snapshot.runs) {
+    if (run.lineKind === 'drain') continue;
+    const line = run.lineKind ?? 'unnamed';
+    lineTotals.set(line, (lineTotals.get(line) ?? 0) + routeLength(run.nodePositions));
+  }
+  const totalActualLengthMm = Math.max(0, ...lineTotals.values());
   const maximumTotalLength = profile.routeLimits.maximumTotalLengthMm;
   if (maximumTotalLength && totalActualLengthMm > maximumTotalLength.value) {
     issues.push(makeIssue(
       'EQ_LENGTH',
       'error',
-      `Total routed length ${totalActualLengthMm.toFixed(0)} mm exceeds ${maximumTotalLength.value.toFixed(0)} mm.`,
+      `Total routed length (one way) ${totalActualLengthMm.toFixed(0)} mm exceeds ${maximumTotalLength.value.toFixed(0)} mm.`,
       undefined,
       'Shorten or re-balance the refrigerant network.',
     ));

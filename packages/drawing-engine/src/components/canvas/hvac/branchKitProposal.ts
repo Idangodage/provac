@@ -63,6 +63,7 @@ import {
   type RefrigerantBranchKitModelSpec,
   type RefrigerantBranchLineKind,
 } from './refrigerantBranchKitModel';
+import { portLineSizes, resizedLine, ruledLineSize } from './refrigerantLineSizes';
 import {
   buildRefrigerantPipeElement,
   buildRefrigerantPipeElements,
@@ -166,6 +167,8 @@ export interface BranchKitProposal {
    * defaults' rule decides (softCopper.ts: soft from the kit to an indoor unit, within the size).
    */
   connectionCopper?: 'hard';
+  /** Its connection's lines on levels of their own (ProposeBranchKitOptions). */
+  connectionLevelsMm?: { gas: number; liquid: number };
 }
 
 export interface ProposeBranchKitOptions {
@@ -185,6 +188,12 @@ export interface ProposeBranchKitOptions {
    * proposal is checked as it will be built so; absent, the Route defaults' rule decides.
    */
   connectionCopper?: 'hard';
+  /**
+   * The connection's lines each on a level of its own (networkPipeLevels.ts branchAtOwnLevel): off the kit's level right
+   * after the kit's straight, at that level to the unit, into its connection. For a unit the network's levels cannot
+   * reach, boxed in by what stands round it (Auto route: over its ducts, at the level one level high would run).
+   */
+  connectionLevelsMm?: { gas: number; liquid: number };
 }
 
 /** The concrete element additions produced when a proposal is accepted. */
@@ -1046,6 +1055,7 @@ export function proposeBranchKit(
         liquidHostElevationMm: target.liquidElevationMm,
         settings,
         excludedLevels: state.excludedLevels,
+        ...(options?.connectionCopper === 'hard' ? { connectionCopper: 'hard' as const } : {}),
       });
       state.plans.push(plan);
       state.complete = !plan.feasible || state.plans.length >= 4;
@@ -1247,7 +1257,7 @@ function proposeBranchKitAtStation(
   const plannedLevels = preferredLevelPlan ?? planNetworkPipeLevels(scene, {
     gasHostId: gasSegment.sourceElementId ?? '', liquidHostId: liquidSegment.sourceElementId ?? '',
     startBundle, gasHostElevationMm: gasSegment.elevationMm, liquidHostElevationMm: liquidSegment.elevationMm, settings,
-    excludedLevels,
+    excludedLevels, ...(options?.connectionCopper === 'hard' ? { connectionCopper: 'hard' as const } : {}),
   });
   // Station-specific checks may mark a corridor unsuitable; never mutate a
   // cached plan shared by the remaining nearest-station candidates.
@@ -1387,6 +1397,7 @@ function proposeBranchKitAtStation(
     ...(typeof options?.bendRadiusFactor === 'number' && Number.isFinite(options.bendRadiusFactor) && options.bendRadiusFactor > 0
       ? { bendRadiusFactor: options.bendRadiusFactor } : {}),
     ...(options?.connectionCopper === 'hard' ? { connectionCopper: 'hard' as const } : {}),
+    ...(options?.connectionLevelsMm ? { connectionLevelsMm: { ...options.connectionLevelsMm } } : {}),
     validity,
     violations,
     score,
@@ -2064,10 +2075,13 @@ function buildBranchKitConnectionElements(
     }
     plannedStart.elevationMm = (plannedStart.gasElevationMm + plannedStart.liquidElevationMm) / 2;
   }
+  // A branch to an indoor unit is the unit's own connection size (refrigerantLineSizes.ts); the kit's outlet is cut to it.
+  const unitSizes = routeClass === 'indoor-connection' ? portLineSizes(startBundle) : null;
   const connElements = buildRefrigerantPipeElements(centerline, {
     startBundleConnection: plannedStart,
     endBundleConnection: endConnection,
     bendRadiusFactor: proposal.bendRadiusFactor,
+    ...(unitSizes ?? {}),
   }).map((built) => {
     const lineKind =
       (built.properties as { lineKind?: string }).lineKind === 'liquid' ? 'liquid' : 'gas';
@@ -2088,27 +2102,48 @@ function buildBranchKitConnectionElements(
   const plan = proposal.levelPlan;
   const outdoor = new Set(plan.outdoorUnitIds ?? []);
   const made = connElements.map((element) => withSoftCopper(element, proposal.connectionCopper !== 'hard'
-    && plan.outdoorUnitIds !== undefined && isSoftCopperBranch(element, outdoor, plan.settings)));
+    && plan.outdoorUnitIds !== undefined && isSoftCopperBranch(element, outdoor, plan.settings)))
+    // (On levels of their own: each line laid at its level, applyNetworkPipeLevels reading `branchLevelMm`.)
+    .map((element) => (proposal.connectionLevelsMm ? { ...element, properties: { ...element.properties,
+      branchLevelMm: element.properties.lineKind === 'liquid' ? proposal.connectionLevelsMm.liquid : proposal.connectionLevelsMm.gas } } : element));
   const coordinated = applyNetworkPipeLevels(made, plan);
   return coordinated.issues.length ? [] : coordinated.elements;
 }
 
 /**
- * The halves of a run a kit split (softCopper.ts): the half from the kit to an indoor unit keeps the run's copper; a
- * soft half that has become a main (between two kits) is hard copper, laid again at the plan's levels (plumb steps); on
- * one level with its dips already made, only its marks change. A line whose bends were chosen by hand keeps them.
+ * The halves of a run a kit split, as the rules have them now:
+ *  - copper (softCopper.ts): the half from the kit to an indoor unit keeps the run's; a soft half that has become a main
+ *    (between two kits) is hard copper. A line whose bends were chosen by hand keeps them.
+ *  - size (refrigerantLineSizes.ts): the half to an indoor unit is the unit's own size (the run was the main to the
+ *    furthest unit); a half that has become a main between two kits takes the size of the main feeding the first kit,
+ *    never smaller than it was (the run was a branch to a unit); a main keeps its size.
+ * A half changed is laid again at the plan's levels (formed offsets or plumb steps, for its size); on one level with
+ * its dips already made, its centreline stays and its envelope follows its size.
  */
-function copperAsRuled(halves: HvacElement[], plan: NetworkPipeLevelPlan | undefined): HvacElement[] {
+function halvesAsRuled(halves: HvacElement[], plan: NetworkPipeLevelPlan | undefined, scene: readonly HvacElement[]): HvacElement[] {
   if (!plan?.outdoorUnitIds) return halves;
   const outdoor = new Set(plan.outdoorUnitIds);
-  const ruled = halves.map((half) => (isSoftCopper(half) && !isKitToIndoorUnit(half.properties, outdoor) ? withSoftCopper(half, false) : half));
+  const ruled = halves.map((half) => {
+    const toUnit = isKitToIndoorUnit(half.properties, outdoor);
+    const copper = isSoftCopper(half) && !toUnit ? withSoftCopper(half, false) : half;
+    const size = ruledLineSize(copper, scene, outdoor, toUnit);
+    return size === null ? copper : resizedLine(copper, size);
+  });
   const relay = ruled.filter((half, index) => half !== halves[index]);
   const flatSettled = Math.abs(plan.gasElevationMm - plan.liquidElevationMm) <= 0.5 && !plan.flatPending;
-  if (!relay.length || flatSettled) return ruled;
+  if (!relay.length) return ruled;
+  if (flatSettled) return ruled.map((half, index) => withEnvelopeOf(half, halves[index]!));
   const laid = applyNetworkPipeLevels(relay, plan);
   if (laid.issues.length) return ruled;
   const byId = new Map(laid.elements.map((element) => [element.id, element]));
   return ruled.map((half) => byId.get(half.id) ?? half);
+}
+
+/** A line resized in place (its centreline kept): its bottom and height follow its new insulated outside. */
+function withEnvelopeOf(line: HvacElement, before: HvacElement): HvacElement {
+  if (line === before || line.type !== 'refrigerant-pipe') return line;
+  const grown = (resolveRefrigerantPipeSpec(line.properties).outerDiameterMm - resolveRefrigerantPipeSpec(before.properties).outerDiameterMm) / 2;
+  return Math.abs(grown) < 1e-6 ? line : { ...line, elevation: line.elevation - grown, height: line.height + 2 * grown };
 }
 
 /** Identical branch geometry to commit, without host mutations or generated IDs. */
@@ -2244,7 +2279,7 @@ function prepareBranchKitInsertion(
         makeId,
       );
       if (gasHalves && liquidHalves) {
-        elementsToAdd.push(...copperAsRuled(gasHalves, proposal.levelPlan), ...copperAsRuled(liquidHalves, proposal.levelPlan));
+        elementsToAdd.push(...halvesAsRuled(gasHalves, proposal.levelPlan, plannedScene), ...halvesAsRuled(liquidHalves, proposal.levelPlan, plannedScene));
         removeElementIds = [gasRun.id, liquidRun.id];
         gasKitElement.properties = {
           ...gasKitElement.properties,

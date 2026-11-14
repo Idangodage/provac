@@ -16,7 +16,7 @@ import {
   type RefrigerantPipeConnection,
 } from './refrigerantPipePairModel';
 import { activeRoutingSession, memoTable } from './routingSession';
-import { isSoftCopper, isSoftCopperBranch, withSoftCopper } from './softCopper';
+import { isSoftCopper, isSoftCopperBranch, softCopperSize, withSoftCopper } from './softCopper';
 
 type Service = 'gas' | 'liquid';
 const EPS = 0.5;
@@ -269,6 +269,8 @@ export interface NetworkPipeLevelOptions {
    * side (pairDips.ts). `sideBySide`: the pair laid on two levels, its own gap apart (pairLevelGapMm).
    */
   corridor?: { gas: number; liquid: number; sideBySide?: boolean };
+  /** The copper the new connection is drawn in ('hard': the pipe tool's Hard copper); absent, the Route defaults' rule. */
+  connectionCopper?: 'hard';
 }
 
 const levelPlanCache = new WeakMap<HvacElement[], Map<string, NetworkPipeLevelPlan>>();
@@ -348,12 +350,19 @@ function computeNetworkPipeLevels(scene: HvacElement[], options: NetworkPipeLeve
     for (const service of ['gas', 'liquid'] as const) if (kind === service || kind === 'both') fixed[service].push(element.elevation + model[service].centerlineZMm);
   }
   const proposedMinimumRise: Record<Service, number> = { gas: 0, liquid: 0 };
+  const startIsIndoor = !scope.some(element => element.id === start.sourceElementId
+    && (element.type === 'outdoor-unit' || element.category === 'outdoor-unit'));
   if (start.connectionKind === 'unit-port') for (const service of ['gas', 'liquid'] as const) {
     const diameter = service === 'gas' ? start.gasOuterDiameterMm : start.liquidOuterDiameterMm;
     const ownEntries = entries.filter(entry => entry.service === service
       && [entry.start, entry.end].some(connection => connection?.connectionKind === 'unit-port'
         && connection.sourceElementId === start.sourceElementId));
-    proposedMinimumRise[service] = Math.max(
+    // Soft copper meets its unit at any height, in two formed bends (formedOffset.ts): the unit's own lines soft already,
+    // or a new connection the Route defaults' rule makes soft (an indoor unit's, its tube within the limit, not drawn in
+    // hard copper). Hard copper needs none or a full step of two bends.
+    const soft = ownEntries.length ? ownEntries.every(entry => isSoftCopper(entry.element))
+      : startIsIndoor && options.connectionCopper !== 'hard' && softCopperSize(diameter, settings);
+    proposedMinimumRise[service] = soft ? 0 : Math.max(
       riserBendExtentMm((diameter ?? (service === 'gas' ? gasRadius : liquidRadius) * 2) / 2, settings),
       ...ownEntries.map(entry => riserBendExtentMm(entry.radius, settings, entry.socketPipeDiameterMm, entry.minimumBendRadiusMm))) * 2;
   }

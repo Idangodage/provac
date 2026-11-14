@@ -1830,6 +1830,8 @@ function planNetworks(scene: HvacElement[], options: CondensatePlanOptions, rout
     };
     const fromOutlets = placed.map((entry) => ({ entry, reach: toOutfall(entry.ids[0]!) }))
       .sort((left, right) => right.reach - left.reach).map(({ entry }) => entry);
+    /** The crossings judged from the outlets down; `aboveFirst`: each passed over where it can, before under. */
+    const resolveCrossings = (aboveFirst: boolean) => {
     for (const { window, ids, key, elementIds, currentZ } of fromOutlets) {
       const includesDrain = window.services.some((service) => service.service === 'drain');
       const includesBody = window.services.some((service) => service.service === 'duct' || service.service === 'kit');
@@ -1875,7 +1877,7 @@ function planNetworks(scene: HvacElement[], options: CondensatePlanOptions, rout
       })();
       let relation: CondensateCrossing['relation'];
       let between: NonNullable<typeof threaded> | null = null;
-      const preferAbove = currentZ >= above - 1e-6;
+      const preferAbove = aboveFirst || currentZ >= above - 1e-6;
       if (!preferAbove && tryBound({ upper: below, reason: `below ${serviceLabel}` })) relation = 'below';
       else if (tryBound({ lower: above, reason: `above ${serviceLabel}` })) relation = 'above';
       else if (tryBound({ upper: below, reason: `below ${serviceLabel}` })) relation = 'below';
@@ -1957,6 +1959,55 @@ function planNetworks(scene: HvacElement[], options: CondensatePlanOptions, rout
             issues.push(`Condensate crosses refrigerant ${elementId} with no room to pass: the refrigerant cannot hop over within the soffit.`);
           }
         }
+      }
+    }
+    };
+    // A hop its line cannot make (no straight for it; or a gas main laid lower than its units, whose rise and fall would
+    // hold oil: Auto route refuses that, condensateEnvironment.ts) is worse than a drain kept higher on its pump's lift.
+    // Where the first answer (each crossing passed under where it could, from the outlets down) leaves one, the crossings
+    // are judged again passing over first; the answer with fewer such hops is kept, the first on a tie.
+    const hopCanStand = (proposal: RefrigerantHopProposal) => {
+      const stretches = environment.services.find((service) => service.elementId === proposal.refrigerantElementId && service.hopStretches)?.hopStretches;
+      return !stretches || stretches.some(({ a, b }) => pointToSegmentDistance(proposal.point, a, b) <= 5);
+    };
+    const hopsFrom = plan.hopProposals.length;
+    const issuesFrom = issues.length;
+    const unsolved = solved;
+    const unmakeable = () => plan.hopProposals.slice(hopsFrom).filter((proposal) => !hopCanStand(proposal)).length;
+    resolveCrossings(false);
+    const firstUnmakeable = unmakeable();
+    if (firstUnmakeable > 0) {
+      const windowIds = placed.flatMap((entry) => entry.ids);
+      const first = { crossings: [...crossings], hops: plan.hopProposals.slice(hopsFrom), issues: issues.slice(issuesFrom), solved,
+        bounds: windowIds.map((id) => {
+          const node = net.nodes.get(id)!;
+          return { id, upper: node.upper, lower: node.lower, upperReason: node.upperReason, lowerReason: node.lowerReason, crossingKey: node.crossingKey };
+        }) };
+      const clear = () => {
+        crossings.length = 0;
+        plan.hopProposals.length = hopsFrom;
+        issues.length = issuesFrom;
+        for (const id of windowIds) {
+          const node = net.nodes.get(id)!;
+          delete node.upper; delete node.lower; delete node.upperReason; delete node.lowerReason; delete node.crossingKey;
+        }
+      };
+      clear();
+      solved = unsolved;
+      base.upstreamUnits = upstreamUnitsByNode(net);
+      resolveCrossings(true);
+      if (unmakeable() >= firstUnmakeable) {
+        clear();
+        crossings.push(...first.crossings);
+        plan.hopProposals.push(...first.hops);
+        issues.push(...first.issues);
+        for (const bound of first.bounds) {
+          const node = net.nodes.get(bound.id)!;
+          node.upper = bound.upper; node.lower = bound.lower; node.upperReason = bound.upperReason; node.lowerReason = bound.lowerReason;
+          node.crossingKey = bound.crossingKey;
+        }
+        solved = first.solved;
+        base.upstreamUnits = upstreamUnitsByNode(net);
       }
     }
 

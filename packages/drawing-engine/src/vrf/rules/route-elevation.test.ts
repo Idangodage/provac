@@ -118,6 +118,28 @@ describe('route elevation screening', () => {
     expect(report(run([2468, 2777, 2468, 2609], { drainCrossingCount: 1 })).issues.some((issue) => issue.code === 'ELEVATION_LOW_POCKET')).toBe(true);
   });
 
+  it('a branch laid on a level of its own over its unit\'s ducts: said as information, not a fault; below its ends it is not one', () => {
+    // The user's FDU224: its gas from the unit at 2614 up over its ducts at 2840, down to the main at 2460.
+    const element = (level: number, z: number[]): HvacElement => ({
+      id: 'branch', type: 'refrigerant-pipe', category: 'accessory', subtype: 'gas', modelLabel: 'Gas', position: { x: 0, y: 0 }, rotation: 0,
+      width: 300, depth: 40, height: 40, elevation: 2440, mountType: 'ceiling', label: 'Gas', supplyZoneRatio: 0,
+      properties: { routePoints: [{ x: 0, y: 0 }, { x: 300, y: 0 }], lineKind: 'gas', pipeDiameterMm: 19.05, branchLevelMm: level,
+        routeNodes3d: points(...z) },
+    });
+    const raised = buildVrfValidationSnapshot(buildVrfDocumentFromHvacElements([element(2840, [2614, 2840, 2840, 2460])]));
+    expect(raised.runs[0]?.ownLevelRiseCount).toBe(1);
+    const issues = validateVrfNetwork(raised, PROJECT_FALLBACK_RULE_PROFILE).issues;
+    expect(issues.some((issue) => issue.code === 'ELEVATION_REVERSAL')).toBe(false);
+    expect(issues.find((issue) => issue.code === 'OWN_LEVEL_BRANCH')).toMatchObject({ level: 'information', message: expect.stringMatching(/level of its own/) });
+    // A level the line dips to is no rise over anything: its ends' up and down as before.
+    const dipped = buildVrfValidationSnapshot(buildVrfDocumentFromHvacElements([element(2300, [2614, 2300, 2300, 2460])]));
+    expect(dipped.runs[0]?.ownLevelRiseCount).toBeUndefined();
+    expect(validateVrfNetwork(dipped, PROJECT_FALLBACK_RULE_PROFILE).issues.some((issue) => issue.code === 'OWN_LEVEL_BRANCH')).toBe(false);
+    // More ups and downs than the one rise: the run check as before.
+    expect(report(run([2646, 2840, 2700, 2840, 2555], { id: 'liquid', systemType: 'refrigerant-liquid', lineKind: 'liquid', diameterMm: 9.52, ownLevelRiseCount: 1 }))
+      .issues.some((issue) => issue.code === 'ELEVATION_REVERSAL')).toBe(true);
+  });
+
   it('keeps an explicit engineering sag flag distinct from geometric screening and excludes drains', () => {
     expect(report(run([2600, 2300, 2600], { hasSagPocket: true })).issues).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: 'NO_SAG_TRAP', level: 'error' }),

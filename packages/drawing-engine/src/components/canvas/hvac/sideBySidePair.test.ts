@@ -145,13 +145,26 @@ describe('Auto route lays the pair', () => {
 
   it('units whose connections differ by less than two bends: no two levels low for hard copper, so on one level high, and it says why', async () => {
     // (50 mm apart: a hard-copper step is nothing or two full bends, about 125 to 140 mm.)
+    const settings = resolvePipeRoutingSettings({ softCopperBranches: false });
+    setActivePipeRoutingSettings(settings);
+    const scene = [outdoor(), cassette('c1', 2000, 2000), { ...cassette('c2', 7000, 2000), elevation: 2450 }];
+    const result = await planAutoRouteNetwork(scene, { settings, objective: 'balanced' });
+    expect(result.complete, result.issues.join(' | ')).toBe(true);
+    const plans = result.elementsToAdd.filter((element) => element.type === 'refrigerant-pipe')
+      .map((element) => element.properties.networkLevelPlan as { gasElevationMm: number; liquidElevationMm: number; arrangement: string });
+    expect(plans.every((plan) => plan.arrangement === 'side-by-side' && plan.gasElevationMm === plan.liquidElevationMm)).toBe(true);
+    expect(result.issues.some((issue) => issue.includes('no two levels low in the void') && issue.includes('one level high in the void')
+      && /would step \d+ mm into its connection, less than its two elbows take/.test(issue))).toBe(true);
+    expect(hasNewNetworkPipeClash(scene, result.elementsToAdd)).toBe(false);
+  }, 120_000);
+
+  it('the same units with soft copper branches: two levels low, the small step taken in two formed bends', async () => {
     const scene = [outdoor(), cassette('c1', 2000, 2000), { ...cassette('c2', 7000, 2000), elevation: 2450 }];
     const result = await planAutoRouteNetwork(scene, { settings: DEFAULT_PIPE_ROUTING_SETTINGS, objective: 'balanced' });
     expect(result.complete, result.issues.join(' | ')).toBe(true);
     const plans = result.elementsToAdd.filter((element) => element.type === 'refrigerant-pipe')
       .map((element) => element.properties.networkLevelPlan as { gasElevationMm: number; liquidElevationMm: number; arrangement: string });
-    expect(plans.every((plan) => plan.arrangement === 'side-by-side' && plan.gasElevationMm === plan.liquidElevationMm)).toBe(true);
-    expect(result.issues.some((issue) => issue.includes('no two levels low in the void') && issue.includes('one level high in the void'))).toBe(true);
+    expect(plans.every((plan) => plan.arrangement === 'side-by-side' && Math.abs(plan.gasElevationMm - plan.liquidElevationMm) > 10)).toBe(true);
     expect(hasNewNetworkPipeClash(scene, result.elementsToAdd)).toBe(false);
   }, 120_000);
 

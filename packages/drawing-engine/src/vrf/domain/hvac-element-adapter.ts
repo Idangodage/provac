@@ -98,6 +98,8 @@ interface PipeDescriptor {
   legacyElevationBypassCount?: number;
   /** Drain crossings the line was raised for (refrigerantHopProposal.ts: its `condensateHops`). */
   drainCrossingCount?: number;
+  /** 1 for a branch laid on a level of its own above both its ends (`branchLevelMm`: over a drain or its unit's ducts). */
+  ownLevelRiseCount?: number;
   diameterMm: number;
   insulationThicknessMm: number | undefined;
   pipeKind: string;
@@ -184,6 +186,19 @@ function lineSystemType(lineKind: AdaptedRefrigerantLineKind): EquipmentPortSyst
 
 function lineKindFor(value: unknown): AdaptedRefrigerantLineKind {
   return value === 'liquid' ? 'liquid' : 'gas';
+}
+
+/**
+ * 1 for a branch laid on a level of its own above both its ends (`branchLevelMm`: Auto route raises a branch so over a
+ * drain, or over its unit's ducts where the mains' levels cannot reach the unit): it rises off its kit and comes down
+ * into its unit, with no low point. 0 otherwise.
+ */
+function ownLevelRise(element: HvacElement): number {
+  const level = element.properties.branchLevelMm;
+  if (typeof level !== 'number' || !Number.isFinite(level)) return 0;
+  const nodes = normalizePipeRouteNodes3d(element.properties.routeNodes3d);
+  if (nodes.length < 2) return 0;
+  return level >= Math.max(nodes[0]!.z, nodes.at(-1)!.z) + 0.5 ? 1 : 0;
 }
 
 function rotationQuaternion(rotationDeg: number): Quaternion {
@@ -320,6 +335,7 @@ function pipeDescriptors(elements: HvacElement[]): PipeDescriptor[] {
           Math.abs(bypass.bypassElevationMm - bypass.baseElevationMm) >= 0.5
         )).length,
         drainCrossingCount: Array.isArray(element.properties.condensateHops) ? element.properties.condensateHops.length : 0,
+        ownLevelRiseCount: ownLevelRise(element),
         diameterMm: spec.pipeDiameterMm,
         insulationThicknessMm: element.properties.insulated === false
           ? undefined
@@ -540,12 +556,15 @@ function addEquipment(
       };
       const localPlan = inverseRotate2d({ x: world.x - center.x, y: world.y - center.y }, element.rotation);
       const localDirection = inverseRotate2d(targetDirection, element.rotation);
+      // (Set on the unit; else its connection's, the maker's where the program has the model; else the default.)
+      const connectionSize = lineKind === 'gas' ? target?.gasOuterDiameterMm : target?.liquidOuterDiameterMm;
       const diameter = readNumber(properties, [
         lineKind === 'gas' ? 'refrigerantGasPipeDiameterMm' : 'refrigerantLiquidPipeDiameterMm',
         lineKind === 'gas' ? 'gasPipeDiameterMm' : 'liquidPipeDiameterMm',
-      ]) ?? (lineKind === 'gas'
-        ? DEFAULT_REFRIGERANT_GAS_PIPE_DIAMETER_MM
-        : DEFAULT_REFRIGERANT_LIQUID_PIPE_DIAMETER_MM);
+      ]) ?? (typeof connectionSize === 'number' && Number.isFinite(connectionSize) && connectionSize > 0 ? connectionSize : undefined)
+        ?? (lineKind === 'gas'
+          ? DEFAULT_REFRIGERANT_GAS_PIPE_DIAMETER_MM
+          : DEFAULT_REFRIGERANT_LIQUID_PIPE_DIAMETER_MM);
       const port: EquipmentPort = {
         id,
         equipmentId,
@@ -854,6 +873,7 @@ function addPipes(
           ? descriptor.legacyElevationBypassCount
           : undefined,
         ...(descriptor.drainCrossingCount ? { drainCrossingCount: descriptor.drainCrossingCount } : {}),
+        ...(descriptor.ownLevelRiseCount ? { ownLevelRiseCount: descriptor.ownLevelRiseCount } : {}),
         flowDirectionValid: descriptor.element.properties.flowDirectionValid,
       }),
     };

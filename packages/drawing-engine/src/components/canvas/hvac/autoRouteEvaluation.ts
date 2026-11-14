@@ -687,6 +687,13 @@ export function evaluateAutoRouteDocument(
   if (lowPocketPaths.length > 0) advisory.add('The complete elevation profile contains a low pocket; review model-specific oil-return requirements.');
   if (options.elevationPolicy !== 'existing-layout') {
     for (const path of lowPocketPaths.filter((candidate) => candidate.lineKind === 'gas')) {
+      // A low point a hop over a drain leaves (a gas main laid low, risen over a drain that has no way over it: gravity
+      // has priority, the hop is approved by hand, the checks name it a drain crossing) is that crossing's, not the
+      // routing's: said, not refused. The user's choice (13 November 2026): such a hump rather than mains below the ceiling.
+      if (path.runIds.some((id) => (numberMetadata(document.pipeRuns[id]?.metadata, 'drainCrossingCount') ?? 0) > 0)) {
+        advisory.add(`The gas path to ${path.indoorUnitId} rises over a drain that crosses its main (an approved crossing): oil can stand in the low stretch between that hump and the unit's rise while the system is off; review with the maker's oil-return guidance.`);
+        continue;
+      }
       hard.add(`Automatic routing cannot introduce a gas low pocket on the path to ${path.indoorUnitId}; use a continuous service level or explicitly design the manufacturer-required geometry.`);
     }
   }

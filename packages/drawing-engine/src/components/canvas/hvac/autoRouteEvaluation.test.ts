@@ -201,6 +201,20 @@ describe('complete automatic route engineering evaluation', () => {
     expect(preserved.advisoryIssues.some((issue) => issue.includes('oil-return'))).toBe(true);
   });
 
+  it('a gas low pocket left by an approved hop over a drain is said, not refused (the user\'s choice, 13 November 2026)', () => {
+    const document = fixture();
+    document.routeNodes['gas:inlet']!.position.z = 2400;
+    document.routeNodes['gas:out-a']!.position.z = 2400;
+    document.routeNodes['gas:out-b']!.position.z = 2400;
+    // (Its runs raised over a drain that crosses them: refrigerantHopProposal.ts records it as `condensateHops`.)
+    for (const run of Object.values(document.pipeRuns)) {
+      if (run.lineKind === 'gas') run.metadata = { ...run.metadata, drainCrossingCount: 1 };
+    }
+    const crossed = evaluateAutoRouteDocument(document, options);
+    expect(crossed.hardIssues.some((issue) => issue.includes('gas low pocket'))).toBe(false);
+    expect(crossed.advisoryIssues.some((issue) => issue.includes('rises over a drain'))).toBe(true);
+  });
+
   it('counts one paired plan penetration and identifies opening coordination', () => {
     const wall = { id: 'wall', startPoint: { x: 500, y: -500 }, endPoint: { x: 500, y: 500 } } as Wall;
     const result = evaluateAutoRouteDocument(fixture(), { ...options, walls: [wall] });

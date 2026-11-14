@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import type { HvacElement, Point2D } from '../../../types';
-
 import {
   buildRefrigerantPipeElements,
   getRefrigerantPipeBundleSnapTargets,
@@ -138,6 +137,26 @@ describe('validateHvacElementsAsVrf', () => {
 
     const codes = validateHvacElementsAsVrf(pair).issues.map((issue) => issue.code);
     expect(codes).toContain('pipe-pair-separation');
+  });
+
+  it('does not flag the plan spacing of a pair laid on two levels (each line crossing the other on its own level)', () => {
+    const pair = buildRefrigerantPipeElements(
+      [{ x: 0, y: 0 }, { x: 3000, y: 0 }, { x: 3000, y: 2000 }],
+      { bundleId: 'bundle-1' },
+    ).map((partial, index) => ({ id: `pair-pipe-${index}`, ...partial })) as HvacElement[];
+    const at = (element: HvacElement, z: number, shift: number) => {
+      const routePoints = (element.properties.routePoints as Point2D[]).map((point) => ({ x: point.x + shift, y: point.y + shift }));
+      element.properties = { ...element.properties, routePoints, routeNodes3d: routePoints.map((point) => ({ ...point, z })) };
+    };
+    const gas = pair.find((element) => element.properties.lineKind === 'gas')!;
+    const liquid = pair.find((element) => element.properties.lineKind === 'liquid')!;
+    // The gas at 2460, the liquid at 2555 and 80 mm aside in plan: no side-by-side assembly to keep.
+    at(gas, 2460, 0);
+    at(liquid, 2555, 80);
+    expect(validateHvacElementsAsVrf(pair).issues.map((issue) => issue.code)).not.toContain('pipe-pair-separation');
+    // On one level, the same plan drift is flagged as before.
+    at(liquid, 2460, 0);
+    expect(validateHvacElementsAsVrf(pair).issues.map((issue) => issue.code)).toContain('pipe-pair-separation');
   });
 
   it('flags PORT_STUB when a route leaves a unit port perpendicular to its normal', () => {

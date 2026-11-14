@@ -26,18 +26,27 @@ export const EMPTY_VRF_VALIDATION_REPORT: VrfValidationReport = {
 type RatioRange = Pick<PipeRoutingSettings, 'connectionRatioMinPercent' | 'connectionRatioMaxPercent'> & Partial<Pick<PipeRoutingSettings, 'defaultBranchKitClearanceMm'>>;
 
 /**
- * Until the maker's figure for the straight off a branch kit is loaded, the
- * project's (Route defaults) is the one Auto route keeps and this check asks
- * for: the router and the check read one figure.
+ * Until the maker's figures for the straight off a branch kit and between two
+ * kits are loaded, the project's (Route defaults) is the one Auto route keeps
+ * and these checks ask for: the router and the checks read one figure. (The
+ * placeholder 500 mm between kits put an error on every Auto-routed network
+ * with two kits in a row: Auto route keeps 300 mm of straight between them.)
  */
 function withProjectKitClearance(profile: ManufacturerRuleProfile, clearanceMm: number | undefined): ManufacturerRuleProfile {
-  const own = profile.installation?.minimumBranchElbowClearanceMm;
-  if (clearanceMm === undefined || !Number.isFinite(clearanceMm) || (own && isVerifiedManufacturerValue(own))) return profile;
+  if (clearanceMm === undefined || !Number.isFinite(clearanceMm)) return profile;
+  const elbow = profile.installation?.minimumBranchElbowClearanceMm;
+  const joint = profile.installation?.minimumJointSpacingMm;
+  const keepElbow = Boolean(elbow && isVerifiedManufacturerValue(elbow));
+  const keepJoint = !joint || isVerifiedManufacturerValue(joint);
+  if (keepElbow && keepJoint) return profile;
   return {
     ...profile,
     installation: {
       ...profile.installation,
-      minimumBranchElbowClearanceMm: { value: clearanceMm, source: 'project-default', verified: false, note: 'Route defaults: the straight Auto route keeps off a branch kit, until the figure of the maker is loaded.' },
+      ...(keepElbow ? {} : { minimumBranchElbowClearanceMm: { value: clearanceMm, source: 'project-default', verified: false,
+        note: 'Route defaults: the straight Auto route keeps off a branch kit, until the figure of the maker is loaded.' } }),
+      ...(keepJoint ? {} : { minimumJointSpacingMm: { value: clearanceMm, source: 'project-default', verified: false,
+        note: 'Route defaults: the straight Auto route keeps between two branch kits, until the figure of the maker is loaded.' } }),
     },
   };
 }

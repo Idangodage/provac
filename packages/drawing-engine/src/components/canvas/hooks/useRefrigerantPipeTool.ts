@@ -29,6 +29,7 @@ import {
 } from '../hvac/pipeRoute3d';
 import { getActivePipeRoutingSettings, type PipeRoutingSettings } from '../hvac/pipeRoutingSettings';
 import { closeDrawnRefrigerantGaps } from '../hvac/refrigerant/refrigerantGapProposal';
+import { drawnLineSizes } from '../hvac/refrigerantLineSizes';
 import {
   buildRefrigerantPipeElements,
   buildRefrigerantPipeExtensionMerge,
@@ -836,6 +837,7 @@ export function useRefrigerantPipeTool(
     lastRoutePreviewRef.current = { scene: hvacElements, key, renderer: hvacRendererRef.current, onRoute: onDraftRouteChange, onPipes: onDraftPipesChange };
     const rawBuiltElements = routePoints.length >= 2
       ? buildRefrigerantPipeElements(routePoints, {
+          ...drawnLineSizes(startBundleConnectionOverride ?? startBundleRef.current, endBundleConnection, hvacElements),
           segmentMaterialMode: pipeMaterialMode,
           lineMode: sessionLineModeRef.current ?? pipeLineMode,
           startBundleConnection:
@@ -1059,6 +1061,8 @@ export function useRefrigerantPipeTool(
 
     const rawNextElements = buildRefrigerantPipeElements(dedupedPoints, {
       bundleId: createRefrigerantBundleId(),
+      // The sizes of the port or line it starts from (an indoor unit's connection: the unit's own).
+      ...drawnLineSizes(startBundleRef.current, endBundleRef.current, hvacElements),
       segmentMaterialMode: pipeMaterialMode,
       lineMode: sessionLineModeRef.current ?? pipeLineMode,
       startBundleConnection: startBundleRef.current,

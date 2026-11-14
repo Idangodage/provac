@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { HvacElement } from '../../../types';
 
-import { planAutoRouteNetwork } from './autoRouteNetwork';
+import { planAutoRouteNetwork, supportedIncumbentGeometry } from './autoRouteNetwork';
 import { buildBranchKitInsertion, proposeBranchKit } from './branchKitProposal';
 import { hasNewNetworkPipeClash } from './networkPipeClearance';
 import { normalizePipeRouteNodes3d } from './pipeRoute3d';
@@ -113,6 +113,34 @@ describe('soft copper branches', () => {
     expect(pipesOf(again.elementsToAdd).some(isSoftCopper)).toBe(false);
     expect(again.removeElementIds).toEqual(expect.arrayContaining(soft.elementsToAdd.map((element) => element.id)));
   }, 400_000);
+
+  it('a soft branch formed aside in plan (an S to its kit\'s outlet) is a network Auto route can keep; a hard line so is not', async () => {
+    // The user's building, 14 November: a cassette's soft gas stepped 11 mm aside to its kit's outlet (arc, a 40 mm
+    // straight, arc), and the applied network was laid again on every Auto route.
+    const scene = [outdoor(), cassette('c1', 2000, 2000), cassette('c2', 7000, 2000)];
+    const result = await planAutoRouteNetwork(scene, { settings: DEFAULT_PIPE_ROUTING_SETTINGS, objective: 'balanced' });
+    const drawn = [...scene, ...result.elementsToAdd];
+    const members = result.elementsToAdd;
+    expect(supportedIncumbentGeometry(members, drawn, DEFAULT_PIPE_ROUTING_SETTINGS)).toBe(true);
+    /** The line with a 10 mm step aside in the middle of its longest plan leg, and back (its ends where they were). */
+    const stepped = (line: HvacElement): HvacElement => {
+      const points = line.properties.routePoints as Array<{ x: number; y: number }>;
+      const legLength = (index: number) => Math.hypot(points[index]!.x - points[index - 1]!.x, points[index]!.y - points[index - 1]!.y);
+      let longest = 1;
+      for (let index = 2; index < points.length; index += 1) if (legLength(index) > legLength(longest)) longest = index;
+      const a = points[longest - 1]!; const b = points[longest]!;
+      const length = Math.hypot(b.x - a.x, b.y - a.y);
+      const u = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
+      const at = (station: number, aside: number) => ({ x: a.x + u.x * station - u.y * aside, y: a.y + u.y * station + u.x * aside });
+      const jog = [at(length * 0.3, 0), at(length * 0.3 + 40, 10), at(length * 0.6, 10), at(length * 0.6 + 40, 0)];
+      return { ...line, properties: { ...line.properties, routePoints: [...points.slice(0, longest), ...jog, ...points.slice(longest)] } };
+    };
+    const soft = pipesOf(members).find((pipe) => isSoftCopper(pipe) && (pipe.properties.routePoints as unknown[]).length >= 2)!;
+    const hard = pipesOf(members).find((pipe) => !isSoftCopper(pipe))!;
+    expect(soft && hard).toBeTruthy();
+    expect(supportedIncumbentGeometry(members.map((element) => (element === soft ? stepped(soft) : element)), drawn, DEFAULT_PIPE_ROUTING_SETTINGS)).toBe(true);
+    expect(supportedIncumbentGeometry(members.map((element) => (element === hard ? stepped(hard) : element)), drawn, DEFAULT_PIPE_ROUTING_SETTINGS)).toBe(false);
+  }, 180_000);
 
   it('the card\'s socket elbows on a soft branch: hard copper, its level change plumb with elbows, chosen by hand', async () => {
     const scene = [outdoor(), cassette('c1', 2000, 2000), cassette('c2', 7000, 2000)];

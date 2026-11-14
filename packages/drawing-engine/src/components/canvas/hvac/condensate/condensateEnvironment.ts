@@ -15,7 +15,10 @@ import { buildingCeiling, buildingSoffitMm } from '../buildingSection';
 import { getActiveDuctSettings } from '../duct/ductSettings';
 import { solidBoxesInScene, type DuctBox } from '../duct/ductVolumes';
 import { listNetworkPipeLanes, type NetworkPipeLaneView } from '../networkPipeClearance';
+import { getAutoRouteOwnership } from '../pipeEditRetention';
 import type { PipeRoutingSettings } from '../pipeRoutingSettings';
+import { getRefrigerantPipeBundleSnapTargets } from '../refrigerantPipePairModel';
+import { isKitToIndoorUnit } from '../softCopper';
 
 import { closestOnSegment, distance, normalize, sub } from './condensateGeometry';
 import { CONDENSATE_INDOOR_UNIT_TYPES, getIndoorUnitDrainPort, unitFootprintBoundsMm, type IndoorDrainPort } from './condensatePorts';
@@ -130,6 +133,30 @@ function stretchWithinReach(a: Point2D, b: Point2D, c: Point2D, d: Point2D, reac
     return inside;
   };
   return [edge(nearest, 0), edge(nearest, length)];
+}
+
+/**
+ * Where a gas line may hop a drain without leaving an oil pocket: on a main, only its level stretches at or above the gas
+ * connection of every indoor unit it serves. A main lower than a unit it serves (a pair laid low in the void) rising
+ * over a drain and falling again holds oil between that fall and the unit's rise: Auto route refuses it
+ * (autoRouteEvaluation, a gas low pocket), so the drain router may not count on it, and takes a crossing the drain
+ * passes over, or a branch's (a branch from a kit to its unit is raised at a level of its own instead, never pocketed).
+ * The liquid hops anywhere. The units a main serves: its Auto-routed network's, else every indoor unit drawn.
+ */
+function gasHopsWithoutPocket(scene: readonly HvacElement[]):
+  (element: HvacElement, stretches: ReadonlyArray<{ a: Point2D; b: Point2D; z: number }>) => Array<{ a: Point2D; b: Point2D; z: number }> {
+  const outdoorIds = new Set(scene.filter((element) => element.type === 'outdoor-unit' || element.category === 'outdoor-unit').map((element) => element.id));
+  const indoor = scene.filter((element) => !outdoorIds.has(element.id) && element.category === 'indoor-unit');
+  const gasLevel = new Map(getRefrigerantPipeBundleSnapTargets(indoor).flatMap((port) =>
+    (port.sourceElementId && Number.isFinite(port.gasElevationMm) ? [[port.sourceElementId, port.gasElevationMm] as const] : [])));
+  const highestOf = (ids: readonly string[]) => Math.max(Number.NEGATIVE_INFINITY, ...ids.map((id) => gasLevel.get(id) ?? Number.NEGATIVE_INFINITY));
+  const everyUnit = highestOf([...gasLevel.keys()]);
+  return (element, stretches) => {
+    if (element.properties.lineKind !== 'gas' || isKitToIndoorUnit(element.properties, outdoorIds)) return [...stretches];
+    const served = getAutoRouteOwnership(element)?.indoorUnitIds;
+    const highest = served?.length ? highestOf(served) : everyUnit;
+    return stretches.filter((stretch) => stretch.z >= highest - 0.5);
+  };
 }
 
 /** A line's hop stretches less where another run passes over it in plan: a liquid dipped under its gas cannot rise into it. */
@@ -432,12 +459,14 @@ export function buildCondensateEnvironment(
 
   const byId = new Map(scene.map((element) => [element.id, element]));
   const lanes = listNetworkPipeLanes(scene);
+  const pocketFree = gasHopsWithoutPocket(scene);
   for (const lane of lanes) {
     // Condensate lanes are handled above: kept ones are services, replaceable ones vanish.
     if (lane.service === 'drain') continue;
     const element = byId.get(lane.elementId);
     const connectedUnitIds = connectedUnitIdsOf(element);
-    const hopStretches = element?.type === 'refrigerant-pipe' ? clearOfRunsOver(refrigerantHopStretches(element, scene), lane, lanes) : undefined;
+    const hopStretches = element?.type === 'refrigerant-pipe'
+      ? clearOfRunsOver(pocketFree(element, refrigerantHopStretches(element, scene)), lane, lanes) : undefined;
     for (const segment of lane.segments) {
       services.push({ elementId: lane.elementId, service: lane.service, a: segment.a, b: segment.b, radiusMm: lane.radiusMm, connectedUnitIds,
         ...(hopStretches ? { hopStretches } : {}) });

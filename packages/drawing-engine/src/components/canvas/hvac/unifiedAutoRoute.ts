@@ -27,7 +27,7 @@
  *     fails, compare one drainage-first alternative with the same duct layout.
  *     Physical validity and coverage precede normalized installation preference.
  */
-import type { HvacElement, Room, Wall } from '../../../types';
+import type { HvacElement, Point2D, Room, Wall } from '../../../types';
 
 
 import { incompleteAutoRouteRefusal } from './autoRouteCommand';
@@ -55,10 +55,10 @@ import { findNewNetworkPipeClashes, listNetworkPipeLanes } from './networkPipeCl
 import { activeTaskRunner } from './parallel/taskRunner';
 import type { PoolReport } from './parallel/workerPool';
 import { autoRouteElementSignature, getAutoRouteOwnership, retainGeneratedPipeEdit } from './pipeEditRetention';
-import { getActivePipeRoutingSettings, setActivePipeRoutingSettings, type PipeRoutingSettings } from './pipeRoutingSettings';
+import { getActivePipeRoutingSettings, setActivePipeRoutingSettings } from './pipeRoutingSettings';
 import { isRefrigerantBranchKitElement, resolveRefrigerantBranchKitLineSelection } from './refrigerantBranchKitModel';
 import { refrigerantBelowCeiling } from './refrigerantCeilingCheck';
-import { resolveRefrigerantPipeSpec } from './refrigerantPipePairModel';
+import { getRefrigerantPipeBundleSnapTargets, resolveRefrigerantPipeSpec } from './refrigerantPipePairModel';
 import { inRoutingSession } from './routingSession';
 import { rankServiceRouteCandidates, type ServiceRouteCandidate, type ServiceRouteObjective } from './serviceRouteObjective';
 import { applyServiceRouteCommand, serviceRouteCommitDiagnostics, type ServiceRouteCommand, type ServiceRouteIssue } from './serviceRouteValidation';
@@ -114,6 +114,9 @@ export interface AutoRouteStepMemo {
   /** The pair on one level high in the void, and the drains under it: compared when a low pair stands across the drains. */
   highRefrigerant?: { key: string; value: AutoRouteNetworkResult };
   highCondensate?: { key: string; value: CondensateGenerationResult };
+  /** The pipes laid again clear of where the drains had no way past them, and the drains after them. */
+  clearRefrigerant?: { key: string; value: AutoRouteNetworkResult };
+  clearCondensate?: { key: string; value: CondensateGenerationResult };
 }
 
 export interface UnifiedAutoRouteOptions {
@@ -460,14 +463,14 @@ export async function planUnifiedAutoRoute(drawnScene: HvacElement[], options: U
   // The building for this run only (put back after, whatever happens).
   const previousBuilding = setActiveRoutingBuilding(options.building ?? null);
   try {
-    // With drains in the run, pipes and drains are designed in hard copper and the pipes' branches made soft at the end,
-    // only where the soft shape touches nothing (softenSelected): the drains find their way past the same pipes as
-    // without soft copper.
+    // Pipes (and drains, with them) are designed in hard copper where hard copper reaches, and the pipes' branches made
+    // soft at the end, only where the soft shape touches nothing the final check would name (softenSelected): the drains
+    // find their way past the same pipes as without soft copper.
     const services = options.services;
-    const softAtEnd = services.condensate && (services.gas || services.liquid) && options.refrigerant.settings.softCopperBranches;
+    const softAtEnd = (services.gas || services.liquid) && options.refrigerant.settings.softCopperBranches;
     const planned = softAtEnd ? { ...options, refrigerant: { ...options.refrigerant, softenLater: true } } : options;
     const result = await inRoutingSession(() => withWorkLog(options.onWork, () => planUnified(drawnScene, planned)));
-    return softAtEnd ? softenSelected(drawnScene, result, options.refrigerant.settings) : result;
+    return softAtEnd ? softenSelected(drawnScene, result, options) : result;
   } finally {
     setActiveRoutingBuilding(previousBuilding);
   }
@@ -476,9 +479,11 @@ export async function planUnifiedAutoRoute(drawnScene: HvacElement[], options: U
 /**
  * The chosen answer's refrigerant branches made soft copper where the soft shape touches nothing that stays: the
  * equipment, the ducts and the drains of this answer (softenBranches). Each line changed keeps its record of what Auto
- * route made, so it does not read as edited by hand.
+ * route made, so it does not read as edited by hand. The answer is then measured and checked again as it will be built:
+ * its lengths, bends and cost, its clashes, what blocks Apply, the length below the ceiling.
  */
-function softenSelected(drawnScene: HvacElement[], result: UnifiedAutoRouteResult, settings: PipeRoutingSettings): UnifiedAutoRouteResult {
+function softenSelected(drawnScene: HvacElement[], result: UnifiedAutoRouteResult, options: UnifiedAutoRouteOptions): UnifiedAutoRouteResult {
+  const settings = options.refrigerant.settings;
   const refrigerant = result.refrigerant;
   if (!refrigerant?.elementsToAdd.length) return result;
   const scene = result.orientation?.turns.length ? applyUnitTurns(drawnScene, result.orientation.turns) : drawnScene;
@@ -494,8 +499,42 @@ function softenSelected(drawnScene: HvacElement[], result: UnifiedAutoRouteResul
     const bare = { ...element, properties };
     return { ...bare, properties: { ...properties, autoRouteNetwork: { ...(ownership as Record<string, unknown>), signature: autoRouteElementSignature(bare) } } };
   });
-  return { ...result, refrigerant: { ...refrigerant, elementsToAdd: stamped } };
+  // (What the first check said of the hard answer is said again of this one: its notes of length below the ceiling and
+  // what blocks Apply are left to the new check.)
+  const stale = new Set(result.blockingIssues ?? []);
+  const issues = result.issues.filter((issue) => !stale.has(issue) && !issue.startsWith('Refrigerant mains run '));
+  const measure = (network: HvacElement[]): UnifiedAutoRouteResult => {
+    const softResult = { ...result, refrigerant: { ...refrigerant, elementsToAdd: network } };
+    // (On the units as this run turned them: what every step designed against.)
+    const assembled = applyServiceRouteCommand(scene, unifiedRouteCommand(softResult));
+    const evaluations = refrigerant.evaluations.map((evaluation) => {
+      const outdoorUnitId = evaluation.paths[0]?.outdoorUnitId;
+      if (!outdoorUnitId) return evaluation;
+      return evaluateAutoRouteNetwork({ elements: assembled, outdoorUnitId, indoorUnitIds: [...new Set(evaluation.paths.map((path) => path.indoorUnitId))],
+        profile: options.refrigerant.profile, rates: options.refrigerant.rates, objective: options.refrigerant.objective, walls: options.refrigerant.walls });
+    });
+    return auditUnifiedCandidate(scene, { ...softResult, refrigerant: { ...softResult.refrigerant, evaluations, metrics: aggregateAutoRouteMetrics(evaluations) },
+      issues }, options);
+  };
+  // A soft branch the final check finds in a clash the hard answer did not have (its formed offset against its partner
+  // line or its own unit, beside the unit's connections) goes back to hard copper, and the answer is checked again.
+  const pair = (ids: readonly string[]) => [...ids].sort().join('|');
+  const before = new Set(result.clashes.map((clash) => pair(clash.elementIds)));
+  let network = stamped;
+  let measured = measure(network);
+  for (let pass = 0; pass < SOFT_CHECK_PASSES; pass += 1) {
+    const softIds = new Set(network.filter((element, index) => element !== refrigerant.elementsToAdd[index]).map((element) => element.id));
+    const blamed = new Set(measured.clashes.filter((clash) => !before.has(pair(clash.elementIds)))
+      .flatMap((clash) => clash.elementIds).filter((id) => softIds.has(id)));
+    if (!blamed.size) break;
+    network = network.map((element, index) => (blamed.has(element.id) ? refrigerant.elementsToAdd[index]! : element));
+    measured = measure(network);
+  }
+  return measured;
 }
+
+/** How often the soft branches are checked again after some went back to hard copper (softenSelected). */
+const SOFT_CHECK_PASSES = 3;
 
 /** Codes of the duct shapes, as the progress bar's numbers carry them. */
 const DUCT_SHAPE_CODES: Record<string, number> = { rectangular: 1, rect: 2, round: 3, optimal: 4 };
@@ -585,6 +624,10 @@ function refrigerantWords(prefix: string, step: { stage: string; completed: numb
 
 /** A pair low in the void may hop over a drain at the odd crossing: one crossing (both its lines) for this many units. */
 const UNITS_PER_ACCEPTED_HOP = 5;
+/** How far either side of a place the drains had no way past the pipes keep clear of it when laid again (mm). */
+const DRAIN_WAY_HALF_MM = 450;
+/** A place that near a unit's refrigerant connection is the unit's own rise: the pipes are not kept from it (mm). */
+const UNIT_CONNECTION_KEEP_MM = 1200;
 
 /** The pair as Auto route laid it on two levels (low in the void): its pipes say so. */
 function laidOnTwoLevels(refrigerant: AutoRouteNetworkResult | null): boolean {
@@ -802,17 +845,73 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
   // result (Apply refuses on it), but the candidates are compared, and the retry decided, on everything else.
   const ductRefusal = incompleteDuctRouteRefusal({ services, ducts });
   const blockersOf = (result: UnifiedAutoRouteResult) => (result.blockingIssues ?? []).filter((issue) => issue !== ductRefusal);
+  let leading = { result: baseline, refrigerant, condensate };
+  const inTrouble = (result: UnifiedAutoRouteResult, drains: CondensateGenerationResult | null) => blockersOf(result).length > 0
+    || result.clashes.some((clash) => !clash.resolvedByHop) || Boolean(drains && drains.metrics.unitsConnected < drains.metrics.unitsTotal);
+  // Where the drains met the pipes and had no way past (a crossing with no clearance over or under, or a hop with no room
+  // under the soffit, or one that cannot be built there), the pipes are laid again keeping clear of those places, then the
+  // drains after them: compared like the others, first (clear, the high pair is not worked out), and before any
+  // drainage-first layout (which may put the mains below the ceiling).
+  const stuckAt = (result: UnifiedAutoRouteResult, drains: CondensateGenerationResult | null): Point2D[] => {
+    // (A hop proposed that could not be built, too near a bend or a port, leaves its line in an unresolved clash.)
+    const unresolved = new Set(result.clashes.filter((clash) => !clash.resolvedByHop).flatMap((clash) => clash.elementIds));
+    return [
+      ...(drains?.crossings ?? []).filter((crossing) => crossing.relation === 'unresolved' && !crossing.overBody).map((crossing) => crossing.point),
+      ...(drains?.hopProposals ?? []).filter((proposal) => !proposal.withinSoffit || unresolved.has(proposal.refrigerantElementId))
+        .map((proposal) => proposal.point)];
+  };
+  // (Not where the trouble is at a unit's own connection, its rise into the unit: keeping clear of that would keep the
+  // pipes from the unit itself.)
+  const unitConnections = getRefrigerantPipeBundleSnapTargets(scene.filter((element) => element.category === 'indoor-unit'))
+    .map((port) => port.point);
+  const stuck = (wantsRefrigerant && condensate && refrigerant?.complete ? stuckAt(baseline, condensate) : [])
+    .filter((point) => unitConnections.every((port) => Math.hypot(port.x - point.x, port.y - point.y) > UNIT_CONNECTION_KEEP_MM));
+  if (stuck.length) {
+    progress({ stage: 'The drains had no way past the pipes in places: laying the pipes again clear of them', completed: 0, total: 1, step: 'high-pair' });
+    const clearPiece = declareWork('high-pair', 'drainage-first');
+    beginWork(clearPiece);
+    const keepOut = stuck.map((point, index) => ({ id: `drain-way-${index}`, minX: point.x - DRAIN_WAY_HALF_MM, minY: point.y - DRAIN_WAY_HALF_MM,
+      maxX: point.x + DRAIN_WAY_HALF_MM, maxY: point.y + DRAIN_WAY_HALF_MM }));
+    const clearOptions = { ...options.refrigerant, obstacles: [...(options.refrigerant.obstacles ?? []), ...keepOut] };
+    const clearPaired = await remembered('clearRefrigerant', [refrigerantScene, clearOptions, options.duct?.settings, options.building?.key ?? null], () => planAutoRouteNetwork(refrigerantScene, {
+      ...clearOptions,
+      onProgress: (step) => progress({ ...step, stage: refrigerantWords('Refrigerant clear of the drains', step), step: 'high-pair' }),
+    }), declareWork('refrigerant', 'refrigerant', { alternate: 1, clear: 1 }));
+    const clearRefrigerant = services.gas && services.liquid ? clearPaired : reduceRefrigerantResultToLine(clearPaired, scene, services.gas ? 'gas' : 'liquid');
+    if (clearRefrigerant.complete && !incompleteAutoRouteRefusal(clearRefrigerant)) {
+      const clearDrainScene = applyRefrigerantProposal(scene, clearRefrigerant);
+      const clearDrains = await remembered('clearCondensate', [clearDrainScene, options.condensate, options.refrigerant.settings, options.duct?.settings, options.building?.key ?? null], () => generateCondensateNetwork(clearDrainScene, {
+        settings: options.condensate.settings,
+        routingSettings: options.refrigerant.settings,
+        walls: options.condensate.walls,
+        rooms: options.condensate.rooms,
+        unitIds: options.condensate.unitIds,
+        gullyIds: options.condensate.gullyIds,
+        onProgress: (step) => progress({ stage: `Drains after the pipes laid clear: ${step.stage}`, completed: step.completed, total: step.total, step: 'high-pair' }),
+      }), declareWork('condensate', 'condensate', { alternate: 1, clear: 1 }));
+      const auditPiece = declareWork('audit', 'audit', { alternate: 1 });
+      beginWork(auditPiece);
+      const clear = auditUnifiedCandidate(originalScene, {
+        services, ducts, refrigerant: clearRefrigerant, condensate: clearDrains, clashes: [],
+        issues: [...(ducts?.issues ?? []), ...clearRefrigerant.issues, ...clearDrains.issues],
+      }, options);
+      endWork(auditPiece);
+      candidates.push({ key: 'refrigerant-first-clear', result: clear });
+      if (selectServiceRouteCandidate(candidates, options.refrigerant.objective).key === 'refrigerant-first-clear') {
+        leading = { result: clear, refrigerant: clearRefrigerant, condensate: clearDrains };
+      }
+    }
+    endWork(clearPiece);
+    lap('high-pair');
+  }
   // A pair laid on two levels low in the void lies in the height the drains fall through. Where they found no way past
   // it (or it would have to hop over them at more than the odd crossing), the same order is worked out with the pair
   // on one level high in the void, over the drains, and compared: clear, it is the answer, before any drainage-first
   // layout (whose pair, stacked, may lie below the ceiling).
-  let leading = { result: baseline, refrigerant, condensate };
-  const inTrouble = (result: UnifiedAutoRouteResult, drains: CondensateGenerationResult | null) => blockersOf(result).length > 0
-    || result.clashes.some((clash) => !clash.resolvedByHop) || Boolean(drains && drains.metrics.unitsConnected < drains.metrics.unitsTotal);
   if (wantsRefrigerant && condensate && refrigerant?.complete && options.refrigerant.settings.pairArrangement === 'two-levels'
-    && laidOnTwoLevels(refrigerant) && (inTrouble(baseline, condensate)
-      || condensate.hopProposals.length > 2 * Math.ceil(refrigerant.connectedIndoorIds.length / UNITS_PER_ACCEPTED_HOP))) {
-    options.onPartial?.({ ...baseline, ...(orientation ? { orientation } : {}) });
+    && laidOnTwoLevels(refrigerant) && leading.condensate && (inTrouble(leading.result, leading.condensate)
+      || leading.condensate.hopProposals.length > 2 * Math.ceil(refrigerant.connectedIndoorIds.length / UNITS_PER_ACCEPTED_HOP))) {
+    options.onPartial?.({ ...leading.result, ...(orientation ? { orientation } : {}) });
     progress({ stage: 'The drains found no clear way past the low pair: comparing the pair high in the void, over them', completed: 0, total: 1, step: 'high-pair' });
     const highPair = declareWork('high-pair', 'drainage-first');
     beginWork(highPair);
@@ -853,12 +952,13 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
   // A second, bounded order reserves the less flexible gravity route first.
   // Ducts are held fixed; compare complete final assemblies, never independently
   // optimized service scores that ignore each other's physical space.
+  // (A pair low in the void may hop over a drain at the odd crossing, UNITS_PER_ACCEPTED_HOP: an answer otherwise clean
+  // with no more crossings than that is not worked out again drains first.)
+  const acceptedHops = 2 * Math.ceil((leading.refrigerant?.connectedIndoorIds.length ?? 0) / UNITS_PER_ACCEPTED_HOP);
   const retry = wantsRefrigerant && leading.condensate && (blockersOf(leading.result).length
     || leading.result.clashes.some(clash => !clash.resolvedByHop)
-    || leading.condensate.hopProposals.length || leading.condensate.metrics.unitsConnected < leading.condensate.metrics.unitsTotal
-    || (leading.refrigerant && !leading.refrigerant.complete) || options.refrigerant.objective === 'cost'
-    // (The pair went high, its liquid dipping at the branches: the drains laid first may leave it a clean way lower.)
-    || leading.result !== baseline);
+    || leading.condensate.hopProposals.length > acceptedHops || leading.condensate.metrics.unitsConnected < leading.condensate.metrics.unitsTotal
+    || (leading.refrigerant && !leading.refrigerant.complete) || options.refrigerant.objective === 'cost');
   // Why it would be compared: what the progress line says, and what the progress bar is told.
   const retryFacts = {
     objectiveCost: options.refrigerant.objective === 'cost',

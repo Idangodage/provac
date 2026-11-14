@@ -36,6 +36,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   ELEVATION_LOW_POCKET: R('Low pocket in the pipe'),
   ELEVATION_REVERSAL: R('Pipe goes up and down'),
   DRAIN_CROSSING: R('Pipe raised over a drain'),
+  OWN_LEVEL_BRANCH: R('Branch on a level of its own'),
   EQ_LENGTH: R('Total pipe length over the limit'),
   FLOW_DIR: R('Flow direction reversed'),
   HEADER_LEVEL: R('Header outlets not level'),

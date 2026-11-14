@@ -456,6 +456,19 @@ describe('validation engine', () => {
     ]));
   });
 
+  it('reads the total length limit one way: a pair counted once, drains not at all', () => {
+    const run = (id: string, lineKind: 'gas' | 'liquid' | 'drain', lengthMm: number) => ({
+      id, systemType: lineKind === 'drain' ? 'condensate' : `refrigerant-${lineKind}`, lineKind, pipeKind: 'copper', diameterMm: 15.9,
+      nodePositions: [{ x: 0, y: 0, z: 0 }, { x: lengthMm, y: 0, z: 0 }], insulationSpecified: true,
+    });
+    const totals = (runs: ReturnType<typeof run>[]) => validateVrfNetwork({ ports: [], runs, branches: [], pairs: [] }, profile())
+      .issues.filter((issue) => issue.message.startsWith('Total routed length')).map((issue) => issue.message);
+    // (The profile allows 10 m: a pair of 5.9 m lines is 5.9 m of piping, not 11.8.)
+    expect(totals([run('gas', 'gas', 5_900), run('liquid', 'liquid', 5_900), run('drain', 'drain', 20_000)])).toEqual([]);
+    expect(totals([run('gas', 'gas', 10_400), run('liquid', 'liquid', 10_300)]))
+      .toEqual(['Total routed length (one way) 10400 mm exceeds 10000 mm.']);
+  });
+
   it('emits the machine-readable installation rule ids', () => {
     const branchSelection = {
       manufacturer: 'ACME',

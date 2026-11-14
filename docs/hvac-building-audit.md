@@ -345,3 +345,148 @@ Plan approved the same day: `C:\Users\idang\.claude\plans\audit-a1-b-fixes.md`.
 Tests: softCopperBranches.test.ts (a unit joined by hand changes no other line; drawn in Hard copper its connection is
 hard; a network laid with other soft-copper settings is laid again, with the same kept; the card's socket elbows on a
 soft branch). Test buildings: the same networks; every Auto-routed element now carries the copper record.
+
+### Step 2: branch pipes at the unit's own size
+
+- Every pipe from a branch kit to an indoor unit was drawn at the program's default, 15.88 / 9.52, whatever the unit:
+  the FDT28 cassettes' connections are 9.52 / 6.35 (drawn twice too big: more copper, a liquid charge too large, a gas
+  line too wide for oil to return at a small unit), the FDU224's gas 19.05 (drawn too small); the pipe after the last
+  kit to the furthest unit kept the main's 19.05 / 9.52. The checks did not see it: they took the units' connections at
+  the same default. The pipe tool's own words ("sizes follow the port or line it starts from") were not true either.
+- Now (`refrigerantLineSizes.ts`, the maker's rule): a line from a kit to an indoor unit is the unit's own connection
+  size (FDT28 9.52 / 6.35, FDUM140 15.88 / 9.52, FDU224 19.05 / 9.52, FDU280 22.22 / 9.52), the kit's outlet cut to it.
+  Where a kit splits a run (`halvesAsRuled`): the piece to an indoor unit takes the unit's size (the run was the main to
+  the furthest unit); a branch split by a new kit, its piece between the two kits now carrying two units, takes the size
+  of the main feeding the first kit; a main keeps its size. A pipe drawn by hand takes the sizes of the indoor unit's
+  connection it starts or ends at, else the outdoor unit's, else the line it continues (`drawnLineSizes`), its preview
+  the same. Only copper tube sizes of the ACR series are taken from a connection (a connection may carry an insulated
+  outside in the same field).
+- The checks read each unit's connection sizes from the same place (`hvac-element-adapter.ts`: set on the unit, else
+  its connection's, else the default), so a branch of the wrong size now asks for a reducer, as it should.
+- An existing Auto-routed network whose branches are not at their units' sizes is laid again by Auto route
+  (`branchesSizedAsRuled`), as one laid with other settings is.
+- Mains are as before: the outdoor unit's size from it to every kit (sizing them from the capacity downstream needs the
+  units' capacity indices, which the data does not have yet).
+
+What the right sizes brought out, and what was done about it (the networks change shape: cheaper, narrower branches
+make other routes the best, and the drains then meet the pipes in other places):
+- cassettes-6: its main now runs between the cassettes and the gully, so every drain crosses the low gas main near the
+  gully, already too low to pass over it. A gas main hopping over a drain counts as an oil pocket (the low stretch
+  between the hump and the units' rise), and Auto route refused it, so the drains-first layout won with 24.7 m of mains
+  below the ceiling. The user's choice (13 November): such a hop is allowed, said not refused
+  (`autoRouteEvaluation.ts`: a gas low pocket on a path whose runs carry an approved drain crossing is an advisory),
+  as the checks already name it a drain crossing.
+- The drain router knows it too (`condensateEnvironment.ts`, `gasHopsWithoutPocket`): a gas main lower than the gas
+  connections of the units it serves offers no hop places, so a drain looks for a crossing it passes over, or a
+  branch's (raised instead), before one that needs the main to hop.
+- The drain solver (`condensateNetworkPlanner.ts`) judges the crossings from the outlets down, passing under where it
+  can; where that leaves a hop its line cannot make, the crossings are judged again passing over first (the drain kept
+  higher on its pump's lift), and the answer with fewer such hops is kept.
+- Where the drains still meet the pipes with no way past (a crossing with no clearance either way, a hop with no room
+  under the soffit or none buildable there), the pipes are laid again keeping 450 mm clear either side of those places,
+  then the drains after them (`unifiedAutoRoute.ts`, "refrigerant-first-clear"), and that answer is compared like the
+  others, before the pair high in the void is worked out and before any drains-first layout.
+
+### Step 3: low mains where the branches are soft copper
+
+- The two-level search (`twoLevelCorridor`) first looks as before, every unit reached in hard copper (none or a full
+  step of two elbows); where that finds no pair and the branches are soft copper, it looks again with each unit's soft
+  lines (its connection's size within the limit) reaching any level in two formed bends, only its hard lines (the
+  FDU224's 19.05 gas) needing none or two elbows, the void's lowest levels tried too. Such a pair is grown with its
+  branches soft; the first pipe from the outdoor unit, a main sized for it, steps into its unit in soft copper where two
+  elbows do not fit (it is that unit's branch once a kit splits it).
+- The level planner (`networkPipeLevels.ts`) admits any step into a unit whose line is soft copper, or will be (a new
+  connection the Route defaults make soft, not drawn in Hard copper); hard copper still needs a full step.
+- A unit the low levels cannot reach, boxed in by its ducts or what stands round it (the user's FDU224: its own ducts
+  and the drain beside its connections), has its branch rise off its kit to a level of its own over them, the level one
+  level high in the void would run at, and into its connection from there (`connectionLevelsMm`,
+  `attachUnitWithCoordination`). The mains stay low.
+- When no two levels suit every unit, the message says why: which unit's line would step how far, against the two
+  elbows it needs.
+
+On the user's building (FDU224, two FDUM140, four FDT28, ducts filling much of the void): before, one level high at
+2840 with the liquid dipping at every branch; now two levels low, gas 2460 and liquid 2555, all seven units, all seven
+drains, nothing blocking, nothing below the ceiling, no dip on any path (the FDU224's branch rises off its kit over
+its ducts to 2840 and comes down into the unit: no low point, named by the checks for what it is). It takes longer:
+6.2 minutes in the test, measured on battery (ducts 102 s, pipes 94 s, drains 61 s, the pipes laid again clear of the
+drains 114 s); on the charger 3.1 minutes, in the app (its workers) 3.9 minutes on battery. The low pair's first answer had two drains with no way past it (one crossing a liquid line
+at a bend, where no hop can stand); laid again clear of that place, the answer is clean.
+- Where the trouble is at a unit's own connection (its rise into the unit), the pipes are not laid again clear of it
+  (that would keep them from the unit): the pair high in the void is compared instead. The progress-bar test's small
+  building (an FDU, two cassettes): 66 s a run, the high pair.
+
+### Step 4: numbers, speed, checks
+
+- Every run with pipes now designs them in hard copper where hard copper reaches and makes the branches soft at the end
+  (`softenSelected`, before only with drains in the run), and the answer is measured and checked again as it will be
+  built, on the units as the run turned them: lengths, bends, cost, clashes, what blocks Apply, the length below the
+  ceiling. A soft branch the final check finds in a clash the hard answer did not have goes back to hard copper and the
+  answer is checked again (three times at most). (Checked against the units as drawn, before they were turned, the
+  first try of this found false clashes at every turned cassette.)
+- The drains-first layout is worked out only where the answer has a real problem (something blocks it, a clash left,
+  a drain or a unit left out, more hops than two for every five units, the cost objective). Before, any hop
+  (cassettes-6: two), any change of the leading answer, or the pair having gone high made it run, doubling the time.
+- The straight between two branch kits is checked against the project's figure (Route defaults, 300 mm), as the
+  straight from a kit to an elbow already was, until the maker's figure is loaded (`useVrfLiveValidation.ts`). The
+  placeholder 500 mm put an error on every Auto-routed network with two kits in a row. A maker's verified figure is
+  still asked.
+
+Tests: refrigerantLineSizes.test.ts, softAwareLevels.test.ts, kitSpacingCheck.test.ts, and in
+autoRouteEvaluation.test.ts the approved drain crossing.
+
+### The test buildings after steps 2 to 4
+
+Golden master re-recorded. Every branch is now at its unit's size (FDT28 9.52 / 6.35, FDUM140 15.88 / 9.52, FDU224
+19.05 / 9.52); the figures are Auto route's own, step 1 then now:
+
+| Building | Levels (gas / liquid) | Copper | Bends | Risers | Cost index | Drains | Clashes, blocking |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| building-put-right | 2840 / 2840 → **2460 / 2555** | 146.7 → 165.0 m | 103 → 66 | 33 → 18 | 291 → 259 | 7 of 7 | 0, 0 |
+| building-as-drawn | 2840 / 2840 (same) | 139.6 → 139.5 m | 104 → 104 | 33 | 285 → 285 | 7 of 7 | 0, 1 (its ducts, as before) |
+| cassettes-4 | 2468 / 2567 (same) | 49.7 → 52.8 m | 38 → 31 | 6 | 97 → 94 | 4 of 4 | 0, 0 |
+| cassettes-6 | 2468 / 2567 (same) | 79.5 → 72.8 m | 62 → 53 | 11 → 12 | 158 → 146 | 6 of 6 | 1 (resolved by a hop), 0 |
+| mixed-2x3-c4 | 2840 / 2840 → **2551 / 2456** | 85.0 → 99.5 m | 88 → 62 | 25 → 16 | 203 → 185 | 6 of 6 | 0, 0 |
+| mixed-3x3-c6 | 2840 / 2840 → **2551 / 2456** | 125.7 → 173.9 m | 129 → 87 | 38 → 24 | 304 → 300 | 9 of 9 | 0, 0 |
+| ducted-1x5, 3x3, 1x11 | no pipes | | | | | | the same ducts |
+
+- The user's building and both mixed buildings now have their mains low, as asked, where they were one level high
+  with the liquid dipping at every branch; nothing below the ceiling in any of them, every unit and every drain.
+- More copper where the mains went low past ducts: in the mixed buildings each bay's ducts fill the void from 2424 up,
+  so a low main cannot cross a bay; it runs along the outer wall beyond the supply diffusers and drops to a kit between
+  two bays, and the far unit's branch rises over its own ducts to reach it (mixed-3x3-c6: the middle FDUM140's path
+  29.9 → 45.1 m, 36 m from the first kit, within the profile's 40 m, its fallback figure until the maker's is
+  loaded). The fittings and the vertical travel fall by a third, and the cost index, which prices both, is lower in
+  every building. The ducts are the same in every building (only their ids are numbered otherwise in the record).
+- cassettes-4 and cassettes-6: the same levels; their networks reshaped by the smaller branches (plan U-turns 4 → 1
+  and 4 → 0).
+- building-as-drawn stays one level high: low, its drains (one of which cannot fall, as drawn) find no way past the
+  pair, and the high pair is the better answer. Its blocking issue is its turned-away FDU224's ducts, as before.
+- Time on battery (the laptop off its charger, the golden run): building-put-right 7.4 min (sharing the computer with
+  another run), mixed-3x3-c6 5.8 min, mixed-2x3-c4 3.5 min, cassettes-6 78 s, cassettes-4 41 s; building-put-right
+  3.1 min on the charger, where it was about 2 min high. Its benchmark budget (115 s, on the charger) is short of
+  that now. Most of the new time is the low pipes laid a second time clear of the drains; a follow-up.
+
+### In the app on the user's building (13 and 14 November)
+
+The building exported from the test fixture with the day's default settings (`D:\claude-perf\scenes\building-put-right-nov13.json`),
+every service ticked, Auto route as the user runs it: 3.9 min on battery, the same answer as the golden master (two
+levels low, 165 m, 66 bends, 18 risers, 7 of 7 units and drains, each branch at its unit's size, 13 of 14 branches soft,
+only the FDU224's 19.05 gas hard). Applied, three things the checks and a second Auto route showed, put right:
+
+- **Auto route again laid the applied network again** (38 elements), instead of keeping it. Its keep check
+  (`supportedIncumbentGeometry`, autoRouteNetwork.ts) took a cassette's soft gas, formed 11 mm aside to its kit's
+  outlet in plan (an arc, a 40 mm straight, an arc), for a line drawn by hand. A soft line's plan bends are formed,
+  as its level changes already were: its plan shape is now taken as made (its ends are still checked against the
+  equipment); a hard line's is checked as before. Now: "existing layout retained", nothing added.
+- **An error on the drawing, "Total routed length 165 m exceeds 150 m"**: the checks added the gas and the liquid
+  together against the maker's total piping length, which is one way (Auto route reads the same limit one way). Now the
+  longer of the lines, each pair once, drains not at all (`validation-engine.ts`): 83 m. (The 150 m is the profile's
+  fallback until the maker's figure is loaded.)
+- **"Pipe goes up and down" on the FDU224's gas and liquid**: its branch on a level of its own over its ducts, the
+  user's choice of 13 November. It rises off the kit and comes down into the unit with no low point, so the checks
+  now say so, as information ("Branch on a level of its own", `OWN_LEVEL_BRANCH`), as they already did for a branch
+  raised over a drain; more ups and downs than that one rise are named as before.
+- **"Gas/liquid pair separation differs from its assembly setting"** on two pairs: a pair on two levels may cross
+  over itself in plan (each line on its own level), so its plan spacing is no measure of it; the rule now leaves out a
+  pair whose lines are at least half their spacing apart in height (`document-validation-adapter.ts`). Clashes are
+  checked on their own.
