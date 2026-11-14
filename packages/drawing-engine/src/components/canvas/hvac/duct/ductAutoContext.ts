@@ -41,6 +41,8 @@ export interface AutoDuctIssue {
   point?: Point2D;
   /** The run it was found on (the optimiser traces it back to the tree). */
   runId?: string;
+  /** A terminal behind its collar reached round the unit (DU_AUTO_DOUBLE_BACK): a turn of the unit may serve it better. */
+  behindCollar?: boolean;
 }
 
 // ---- Local frame ----
@@ -213,6 +215,11 @@ export interface ServiceCtx {
   ids: () => string;
   /** How trunk take-offs are placed: also at the edges of obstacles in a stub's way (default), or only at their terminals. */
   tapStations?: 'alternates' | 'at-terminals';
+  /**
+   * The unit's terminals lie on more than one side of its collars (no quarter turn puts them all ahead): the router
+   * may go round the unit to a terminal behind this collar (ductAutoLayout; a turn is the fix otherwise).
+   */
+  reachBehind?: boolean;
 }
 
 /** The candidate under construction: its own trunk and branches become obstacles for the branches routed after them. */

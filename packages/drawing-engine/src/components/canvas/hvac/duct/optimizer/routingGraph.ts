@@ -92,6 +92,11 @@ export interface RoutingGraph {
    */
   leafReport?: Array<{ tried: number; behind: number }>;
   /**
+   * The graph also spans behind the collar, round the unit's casing: a terminal there had no runout position ahead
+   * of it, and the unit's terminals lie on more than one side of its collars (ServiceCtx.reachBehind).
+   */
+  reachesBehind?: boolean;
+  /**
    * Per node and direction, an edge through a wall: the wall (index into
    * `crossWalls`; −1 none), the crossing's price, and the straight the edge
    * keeps before and after the wall (a fire damper's sleeve taken off; mm).
@@ -142,11 +147,33 @@ function levelObstacles(ctx: ServiceCtx, bandMm: number): Box[] {
 /**
  * `minOutletMm`: the shortest straight off the collar that holds the flexible
  * connector, the collar transition and a take-off window; no root is shorter.
+ *
+ * The graph spans what is ahead of the collar. A terminal it cannot reach at
+ * all (every runout position behind the collar), of a unit whose terminals lie
+ * on more than one side of its collars (`ctx.reachBehind`), is reached round
+ * the unit: the graph is built again spanning behind the collar too, with
+ * lines past the unit's casing. Its duct doubles back by definition, which the
+ * verification says, and keeps as a warning where no design reaches it
+ * straight. Every other graph is the one ahead of the collar, unchanged.
  */
 export function buildRoutingGraph(ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, minOutletMm = 0, turnOutletMm = 0): RoutingGraph {
+  const graph = buildGraph(ctx, model, fanOutletMm, minOutletMm, turnOutletMm, false);
+  const stranded = graph.leaves.some((leaves, index) => !leaves.length && (graph.leafReport?.[index]?.behind ?? 0) > 0);
+  return ctx.reachBehind && stranded ? buildGraph(ctx, model, fanOutletMm, minOutletMm, turnOutletMm, true) : graph;
+}
+
+function buildGraph(ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, minOutletMm: number, turnOutletMm: number, behind: boolean): RoutingGraph {
   const terminals = ctx.terminals;
   const boxes = levelObstacles(ctx, Math.min(model.maxHeightMm, 350));
   const inside = (x: number, y: number, pad: number) => boxes.some((box) => x > box.minX - pad && x < box.maxX + pad && y > box.minY - pad && y < box.maxY + pad);
+  // The unit's own casing (behind its collar's lip) is an obstacle like any other: no route runs along its face
+  // or through it. Ahead of the collar it adds no grid lines (added once they are drawn); round the unit, the lines
+  // past its sides and back are the way round.
+  const bandTop = ctx.bottomZ + Math.min(model.maxHeightMm, 350);
+  const casing = ctx.obstacles.find((box) => box.id === ctx.unitId && box.zMax > ctx.bottomZ && box.zMin < bandTop);
+  const casingBox: Box | null = casing && casing.maxX < 50
+    ? { minX: casing.minX, maxX: Math.min(casing.maxX, -1), minY: casing.minY, maxY: casing.maxY, ...(casing.id ? { id: casing.id } : {}) } : null;
+  if (behind && casingBox) boxes.push(casingBox);
 
   // Leaf candidates: in front of each spigot (arriving along its axis) and to either side (the flex turns in).
   const headingOf = (v: Point2D) => DIRECTIONS.findIndex((d) => d.x === Math.round(v.x) && d.y === Math.round(v.y));
@@ -196,7 +223,7 @@ export function buildRoutingGraph(ctx: ServiceCtx, model: SizingModel, fanOutlet
   const mustX = new Set([0, ...rootXs, ...turnXs]);
   const mustY = new Set([0, ...(turnReach ? [turnReach, -turnReach] : [])]);
   const span = {
-    minX: 0, maxX: Math.max(fanOutletMm, ...xsRaw) + 1000,
+    minX: behind ? Math.min(0, ...xsRaw) - 1000 : 0, maxX: Math.max(fanOutletMm, ...xsRaw) + 1000,
     minY: Math.min(0, ...ysRaw) - 1000, maxY: Math.max(0, ...ysRaw) + 1000,
   };
   // Lines beside the obstacles: a duct's half width plus the clearance off their faces.
@@ -208,13 +235,9 @@ export function buildRoutingGraph(ctx: ServiceCtx, model: SizingModel, fanOutlet
   }
   const leafXs = leafPoints.flat().map((entry) => entry.point.x);
   const leafYs = leafPoints.flat().map((entry) => entry.point.y);
-  const xs = limitLines(mergeLines(xsRaw.filter((x) => x >= 0 && x <= span.maxX), keepX, mustX), keepX, [0, ...leafXs], mustX);
+  const xs = limitLines(mergeLines(xsRaw.filter((x) => x >= span.minX && x <= span.maxX), keepX, mustX), keepX, [0, ...leafXs], mustX);
   const ys = limitLines(mergeLines(ysRaw.filter((y) => y >= span.minY && y <= span.maxY), keepY, mustY), keepY, [0, ...leafYs], mustY);
-
-  // The unit's own casing (behind its collar's lip) is an obstacle like any other: no route runs along its face
-  // or through it. (Added once the grid's lines are drawn: it adds none.)
-  const casing = ctx.obstacles.find((box) => box.id === ctx.unitId && box.zMax > ctx.bottomZ && box.zMin < ctx.bottomZ + Math.min(model.maxHeightMm, 350));
-  if (casing && casing.maxX < 50) boxes.push({ minX: casing.minX, maxX: Math.min(casing.maxX, -1), minY: casing.minY, maxY: casing.maxY, id: casing.id });
+  if (!behind && casingBox) boxes.push(casingBox);
 
   const nodeAt = new Int32Array(xs.length * ys.length).fill(-1);
   const nodeXs: number[] = [];
@@ -398,6 +421,7 @@ export function buildRoutingGraph(ctx: ServiceCtx, model: SizingModel, fanOutlet
   return {
     xs, ys, nodeX: Float64Array.from(nodeXs), nodeY: Float64Array.from(nodeYs), nodeCount: count,
     neighbour, edgeLength, corridor, nodeClear, leaves, roots, leafReport,
+    ...(behind ? { reachesBehind: true } : {}),
     ...(cross && crossWalls.length ? { cross, crossCost: crossCost!, crossBefore: crossBefore!, crossAfter: crossAfter!, crossWalls } : {}),
   };
 }

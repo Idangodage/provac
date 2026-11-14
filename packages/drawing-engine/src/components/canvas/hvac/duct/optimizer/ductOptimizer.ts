@@ -7,7 +7,7 @@
  */
 import type { HvacElement } from '../../../../../types';
 import { listNetworkPipeLanes } from '../../networkPipeClearance';
-import type { AutoDuctIssue, ServiceCtx } from '../ductAutoContext';
+import { toLocal, type AutoDuctIssue, type ServiceCtx } from '../ductAutoContext';
 import { priceDuctPlans, type DuctCostBreakdown } from '../ductEconomics';
 import { planDuctRunSpec, type DuctFabricationPlan } from '../ductFabricationPlanner';
 import { crossingAllowed } from '../ductPenetrations';
@@ -85,13 +85,20 @@ export function verifyRuns(ctx: ServiceCtx, runs: readonly HvacElement[], notes:
   const labels = new Map(ctx.terminals.map((terminal) => [terminal.element.id, terminal.element.label || 'A terminal']));
   // (An inlet on one side only, not a top collar: why nothing reaches it straight.)
   const oneSided = new Set(ctx.terminals.filter((terminal) => (terminal.variants?.length ?? 0) <= 1 && !terminal.port.vertical).map((terminal) => terminal.element.id));
+  // (Behind the collar, of a unit with terminals on more than one side: its duct goes round the unit.)
+  const behind = new Set(ctx.reachBehind ? ctx.terminals.filter(({ element }) => toLocal(ctx.frame, {
+    x: element.position.x + element.width / 2, y: element.position.y + element.depth / 2,
+  }).x < 0).map((terminal) => terminal.element.id) : []);
   for (const found of doublingBacks(runs)) {
     const label = labels.get(found.terminalId);
     if (!label) continue;
     errors += 1;
     issues.push({
       code: 'DU_AUTO_DOUBLE_BACK', severity: 'error', service: ctx.service, runId: found.atRunId, point: { x: found.at.x, y: found.at.y },
-      message: `${label}'s duct goes ${found.awayMm} mm further from it and comes back to reach it (it doubles back)${oneSided.has(found.terminalId) ? ': its inlet does not turn to face the duct.' : '.'}`,
+      ...(behind.has(found.terminalId) ? { behindCollar: true } : {}),
+      message: behind.has(found.terminalId)
+        ? `${label} is behind the ${ctx.service} collar: its duct goes round the unit to reach it (it doubles back ${found.awayMm} mm).`
+        : `${label}'s duct goes ${found.awayMm} mm further from it and comes back to reach it (it doubles back)${oneSided.has(found.terminalId) ? ': its inlet does not turn to face the duct.' : '.'}`,
     });
   }
   // A run through a wall it may not pass (the walls are obstacles to the router, not to the layout seeds).

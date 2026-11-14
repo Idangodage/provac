@@ -114,7 +114,8 @@ export type AutoRouteDuctAdvice =
 export function unitAdvice(unit: HvacElement, terminals: readonly HvacElement[], airflowM3h: number, diagnostics: readonly AutoDuctIssue[],
   tag: string, settings: DuctDesignSettings): AutoRouteDuctAdvice[] {
   const advice: AutoRouteDuctAdvice[] = [];
-  if (diagnostics.some((issue) => issue.code === 'DU_AUTO_BEHIND_COLLAR')) {
+  // Terminals behind a collar: none reached (no layout), or some reached round the unit (doubling back).
+  if (diagnostics.some((issue) => issue.code === 'DU_AUTO_BEHIND_COLLAR' || (issue.code === 'DU_AUTO_DOUBLE_BACK' && issue.behindCollar))) {
     const turn = unitTurnToFaceTerminals(unit, terminals);
     if (turn) {
       const after = turn.ahead === turn.total ? `all ${turn.total} of its terminals are` : `${turn.ahead} of its ${turn.total} terminals are`;

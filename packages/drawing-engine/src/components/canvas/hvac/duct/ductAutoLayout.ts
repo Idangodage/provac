@@ -103,6 +103,7 @@ import {
   type DuctSplitStyle,
   type DuctSystemSizing,
 } from './ductTypes';
+import { unitTurnToFaceTerminals } from './ductUnitAdvice';
 import { boxesOverlap, ductBoxesOf, findDuctClashes, terminalBoxOf } from './ductVolumes';
 import { allRuns, designFromRuns, withReplaced, type ServiceDesign } from './optimizer/designTree';
 import { optimiseService, verifyRuns, type ServiceOption, type TreeFailure } from './optimizer/ductOptimizer';
@@ -1694,6 +1695,11 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
   const ports = listAirPorts(scene).filter((port) => port.unitId === unit.id);
   const terminalPorts = listTerminalPorts(scene);
   const requested = scene.filter((element) => request.terminalIds.includes(element.id) && isDuctTerminalElement(element));
+  // A terminal behind its collar: where one quarter turn puts every terminal of the unit ahead, the turn is the fix
+  // (advised; Auto route's auto-turn makes it). Where none does (terminals on more than one side), the router may go
+  // round the unit to it.
+  const turn = unitTurnToFaceTerminals(unit, requested);
+  const reachBehind = !(turn && turn.ahead === turn.total);
   let removed = new Set<string>();
   const work: ServiceWork[] = [];
   /** Runs the services optimised so far will most likely keep (their best life-cycle option): the next service avoids them. */
@@ -1849,6 +1855,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       ...(walls.length ? { walls } : {}),
       ...(rooms.length ? { rooms } : {}),
       ...(spansRooms ? { crossing: wallCrossingRule(rooms, settings) } : {}),
+      ...(reachBehind ? { reachBehind } : {}),
       construction: settings.defaultConstruction, ids,
     };
     contextInspector?.(ctx);
