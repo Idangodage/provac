@@ -4,6 +4,7 @@
  * Transforms plan walls + openings + HVAC elements into 2D elevation geometry.
  */
 
+import type { ArchitecturalObjectDefinition } from '../../../data';
 import type {
   CompassDirection,
   ElevationFurnitureProjection,
@@ -19,7 +20,6 @@ import type {
   SymbolInstance2D,
   Wall,
 } from '../../../types';
-import type { ArchitecturalObjectDefinition } from '../../../data';
 import { DEFAULT_ELEVATION_SETTINGS } from '../../../types/wall';
 import { generateId } from '../../../utils/geometry';
 

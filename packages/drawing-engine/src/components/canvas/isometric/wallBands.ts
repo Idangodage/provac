@@ -1,7 +1,7 @@
 import {
   difference as turfDifference,
   featureCollection as turfFeatureCollection,
-  multiPolygon as turfMultiPolygon,
+  type multiPolygon as turfMultiPolygon,
   polygon as turfPolygon,
 } from '@turf/turf';
 

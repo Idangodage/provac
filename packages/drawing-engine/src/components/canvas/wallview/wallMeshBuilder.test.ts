@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
 
 import type { Opening, Wall } from '../../../types';
 import type { WallJustification } from '../../../wallcore/wallModel';
@@ -285,7 +285,8 @@ describe('hosted openings in the solid wall chunk', () => {
       return { id: edge.id, startPoint: { x: a[0], y: a[1] }, endPoint: { x: b[0], y: b[1] },
         thickness: edge.thickness, properties3D: { height: edge.height, baseElevation: edge.baseOffset },
         graph: { a: edge.a, b: edge.b, justification: edge.justification },
-        openings: index === 0 ? [{ ...windowOpening, position: 2500, width: 1000 }] : [] } as Wall;
+        openings: index === 0 ? [{ ...windowOpening, position: 2500, width: 1000 }]
+          : index === 1 ? [{ ...doorOpening, position: 1500 }] : [] } as Wall;
     });
     const chunk = buildWallChunkGeometry(solveWallGraphDoc(doc), 0, { walls });
     const mesh = new THREE.Mesh(chunk.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
@@ -295,14 +296,63 @@ describe('hosted openings in the solid wall chunk', () => {
       expect(hit?.point.z).toBe(3000);
     }
     const edges = chunk.edgesGeometry.getAttribute('position');
-    expect(edges.count).toBe(36 * 2);
+    expect(new THREE.Raycaster(new THREE.Vector3(2500, -1000, 1500), new THREE.Vector3(0, 1, 0), 0, 2000).intersectObject(mesh)).toHaveLength(0);
+    expect(new THREE.Raycaster(new THREE.Vector3(6000, 1500, 500), new THREE.Vector3(-1, 0, 0), 0, 2000).intersectObject(mesh)).toHaveLength(0);
+    expect(edges.count).toBe(48 * 2);
     for (let i = 0; i < edges.count; i += 2) {
       const delta = [edges.getX(i + 1) - edges.getX(i), edges.getY(i + 1) - edges.getY(i), edges.getZ(i + 1) - edges.getZ(i)];
       expect(delta.filter((value) => Math.abs(value) > 0.001)).toHaveLength(1);
-      if (edges.getZ(i) === edges.getZ(i + 1) && [900, 2100].includes(edges.getZ(i))) {
+      if (edges.getZ(i) === edges.getZ(i + 1) && [900, 2100].includes(edges.getZ(i))
+        && Math.abs(edges.getY(i)) <= 100 && Math.abs(edges.getY(i + 1)) <= 100) {
         expect(Math.min(edges.getX(i), edges.getX(i + 1))).toBeGreaterThanOrEqual(2000);
         expect(Math.max(edges.getX(i), edges.getX(i + 1))).toBeLessThanOrEqual(3000);
       }
     }
+  });
+
+  it('cuts a hosted door through its share of a T-junction core and preserves the adjoining walls', () => {
+    const nodes: SolverNode[] = [
+      { id: 'a', p: [-3000, 0] }, { id: 'junction', p: [0, 0] },
+      { id: 'b', p: [3000, 0] }, { id: 'c', p: [0, 3000] },
+    ];
+    const edges = [['left', 'a', 'junction'], ['right', 'junction', 'b'], ['stem', 'junction', 'c']].map(([id, a, b]) => ({
+      id: id!, a: a!, b: b!, thickness: 200, height: 3000, baseOffset: 0, justification: 'center' as const,
+    }));
+    const solve = solveWalls({ nodes, edges });
+    expect(solve.wedges).toHaveLength(1);
+    const walls = edges.map((edge) => {
+      const a = nodes.find((node) => node.id === edge.a)!.p;
+      const b = nodes.find((node) => node.id === edge.b)!.p;
+      return { id: edge.id, startPoint: { x: a[0], y: a[1] }, endPoint: { x: b[0], y: b[1] }, thickness: 200,
+        properties3D: { height: 3000, baseElevation: 0 },
+        openings: edge.id === 'left' ? [{ ...doorOpening, position: 2550 }] : [] } as Wall;
+    });
+    const chunk = buildWallChunkGeometry(solve, 0, { walls });
+    const mesh = new THREE.Mesh(chunk.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    mesh.updateMatrixWorld();
+    const facade = (x: number, z: number) => new THREE.Raycaster(new THREE.Vector3(x, -200, z), new THREE.Vector3(0, 1, 0), 0, 250).intersectObject(mesh);
+    expect(facade(-50, 1500)).toHaveLength(0);
+    expect(facade(50, 1500).length).toBeGreaterThan(0);
+    expect(facade(-50, 2300).length).toBeGreaterThan(0);
+    expect(facade(-1200, 1500).length).toBeGreaterThan(0);
+    const jamb = new THREE.Raycaster(new THREE.Vector3(-50, -50, 1500), new THREE.Vector3(1, 0, 0)).intersectObject(mesh)[0];
+    expect(jamb?.point.x).toBeCloseTo(0);
+    const wire = chunk.edgesGeometry.getAttribute('position');
+    for (let i = 0; i < wire.count; i += 2) {
+      // The solver's original shared-core boundary must not become a seam.
+      expect(wire.getX(i) === -100 && wire.getX(i + 1) === -100
+        && wire.getY(i) === -100 && wire.getY(i + 1) === -100).toBe(false);
+    }
+  });
+
+  it('rebuilds apertures from changed dimensions and positions without retaining the old cutout', () => {
+    const before = openingWall([windowOpening]);
+    const after = openingWall([{ ...windowOpening, position: 1800, width: 800, sillHeight: 1500, height: 600 }]);
+    expect(before.through(3500, 1500)).toHaveLength(0);
+    expect(after.through(3500, 1500).length).toBeGreaterThan(0);
+    expect(before.through(1800, 1800).length).toBeGreaterThan(0);
+    expect(after.through(1800, 1800)).toHaveLength(0);
+    expect(after.through(1800, 1200).length).toBeGreaterThan(0);
+    expect(after.through(2300, 1800).length).toBeGreaterThan(0);
   });
 });
