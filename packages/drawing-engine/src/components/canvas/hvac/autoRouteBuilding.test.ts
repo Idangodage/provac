@@ -65,7 +65,9 @@ describe.runIf(ENABLED)("the user's building through Auto route", () => {
     expect(unit(USERS_BUILDING_IDS.fdu224).status).toBe('kept');
     expect(unit(USERS_BUILDING_IDS.fdu224).advice?.map((advice) => advice.kind === 'turn-unit' ? `turn ${advice.angleDeg}` : `${advice.service} ${advice.total} × Ø${advice.neckMm}`))
       .toEqual(['turn 180', 'supply 6 × Ø300', 'return 5 × Ø300']);
-    expect(unit(USERS_BUILDING_IDS.bottomLeft).status).toBe('kept');
+    // (Designed since the router reaches a diffuser from the side its inlet faces, 3 November 2026: its neck far over
+    // the limit, advised, not refused, as the middle one.)
+    expect(unit(USERS_BUILDING_IDS.bottomLeft).status).toBe('designed');
     expect(unit(USERS_BUILDING_IDS.bottomLeft).advice?.map((advice) => advice.kind === 'add-terminals' && `${advice.service} ${advice.total} × Ø${advice.neckMm}`))
       .toEqual(['supply 3 × Ø300', 'return 3 × Ø300']);
     // The middle FDUM140 is designed, its four Ø250 necks over the limit: advised, not refused.
