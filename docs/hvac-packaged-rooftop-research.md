@@ -105,6 +105,60 @@ table 101), weights page 149, static budget example page 39.
   in Trane's example), return; filters beyond the unit's own are added first (Carrier fan table note 2).
 - **Clearance**: maker's service and airflow clearances; units side by side 150 % apart (Trane).
 
+## Ducts from a packaged unit (Part 3)
+
+A packaged unit is an air unit like a ducted one (`duct/airSystemUnits.ts`): air systems, terminal assignment, Auto
+duct, Auto route, sizing, the duct cards and the unit panel take it. What differs is how its ducts reach the ceiling
+void (`duct/packagedDuctConnection.ts`); from there the layout designs as from a ducted unit's collar.
+
+- **Ports** (`duct/ductAirPorts.ts`): a side-discharge unit's collars on its front face (maker's front elevation, a
+  25 mm flange); a down-flow unit's openings in its base (`base`), over its curb. A base opening's drop turns along
+  the opening's short side: a 1765 × 694 mm IntelliPak supply turns along its 694 mm (the other way it would stand
+  1.77 m tall in the void).
+- **Down-flow on the roof**: the drop goes straight down from the opening through the curb and the roof, its elbow in
+  the void turning toward the service's terminals. The plan lists the roof penetration (RP-01, inside the unit's
+  curb, its opening = the duct's outer size + 25 mm all round).
+- **Horizontal unit on the roof**: out of the collar over the roof, then down through it (RP-01 with a duct curb of
+  its own). Refused where the collar faces off the roof.
+- **Horizontal unit on the ground**: out of the collar toward the building, up beside the outside wall (its top elbow,
+  R = 1.5 H, ended 50 mm before the wall: a wall takes a plain straight), through the wall into the void. That
+  crossing is the connection's own: planned (a weatherproof sleeve), never refused by verification. Refused where
+  the collar does not face the building within 12 m, or the unit stands too close to the wall for the turn up.
+- **Section**: the collar's, no taller than the void takes above the terminals' spigots; a side collar's widened to
+  keep its area (at most 4 : 1, and no wider than the room beside the collar next to it, 100 mm between the two); a
+  base opening's keeps its width (it drops inside the curb). The transition is right after the flexible connector.
+  A drop too short for the connector, the transition and the elbow is refused with the lengths (a 20-ton unit needs
+  a void of about 1 m).
+- **Side by side**: both connections are made first; each service's design keeps clear of the other's. Where a
+  service's terminals lie on its own side (away from the collar beside it), its duct turns that way once inside, a
+  duct's width in from the wall at a square vaned corner: supply one way, return the other.
+- **The entry**: a packaged unit's fan outlet is behind the connection (the makers' fan ratings include the curb), so
+  the layout keeps only a 600 mm straight past the entry, not the 2.5 diameters it keeps off a ducted unit's fan.
+- **Sizing**: when Auto route sizes the system (constant friction), the connection is the run's head: it keeps its
+  section, and the designed sizes start where it ends (before, the drop was re-sized to the main and its transition
+  crammed into the curb). The run's level in the void is its highest point under the soffit, not its start above the
+  roof. The transition where the connection ends takes at least 22° a side (45° included, SMACNA Fig. 2-7): from a
+  1.75 m opening the project's gentler taper (14°) would run 2.7 m before the first take-off.
+- **Checks**: while Auto route keeps to the building (parts drawn, "inside the ceiling void" on), the drawing's duct
+  checks read the building's soffit as Auto route does, so a duct hung under the roof slab is not called above the
+  soffit the settings still give.
+- **By hand**: the duct tool started on a packaged unit's collar starts the run with the same connection (the drop
+  turning its default way), or says why there is none.
+
+Known limits: one level in the void, so where each service's terminals lie on both sides of side-by-side entries one
+main would have to cross the other: Auto route does not yet drop one under the other (zone the terminals, or place
+the unit so its collars face their own halves). A down-flow unit's drop turns only along its opening's short side and
+its main narrows from the opening after it: terminals within about 3 m of a drop, or a project taper gentler than
+22°, can leave no clean layout. A drop plenum under the curb (trunks leaving it any way, at their own size) is the
+answer and the next step. The hanger rule near the unit connection still asks a curb-supported drop for a hanger
+(a warning, for Part 4's checks).
+
+Proof in the app (15 November 2026, `packaged-ducts.mjs`): the user's building under a roof slab (top 4000), a
+Trane IntelliPak-20 placed from the toolbox over the top hall on its curb (4357), six diffusers and four grilles,
+900 L/s typed; Auto route designs the unit, both runs drop from the base openings through the roof inside the curb
+(RP-01), all ten terminals served, applied with no errors (duct defaults for the test scene; at the project's 14° taper
+and 20 s budget this tight hall has no clean layout, as above).
+
 ## Not in this phase
 
 Gas heat sections, heat recovery, return fans and their controls; floor-standing ducted VRF indoor units (Phase 3,

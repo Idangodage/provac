@@ -38,7 +38,7 @@
  */
 import type { HvacElement } from '../../../../types';
 
-import { withSystemAssignments } from './ductAirSystems';
+import { isAirSystemUnit, withSystemAssignments } from './ductAirSystems';
 import { DEFAULT_AUTO_DUCT_SHAPE, autoDuctTerminalUpdates, terminalSpigotUpdates, type AutoDuctRequest, type AutoDuctResult, type AutoDuctSizingBases } from './ductAutoLayout';
 import { formatCost, priceDuctPlans } from './ductEconomics';
 import { getDuctRunPlan, type DuctFabricationPlan } from './ductFabricationPlanner';
@@ -202,7 +202,7 @@ export function turnRedesignTargets(
   const targets: TurnRedesignTarget[] = [];
   const skipped: TurnRedesignSkip[] = [];
   for (const unit of after) {
-    if (!turnedIds.has(unit.id) || unit.type !== 'ducted-ac') continue;
+    if (!turnedIds.has(unit.id) || !isAirSystemUnit(unit)) continue;
     const systems = unitDuctSystems(after, unit.id);
     if (!systems.length) continue;
     const served = systems.flatMap(({ spec }) => (spec.end.kind === 'terminal' ? [spec.end.terminalId] : []));

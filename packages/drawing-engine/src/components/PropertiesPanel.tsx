@@ -56,6 +56,7 @@ import { AirSystemCard } from "./canvas/hvac/duct/AirSystemCard";
 import { AirSystemsSection } from "./canvas/hvac/duct/AirSystemsSection";
 import { DuctAutoCard } from "./canvas/hvac/duct/DuctAutoCard";
 import { DuctRunInspector, DuctSystemsSection, DuctTerminalInspector, DuctToolSection } from "./canvas/hvac/duct/DuctPanels";
+import { isAirSystemUnit } from "./canvas/hvac/duct/airSystemUnits";
 import { applyDesignCriteriaToRoom } from "./canvas/hvac/duct/ductAutoController";
 import {
   DESIGN_ROOM_TYPES,
@@ -4263,7 +4264,7 @@ export function PropertiesPanel({
   const hasTool = ["wall", "partition-wall", "refrigerant-pipe", "duct", "dimension"].includes(activeTool);
   const systemItems = [
     { id: "ducts", label: "Ducts", icon: Wind, count: hvacElements.filter((element) => element.type === "duct").length, description: "Duct defaults, sizing and quantities" },
-    { id: "air-systems", label: "Air systems", icon: Network, count: hvacElements.filter((element) => element.type === "ducted-ac").length, description: "Supply and return terminals per unit" },
+    { id: "air-systems", label: "Air systems", icon: Network, count: hvacElements.filter(isAirSystemUnit).length, description: "Supply and return terminals per unit" },
     { id: "pipes", label: "Pipes", icon: Route, count: hvacElements.filter((element) => element.type === "refrigerant-pipe").length, description: "Refrigerant routing and clearances" },
     { id: "drainage", label: "Drainage", icon: Droplets, count: hvacElements.filter((element) => element.type === "condensate-pipe" || element.type === "condensate-gully").length, description: "Drainage settings and route review" },
     { id: "design", label: "HVAC design", icon: Thermometer, description: "Design conditions and room loads" },

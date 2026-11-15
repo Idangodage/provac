@@ -20,7 +20,8 @@ export type DuctSourceId =
   | 'mhi-kx-db-175'
   | 'mhi-kx-t-222'
   | 'mhi-kx-t-222-drawing'
-  | 'fdum140-glb-measured';
+  | 'fdum140-glb-measured'
+  | 'packaged-unit-data';
 
 export interface DuctSource {
   document: string;
@@ -80,6 +81,9 @@ export const DUCT_SOURCES: Record<DuctSourceId, DuctSource> = {
   },
   'fdum140-glb-measured': {
     document: 'Collars measured on the MEPcontent MACO VRF FDUM140KXE6F model (the FDUM160KXE6F\'s cabinet); sizes as the IFC\'s duct properties',
+  },
+  'packaged-unit-data': {
+    document: 'The packaged or rooftop unit\'s maker data: catalogue, dimension drawings and roof curb drawing (each unit\'s document and page on its card; docs/hvac-packaged-rooftop-research.md)',
   },
   'armacell-520': {
     document: 'Armacell ArmaFlex 520 adhesive product brochure (coverage 7–9 m²/L, both faces, sheet)',

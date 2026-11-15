@@ -4,6 +4,7 @@
  */
 import type { HvacElement } from '../../../../types';
 
+import { isAirSystemUnit } from './airSystemUnits';
 import {
   buildDuctRunElement,
   ductParentRunId,
@@ -57,9 +58,9 @@ export function ductParentOf(spec: DuctRunSpec, scene: readonly HvacElement[]): 
   return indexOf(scene).elements.get(parentId) ?? null;
 }
 
-/** Terminals assigned to a deleted ducted unit become unassigned (the same step; undo restores both). */
+/** Terminals assigned to a deleted air unit (ducted or packaged) become unassigned (the same step; undo restores both). */
 function withoutDeletedAirSystems(kept: HvacElement[], elements: readonly HvacElement[], removedIds: ReadonlySet<string>): HvacElement[] {
-  const removedUnits = new Set(elements.filter((element) => removedIds.has(element.id) && element.type === 'ducted-ac').map((element) => element.id));
+  const removedUnits = new Set(elements.filter((element) => removedIds.has(element.id) && isAirSystemUnit(element)).map((element) => element.id));
   if (!removedUnits.size) return kept;
   return kept.map((element) => {
     const assigned = (element.properties.airSystem as { unitId?: unknown } | null | undefined)?.unitId;

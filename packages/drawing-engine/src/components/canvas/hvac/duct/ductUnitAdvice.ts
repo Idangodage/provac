@@ -15,6 +15,7 @@ import type { HvacElement, Point2D, Room } from '../../../../types';
 import { isPointInPolygon } from '../../../../utils/geometry';
 import { isCondensateGully, isCondensatePipe } from '../condensate/condensateTypes';
 
+import { isPackagedUnit } from './airSystemUnits';
 import { airDistribution, edgeDistanceMm, polygonAreaM2, typicalThrowM, type AirDistribution } from './ductAirDistribution';
 import { resolveUnitAirPorts, type DuctAirPort } from './ductAirPorts';
 import type { DuctDesignSettings } from './ductSettings';
@@ -43,6 +44,9 @@ export interface UnitTurnAdvice {
  * of the plane of its service's collar.
  */
 export function unitTurnToFaceTerminals(unit: HvacElement, terminals: readonly HvacElement[]): UnitTurnAdvice | null {
+  // A packaged unit's ducts reach the void through their own connection: a down-flow unit's drop turns toward its
+  // terminals by itself, and a horizontal unit's collars must face the building (or over the roof), not its terminals.
+  if (isPackagedUnit(unit)) return null;
   const served = terminals.flatMap((terminal) => {
     const spec = readDuctTerminalSpec(terminal);
     return spec ? [{ centre: centreOf(terminal), service: spec.service }] : [];

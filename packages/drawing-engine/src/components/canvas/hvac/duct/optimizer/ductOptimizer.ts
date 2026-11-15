@@ -55,8 +55,9 @@ export function verifyRuns(ctx: ServiceCtx, runs: readonly HvacElement[], notes:
   const issues: AutoDuctIssue[] = [...notes];
   let errors = notes.filter((issue) => issue.severity === 'error').length;
   let warnings = notes.filter((issue) => issue.severity === 'warning').length;
+  // (A packaged unit's own duct entering the building through its outside wall is its connection's, never refused.)
   const disallowed = (plan: DuctFabricationPlan) => new Set(plan.penetrations
-    .filter((penetration) => !(ctx.crossing && crossingAllowed(penetration))).map((penetration) => penetration.key));
+    .filter((penetration) => !penetration.unitEntry && !(ctx.crossing && crossingAllowed(penetration))).map((penetration) => penetration.key));
   // A terminal fed from behind (or past) its inlet when the design could have turned that inlet: not a clean design.
   const turnable = new Set(ctx.terminals.filter((terminal) => (terminal.variants?.length ?? 0) > 1 && !terminal.port.vertical).map((terminal) => terminal.element.id));
   for (const plan of plans) {

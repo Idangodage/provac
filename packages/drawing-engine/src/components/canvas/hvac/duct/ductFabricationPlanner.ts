@@ -16,9 +16,11 @@
  */
 import type { HvacElement, Point2D } from '../../../../types';
 import { buildingSoffitMm } from '../buildingSection';
+import { packagedUnitModel } from '../packaged/packagedUnitModel';
 import { getActivePipeRoutingSettings } from '../pipeRoutingSettings';
 import { activeRoutingSession } from '../routingSession';
 
+import { isPackagedUnit, PACKAGED_COLLAR_TAPER_DEG, packagedStandsOnRoof } from './airSystemUnits';
 import { findAirPort, portEntryDirection, type DuctAirPort } from './ductAirPorts';
 import {
   DIVIDED_FLOW_MIN_LEG_MM,
@@ -73,6 +75,7 @@ import {
   penetrationHasFireDamper,
   sleeveOpeningMm,
   type DuctPenetration,
+  type DuctRoofPenetration,
   type DuctWallCrossing,
 } from './ductPenetrations';
 import { checkSpigotFit, plenumGeometry, spigotAttachment } from './ductPlenum';
@@ -142,6 +145,7 @@ export type DuctIssueCode =
   | 'DU_PENETRATION_JOINT'
   | 'DU_PENETRATION_ANGLE'
   | 'DU_PENETRATION_EXTERIOR'
+  | 'DU_ROOF_PENETRATION'
   | 'DU_INLINE_CLASH'
   | 'DU_TEE_LONG';
 
@@ -348,6 +352,8 @@ export interface DuctFabricationPlan {
   issues: DuctIssue[];
   /** Where the run passes through walls: each sleeve, and its fire damper where it has one (derived from the walls). */
   penetrations: DuctPenetration[];
+  /** Where a packaged unit's duct goes down through the roof it stands on (absent when it does not). */
+  roofPenetrations?: DuctRoofPenetration[];
   polylineLengthMm: number;
   totals: { sheetAreaM2: number; fabricAreaM2: number; massKg: number };
   /** Rules this plan used whose values are not verified against their source. */
@@ -980,11 +986,6 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
     issues.push({ code: 'DU_PENETRATION_FITTING', severity: 'error', legIndex, point: entry.crossing.point, penetrationKey: entry.crossing.key,
       message: `${markOf(entry.crossing)}: ${message}` });
   };
-  if (legs[0]?.vertical && spec.start.kind !== 'open') {
-    issues.push({ code: 'DU_SLOPED_LEG', severity: 'error', legIndex: 0, point: spec.path[0],
-      message: 'The first leg must leave its collar or parent level; add a level leg before the riser.' });
-  }
-
   // ---- Start: unit collar, take-off, split outlet or open. ----
   const firstLeg = spec.legs[0]!;
   let startPort: DuctAirPort | null = null;
@@ -1009,6 +1010,11 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
       startPieces.push({ kind: 'connector', lengthMm: settings.connectorFabricMm + 2 * settings.connectorMetalMm, section: entrySection });
     }
     practice.add(PRACTICE.slipOver);
+    // An opening in the unit's base (a down-flow rooftop unit's): its duct drops straight from it through the curb.
+    if (startPort?.base && legs[0]?.vertical !== -1) {
+      issues.push({ code: 'DU_SLOPED_LEG', severity: 'error', legIndex: 0, point: spec.path[0],
+        message: 'The duct leaves an opening in the unit\'s base: its first leg drops straight from it, through the curb.' });
+    }
   } else if (spec.start.kind === 'tap' || spec.start.kind === 'split-branch' || spec.start.kind === 'spigot') {
     const start = spec.start;
     let leaving: Point2D | null = null;
@@ -1108,10 +1114,29 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
     }
   }
 
+  // (Off a side collar or a parent the first leg is level: a riser needs a level leg before it. A base opening's drops.)
+  if (legs[0]?.vertical && spec.start.kind !== 'open' && !startPort?.base) {
+    issues.push({ code: 'DU_SLOPED_LEG', severity: 'error', legIndex: 0, point: spec.path[0],
+      message: 'The first leg must leave its collar or parent level; add a level leg before the riser.' });
+  }
+
+  // A packaged unit's connection (its first legs, of one section) ends in the transition to the designed main, at
+  // the steeper taper its wide opening takes (PACKAGED_COLLAR_TAPER_DEG; a node's own taper still rules).
+  const packagedLeadEnd = (() => {
+    const start = spec.start;
+    if (start.kind !== 'unit-port' || !startPort) return -1;
+    const unit = scene.find((element) => element.id === start.unitId);
+    if (!unit || !isPackagedUnit(unit)) return -1;
+    let count = 0;
+    while (count < spec.legs.length && sameSection(spec.legs[count]!, spec.legs[0]!)) count += 1;
+    return count < spec.legs.length ? count : -1;
+  })();
   // ---- Transitions: where the section changes along the path. ----
   const transitions: Array<TransitionPlan | null> = spec.legs.map((section, index) => {
     const previous = index === 0 ? entrySection : spec.legs[index - 1]!;
-    return sameSection(previous, section) ? null : planTransition(previous, section, settings, Boolean(legs[index]?.vertical), spec.nodeOverrides[String(index)]?.taperDeg);
+    const taper = spec.nodeOverrides[String(index)]?.taperDeg
+      ?? (index === packagedLeadEnd ? Math.max(settings.transitionTaperDeg, PACKAGED_COLLAR_TAPER_DEG) : undefined);
+    return sameSection(previous, section) ? null : planTransition(previous, section, settings, Boolean(legs[index]?.vertical), taper);
   });
   if (transitions.some(Boolean)) practice.add(PRACTICE.transitionTaper);
   const startPiecesLength = startPieces.reduce((total, piece) => total + piece.lengthMm, 0);
@@ -1888,6 +1913,14 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
   // ---- Wall penetrations: each sleeve (the opening a builder leaves), and the rules each keeps. ----
   const legStarts: number[] = [];
   legs.reduce((start, leg) => { legStarts.push(start); return start + leg.lengthMm; }, 0);
+  // A packaged unit's own ducts come into the building through its outside wall: that first exterior crossing is the
+  // connection's (packagedDuctConnection.ts), planned, not a duct straying outside.
+  const unitEntryKey = (() => {
+    const start = spec.start;
+    if (start.kind !== 'unit-port' || !startPort || startPort.base) return null;
+    const unit = scene.find((element) => element.id === start.unitId);
+    return unit && isPackagedUnit(unit) ? crossings.find((crossing) => crossing.exterior && !crossing.onFlex)?.key ?? null : null;
+  })();
   const penetrations: DuctPenetration[] = crossings.map((crossing) => {
     const mark = markOf(crossing);
     const entry = crossingsByLeg.get(crossing.legIndex)?.find((candidate) => candidate.crossing === crossing) ?? null;
@@ -1921,6 +1954,7 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
     const start = legStarts[crossing.legIndex] ?? 0;
     const penetration: DuctPenetration = {
       ...crossing, mark, fireDamper: entry.fireDamper, ...(entry.damperMark ? { damperMark: entry.damperMark } : {}),
+      ...(crossing.key === unitEntryKey ? { unitEntry: true } : {}),
       stationMm: start + crossing.legStationMm, fromStationMm: start + crossing.zoneFromMm, toStationMm: start + crossing.zoneToMm,
       widthMm: section.widthMm, heightMm: section.heightMm, ...(round ? { diameterMm: section.diameterMm } : {}),
       outerWidthMm, outerHeightMm, opening: sleeveOpeningMm(outerWidthMm, outerHeightMm, settings.penetrationClearanceMm, round),
@@ -1929,7 +1963,9 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
     if (crossing.angleDeg > PENETRATION_MAX_ANGLE_DEG) {
       issue('DU_PENETRATION_ANGLE', 'warning', `the duct crosses the wall ${Math.round(crossing.angleDeg)}° off square. A sleeve is set square to the wall (within ${PENETRATION_MAX_ANGLE_DEG}°, practice): cross it square.`);
     }
-    if (crossing.exterior) {
+    if (crossing.key === unitEntryKey) {
+      issue('DU_PENETRATION_EXTERIOR', 'info', 'the packaged unit\'s duct enters the building here: a weatherproof sleeve, flashed and sealed outside, and the wall\'s fire and acoustic rating checked.');
+    } else if (crossing.exterior) {
       issue('DU_PENETRATION_EXTERIOR', 'warning', 'the duct passes through an exterior wall: the opening needs weatherproofing, and the wall\'s fire and acoustic rating checked.');
     }
     // A joint in the wall (or within the margin of its faces) cannot be made up there.
@@ -1939,6 +1975,43 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
     }
     return penetration;
   });
+
+  // ---- Roof penetration: a packaged unit's duct going down through the roof it stands on (its first drop). ----
+  const roofPenetrations: DuctRoofPenetration[] = (() => {
+    const start = spec.start;
+    if (start.kind !== 'unit-port' || !startPort) return [];
+    const unit = scene.find((element) => element.id === start.unitId);
+    const soffitZ = buildingSoffitMm(getActivePipeRoutingSettings(), settings.soffitMm);
+    if (!unit || !isPackagedUnit(unit) || !packagedStandsOnRoof(unit, soffitZ)) return [];
+    const index = legs.findIndex((leg) => leg.vertical === -1);
+    const leg = legs[index];
+    const section = spec.legs[index];
+    if (!leg || !section) return [];
+    // A down-flow unit stands on its curb: the roof's top is the curb's foot. (The drop of a unit on the roof always
+    // goes through it; the soffit given is the duct settings', for the opening's depth.)
+    const roofTopZ = unit.elevation - (startPort.base ? packagedUnitModel(unit).curb?.heightMm ?? 0 : 0);
+    if (Math.min(leg.startCentreZ, leg.endCentreZ) > roofTopZ - 1) return [];
+    const skin = (sheetOf(section) ?? 1) + insulationMm;
+    const outerWidthMm = section.widthMm + 2 * skin;
+    const outerHeightMm = section.heightMm + 2 * skin;
+    const partId = typeof unit.properties.packagedRoofPartId === 'string' ? unit.properties.packagedRoofPartId : undefined;
+    return [{
+      mark: 'RP-01', legIndex: index, point: { x: leg.start.x, y: leg.start.y }, roofTopZ, soffitZ,
+      within: startPort.base ? 'unit-curb' : 'own-curb',
+      widthMm: section.widthMm, heightMm: section.heightMm, outerWidthMm, outerHeightMm,
+      opening: { widthMm: outerWidthMm + 2 * settings.penetrationClearanceMm, heightMm: outerHeightMm + 2 * settings.penetrationClearanceMm },
+      ...(partId ? { partId } : {}),
+    }];
+  })();
+  for (const roof of roofPenetrations) {
+    const opening = `${Math.round(roof.opening.widthMm)} × ${Math.round(roof.opening.heightMm)} mm`;
+    issues.push({
+      code: 'DU_ROOF_PENETRATION', severity: 'info', legIndex: roof.legIndex, point: roof.point,
+      message: roof.within === 'unit-curb'
+        ? `${roof.mark}: the drop goes through the roof inside the unit's curb (the curb is flashed into the roof and the duct hangs from its supports); opening ${opening}.`
+        : `${roof.mark}: the duct goes down through the roof beside the unit: a duct curb of its own, flashed and sealed; opening ${opening}.`,
+    });
+  }
 
   if (insulationMm > 0) practice.add(PRACTICE.insulation);
   const totals = pieces.reduce((sum, piece) => ({
@@ -1960,6 +2033,7 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
     joints,
     issues,
     penetrations,
+    ...(roofPenetrations.length ? { roofPenetrations } : {}),
     polylineLengthMm: polylineLengthMm + flexLength,
     totals,
     unverifiedRules: [...unverified],

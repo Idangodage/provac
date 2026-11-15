@@ -25,6 +25,7 @@ import { listNetworkPipeLanes } from '../networkPipeClearance';
 import { findObstacleAwareOrthogonalRoute } from '../obstacleAwareOrthogonalRoute';
 import { isRefrigerantPipeElementType } from '../refrigerantPipePairModel';
 
+import { isPackagedUnit } from './airSystemUnits';
 import { listAirPorts, type DuctAirPort } from './ductAirPorts';
 import { roomIdOf } from './ductAirSystems';
 import { withAngledOffsets } from './ductAngledOffsets';
@@ -112,6 +113,7 @@ import { cutsFromErrors, cutsFromFailures } from './optimizer/routerCuts';
 import { buildRoutingGraph, ROUTE_CLEARANCE_MM } from './optimizer/routingGraph';
 import { legLabel, MAX_RECT_HEIGHT_MM, SizingModel, type ShapeMode } from './optimizer/sizingModel';
 import { emptyCuts, GROUPED_MAX_TERMINALS, groupTerminals, layerMemoWorthKeeping, newLayerMemo, routeTrees, type LayerMemo } from './optimizer/steinerArborescence';
+import { packagedConnectionVolumes, packagedDuctConnection, type PackagedConnectionResult } from './packagedDuctConnection';
 
 export type { AutoDuctIssue, AutoDuctIssueCode } from './ductAutoContext';
 
@@ -830,6 +832,9 @@ function trunkHeight(ctx: ServiceCtx, terminals: readonly TerminalCtx[]): number
 }
 
 function exitLengthMm(port: DuctAirPort): number {
+  // A packaged unit's collar in the void: its fan's outlet is behind it, at the unit (the drop through the curb, which
+  // the maker's fan rating includes, or the rise outside the wall); here only the straight its transition needs.
+  if (port.lead) return SHORT_FAN_OUTLET_MM;
   // Fan outlet: about 2.5 equivalent diameters of straight duct before the first fitting (practice).
   return roundUp(Math.max(900, 2.5 * equivalentDiameterMm({ widthMm: port.widthMm, heightMm: port.heightMm })));
 }
@@ -893,8 +898,10 @@ function buildTrunkRun(
   addRunObstacles(ctx, build, run);
   const branches: HvacElement[] = [];
   const terminalRuns = new Map<string, string>();
+  // (The run off a packaged unit's collar starts with its connection's legs: the trunk's legs come after them.)
+  const lead = origin ? 0 : ctx.port.lead?.legs.length ?? 0;
   for (const tap of [...sized.taps].sort((a, b) => a.legIndex - b.legIndex || a.station - b.station)) {
-    const branch = buildBranch(ctx, (first) => tapOrigin(run, ctx.settings, { legIndex: tap.legIndex, stationMm: tap.station, side: tap.side, style: 'spin-in', vcd: true }, first), tap.terminal, withRun, build);
+    const branch = buildBranch(ctx, (first) => tapOrigin(run, ctx.settings, { legIndex: tap.legIndex + lead, stationMm: tap.station, side: tap.side, style: 'spin-in', vcd: true }, first), tap.terminal, withRun, build);
     if (!branch) return null;
     branches.push(branch);
     terminalRuns.set(tap.terminal.element.id, branch.id);
@@ -986,6 +993,13 @@ function trunkCandidatesAt(ctx: ServiceCtx, exit: number): Candidate[] {
 
 /** Shortest straight off the collar before a fitting when space is tight: connector + collar transition (mm, practice). */
 const SHORT_FAN_OUTLET_MM = 600;
+/** A packaged unit's ducts in the void keep this far above the terminals' spigots (mm): room for their runouts. */
+const PACKAGED_FLOOR_ABOVE_SPIGOT_MM = 50;
+
+/** The insulation a service's ducts get by default (mm; none on bare galvanised). */
+function serviceInsulationMm(settings: DuctDesignSettings, service: DuctService): number {
+  return settings.defaultConstruction === 'gi-nbr' ? (service === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm) : 0;
+}
 
 /** A candidate's layout and the paths of its runs (not their ids): two builds that draw the same ducts match. */
 function candidateGeometryKey(candidate: Candidate): string {
@@ -1700,6 +1714,26 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
   // round the unit to it.
   const turn = unitTurnToFaceTerminals(unit, requested);
   const reachBehind = !(turn && turn.ahead === turn.total);
+  // A packaged unit's ducts reach the void through connections of their own (a drop through the roof, or up beside
+  // the outside wall and through it), fixed by the unit: both are made first, so each service's design keeps clear of
+  // the other's, and each is designed from its end, a collar in the void that carries it.
+  const connections = new Map<DuctService, PackagedConnectionResult>();
+  if (isPackagedUnit(unit)) {
+    for (const service of ['supply', 'return'] as const) {
+      const own = ports.find((candidate) => candidate.kind === service);
+      if (!own || !request.services[service]) continue;
+      const lips = requested.flatMap((element) => {
+        const lip = readDuctTerminalSpec(element)?.service === service ? terminalPorts.find((candidate) => candidate.unitId === element.id)?.lip : undefined;
+        return lip ? [lip] : [];
+      });
+      connections.set(service, packagedDuctConnection({
+        unit, port: own, others: ports.filter((candidate) => candidate !== own), insulationMm: serviceInsulationMm(settings, service),
+        settings, walls, rooms, soffitZ: resolveSoffitZ(settings),
+        towards: lips.length ? { x: lips.reduce((sum, lip) => sum + lip.x, 0) / lips.length, y: lips.reduce((sum, lip) => sum + lip.y, 0) / lips.length } : null,
+        floorZ: lips.length ? Math.max(...lips.map((lip) => lip.z)) + PACKAGED_FLOOR_ABOVE_SPIGOT_MM : null,
+      }));
+    }
+  }
   let removed = new Set<string>();
   const work: ServiceWork[] = [];
   /** Runs the services optimised so far will most likely keep (their best life-cycle option): the next service avoids them. */
@@ -1735,8 +1769,8 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       service, layout: null, airflowM3h: airflow, runs: [], removeIds: [], terminalUpdates: [], terminals: [], trunkSections: [], plans: [], pressure: null, issues: [], candidates: [],
       label: '', shape, cost: null,
     };
-    const port = ports.find((candidate) => candidate.kind === service);
-    if (!port) {
+    const unitPort = ports.find((candidate) => candidate.kind === service);
+    if (!unitPort) {
       serviceResult.issues.push({ code: 'DU_AUTO_NO_PORT', severity: 'error', service, message: `${result.unitLabel} has no ${service} collar.` });
       result.staticServices.push(serviceResult);
       continue;
@@ -1745,7 +1779,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     const existing = scene.filter((element) => {
       if (!isDuctElement(element)) return false;
       const start = readDuctRunSpec(element)?.start;
-      return start?.kind === 'unit-port' && start.unitId === unit.id && start.portId === port.portId;
+      return start?.kind === 'unit-port' && start.unitId === unit.id && start.portId === unitPort.portId;
     });
     if (existing.length && !request.rebuildExisting) {
       serviceResult.issues.push({ code: 'DU_AUTO_OCCUPIED', severity: 'error', service, message: `The ${service} collar already has a duct; tick Rebuild existing to replace it.` });
@@ -1770,6 +1804,18 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     if (!free.length) {
       result.staticServices.push(serviceResult);
       continue;
+    }
+    const insulation = serviceInsulationMm(settings, service);
+    // A packaged unit's service is designed from its connection's end (made above).
+    let port: DuctAirPort = unitPort;
+    const made = connections.get(service);
+    if (made) {
+      if (!made.ok) {
+        serviceResult.issues.push({ code: 'DU_AUTO_NO_PORT', severity: 'error', service, message: made.message });
+        result.staticServices.push(serviceResult);
+        continue;
+      }
+      port = made.connection.entry;
     }
     const frame: Frame = { origin: { x: port.lip.x, y: port.lip.y }, n: port.normal, t: legNormal(port.normal) };
     const shares = shareAirflow(airflow, free.map((element) => ({ id: element.id, spec: readDuctTerminalSpec(terminalWithAirflow(element, airflows))! })));
@@ -1800,7 +1846,6 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       return [placed];
     });
     const bottomZ = port.lip.z - port.heightMm / 2;
-    const insulation = settings.defaultConstruction === 'gi-nbr' ? (service === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm) : 0;
     const maxHeightMm = Math.max(0, resolveSoffitZ(settings) - bottomZ - 2 * insulation - 50);
     if (maxHeightMm < port.heightMm) {
       serviceResult.issues.push({ code: 'DU_AUTO_VOID', severity: 'warning', service, message: `Only ${Math.round(maxHeightMm)} mm between the duct's bottom and the soffit.` });
@@ -1834,6 +1879,15 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     // them like any other obstacle, unless the system may pass through them (below).
     for (const wall of walls) {
       obstacles.push({ ...boxToLocal(frame, [wall.a, wall.b], wall.thicknessMm / 2, wall.id), zMin: wall.baseZ, zMax: wall.topZ });
+    }
+    // A packaged unit's other connection (its drop, or its rise and wall entry) and the straight past its entry: as
+    // built, insulation included (the routes keep their own clearance off it; side by side, the two are 100 mm apart).
+    for (const [other, connection] of connections) {
+      if (other === service || !connection.ok) continue;
+      const stub = exitLengthMm(connection.connection.entry);
+      packagedConnectionVolumes(connection.connection, serviceInsulationMm(settings, other), stub).forEach((volume, index) => {
+        obstacles.push({ ...boxToLocal(frame, volume.corners, 0, `${unit.id}:${other}-connection-${index}`), zMin: volume.zMin, zMax: volume.zMax });
+      });
     }
     // A system whose unit and terminals are in different rooms may pass through the interior walls between
     // them, each crossing priced (a sleeve; a fire damper where the policy puts one). A one-room system never.
@@ -1916,7 +1970,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
         const collar: DuctLeg = { widthMm: port.widthMm, heightMm: port.heightMm };
         const connector = settings.flexibleConnectorAtUnit ? settings.connectorFabricMm + 2 * settings.connectorMetalMm : 0;
         const trunkOptions = model.trunkOptions(total);
-        const transitions = trunkOptions.map((leg) => model.transitionLengthMm(collar, leg).lengthMm);
+        const transitions = trunkOptions.map((leg) => model.collarTransitionLengthMm(collar, leg).lengthMm);
         const minOutletMm = connector + (transitions.length ? Math.min(...transitions) : 0) + 300;
         // Turning at the root's end also needs the elbow's setback past the transition.
         const turnOutletMm = connector + (trunkOptions.length

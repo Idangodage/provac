@@ -241,7 +241,7 @@ export function realiseDesign(ctx: ServiceCtx, model: SizingModel, sized: SizedD
       startClear = sized.design.fanOutletMm;
       const collar: DuctLeg = { widthMm: ctx.port.widthMm, heightMm: ctx.port.heightMm };
       const connector = settings.flexibleConnectorAtUnit ? settings.connectorFabricMm + 2 * settings.connectorMetalMm : 0;
-      const transitionMm = sameLeg(collar, first) ? 0 : model.transitionLengthMm(collar, first).lengthMm;
+      const transitionMm = sameLeg(collar, first) ? 0 : model.collarTransitionLengthMm(collar, first).lengthMm;
       hardStart = connector + transitionMm + 50;
       if (sizing.collarTurn && polyline.length > 2) {
         const bendAt = Math.hypot(polyline[1]!.x - polyline[0]!.x, polyline[1]!.y - polyline[0]!.y);

@@ -34,6 +34,8 @@ import type { DuctService } from './ductTypes';
 export interface AssignmentCollar {
   lip: Point2D;
   normal: Point2D;
+  /** An opening in the unit's base: its drop turns any way, so nothing is behind it. */
+  base?: boolean;
 }
 
 export interface AssignmentUnit {
@@ -97,7 +99,7 @@ function segmentsCross(a: Point2D, b: Point2D, c: Point2D, d: Point2D): boolean 
 export function assignmentCostMm(collar: AssignmentCollar, terminal: Pick<AssignmentTerminal, 'lip'>, walls: readonly AssignmentWall[], wallPenaltyMm: number): number {
   const dx = terminal.lip.x - collar.lip.x;
   const dy = terminal.lip.y - collar.lip.y;
-  const behind = Math.max(0, -(dx * collar.normal.x + dy * collar.normal.y));
+  const behind = collar.base ? 0 : Math.max(0, -(dx * collar.normal.x + dy * collar.normal.y));
   const crossings = walls.reduce((count, wall) => count + (segmentsCross(collar.lip, terminal.lip, wall.a, wall.b) ? 1 : 0), 0);
   return Math.abs(dx) + Math.abs(dy) + 2 * behind + crossings * wallPenaltyMm;
 }
@@ -276,7 +278,7 @@ export function assignmentProblemFromScene(
     const system = analysis.byUnit.get(unit.id);
     const collars: AssignmentUnit['collars'] = {};
     for (const port of ports) {
-      if (port.unitId === unit.id) collars[port.kind] = { lip: { x: port.lip.x, y: port.lip.y }, normal: port.normal };
+      if (port.unitId === unit.id) collars[port.kind] = { lip: { x: port.lip.x, y: port.lip.y }, normal: port.normal, ...(port.base ? { base: true } : {}) };
     }
     return {
       id: unit.id,

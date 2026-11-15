@@ -30,7 +30,7 @@ import type { UnitKept, UnitTurn } from '../unitOrientation';
 
 import { assignmentOptions, assignmentProblemFromScene, solveAirSystemAssignment } from './airSystemAssignment';
 import { listAirPorts } from './ductAirPorts';
-import { airSystemTags, analyseAirSystems, readAirSystemAssignment, servingUnits, withSystemAssignments } from './ductAirSystems';
+import { airSystemTags, analyseAirSystems, isAirSystemUnit, readAirSystemAssignment, servingUnits, withSystemAssignments } from './ductAirSystems';
 import type { AutoDuctIssue } from './ductAutoContext';
 import { AUTO_DUCT_LAYOUT_LABELS, generateAutoDuctInShape, removalTree, type AutoDuctShape } from './ductAutoLayout';
 import type { DuctWallInput } from './ductBuilding';
@@ -236,7 +236,7 @@ export function planAutoRouteDucts(
   const result: AutoRouteDuctResult = { elementsToAdd: [], removeElementIds: [], terminalUpdates: [], units: [], issues: [] };
   const wanted = (['supply', 'return'] as const).filter((service) => services[service]);
   if (!wanted.length) return result;
-  const allUnits = scene.filter((element) => element.type === 'ducted-ac');
+  const allUnits = scene.filter(isAirSystemUnit);
   const pickedTerminals = options.scope === 'selection' && options.terminalIds?.length ? new Set(options.terminalIds) : null;
   // Selected terminals bring the units whose air systems hold them.
   const systemsBefore = analyseAirSystems(scene, options.rooms);

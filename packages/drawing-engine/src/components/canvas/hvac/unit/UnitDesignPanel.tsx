@@ -115,7 +115,7 @@ interface UnitAirSide {
 
 function useUnitAirSide(unit: HvacElement | null, spec: AcUnitSpecification | null, settings: DuctDesignSettings, scene: readonly HvacElement[]): UnitAirSide | null {
   return useMemo(() => {
-    if (!unit || unit.type !== 'ducted-ac') return null;
+    if (!unit || !isAirSystemUnit(unit)) return null;
     const systems = unitDuctSystems(scene, unit.id);
     // Each service as drawn; the fan check is the unit's (both together).
     const measured: UnitAirSide['measured'] = {};
@@ -139,7 +139,7 @@ function airSideHealth(airSide: UnitAirSide | null): DotKind {
 
 /** The unit's kind in a word (its pressure class is in its ESP tile and its specification). */
 function unitKind(unit: HvacElement): string {
-  return unit.type === 'ducted-ac' ? 'Ducted' : unit.type === 'outdoor-unit' ? 'Outdoor' : unit.type === 'ceiling-cassette-ac' ? 'Cassette' : 'Indoor';
+  return unit.type === 'ducted-ac' ? 'Ducted' : unit.type === 'packaged-ac' ? 'Packaged' : unit.type === 'outdoor-unit' ? 'Outdoor' : unit.type === 'ceiling-cassette-ac' ? 'Cassette' : 'Indoor';
 }
 
 function numberProperty(unit: HvacElement, key: string): number | null {
@@ -193,7 +193,7 @@ function UnitHeader({ unit, spec, tag, roomName, design, esp, onShowToolbox }: {
   const ip = units.system === 'ip';
   const cooling = spec?.coolingKw ?? numberProperty(unit, 'capacityKw');
   const heating = spec?.heatingKw ?? numberProperty(unit, 'heatingCapacityKw');
-  const ducted = unit.type === 'ducted-ac';
+  const ducted = isAirSystemUnit(unit);
   const speed = design.source === 'entered' ? 'typed' : design.source === 'unit' ? 'Airflow field' : FAN_SPEED_LABELS[design.fanSpeed];
   const airflowSub = design.airflowM3h === null ? 'no airflow data' : ip ? speed : `${speed} · ${lps(design.airflowM3h)} L/s`;
   const capacity = (kw: number) => (ip ? units.num('capacity', kw) : String(kw));
@@ -292,7 +292,7 @@ function EspRange({ esp }: { esp: NonNullable<AcUnitSpecification['esp']> }) {
 function SpecificationTab({ unit, spec, designSpeed }: { unit: HvacElement; spec: AcUnitSpecification | null; designSpeed: FanSpeed }) {
   const units = useHvacUnits();
   const ip = units.system === 'ip';
-  const ducted = unit.type === 'ducted-ac';
+  const ducted = isAirSystemUnit(unit);
   const air = readUnitAirData(unit);
   const typedLps = numberProperty(unit, 'airflowLps');
   const pa = (value: number) => units.fmt('pressure', value);
@@ -1076,7 +1076,7 @@ export function UnitDesignPanel({ unitId, onShowToolbox, autoOpen, onAutoOpenCha
   const draft = useDuctSizingDraft(unit?.id);
   const tab = useUnitPanelUiStore((state) => state.tab);
   const setTab = useUnitPanelUiStore((state) => state.setTab);
-  const ducted = unit?.type === 'ducted-ac';
+  const ducted = Boolean(unit && isAirSystemUnit(unit));
   const air = unit ? readUnitAirData(unit) : null;
   // The airflow the ducts are designed for: as measured on them, else the draft Generate would use.
   const measuredReport = airSide ? airSide.measured.supply ?? airSide.measured.return ?? null : null;

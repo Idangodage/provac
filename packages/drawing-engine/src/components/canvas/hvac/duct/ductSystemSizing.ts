@@ -23,6 +23,7 @@
 import type { HvacElement, Point2D } from '../../../../types';
 import { listNetworkPipeLanes } from '../networkPipeClearance';
 
+import { isPackagedUnit, PACKAGED_COLLAR_TAPER_DEG } from './airSystemUnits';
 import { findAirPort } from './ductAirPorts';
 import { branchStubMm, type AutoDuctIssue } from './ductAutoContext';
 import { DIVIDED_FLOW_MIN_LEG_MM } from './ductBranches';
@@ -498,8 +499,18 @@ export function sizeDuctSystem(
   const root = collect(rootElement, rootSpec, null);
   if (cyclic) return emptyReport(rootRunId, input.basis, service, 'The duct network contains cyclic run connections. Repair the connections before sizing it.');
 
+  // A packaged unit's connection (its drop through the roof, or its rise and wall entry: packagedDuctConnection.ts)
+  // keeps its section: the sizes start where it ends, the transition after its last elbow (in a drop it has no room).
+  const packagedRoot = rootSpec.start.kind === 'unit-port' && isPackagedUnit(elementsById.get(rootSpec.start.unitId) ?? { type: 'duct' });
+  if (packagedRoot && !root.fixed) {
+    const lead = rootSpec.legs[0]!;
+    const legs = root.rigid.length - 1;
+    let count = 0;
+    while (count < legs && sameLeg(rootSpec.legs[count]!, lead)) count += 1;
+    if (count > 0 && count < legs) root.head = { end: root.stations[count]!, section: lead };
+  }
   // The collar's own section up to a first turn stays (the run turned at the collar before its transition).
-  if (rootSpec.start.kind === 'unit-port' && !root.fixed) {
+  if (rootSpec.start.kind === 'unit-port' && !root.fixed && !packagedRoot) {
     const port = findAirPort(scene, rootSpec.start.unitId, rootSpec.start.portId);
     if (port) {
       const collar: DuctLeg = { widthMm: port.widthMm, heightMm: port.heightMm };
@@ -556,7 +567,16 @@ export function sizeDuctSystem(
 
   // ---- Sizes, bottom-up: children first (a take-off or a split needs its branches' sections) ----
   const firstSection = (node: RunNode): DuctLeg => (node.fixed ? node.spec.legs[0]! : node.segments[0]?.section ?? node.spec.legs[0]!);
-  const voidHeight = (node: RunNode) => Math.max(0, resolveSoffitZ(settings) - (node.rigid[0]?.z ?? 0) - 2 * node.spec.insulationThicknessMm - 50);
+  // A run's level in the void: where it starts; a packaged unit's run, its highest point under the soffit (it starts
+  // above the roof at its base opening, or low beside the building at its collar, and reaches the void after).
+  const voidHeight = (node: RunNode) => {
+    const soffit = resolveSoffitZ(settings);
+    const start = node.spec.start;
+    const packaged = start.kind === 'unit-port' && isPackagedUnit(elementsById.get(start.unitId) ?? { type: 'duct' });
+    const under = packaged ? node.rigid.map((point) => point.z).filter((z) => z <= soffit) : [];
+    const level = under.length ? Math.max(...under) : (node.rigid[0]?.z ?? 0);
+    return Math.max(0, soffit - level - 2 * node.spec.insulationThicknessMm - 50);
+  };
   const smallestStock = (minimum: number) => stock.find((size) => size >= minimum - 0.5) ?? ceilStep(minimum);
   const rectAt = (flow: number, height: number, minWidth: number, limits: DuctSizingLimits, maxHeight: number) => sizeRectangular(flow, height, limits, {
     stepMm: STEP_MM, minWidthMm: minWidth, maxAspect: settings.aspectRatioAdvisory, maxHeightMm: Math.max(height, maxHeight),
@@ -846,9 +866,11 @@ export function sizeDuctSystem(
       let startClear: number;
       if (!node.parent) {
         const port = start.kind === 'unit-port' ? findAirPort(scene, start.unitId, start.portId) : null;
-        const collar: DuctLeg = port ? { widthMm: port.widthMm, heightMm: port.heightMm } : sections[0]!;
+        // (A packaged unit's run: from its connection's section, at the steeper taper its end takes.)
+        const collar: DuctLeg = packagedRoot && node.head ? node.head.section : port ? { widthMm: port.widthMm, heightMm: port.heightMm } : sections[0]!;
         const connector = settings.flexibleConnectorAtUnit ? settings.connectorFabricMm + 2 * settings.connectorMetalMm : 0;
-        const transition = sameLeg(collar, sections[0]!) ? 0 : model.transitionLengthMm(collar, sections[0]!).lengthMm;
+        const transition = sameLeg(collar, sections[0]!) ? 0
+          : model.transitionLengthMm(collar, sections[0]!, packagedRoot ? Math.max(settings.transitionTaperDeg, PACKAGED_COLLAR_TAPER_DEG) : undefined).lengthMm;
         startClear = (node.head ? node.head.end : connector) + transition + 50;
       } else {
         const style: DuctTapStyle = start.kind === 'tap' || start.kind === 'spigot' ? (newStarts.get(node.id)?.style ?? start.style) : 'spin-in';

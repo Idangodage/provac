@@ -47,6 +47,7 @@ import {
 import { BuildingPanel } from './components/canvas/building/BuildingPanel';
 import { AutoRouteReview, OPEN_AUTO_ROUTE_REVIEW_EVENT, useAutoRouteReviewHostStore, useAutoRouteReviewOpen } from './components/canvas/hvac/AutoRouteReviewPanel';
 import { useAirSystemUiStore } from './components/canvas/hvac/duct/airSystemUiStore';
+import { isAirSystemUnit } from './components/canvas/hvac/duct/airSystemUnits';
 import { UnitDesignPanel } from './components/canvas/hvac/unit/UnitDesignPanel';
 import {
   boardSettingsToCanvasProps,
@@ -1191,7 +1192,7 @@ export function SmartDrawingEditor({
     if (!target && isAirTerminal) {
       const { hvacElements: elements, selectedElementIds } = useSmartDrawingStore.getState();
       const selected = new Set(selectedElementIds);
-      const units = elements.filter((element) => selected.has(element.id) && element.type === 'ducted-ac');
+      const units = elements.filter((element) => selected.has(element.id) && isAirSystemUnit(element));
       target = units.length === 1 ? units[0]!.id : null;
     }
     useAirSystemUiStore.getState().setPlacementTarget(isAirTerminal ? target : null);

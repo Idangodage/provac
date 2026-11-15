@@ -45,6 +45,7 @@ import type { CondensateDesignSettings } from './condensate/condensateSettings';
 import { isCondensateGully, isCondensatePipe } from './condensate/condensateTypes';
 import { findCondensateRefrigerantClashes } from './condensate/condensateValidation';
 import { buildRefrigerantHopUpdates } from './condensate/refrigerantHopProposal';
+import { isAirSystemUnit } from './duct/airSystemUnits';
 import { terminalSpigotUpdates } from './duct/ductAutoLayout';
 import { applyDuctProposal, planAutoRouteDucts, type AutoRouteDuctOptions, type AutoRouteDuctResult } from './duct/ductAutoRoute';
 import { setActiveDuctSettings } from './duct/ductSettings';
@@ -562,7 +563,8 @@ export function runWorkOutline(scene: readonly HvacElement[], options: Pick<Unif
   if (!wantsRefrigerant && !services.condensate && !routeDucts) return [];
   const count = (test: (element: HvacElement) => boolean) => scene.filter(test).length;
   const indoor = count((element) => element.category === 'indoor-unit' || element.type === 'ducted-ac' || element.type === 'ceiling-cassette-ac');
-  const ducted = count((element) => element.type === 'ducted-ac');
+  // (Every unit ducts start from, ducted or packaged: the duct part of the work.)
+  const ducted = count(isAirSystemUnit);
   const cassettes = count((element) => element.type === 'ceiling-cassette-ac');
   const terminals = scene.filter(isDuctTerminalElement);
   const supply = terminals.filter((element) => readDuctTerminalSpec(element)?.service !== 'return').length;

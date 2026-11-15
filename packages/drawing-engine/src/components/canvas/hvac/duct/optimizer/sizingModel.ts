@@ -6,6 +6,7 @@
  * and the planned result agree to within the geometry the realiser settles.
  */
 import type { Point2D } from '../../../../../types';
+import { PACKAGED_COLLAR_TAPER_DEG } from '../airSystemUnits';
 import { portEntryDirection } from '../ductAirPorts';
 import { branchStubMm, dirToWorld, flexClear, flexFit, flexOk, runoutStaysOut, toWorld, type ServiceCtx, type TerminalCtx } from '../ductAutoContext';
 import { DIVIDED_FLOW_MIN_LEG_MM, dividedFlowLeg, dividedFlowLegWidthMm, radiusCollarMm, shoeLeadInMm } from '../ductBranches';
@@ -223,12 +224,21 @@ export class SizingModel {
   }
 
   /** Length of a transition between two sections (flat bottom; SMACNA Fig. 3-5 L2 on a round reducer). */
-  transitionLengthMm(from: DuctLeg, to: DuctLeg): { lengthMm: number; slopeMm: number; includedDeg: number } {
+  transitionLengthMm(from: DuctLeg, to: DuctLeg, taperDeg = this.settings.transitionTaperDeg): { lengthMm: number; slopeMm: number; includedDeg: number } {
     const rise = Math.max(Math.abs(to.widthMm - from.widthMm) / 2, Math.abs(to.heightMm - from.heightMm));
-    let slope = Math.ceil(rise / Math.tan((this.settings.transitionTaperDeg * Math.PI) / 180) / 10) * 10;
+    let slope = Math.ceil(rise / Math.tan((taperDeg * Math.PI) / 180) / 10) * 10;
     if (isRoundLeg(from) && isRoundLeg(to)) slope = Math.max(slope, Math.ceil(roundReducerMinLengthMm(from.diameterMm!, to.diameterMm!) / 10) * 10);
     const includedDeg = slope > 0 ? (2 * Math.atan(rise / slope) * 180) / Math.PI : 0;
     return { lengthMm: 2 * this.settings.elbowNeckMm + slope, slopeMm: slope, includedDeg };
+  }
+
+  /**
+   * The transition off the collar the design starts from: a packaged unit's connection end takes at least
+   * PACKAGED_COLLAR_TAPER_DEG (its opening is far wider than the main), any other collar the project's taper.
+   */
+  collarTransitionLengthMm(collar: DuctLeg, to: DuctLeg): { lengthMm: number; slopeMm: number; includedDeg: number } {
+    const taper = this.ctx.port?.lead ? Math.max(this.settings.transitionTaperDeg, PACKAGED_COLLAR_TAPER_DEG) : this.settings.transitionTaperDeg;
+    return this.transitionLengthMm(collar, to, taper);
   }
 
   /**
@@ -291,7 +301,7 @@ export class SizingModel {
       .map((h) => ({ widthMm: Math.max(100, nearestStep(collar.widthMm, this.rectStepMm)), heightMm: h }));
     const sections = [...this.trunkOptions(airflowM3h), ...wide];
     const takes = sections.filter((leg) => (isRoundLeg(leg) ? maxRoundBranchMm(leg.diameterMm!) >= branchNeckMm - 0.5 : leg.heightMm >= branchNeckMm + 50 - 0.5));
-    const reach = (leg: DuctLeg) => this.transitionLengthMm(collar, leg).lengthMm + this.elbowSetbackMm(leg) + neck + 25;
+    const reach = (leg: DuctLeg) => this.collarTransitionLengthMm(collar, leg).lengthMm + this.elbowSetbackMm(leg) + neck + 25;
     return this.elbowSetbackMm(collar) + neck + 25 + Math.min(...(takes.length ? takes : sections).map(reach));
   }
 

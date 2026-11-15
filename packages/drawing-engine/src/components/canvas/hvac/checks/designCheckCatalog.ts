@@ -136,6 +136,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   DU_PENETRATION_FLEX: D('Flexible duct through a wall'),
   DU_PENETRATION_JOINT: D('Joint inside a wall'),
   DU_PLENUM_SIZE: D('Plenum smaller than its duct'),
+  DU_ROOF_PENETRATION: D('Duct through the roof'),
   DU_ROOM_RETURN_PATH: D('Room has no return'),
   DU_SERVICE_MISMATCH: D('Terminal on the wrong service'),
   DU_SHORT_CIRCUIT: D('Return too close to a supply'),

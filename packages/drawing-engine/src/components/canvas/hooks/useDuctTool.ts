@@ -39,6 +39,7 @@ import type { DuctOverlayHandle } from "../hvac/duct/DuctOverlay";
 import { listAirPorts, type DuctAirPort } from "../hvac/duct/ductAirPorts";
 import { airSystemTags, analyseAirSystems } from "../hvac/duct/ductAirSystems";
 import { clampBranchSection, findBranchTarget, findReattachTarget, spigotOrigin, splitOrigin, splitStyleFor, tapOrigin, type DuctBranchTarget } from "../hvac/duct/ductBranchTargets";
+import { getActiveDuctBuilding } from "../hvac/duct/ductBuilding";
 import {
   buildDuctRunDraft,
   constrainDuctLeg,
@@ -63,6 +64,7 @@ import { ductBranchesOf } from "../hvac/duct/ductNetwork";
 import { defaultPlenumSize } from "../hvac/duct/ductPlenum";
 import { roundMainTapGeometry } from "../hvac/duct/ductRoundFittings";
 import type { DuctDesignSettings } from "../hvac/duct/ductSettings";
+import { resolveSoffitZ } from "../hvac/duct/ductSupports";
 import { ductSystemRootOfRun } from "../hvac/duct/ductSystemSizing";
 import { listTerminalPorts } from "../hvac/duct/ductTerminals";
 import { tapStyleFor, useDuctToolStore } from "../hvac/duct/ductToolStore";
@@ -80,6 +82,7 @@ import {
   type DuctSpigotFace,
   type DuctTerminalEnd,
 } from "../hvac/duct/ductTypes";
+import { packagedDrawingPort } from "../hvac/duct/packagedDuctConnection";
 import { MM_TO_PX } from "../scale";
 
 export interface UseDuctToolOptions {
@@ -858,7 +861,15 @@ export function useDuctTool(options: UseDuctToolOptions): UseDuctToolResult {
           return;
         }
         ductOverlayRef.current?.setHoveredPort(portKey(port));
-        begin({ kind: "port", port }, point, `Drawing ${port.kind} duct ${port.widthMm}×${port.heightMm}`);
+        // A packaged unit's collar: the run starts with its connection into the void (its drop, or its rise and wall entry).
+        const { hvacElements: scene, ductSettings: settings } = sceneRef.current;
+        const drawing = packagedDrawingPort(port, scene, settings, getActiveDuctBuilding(), resolveSoffitZ(settings));
+        if (drawing.message) {
+          setProcessingStatus(drawing.message, false);
+          return;
+        }
+        const from = drawing.port;
+        begin({ kind: "port", port: from }, point, `Drawing ${port.kind} duct ${from.widthMm}×${from.heightMm}${from.lead ? ' from its drop into the void' : ''}`);
         return;
       }
       const orphan = findOrphanStart(point);

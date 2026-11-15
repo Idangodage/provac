@@ -1,21 +1,28 @@
 /**
- * Air connection ports of ducted units, in world millimetres.
+ * Air connection ports of the units ducts start from (ducted indoor units,
+ * packaged and rooftop units), in world millimetres.
  *
  * Resolution order:
  *  1. `properties.airPorts` on the element (explicit data);
  *  2. MEASURED_UNIT_AIR_PORTS by model code (collars measured on the real model);
- *  3. the procedural ducted-unit openings — only a fallback, flagged unverified,
+ *  3. a packaged unit's openings from its maker's data (packagedUnitModel):
+ *     collars on a side face, or openings in its base (a down-flow rooftop
+ *     unit's, over its curb: the duct drops straight from them);
+ *  4. the procedural ducted-unit openings — only a fallback, flagged unverified,
  *     because they do not match any real unit's collars.
  *
  * Local frame (same as the plan renderer and the GLB placement): origin at the
  * element's footprint centre, X/Y along the unrotated element axes (model space,
  * Y down), z measured up from the unit's bottom face (= element.elevation).
  */
+import { packagedSpecificationFor } from '../../../../data/packagedUnitSpecifications';
 import type { HvacElement, Point2D } from '../../../../types';
 import { buildDuctedIndoorUnitModel, getDuctedIndoorUnitOpeningPlanProjection } from '../ductedIndoorUnitModel';
+import { packagedFaceNormal, packagedUnitModel } from '../packaged/packagedUnitModel';
 
+import { isAirSystemUnit, isPackagedUnit } from './airSystemUnits';
 import type { DuctRuleProvenance } from './ductSources';
-import type { DuctPoint3, DuctService } from './ductTypes';
+import type { DuctLeg, DuctNodeOverride, DuctPoint3, DuctService } from './ductTypes';
 
 export interface LocalAirPortSpec {
   id: string;
@@ -31,6 +38,12 @@ export interface LocalAirPortSpec {
   collarDepthMm: number;
   /** A collar on top: the air enters it downward (`normal` is then only the side a duct comes from). */
   vertical?: boolean;
+  /**
+   * An opening in the unit's base (a down-flow rooftop unit's, over its curb): its duct drops straight down from the
+   * lip. `normal` is then the way the drop's elbow turns by default (along the opening's short side, away from the
+   * casing's centre), `widthMm` the opening across that and `heightMm` along it.
+   */
+  base?: boolean;
 }
 
 export interface DuctAirPort {
@@ -51,10 +64,19 @@ export interface DuctAirPort {
   diameterMm?: number;
   /** A collar on top: the air enters it downward, its lip its top (`normal` is then only the side a duct comes from). */
   vertical?: boolean;
+  /** An opening in the unit's base: its duct drops straight from the lip (`normal` is the way its elbow turns by default). */
+  base?: boolean;
+  /**
+   * A packaged unit's collar in the void (packagedDuctConnection.ts): the connection from the unit's own port to here
+   * (its path at clear-bottom levels, from the unit's lip to this lip, and a section per leg). A run drawn from this
+   * port starts with it, from the unit's own port.
+   */
+  lead?: { path: DuctPoint3[]; legs: DuctLeg[]; nodeOverrides?: Record<string, DuctNodeOverride> };
 }
 
-/** The way air goes into a port at its lip: square into a side collar, straight down into a top one. */
-export function portEntryDirection(port: Pick<DuctAirPort, 'normal' | 'vertical'>): DuctPoint3 {
+/** The way air goes into a port at its lip: square into a side collar, straight down into a top one, up into a base opening. */
+export function portEntryDirection(port: Pick<DuctAirPort, 'normal' | 'vertical' | 'base'>): DuctPoint3 {
+  if (port.base) return { x: 0, y: 0, z: 1 };
   return port.vertical ? { x: 0, y: 0, z: -1 } : { x: -port.normal.x, y: -port.normal.y, z: 0 };
 }
 
@@ -168,6 +190,56 @@ function proceduralAirPorts(element: UnitShape): LocalAirPortSpec[] {
   });
 }
 
+/** A packaged unit's side opening: its duct flange beyond the casing face (mm, planning). */
+export const PACKAGED_COLLAR_MM = 25;
+
+/**
+ * A packaged unit's openings as ports: a side opening's collar on its face; a base opening (over the curb) whose duct
+ * drops from it, its elbow turning along the opening's short side (a 1.75 m × 0.7 m opening turns along its 0.7 m:
+ * turned the other way the duct would stand 1.75 m tall in the void), away from the casing's centre by default.
+ */
+function packagedAirPorts(element: UnitShape): LocalAirPortSpec[] {
+  return packagedUnitModel(element).openings.map((opening): LocalAirPortSpec => {
+    const normal = packagedFaceNormal(opening.face);
+    if (normal) {
+      return {
+        id: opening.kind, kind: opening.kind,
+        lip: { x: opening.centre.x + normal.x * PACKAGED_COLLAR_MM, y: opening.centre.y + normal.y * PACKAGED_COLLAR_MM, z: opening.centre.z },
+        normal, widthMm: opening.widthMm, heightMm: opening.heightMm, collarDepthMm: PACKAGED_COLLAR_MM,
+      };
+    }
+    // (A base opening's widthMm is across the casing's width, x; its heightMm along its depth, y.)
+    const turnsAlongY = opening.widthMm >= opening.heightMm;
+    const sign = (turnsAlongY ? opening.centre.y : opening.centre.x) < 0 ? -1 : 1;
+    return {
+      id: opening.kind, kind: opening.kind,
+      lip: { x: opening.centre.x, y: opening.centre.y, z: 0 },
+      normal: turnsAlongY ? { x: 0, y: sign } : { x: sign, y: 0 },
+      widthMm: turnsAlongY ? opening.widthMm : opening.heightMm,
+      heightMm: turnsAlongY ? opening.heightMm : opening.widthMm,
+      collarDepthMm: 0,
+      base: true,
+    };
+  });
+}
+
+/** Where a packaged unit's openings come from: its maker's data (document and page), else planning openings of its size. */
+function packagedProvenance(element: UnitShape): { source: DuctAirPort['source']; provenance: DuctRuleProvenance } {
+  const spec = packagedSpecificationFor(element);
+  const document = spec?.sources[0];
+  if (!spec || !document) {
+    return { source: 'procedural', provenance: { sourceId: 'packaged-unit-data', verified: false, note: 'A packaged unit with no maker data: planning openings of its size.' } };
+  }
+  const planning = spec.openings.some((opening) => opening.basis === 'planning');
+  return {
+    source: planning ? 'procedural' : 'measured',
+    provenance: {
+      sourceId: 'packaged-unit-data', verified: !planning, reference: `${document.document}: ${document.reference}`,
+      ...(planning ? { note: 'The maker publishes no opening positions for this model: planning openings until its dimension drawing is loaded.' } : {}),
+    },
+  };
+}
+
 function rotate(point: Point2D, angleDeg: number): Point2D {
   const radians = (angleDeg * Math.PI) / 180;
   const cos = Math.cos(radians);
@@ -207,6 +279,7 @@ export function toWorldAirPort(
     source,
     provenance: provenance ?? (source === 'measured' ? MEASURED_PROVENANCE : source === 'element' ? ELEMENT_PROVENANCE : PROCEDURAL_PROVENANCE),
     ...(local.vertical ? { vertical: true } : {}),
+    ...(local.base ? { base: true } : {}),
   };
 }
 
@@ -216,6 +289,7 @@ export function resolveLocalAirPorts(element: UnitShape): { ports: LocalAirPortS
   if (own) return { ports: own, source: 'element', provenance: ELEMENT_PROVENANCE };
   const code = modelCodeOf(element);
   if (code) return { ports: [...MEASURED_UNIT_AIR_PORTS[code]!], source: 'measured', provenance: MEASURED_PROVENANCE_BY_MODEL[code] ?? MEASURED_PROVENANCE };
+  if (isPackagedUnit(element)) return { ports: packagedAirPorts(element), ...packagedProvenance(element) };
   return { ports: proceduralAirPorts(element), source: 'procedural', provenance: PROCEDURAL_PROVENANCE };
 }
 
@@ -224,9 +298,9 @@ export function resolveUnitAirPorts(element: HvacElement): DuctAirPort[] {
   return ports.map((port) => toWorldAirPort(element, port, source, provenance));
 }
 
-/** Every air port in the scene (ducted units only for now). */
+/** Every air port in the scene: the collars of every unit that supplies air (ducted and packaged units). */
 export function listAirPorts(elements: readonly HvacElement[]): DuctAirPort[] {
-  return elements.flatMap((element) => (element.type === 'ducted-ac' ? resolveUnitAirPorts(element) : []));
+  return elements.flatMap((element) => (isAirSystemUnit(element) ? resolveUnitAirPorts(element) : []));
 }
 
 export function findAirPort(elements: readonly HvacElement[], unitId: string, portId: string): DuctAirPort | null {

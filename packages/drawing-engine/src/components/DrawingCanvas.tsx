@@ -116,7 +116,7 @@ import { isCondensatePipe, readCondensatePipeSpec } from "./canvas/hvac/condensa
 import { mergeValidationReports } from "./canvas/hvac/condensate/condensateValidation";
 import { armDrainTool, startDrainDraw, stopDrainDraw, useDrainDrawStore } from "./canvas/hvac/condensate/drainDrawSession";
 import { migrateUnitConnectionsAfterOpen } from "./canvas/hvac/connectionMigrationController";
-import { drawingBuildingRouting } from "./canvas/hvac/drawingBuilding";
+import { drawingBuildingRouting, useBuildingLevels } from "./canvas/hvac/drawingBuilding";
 import { AirSystemPickChip } from "./canvas/hvac/duct/AirSystemLayer";
 import { DuctGapChip } from "./canvas/hvac/duct/DuctGapChip";
 import { DuctLegDimension } from "./canvas/hvac/duct/DuctLegDimension";
@@ -833,13 +833,21 @@ export function DrawingCanvas({
   // builds a mesh or a schedule counts a rod (buildingUnderside.ts).
   const rodBuildingParts = useSmartDrawingStore((state) => state.buildingParts);
   useMemo(() => syncActiveBuildingUnderside(rodBuildingParts, walls, rooms), [rodBuildingParts, walls, rooms]);
-  const ductValidationReport = useDuctLiveValidation(hvacElements, ductSettings, rooms, ductBuilding,
+  // While Auto route keeps to the building (its parts, "inside the ceiling void"), the duct checks and plans read the
+  // building's soffit as Auto route does (buildingRoutingState.withBuildingLevels): a duct designed under a roof slab
+  // (a rooftop unit's) is not called above the soffit the settings still give.
+  const buildingLevels = useBuildingLevels();
+  const designDuctSettings = useMemo(
+    () => (buildingLevels && buildingLevels.soffitMm !== null ? { ...ductSettings, soffitMm: buildingLevels.soffitMm } : ductSettings),
+    [ductSettings, buildingLevels],
+  );
+  const ductValidationReport = useDuctLiveValidation(hvacElements, designDuctSettings, rooms, ductBuilding,
     rodBuildingParts.some((part) => part.kind !== "ceiling"));
   useEffect(() => {
-    hvacRendererRef.current?.setDuctSettings(ductSettings);
+    hvacRendererRef.current?.setDuctSettings(designDuctSettings);
     // The pipe clash check plans ducts as obstacles with the document's settings.
-    setActiveDuctSettings(ductSettings);
-  }, [ductSettings]);
+    setActiveDuctSettings(designDuctSettings);
+  }, [designDuctSettings]);
   // A design-check marker sits on its element: clicking it selects the element; with Shift (or Ctrl/⌘) the element
   // joins the selection or leaves it, as a click on the canvas does.
   // A segment's card sits beside its piece: on the plan, where the plan overlay draws it; in a 3D view, where

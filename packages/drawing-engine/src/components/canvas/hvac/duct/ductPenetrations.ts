@@ -170,6 +170,32 @@ export interface DuctPenetration extends DuctWallCrossing {
   bottomZ: number;
   /** Plan direction of the duct through the wall. */
   direction: Point2D;
+  /** A packaged unit's own duct coming into the building through its outside wall (planned: a weatherproof sleeve). */
+  unitEntry?: boolean;
+}
+
+/**
+ * Where a packaged unit's duct goes down through the roof the unit stands on: inside the unit's curb (a down-flow
+ * unit's drop: the curb is flashed into the roof and the duct hangs from its supports) or beside the unit (a horizontal
+ * unit's drop: a duct curb of its own, flashed and sealed). Derived from the run and its unit each time it is planned.
+ */
+export interface DuctRoofPenetration {
+  /** RP-01 on the run. */
+  mark: string;
+  legIndex: number;
+  point: Point2D;
+  /** The roof's top and the structure's underside where the duct passes through (mm). */
+  roofTopZ: number;
+  soffitZ: number;
+  within: 'unit-curb' | 'own-curb';
+  /** The duct's clear section, its outer size (sheet and insulation) and the opening the roof needs (clearance all round). */
+  widthMm: number;
+  heightMm: number;
+  outerWidthMm: number;
+  outerHeightMm: number;
+  opening: { widthMm: number; heightMm: number };
+  /** The roof part the unit stands on, as its placement recorded it. */
+  partId?: string;
 }
 
 /** Whether a crossing found on a run is one a system spanning rooms may make: through an interior wall. */

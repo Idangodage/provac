@@ -176,8 +176,11 @@ export function buildDuctRunSpecFromOrigin(input: DuctDraftInput): DuctRunSpec {
   const start = originPoint(origin);
   const first = { x: start.x, y: start.y, z };
   const sectionFor = (index: number) => input.legSizes?.[index] ?? input.legSizes?.[input.legSizes.length - 1] ?? fallback;
-  const { path: rest, legs } = withRunout(first, input.points, sectionFor, input.end);
-  const path = [first, ...rest];
+  const { path: rest, legs: drawn } = withRunout(first, input.points, sectionFor, input.end);
+  // A packaged unit's collar in the void: the run starts at the unit's own port, with the connection to here.
+  const lead = origin.kind === 'port' ? origin.port.lead : undefined;
+  const path = lead ? [...lead.path.slice(0, -1).map((point) => ({ ...point })), first, ...rest] : [first, ...rest];
+  const legs = lead ? [...lead.legs.map((leg) => ({ ...leg })), ...drawn] : drawn;
   let startEnd: DuctEnd;
   let service: DuctService;
   if (origin.kind === 'port') {
@@ -207,7 +210,8 @@ export function buildDuctRunSpecFromOrigin(input: DuctDraftInput): DuctRunSpec {
     jointSystem: null,
     start: startEnd,
     end: draftEnd(input.end),
-    nodeOverrides: {},
+    // (A packaged unit's connection may fix an elbow's style: its nodes come first in the path.)
+    nodeOverrides: lead?.nodeOverrides ? { ...lead.nodeOverrides } : {},
     locked: false,
   };
 }

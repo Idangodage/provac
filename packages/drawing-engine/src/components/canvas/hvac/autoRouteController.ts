@@ -20,6 +20,7 @@ import { condensateSourceSignature, prepareCondensateCommand, type CondensateCom
 import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
 import { buildRefrigerantHopUpdates } from './condensate/refrigerantHopProposal';
 import { drawingBuildingRouting } from './drawingBuilding';
+import { isAirSystemUnit } from './duct/airSystemUnits';
 import { DEFAULT_AUTO_DUCT_SHAPE, terminalSpigotUpdates, type AutoDuctShape } from './duct/ductAutoLayout';
 import { ductSourceSignature } from './duct/ductAutoRoute';
 import { ductWallInputs } from './duct/ductBuilding';
@@ -219,7 +220,7 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
         // (With each room's design criteria: a unit designs by those of the rooms it serves.)
         rooms: state.rooms.map((room) => ({ id: room.id, vertices: room.vertices, designCriteria: room.designCriteria ?? null })),
         ...(options.scope === 'selection' ? {
-          unitIds: selection.filter((element) => element.type === 'ducted-ac').map((element) => element.id),
+          unitIds: selection.filter(isAirSystemUnit).map((element) => element.id),
           terminalIds: selection.filter(isDuctTerminalElement).map((element) => element.id),
         } : {}),
       },

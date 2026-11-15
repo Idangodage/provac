@@ -13,6 +13,7 @@ import type { HvacElement, Point2D, Room } from '../../../../types';
 import { isPointInPolygon } from '../../../../utils/geometry';
 import { inchesText, toDisplay, type HvacUnitSystem } from '../units/hvacUnits';
 
+import { isAirSystemUnit } from './airSystemUnits';
 import { listAirPorts, type DuctAirPort } from './ductAirPorts';
 import { ductParentOf } from './ductNetwork';
 import { neckVelocityMs, shareAirflow } from './ductSizing';
@@ -38,9 +39,8 @@ const DERIVED_TAG = /^DU-(\d+)$/i;
  */
 export const AIR_SYSTEM_COLORS = ['#7c3aed', '#c026d3', '#ea580c', '#4d7c0f', '#4338ca', '#a16207', '#db2777', '#57534e'] as const;
 
-export function isAirSystemUnit(element: Pick<HvacElement, 'type'>): boolean {
-  return element.type === 'ducted-ac';
-}
+// (A ducted unit or a packaged one: airSystemUnits.ts, read by the ports as well.)
+export { isAirSystemUnit, isPackagedUnit } from './airSystemUnits';
 
 /** On a ducted unit: why Auto route left it without ducts, for the checks (set when the rest is applied, cleared when it is designed). */
 export const DUCT_LEFT_OUT_REASON = 'ductLeftOutReason';
