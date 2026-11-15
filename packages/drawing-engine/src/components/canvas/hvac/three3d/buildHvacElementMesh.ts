@@ -16,6 +16,7 @@ import {
   DUCTED_INDOOR_UNIT_COLOR_PALETTE,
 } from "../ductedIndoorUnitModel";
 import { resolveFieldPipeBendRadiusMm } from "../fieldPipeBends";
+import { packagedFaceNormal, packagedUnitModel } from "../packaged/packagedUnitModel";
 import type { PipeBypass } from "../pipeBypass";
 import { liftPipePlanRouteTo3d, readPipeRouteNodes3d } from "../pipeRoute3d";
 import { computeFittingRunMm } from "../pipeRoutingRules";
@@ -120,6 +121,7 @@ export function isProjectionCoreHvacType(type: HvacElement["type"]): boolean {
     type === "wall-mounted-ac" ||
     type === "split-ac" ||
     type === "outdoor-unit" ||
+    type === "packaged-ac" ||
     type === "filter" ||
     type === "remote-controller" ||
     type === "control-panel" ||
@@ -917,6 +919,15 @@ function buildElevationProfiledPoints(
 
 function hvacPaletteForElement(element: HvacElement): Hvac3DPalette {
   switch (element.type) {
+    case "packaged-ac":
+      return {
+        body: "#cdd5dc",
+        trim: "#e5e9ed",
+        grille: "#1f2937",
+        metal: "#64748b",
+        accent: "#2563eb",
+        label: "#1e3a8a",
+      };
     case "outdoor-unit":
       return {
         body: "#8ea0ad",
@@ -997,10 +1008,66 @@ function resolveMinimumProjectionHeight(type: HvacElement["type"]): number {
     case "duct":
       return 40;
     case "outdoor-unit":
+    case "packaged-ac":
     case "ducted-ac":
       return 120;
     default:
       return 80;
+  }
+}
+
+/**
+ * A packaged or rooftop unit (packaged/packagedUnitModel.ts): its casing on base rails, the condenser coil's louvres at
+ * its coil end, the condenser fans with their guards on top, the supply and return openings framed on their face (a
+ * down-flow unit's are in its base, inside the curb), the drain stub, and under a down-flow unit its roof curb.
+ */
+function addPackagedUnitBody(group: THREE.Group, element: HvacElement, palette: Hvac3DPalette): void {
+  const model = packagedUnitModel(element);
+  const { width, depth, height } = model.casing;
+  const rail = Math.min(80, height * 0.06);
+  if (model.curb) {
+    const { widthMm, lengthMm, heightMm, centreY } = model.curb;
+    group.add(createLocalBoxMesh(widthMm, lengthMm, heightMm, palette.metal, new THREE.Vector3(0, centreY, -heightMm / 2)));
+  }
+  group.add(createLocalBoxMesh(width, depth, rail, palette.metal, new THREE.Vector3(0, 0, rail / 2)));
+  const radius = Math.min(width, depth) * 0.02;
+  group.add(createRoundedLocalExtrudedMesh(width, depth, height - rail, radius, palette.body, new THREE.Vector3(0, 0, rail + (height - rail) / 2), {
+    bevelSize: Math.min(8, radius * 0.35), bevelThickness: 6, bevelSegments: 2,
+  }));
+  // The condenser coil's louvres across its end.
+  const coilSign = model.coilEnd === "back" ? -1 : 1;
+  const slats = Math.max(4, Math.floor(width / 140));
+  addVentSlats(group, {
+    count: slats, width: 14, depth: 10, height: (height - rail) * 0.7,
+    startX: -width / 2 + width / (slats + 1), startY: coilSign * (depth / 2 + 6), startZ: rail + (height - rail) * 0.5,
+    stepX: width / (slats + 1), color: palette.grille,
+  });
+  // The condenser fans on top, each with its guard ring.
+  for (const fan of model.fans) {
+    const fanRadius = fan.diameterMm / 2;
+    group.add(createLocalCylinderMesh(fanRadius * 1.04, fanRadius * 1.04, 36, palette.grille, new THREE.Vector3(fan.x, fan.y, height + 18), { rotation: new THREE.Euler(Math.PI / 2, 0, 0) }));
+    group.add(createLocalTorusMesh(fanRadius * 1.04, 9, "#111827", new THREE.Vector3(fan.x, fan.y, height + 38)));
+    group.add(createLocalCylinderMesh(fanRadius * 0.18, fanRadius * 0.18, 44, palette.metal, new THREE.Vector3(fan.x, fan.y, height + 24), { rotation: new THREE.Euler(Math.PI / 2, 0, 0) }));
+  }
+  // The supply and return openings on a side face: a flange round a dark opening.
+  for (const opening of model.openings) {
+    const normal = packagedFaceNormal(opening.face);
+    if (!normal) continue;
+    const along = Math.abs(normal.y) > 0.5;
+    const frame = (inset: number, thickness: number, color: string, out: number) => createLocalBoxMesh(
+      along ? opening.widthMm + inset : thickness, along ? thickness : opening.widthMm + inset, opening.heightMm + inset, color,
+      new THREE.Vector3(opening.centre.x + normal.x * out, opening.centre.y + normal.y * out, opening.centre.z));
+    group.add(frame(60, 10, palette.trim, 5));
+    group.add(frame(0, 14, opening.kind === "supply" ? "#1e3a5f" : "#3f3f46", 8));
+  }
+  // The drain stub out of its face.
+  const drainNormal = packagedFaceNormal(model.drain.face);
+  if (drainNormal) {
+    const length = 110;
+    const r = model.drain.diameterMm / 2 + 4;
+    group.add(createLocalCylinderMesh(r, r, length, "#e2e8f0", new THREE.Vector3(model.drain.centre.x + drainNormal.x * length / 2, model.drain.centre.y + drainNormal.y * length / 2, model.drain.centre.z), {
+      rotation: Math.abs(drainNormal.x) > 0.5 ? new THREE.Euler(0, 0, Math.PI / 2) : undefined,
+    }));
   }
 }
 
@@ -2723,6 +2790,10 @@ export function buildHvacElementMesh(
           flangeThickness: port.flangeThickness,
         });
       });
+      break;
+    }
+    case "packaged-ac": {
+      addPackagedUnitBody(group, effectiveElement, palette);
       break;
     }
     case "outdoor-unit": {

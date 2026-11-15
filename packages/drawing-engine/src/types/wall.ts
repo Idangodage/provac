@@ -53,6 +53,8 @@ export type HvacElementType =
   | 'refrigerant-pipe-pair'
   | 'refrigerant-branch-kit'
   | 'outdoor-unit'
+  /** An air-cooled packaged or rooftop unit: self-contained, ducted supply and return, no refrigerant pipes. */
+  | 'packaged-ac'
   | 'filter'
   | 'remote-controller'
   | 'control-panel'
@@ -65,6 +67,7 @@ export type HvacMountType = 'ceiling' | 'floor' | 'wall';
 export type HvacElementCategory =
   | 'indoor-unit'
   | 'outdoor-unit'
+  | 'packaged-unit'
   | 'control'
   | 'accessory'
   | 'air-terminal';

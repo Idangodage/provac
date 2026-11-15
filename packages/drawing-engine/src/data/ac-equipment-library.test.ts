@@ -21,7 +21,7 @@ const REMOVED_PLACEHOLDER_IDS = [
 ];
 
 describe("AC equipment library — real MACO VRF models, and units drawn to a maker's dimension drawing", () => {
-  it("contains exactly the 7 GLB units, 2 units drawn to MHI drawings, 2 retained branch kits, 3 condensate terminations, 5 supply and 7 return air terminals", () => {
+  it("contains exactly the 7 GLB units, 2 units drawn to MHI drawings, 2 retained branch kits, 3 condensate terminations, 5 supply and 7 return air terminals, 12 packaged and rooftop units", () => {
     const ids = DEFAULT_AC_EQUIPMENT_LIBRARY.map((d) => d.id).sort();
     expect(ids).toEqual([
       "ac-branch-kit-dis-22-1g",
@@ -29,6 +29,18 @@ describe("AC equipment library — real MACO VRF models, and units drawn to a ma
       "condensate-external-discharge",
       "condensate-floor-gully",
       "condensate-stack-connection",
+      "packaged-50tjm-18",
+      "packaged-50tjm-24",
+      "packaged-50tjm-28",
+      "packaged-50tjm-34",
+      "packaged-intellipak-20",
+      "packaged-intellipak-30",
+      "packaged-intellipak-40",
+      "packaged-intellipak-50",
+      "packaged-uatq180cgxy1u",
+      "packaged-uatq210cgxy1u",
+      "packaged-uatq240cgxy1u",
+      "packaged-uatq300cgxy1u",
       "terminal-linear-2slot-1200-150",
       "terminal-return-eggcrate-595-250",
       "terminal-return-eggcrate-595-300",

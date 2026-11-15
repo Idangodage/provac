@@ -66,6 +66,8 @@ export interface PackagedUnitSpecification {
   /** Clear space kept round it: service and airflow (mm); null where the maker sets none. */
   clearancesMm: { front: number | null; back: number | null; left: number | null; right: number | null; top: number | null; basis: FigureBasis; note: string };
   supplyFan: string;
+  /** The condenser's fans on top: how many, their diameter, at which end of the casing (its coil's side). */
+  condenserFans: { count: number; diameterMm: number; end: 'back' | 'front'; basis: FigureBasis };
   compressors: string;
   refrigerant: string;
   power: string;
@@ -115,6 +117,8 @@ const TJM_COMMON = {
   power: '400 V / 3 ph / 50 Hz',
   sources: [CARRIER_50TJM],
   clearancesMm: TJM_CLEARANCES,
+  // Two 762 mm fans over the outdoor coil at the back (physical data p.8; drawings pp.9-10).
+  condenserFans: { count: 2, diameterMm: 762, end: 'back' as const, basis: 'published' as const },
 };
 /** The standard motor and drive's range, from the bold part of a fan table: [cfm, min in. wg, max in. wg]. */
 const fanPoints = (rows: Array<[number, number, number]>): PackagedFanPoint[] => rows.map(([flow, min, max]) => ({ airflowLs: cfm(flow), minPa: inWg(min), maxPa: inWg(max) }));
@@ -153,6 +157,7 @@ const DAIKIN_COMMON = {
   refrigerant: 'R-410A',
   power: '380-415 V / 3 ph / 50 Hz',
   sources: [DAIKIN_UATQ],
+  condenserFans: { count: 2, diameterMm: 762, end: 'back' as const, basis: 'planning' as const },
   clearancesMm: {
     front: 1200, back: 1200, left: 1200, right: 1200, top: 1500, basis: 'planning' as const,
     note: 'Not in the catalogue: practice values until Daikin\'s installation drawing is loaded.',
@@ -209,6 +214,8 @@ const IPAK_COMMON = {
     note: '6 ft service clearance round the air-handling section and 8 ft at the condenser end (figure 37); units side by side 150 % apart (p.28).',
   },
 };
+/** Condenser fans 2 or 4 × 30 in. at the condenser end (table 21; figure 37 shows them at the end opposite the return). */
+const ipakFans = (count: number) => ({ count, diameterMm: 30 * IN, end: 'front' as const, basis: 'published' as const });
 const ipakDrain = (casing: { width: number; depth: number }) => ({
   connection: '1 in. NPT-F, both sides', diameterMm: 25.4, face: 'right' as const,
   centre: { x: casing.width / 2, y: -casing.depth / 2 + ftIn(7, 0), z: 6 * IN }, basis: 'figure' as const,
@@ -276,28 +283,28 @@ export const PACKAGED_UNIT_SPECIFICATIONS: Readonly<Record<string, PackagedUnitS
     openings: planningFrontOpenings({ width: 2430, depth: 2210, height: 1950 }, cfm(9000)), drain: daikinDrain({ width: 2430, depth: 2210 }),
   },
   'IntelliPak-20': {
-    ...IPAK_COMMON, modelCode: 'IntelliPak-20', nominalTons: 20, coolingKw: Math.round(20 * 3.51685 * 10) / 10,
+    ...IPAK_COMMON, condenserFans: ipakFans(2), modelCode: 'IntelliPak-20', nominalTons: 20, coolingKw: Math.round(20 * 3.51685 * 10) / 10,
     airflow: { nominalLs: cfm(8000), minLs: cfm(4000), maxLs: cfm(9000), nominalBasis: 'planning' }, esp: { ratedPa: null, rangePa: [inWg(0.25), inWg(4.0)] },
     casingMm: IPAK_SMALL, weightKg: null, curb: ipakCurb(IPAK_SMALL, IPAK_CURB_SMALL),
     openings: intellipakOpenings(IPAK_SMALL, IPAK_CURB_SMALL, ftIn(2, 3 + 5 / 16)), drain: ipakDrain(IPAK_SMALL),
     compressors: 'Scroll, 1 circuit (100/82/40/23 %)',
   },
   'IntelliPak-30': {
-    ...IPAK_COMMON, modelCode: 'IntelliPak-30', nominalTons: 30, coolingKw: Math.round(30 * 3.51685 * 10) / 10,
+    ...IPAK_COMMON, condenserFans: ipakFans(2), modelCode: 'IntelliPak-30', nominalTons: 30, coolingKw: Math.round(30 * 3.51685 * 10) / 10,
     airflow: { nominalLs: cfm(12000), minLs: cfm(6000), maxLs: cfm(13500), nominalBasis: 'planning' }, esp: { ratedPa: null, rangePa: [inWg(0.25), inWg(4.0)] },
     casingMm: IPAK_SMALL, weightKg: { value: Math.round(6309 * 0.45359237), basis: 'planning' }, curb: ipakCurb(IPAK_SMALL, IPAK_CURB_SMALL),
     openings: intellipakOpenings(IPAK_SMALL, IPAK_CURB_SMALL, ftIn(2, 3 + 5 / 16)), drain: ipakDrain(IPAK_SMALL),
     compressors: 'Scroll, 1 circuit (100/79/61/39/21 %)',
   },
   'IntelliPak-40': {
-    ...IPAK_COMMON, modelCode: 'IntelliPak-40', nominalTons: 40, coolingKw: Math.round(40 * 3.51685 * 10) / 10,
+    ...IPAK_COMMON, condenserFans: ipakFans(4), modelCode: 'IntelliPak-40', nominalTons: 40, coolingKw: Math.round(40 * 3.51685 * 10) / 10,
     airflow: { nominalLs: cfm(16000), minLs: cfm(8000), maxLs: cfm(18000), nominalBasis: 'planning' }, esp: { ratedPa: null, rangePa: [inWg(0.25), inWg(4.0)] },
     casingMm: IPAK_LARGE, weightKg: { value: Math.round(10076 * 0.45359237), basis: 'planning' }, curb: ipakCurb(IPAK_LARGE, IPAK_CURB_LARGE),
     openings: intellipakOpenings(IPAK_LARGE, IPAK_CURB_LARGE, ftIn(2, 5 + 15 / 16)), drain: ipakDrain(IPAK_LARGE),
     compressors: 'Scroll, 2 circuits (100/74/48/24 %)',
   },
   'IntelliPak-50': {
-    ...IPAK_COMMON, modelCode: 'IntelliPak-50', nominalTons: 50, coolingKw: Math.round(50 * 3.51685 * 10) / 10,
+    ...IPAK_COMMON, condenserFans: ipakFans(4), modelCode: 'IntelliPak-50', nominalTons: 50, coolingKw: Math.round(50 * 3.51685 * 10) / 10,
     airflow: { nominalLs: cfm(20000), minLs: cfm(10000), maxLs: cfm(22500), nominalBasis: 'planning' }, esp: { ratedPa: null, rangePa: [inWg(0.25), inWg(4.0)] },
     casingMm: IPAK_LARGE, weightKg: { value: Math.round(10076 * 0.45359237), basis: 'planning' }, curb: ipakCurb(IPAK_LARGE, IPAK_CURB_LARGE),
     openings: intellipakOpenings(IPAK_LARGE, IPAK_CURB_LARGE, ftIn(2, 5 + 15 / 16)), drain: ipakDrain(IPAK_LARGE),

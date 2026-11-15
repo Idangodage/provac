@@ -75,6 +75,7 @@ import { HvacHeightField, HvacHeightPicture } from "./canvas/hvac/move/HvacHeigh
 import { HvacMoveSection } from "./canvas/hvac/move/HvacMoveSection";
 import { HvacRotateSection, HvacRotationField } from "./canvas/hvac/move/HvacRotateSection";
 import { isTurnableElement } from "./canvas/hvac/move/hvacMoveModel";
+import { PackagedUnitCard } from "./canvas/hvac/packaged/PackagedUnitCard";
 import { editablePipeMaterials, editablePipeNodes } from "./canvas/hvac/pipeEditModel";
 import { buildPipePropertyEdit, type PipePropertyEdit } from "./canvas/hvac/pipePropertyEdits";
 import {
@@ -1955,6 +1956,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
           {formatUnit(propertyUnit)}
         </span>
       </PropertyRow>
+      {selectedEquipment.type === "packaged-ac" ? <PackagedUnitCard element={selectedEquipment} /> : null}
       <PropertyRow label="Capacity">
         <SystemNumberInput value={capacityKw} quantity="capacity" system={unitSystem} digits={1} ariaLabel="Capacity"
           onCommit={(next) => { if (next !== null) updateProperties({ capacityKw: next }); }} />

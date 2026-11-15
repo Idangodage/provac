@@ -9,7 +9,7 @@ import type { ReactElement, SVGProps } from 'react';
 import type { AcEquipmentDefinition, AcEquipmentLibraryCategory } from '../../../data';
 
 export type EquipmentIconKind =
-  | 'cassette' | 'wall-unit' | 'ceiling-suspended' | 'ducted' | 'outdoor'
+  | 'cassette' | 'wall-unit' | 'ceiling-suspended' | 'ducted' | 'outdoor' | 'packaged'
   | 'branch-kit' | 'floor-gully' | 'stack' | 'wall-discharge' | 'drop'
   | 'diffuser-square' | 'diffuser-round' | 'diffuser-linear' | 'return-grille'
   | 'grille-louvred' | 'diffuser-perforated' | 'grille-filter'
@@ -17,6 +17,16 @@ export type EquipmentIconKind =
   | 'duct-supply' | 'duct-return' | 'pipe-pair' | 'pipe-gas' | 'pipe-liquid' | 'drain-pipe';
 
 const PATHS: Record<EquipmentIconKind, ReactElement> = {
+  // A packaged rooftop unit: its casing on a curb, two condenser fans on top, supply down and return up below it.
+  packaged: (
+    <>
+      <rect x="2.5" y="5" width="19" height="9.5" rx="1.2" />
+      <path d="M4 14.5v2.5h16v-2.5" />
+      <path d="M5 5V3.6h5.5V5M13.5 5V3.6H19V5" strokeWidth="1.1" />
+      <path d="M13.25 7.5v4.5M15.25 7.5v4.5M17.25 7.5v4.5M19.25 7.5v4.5" strokeWidth="1" />
+      <path d="M7 18v3.2M5.6 19.8 7 21.2l1.4-1.4M10.5 21.2V18M9.1 19.4l1.4-1.4 1.4 1.4" strokeWidth="1.1" />
+    </>
+  ),
   cassette: (
     <>
       <rect x="3" y="3" width="18" height="18" rx="2.5" />
@@ -227,6 +237,7 @@ export function equipmentIconKind(definition: Pick<AcEquipmentDefinition, 'type'
     case 'ceiling-suspended-ac': return 'ceiling-suspended';
     case 'ducted-ac': return 'ducted';
     case 'outdoor-unit': return 'outdoor';
+    case 'packaged-ac': return 'packaged';
     case 'refrigerant-branch-kit': return 'branch-kit';
     case 'condensate-gully':
       return definition.subtype === 'stack-connection' ? 'stack' : definition.subtype === 'external-discharge' ? 'wall-discharge' : 'floor-gully';
@@ -253,6 +264,7 @@ export function equipmentIconKind(definition: Pick<AcEquipmentDefinition, 'type'
 export const EQUIPMENT_CATEGORY_ICONS: Record<AcEquipmentLibraryCategory, EquipmentIconKind> = {
   'indoor-units': 'cassette',
   'outdoor-units': 'outdoor',
+  'packaged-units': 'packaged',
   controls: 'controller',
   accessories: 'branch-kit',
   drainage: 'drop',

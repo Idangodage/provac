@@ -40,6 +40,7 @@ import {
 import { resolveFieldPipeBendRadiusMm } from "./fieldPipeBends";
 import { isGiDuctElementType } from "./giDuctModel";
 import { hitTestModelBackedHvacElement } from "./hvacElementHitTesting";
+import { packagedFaceNormal, packagedUnitModel } from "./packaged/packagedUnitModel";
 import { buildPipePlanTubes, type PlanPipeTube } from "./pipePlanPresentation";
 import { liftPipePlanRouteTo3d, readPipeRouteNodes3d } from "./pipeRoute3d";
 import { getActivePipeRoutingSettings } from "./pipeRoutingSettings";
@@ -460,6 +461,14 @@ export class HvacPlanRenderer {
     }
 
     switch (element.type) {
+      case "packaged-ac":
+        return {
+          stroke: "#1D4ED8",
+          fill: "rgba(29,78,216,0.08)",
+          detail: "rgba(29,78,216,0.85)",
+          halo: "#1D4ED8",
+          hover: "#3B82F6",
+        };
       case "outdoor-unit":
         return {
           stroke: "#0F766E",
@@ -3952,6 +3961,56 @@ export class HvacPlanRenderer {
             );
           }
         });
+        break;
+      }
+      case "packaged-ac": {
+        // A packaged or rooftop unit (packaged/packagedUnitModel.ts): its condenser fans, the coil's louvres at its end,
+        // its supply and return (collars out of their face, or dashed in its base inside the curb's dashed outline).
+        const model = packagedUnitModel(element);
+        const plain = { selectable: false, evented: false } as const;
+        // (Lines in millimetres, so they read at drawing scale: the casing 30, details 18.)
+        const line = (mm: number) => Math.max(toPx(mm), 0.8);
+        const pushDetail = (object: fabric.FabricObject): void => {
+          this.annotate(object, element.id, "hvac-detail");
+          objects.push(object);
+        };
+        pushDetail(new fabric.Rect({ left: 0, top: 0, width: toPx(model.casing.width), height: toPx(model.casing.depth), originX: "center", originY: "center",
+          fill: "transparent", stroke: palette.stroke, strokeWidth: line(30), ...plain }));
+        if (model.curb) {
+          pushDetail(new fabric.Rect({ left: 0, top: toPx(model.curb.centreY), width: toPx(model.curb.widthMm), height: toPx(model.curb.lengthMm),
+            originX: "center", originY: "center", fill: "transparent", stroke: palette.detail, strokeWidth: line(18), strokeDashArray: [toPx(120), toPx(80)], ...plain }));
+        }
+        for (const fan of model.fans) {
+          pushDetail(new fabric.Circle({ left: toPx(fan.x), top: toPx(fan.y), radius: toPx(fan.diameterMm / 2), originX: "center", originY: "center",
+            fill: "transparent", stroke: palette.detail, strokeWidth: line(22), ...plain }));
+          pushDetail(new fabric.Circle({ left: toPx(fan.x), top: toPx(fan.y), radius: Math.max(1.2, toPx(fan.diameterMm * 0.09)), originX: "center", originY: "center",
+            fill: palette.detail, strokeWidth: 0, ...plain }));
+        }
+        const coilY = (model.coilEnd === "back" ? -1 : 1) * (model.casing.depth / 2 - 70);
+        const louvres = Math.max(4, Math.floor(model.casing.width / 160));
+        for (let index = 1; index <= louvres; index += 1) {
+          const x = -model.casing.width / 2 + (model.casing.width * index) / (louvres + 1);
+          pushDetail(new fabric.Line([toPx(x), toPx(coilY - 45), toPx(x), toPx(coilY + 45)], { stroke: palette.detail, strokeWidth: line(16), ...plain }));
+        }
+        for (const opening of model.openings) {
+          const normal = packagedFaceNormal(opening.face);
+          if (!normal) {
+            pushDetail(new fabric.Rect({ left: toPx(opening.centre.x), top: toPx(opening.centre.y), width: toPx(opening.widthMm), height: toPx(opening.heightMm),
+              originX: "center", originY: "center", fill: "transparent", stroke: palette.stroke, strokeWidth: line(20), strokeDashArray: [toPx(90), toPx(60)], ...plain }));
+          } else {
+            const along = Math.abs(normal.y) > 0.5;
+            const out = 120;
+            pushDetail(new fabric.Rect({ left: toPx(opening.centre.x + normal.x * out / 2), top: toPx(opening.centre.y + normal.y * out / 2),
+              width: toPx(along ? opening.widthMm : out), height: toPx(along ? out : opening.widthMm),
+              originX: "center", originY: "center", fill: palette.fill, stroke: palette.stroke, strokeWidth: line(20), ...plain }));
+          }
+          // (S or R, upright on the sheet, inside the casing by its opening.)
+          const at = normal ? { x: opening.centre.x - normal.x * 260, y: opening.centre.y - normal.y * 260 } : opening.centre;
+          pushDetail(new fabric.Text(opening.kind === "supply" ? "S" : "R", {
+            left: toPx(at.x), top: toPx(at.y), originX: "center", originY: "center", angle: -(options.rotationDeg ?? 0),
+            fontSize: Math.max(8, toPx(240)), fontWeight: "600", fontFamily: "Inter, Arial, sans-serif", fill: palette.detail, ...plain,
+          }));
+        }
         break;
       }
       case "outdoor-unit": {

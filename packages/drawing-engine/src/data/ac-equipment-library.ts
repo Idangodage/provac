@@ -22,18 +22,21 @@ import type {
   HvacMountType,
 } from "../types";
 
+import { availableStaticPa, PACKAGED_UNIT_SPECIFICATIONS } from "./packagedUnitSpecifications";
 import { UNIT_SPECIFICATIONS } from "./unitSpecifications";
 
 export type AcEquipmentLibraryCategory =
   | "indoor-units"
   | "outdoor-units"
+  | "packaged-units"
   | "controls"
   | "accessories"
   | "drainage"
   | "air-terminals"
   | "return-air-terminals";
 
-export type AcEquipmentPlacementMode = "room" | "wall" | "outdoor";
+/** `packaged`: on a flat roof where one covers the point (a down-flow unit on its curb), else on the ground outside. */
+export type AcEquipmentPlacementMode = "room" | "wall" | "outdoor" | "packaged";
 
 export interface AcEquipmentDefinition {
   id: string;
@@ -69,6 +72,7 @@ export const AC_EQUIPMENT_CATEGORY_LABELS: Record<
 > = {
   "indoor-units": "Indoor Units",
   "outdoor-units": "Outdoor Units",
+  "packaged-units": "Packaged & Rooftop Units",
   controls: "Controls",
   accessories: "Accessories",
   drainage: "Condensate Drainage",
@@ -114,6 +118,48 @@ function airTerminal(
     description: `${label} (${isReturn ? "return air, back to its unit's return collar" : "supply air, from its unit's supply collar"}) with a plenum box and a Ø${neckDiameterMm} side spigot for a flexible runout (SMACNA Fig. 2-15).${filterNote} Typical catalog size, flagged practice until the supplier's data replaces it.`,
     tags: ["air-terminal", isReturn ? "return" : "supply", kind, "ceiling", "duct", ...(spec.filter ? ["filter"] : [])],
     defaultProperties: { terminal: spec, source: "terminal-catalog-typical" },
+  };
+}
+
+/**
+ * A packaged or rooftop unit from its specification (data/packagedUnitSpecifications.ts): drawn to its casing, placed
+ * on a roof or the ground, and read by duct design as a ducted unit is: its design airflow at every fan speed (it runs
+ * at one) and the most external static its fan has there (the standard drive's, else the published range's).
+ */
+function packagedUnit(modelCode: string): AcEquipmentDefinition {
+  const spec = PACKAGED_UNIT_SPECIFICATIONS[modelCode]!;
+  const flowM3min = Math.round(spec.airflow.nominalLs * 0.06 * 10) / 10;
+  const staticPa = availableStaticPa(spec, spec.airflow.nominalLs)?.maxPa ?? spec.esp.rangePa?.[1] ?? null;
+  const kind = spec.configuration === "downflow" ? "rooftop, down-flow on a curb" : "packaged, side by side";
+  return {
+    id: `packaged-${modelCode.toLowerCase()}`,
+    name: `${spec.manufacturer} ${modelCode} — ${spec.nominalTons} TR ${kind}`,
+    category: "packaged-units",
+    equipmentCategory: "packaged-unit",
+    type: "packaged-ac",
+    subtype: "packaged-procedural",
+    modelLabel: `${spec.manufacturer} ${modelCode}`,
+    placementMode: "packaged",
+    mountType: "floor",
+    widthMm: spec.casingMm.width,
+    depthMm: spec.casingMm.depth,
+    heightMm: spec.casingMm.height,
+    elevationMm: 0,
+    supplyZoneRatio: 0.5,
+    description: `${spec.range}: ${spec.coolingKw} kW (${spec.nominalTons} TR), ${Math.round(spec.airflow.nominalLs)} L/s, ${spec.refrigerant}, ${spec.power}. Self-contained: ducted supply and return, a trapped drain, no refrigerant pipes.`,
+    tags: ["packaged", spec.configuration === "downflow" ? "rooftop" : "horizontal", spec.manufacturer.toLowerCase(), modelCode.toLowerCase(), "high-capacity"],
+    defaultProperties: {
+      source: "packaged-spec",
+      modelCode,
+      manufacturer: spec.manufacturer,
+      model: modelCode,
+      capacityKw: spec.coolingKw,
+      mountingType: "packaged",
+      packagedConfiguration: spec.configuration,
+      airflowM3min: { "p-hi": flowM3min, hi: flowM3min, me: flowM3min, lo: flowM3min },
+      ...(staticPa !== null ? { maxEspPa: Math.round(staticPa) } : {}),
+      airDataSource: spec.sources[0]!.id,
+    },
   };
 }
 
@@ -543,6 +589,9 @@ export const DEFAULT_AC_EQUIPMENT_LIBRARY: AcEquipmentDefinition[] = [
   airTerminal("terminal-return-square-595-250", "Square Return Diffuser 595 — Ø250", "square-4way", 250, { service: "return" }),
   airTerminal("terminal-return-linear-2slot-1200-200", "Linear Slot Return 2-slot 1200 — Ø200", "linear-slot", 200, { service: "return", slots: 2, lengthMm: 1200 }),
   airTerminal("terminal-return-filter-595-250", "Filter Return Grille 595 — Ø250 · G4", "return-egg-crate", 250, { service: "return", filter: "G4" }),
+
+  // --- Air-cooled packaged and rooftop units (data/packagedUnitSpecifications.ts) ---
+  ...Object.keys(PACKAGED_UNIT_SPECIFICATIONS).map(packagedUnit),
 ];
 
 
@@ -559,6 +608,7 @@ export function groupAcEquipmentByCategory(
     {
       "indoor-units": [],
       "outdoor-units": [],
+      "packaged-units": [],
       controls: [],
       accessories: [],
       drainage: [],

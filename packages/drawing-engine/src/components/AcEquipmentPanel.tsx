@@ -16,6 +16,7 @@ import {
   type AcEquipmentDefinition,
   type AcEquipmentLibraryCategory,
 } from '../data';
+import { availableStaticPa, packagedSpecificationFor } from '../data/packagedUnitSpecifications';
 import { unitSpecificationFor } from '../data/unitSpecifications';
 import { useSmartDrawingStore } from '../store';
 
@@ -44,6 +45,7 @@ const PLACEMENT_LABELS: Record<AcEquipmentDefinition['placementMode'], string> =
   wall: 'Wall',
   room: 'Room',
   outdoor: 'Outdoor',
+  packaged: 'Roof or ground',
 };
 
 const MOUNT_LABELS: Record<string, string> = {
@@ -150,6 +152,8 @@ function EquipmentHoverCard({ hover, placedCount, id }: { hover: HoverState; pla
   const units = useHvacUnits();
   const text = equipmentTileText(definition, units.system);
   const spec = unitSpecificationFor({ properties: definition.defaultProperties ?? {} });
+  const packaged = packagedSpecificationFor({ properties: definition.defaultProperties ?? {} });
+  const packagedStatic = packaged ? availableStaticPa(packaged, packaged.airflow.nominalLs) : null;
   const sizes = [definition.widthMm, definition.depthMm, definition.heightMm];
   return (
     <div ref={ref} id={id} role="tooltip" data-testid="equipment-hover-card" style={{ left, top, width: CARD_WIDTH }}
@@ -187,6 +191,20 @@ function EquipmentHoverCard({ hover, placedCount, id }: { hover: HoverState; pla
               <>
                 <dt className="text-slate-400">ESP</dt>
                 <dd className="text-slate-700">up to {units.fmt('pressure', spec.esp.maxPa)}</dd>
+              </>
+            ) : null}
+          </>
+        ) : null}
+        {packaged ? (
+          <>
+            <dt className="text-slate-400">Capacity</dt>
+            <dd className="text-slate-700">{units.fmt('capacity', packaged.coolingKw)} cooling ({packaged.nominalTons} TR)</dd>
+            <dt className="text-slate-400">Airflow</dt>
+            <dd className="text-slate-700">{units.fmt('airflow', packaged.airflow.nominalLs * 3.6)}{packaged.airflow.nominalBasis === 'planning' ? ' (planning)' : ''}</dd>
+            {packagedStatic ? (
+              <>
+                <dt className="text-slate-400">ESP</dt>
+                <dd className="text-slate-700">{units.num('pressure', packagedStatic.minPa)}–{units.fmt('pressure', packagedStatic.maxPa)}</dd>
               </>
             ) : null}
           </>

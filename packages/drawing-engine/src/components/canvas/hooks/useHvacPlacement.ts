@@ -6,6 +6,7 @@
 
 import { useCallback, useMemo } from 'react';
 
+import { resolveBuilding } from '../../../building/buildingModel';
 import type { AcEquipmentDefinition } from '../../../data';
 import { useSmartDrawingStore, type HvacElementCommand } from '../../../store';
 import type { HvacElement, Point2D, Room } from '../../../types';
@@ -15,6 +16,8 @@ import { farPlacementNote } from '../hvac/duct/airSystemController';
 import { useAirSystemUiStore } from '../hvac/duct/airSystemUiStore';
 import { airSystemTagOf, isAirSystemUnit, nextAirSystemTag } from '../hvac/duct/ductAirSystems';
 import { nextTerminalTag, readDuctTerminalSpec, terminalCeilingPlane } from '../hvac/duct/ductTerminals';
+import { packagedStandAt } from '../hvac/packaged/packagedPlacement';
+import { packagedUnitModel } from '../hvac/packaged/packagedUnitModel';
 import {
     buildRefrigerantBranchKitViewModel,
     isRefrigerantBranchKitType,
@@ -44,6 +47,8 @@ export interface HvacPlacementResult {
     widthMm: number;
     depthMm: number;
     heightMm: number;
+    /** Where the placement sets the element's level itself (a packaged unit on a roof): its base (mm). */
+    elevationMm?: number;
     placementProperties?: Record<string, unknown>;
 }
 
@@ -79,7 +84,7 @@ interface PlacementSpec {
     depthMm: number;
     heightMm: number;
     elevationMm: number;
-    placementMode: 'room' | 'wall' | 'outdoor';
+    placementMode: 'room' | 'wall' | 'outdoor' | 'packaged';
     rotationDeg: number;
     defaultProperties: Record<string, unknown>;
 }
@@ -284,12 +289,15 @@ function resolveBranchKitPlacementGeometry(source: PlacementSource): BranchKitPl
     };
 }
 
-function inferPlacementMode(source: PlacementSource): 'room' | 'wall' | 'outdoor' {
+function inferPlacementMode(source: PlacementSource): 'room' | 'wall' | 'outdoor' | 'packaged' {
     if ('placementMode' in source) {
         return source.placementMode;
     }
     if (source.type === 'outdoor-unit') {
         return 'outdoor';
+    }
+    if (source.type === 'packaged-ac') {
+        return 'packaged';
     }
     if (source.mountType === 'wall') {
         return 'wall';
@@ -508,6 +516,27 @@ export function useHvacPlacement(options: UseHvacPlacementOptions) {
             });
         }
 
+        if (spec.placementMode === 'packaged') {
+            // On a flat roof where one covers it (a down-flow unit on its curb), else on the ground outside.
+            const state = useSmartDrawingStore.getState();
+            const building = resolveBuilding(state.buildingParts, state.walls, state.rooms);
+            const halfW = spec.widthMm / 2;
+            const halfD = spec.depthMm / 2;
+            const footprint = [{ x: -halfW, y: -halfD }, { x: halfW, y: -halfD }, { x: halfW, y: halfD }, { x: -halfW, y: halfD }]
+                .map((corner) => addPoints(point, rotatePoint(corner, spec.rotationDeg)));
+            const model = packagedUnitModel({ width: spec.widthMm, depth: spec.depthMm, height: spec.heightMm, properties: spec.defaultProperties });
+            const stand = packagedStandAt(building, footprint, {
+                downflow: model.configuration === 'downflow', curbHeightMm: model.curb?.heightMm ?? 0, insideRoom: Boolean(findRoomAtPoint(point)),
+            });
+            return defaultResult(point, {
+                valid: stand.invalidReason === null,
+                roomId: null,
+                invalidReason: stand.invalidReason,
+                elevationMm: stand.elevationMm,
+                placementProperties: { packagedStand: stand.kind, ...(stand.partId ? { packagedRoofPartId: stand.partId } : {}) },
+            });
+        }
+
         if (spec.placementMode === 'outdoor') {
             const room = findRoomAtPoint(point);
             return defaultResult(point, {
@@ -617,7 +646,7 @@ export function useHvacPlacement(options: UseHvacPlacementOptions) {
             // An air terminal's face sits in the ceiling plane the ceiling units already use.
             elevation: isAirTerminal
                 ? terminalCeilingPlane(hvacElements)
-                : resolvePlacementSpec(pendingPlacementEquipmentDefinition, placementRotationDeg).elevationMm,
+                : placement.elevationMm ?? resolvePlacementSpec(pendingPlacementEquipmentDefinition, placementRotationDeg).elevationMm,
             mountType: pendingPlacementEquipmentDefinition.mountType,
             label: terminalSpec ? nextTerminalTag(hvacElements, terminalSpec) : pendingPlacementEquipmentDefinition.name,
             roomId: placement.roomId ?? undefined,

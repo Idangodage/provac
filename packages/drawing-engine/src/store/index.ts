@@ -534,6 +534,8 @@ function inferHvacElementCategory(type: HvacElement['type']): HvacElement['categ
   switch (type) {
     case 'outdoor-unit':
       return 'outdoor-unit';
+    case 'packaged-ac':
+      return 'packaged-unit';
     case 'remote-controller':
     case 'control-panel':
       return 'control';
