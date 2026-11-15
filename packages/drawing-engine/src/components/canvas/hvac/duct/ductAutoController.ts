@@ -473,6 +473,12 @@ export function applyAutoDuctPreview(): string {
     return message;
   }
   if (!result.runs.length) return 'The preview has no ducts to add.';
+  // A design with an error (a duct through another, through equipment or a pipe, a fitting that cannot be made) is
+  // shown for study, never applied.
+  const chosen = result.designs[result.selected];
+  if (chosen && chosen.errors > 0) {
+    return `This design has ${chosen.errors} problem${chosen.errors === 1 ? '' : 's'} listed with it: it is for study only. Choose a design without them, or change the drawing and generate it again.`;
+  }
   cancelPreviewResize();
   const ids = result.runs.map((run) => run.id);
   const turned = result.terminalUpdates ?? [];

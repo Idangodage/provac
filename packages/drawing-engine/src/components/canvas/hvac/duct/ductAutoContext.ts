@@ -78,6 +78,41 @@ export function boxToLocal(frame: Frame, corners: readonly Point2D[], padMm: num
   };
 }
 
+/**
+ * Obstacles merged where one carries on another along a line: the same element, the same level band and the same
+ * extent across, touching or overlapping along. A run's straights become one box, so the router's grid gets one
+ * stretch where the plan has many pieces; its bends and take-offs keep their own.
+ */
+export function mergeRouteObstacles<T extends OrthogonalRouteObstacle & { zMin: number; zMax: number }>(obstacles: readonly T[]): T[] {
+  let list = obstacles.map((obstacle) => ({ ...obstacle }));
+  const key = (value: number) => Math.round(value * 2);
+  for (const along of ['x', 'y'] as const) {
+    const lo = along === 'x' ? 'minX' : 'minY';
+    const hi = along === 'x' ? 'maxX' : 'maxY';
+    const acrossLo = along === 'x' ? 'minY' : 'minX';
+    const acrossHi = along === 'x' ? 'maxY' : 'maxX';
+    const groups = new Map<string, T[]>();
+    for (const obstacle of list) {
+      const group = `${obstacle.id ?? ''}|${key(obstacle[acrossLo])}|${key(obstacle[acrossHi])}|${key(obstacle.zMin)}|${key(obstacle.zMax)}`;
+      const members = groups.get(group);
+      if (members) members.push(obstacle);
+      else groups.set(group, [obstacle]);
+    }
+    const next: T[] = [];
+    for (const members of groups.values()) {
+      members.sort((a, b) => a[lo] - b[lo]);
+      let current = members[0]!;
+      for (const member of members.slice(1)) {
+        if (member[lo] <= current[hi] + 0.5) current = { ...current, [hi]: Math.max(current[hi], member[hi]) };
+        else { next.push(current); current = member; }
+      }
+      next.push(current);
+    }
+    list = next;
+  }
+  return list;
+}
+
 export function footprintCorners(element: Pick<HvacElement, 'position' | 'width' | 'depth' | 'rotation'>): Point2D[] {
   const centre = { x: element.position.x + element.width / 2, y: element.position.y + element.depth / 2 };
   const angle = ((element.rotation ?? 0) * Math.PI) / 180;

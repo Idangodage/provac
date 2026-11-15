@@ -55,6 +55,8 @@ export interface VrfValidationIssue {
   level: ValidationLevel;
   code: string;
   entityId?: string;
+  /** Where on the element it is (model mm), when it is at a point: a clash. Its sign then stands there. */
+  point?: { x: number; y: number; z?: number };
   message: string;
   suggestedFix?: string;
   fix?: VrfValidationFix;

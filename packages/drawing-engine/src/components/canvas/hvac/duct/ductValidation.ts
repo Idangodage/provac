@@ -80,9 +80,22 @@ export function validateDuctRuns(
         level: 'error',
         code: 'DU_CLASH',
         entityId: clash.ductId,
+        point: { x: clash.point.x, y: clash.point.y, z: clash.point.z },
         message: `${subject}: ${clash.mark} crosses ${clash.otherMark ?? 'another piece'} of the same run at (${Math.round(clash.point.x)}, ${Math.round(clash.point.y)}, z ${Math.round(clash.point.z)}).`,
         suggestedFix: 'Re-route the run so it does not double back over itself, or change the level of one stretch.',
       });
+      continue;
+    }
+    const at = `(${Math.round(clash.point.x)}, ${Math.round(clash.point.y)}, z ${Math.round(clash.point.z)})`;
+    const point = { x: clash.point.x, y: clash.point.y, z: clash.point.z };
+    if (clash.kind === 'duct') {
+      // A duct through a duct: both runs flagged, each at the point, each saying which piece of the other.
+      const otherLabel = other?.label || 'Duct run';
+      const fix = 'Take the smaller duct under (or over) the other with a crossover, or route it round; ducts never pass through each other.';
+      issues.push({ id: `DU_CLASH:${clash.ductId}:${clash.otherId}`, level: 'error', code: 'DU_CLASH', entityId: clash.ductId, point,
+        message: `${subject}: ${clash.mark} runs through ${clash.otherMark ? `${clash.otherMark} of ` : ''}the duct run ${otherLabel} at ${at}.`, suggestedFix: fix });
+      issues.push({ id: `DU_CLASH:${clash.otherId}:${clash.ductId}`, level: 'error', code: 'DU_CLASH', entityId: clash.otherId, point,
+        message: `${otherLabel}: ${clash.otherMark ?? 'a piece'} has the duct run ${subject} through it (${clash.mark}) at ${at}.`, suggestedFix: fix });
       continue;
     }
     issues.push({
@@ -90,10 +103,11 @@ export function validateDuctRuns(
       level: 'error',
       code: 'DU_CLASH',
       entityId: clash.ductId,
-      message: `${subject}: ${clash.mark} clashes with the ${otherName} at (${Math.round(clash.point.x)}, ${Math.round(clash.point.y)}, z ${Math.round(clash.point.z)}).`,
+      point,
+      message: `${subject}: ${clash.mark} clashes with the ${otherName} at ${at}.`,
       suggestedFix: clash.kind === 'pipe' ? 'Re-route the pipe over or under the duct, or change the duct level.'
         : clash.kind === 'equipment' ? 'Route the duct clear of the equipment casing and preserve access to its connections.'
-        : clash.kind === 'terminal' ? 'Move the terminal or re-route the run round its box.' : 'Change one run\'s level or route.',
+        : 'Move the terminal or re-route the run round its box.',
     });
   }
   // A terminal whose air goes away from it and comes back: on the run where it turns away, the fix the unit's ducts

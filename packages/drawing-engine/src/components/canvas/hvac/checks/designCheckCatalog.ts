@@ -114,7 +114,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   DU_AUTO_WHY: D('Why a terminal was not reached'),
   DU_AUTO_WINDING: D('Long winding duct'),
   DU_BRANCH_DIRECTION: D('Branch leaves at an angle'),
-  DU_CLASH: D('Duct crosses equipment'),
+  DU_CLASH: D('Duct clash (through a duct, a pipe, a terminal or equipment)'),
   DU_CROSS_BREAK: D('Cross-break the wide sides'),
   DU_DOUBLE_BACK: D('Duct doubles back'),
   DU_ELBOW_RADIUS: D('Elbow tighter than SMACNA allows'),

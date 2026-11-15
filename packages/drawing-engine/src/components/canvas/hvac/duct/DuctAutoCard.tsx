@@ -299,6 +299,8 @@ export function DuctAutoCard() {
   const airflowError = airflowEntry.valid ? null : airflowEntry.message;
   const airflowOverride = airflowEntry.valid ? airflowEntry.value : null;
   const current = result?.unitId === unit.id && isAutoDuctPreviewCurrent(preview, hvacElements, ductSettings, walls, rooms) ? result : null;
+  // (The design shown: its errors keep it from being applied.)
+  const flawed = current?.designs[current.selected]?.errors ?? 0;
   // ---- Sizing ----
   const method: SizingMethod = ductSettings.autoSizingMethod;
   const defaultAirflow = basisAirflowM3h(unit, { airflowM3h: null, fanSpeed }).airflowM3h;
@@ -486,7 +488,8 @@ export function DuctAutoCard() {
           </button>
         )}
         {current && current.runs.length ? (
-          <button type="button" disabled={Boolean(running) || resizing || inputsChanged || Boolean(airflowError)}
+          <button type="button" disabled={Boolean(running) || resizing || inputsChanged || Boolean(airflowError) || flawed > 0}
+            title={flawed > 0 ? 'This design has problems: for study only' : undefined}
             onClick={() => { if (validFields()) applyAutoDuctPreview(); }}
             className="rounded-md bg-emerald-700 px-2 py-1 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-40">
             Apply ducts
@@ -502,6 +505,11 @@ export function DuctAutoCard() {
       {resizing && current ? <p className="text-[10px] text-sky-700" role="status">Updating duct sizes and design costs…</p> : null}
       {inputsChanged && !resizing ? <p className="text-[10px] text-amber-700" role="status">Inputs changed. Regenerate ducts to review and apply a matching design.</p> : null}
       {stale ? <p className="text-[10px] text-amber-700" role="status">The drawing or duct settings changed since the preview. Regenerate ducts.</p> : null}
+      {current && flawed > 0 && !stale ? (
+        <p className="text-[10px] text-amber-700" role="status" data-testid="duct-auto-flawed">
+          This design has {flawed} problem{flawed === 1 ? '' : 's'} (listed below): it is for study only and cannot be applied. Choose a design without them, or change the drawing and generate again.
+        </p>
+      ) : null}
       {message && !current ? <p className="text-[10px] text-slate-600" role="status">{message}</p> : null}
       {occupied && !current && !busy && !rebuild ? <AppliedSizingSummary unit={unit} /> : null}
       {current ? <ShapeNote result={current} /> : null}

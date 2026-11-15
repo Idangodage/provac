@@ -20,18 +20,28 @@ const DUCT_TITLES: Record<string, string> = {
   DU_FLEX_LENGTH: 'Flexible connection too long',
   DU_TAP_CLASH: 'Insufficient take-off spacing',
   DU_LEG_TOO_SHORT: 'Insufficient fitting length',
-  DU_CLASH: 'Equipment clearance conflict',
+  DU_CLASH: 'Duct clash',
   DU_AUTO_ESP: 'Fan pressure limit exceeded',
   DU_AUTO_VOID: 'Insufficient ceiling space',
   DU_AUTO_WALL: 'Wall opening needs coordination',
   DU_AUTO_NO_DATA: 'Equipment data required',
 };
 
+/** A clash's title by what it crosses, as duct/ductVolumes.ts clashMessage words it. */
+export function ductClashTitle(message: string): string {
+  if (/of its own run/.test(message)) return 'Duct crosses itself';
+  if (/another duct|the duct run/.test(message)) return 'Duct crosses duct';
+  if (/air terminal/.test(message)) return 'Duct crosses an air terminal';
+  if (/equipment/.test(message)) return 'Duct crosses equipment';
+  if (/clashes with an? /.test(message)) return 'Duct crosses a pipe';
+  return 'Duct clash';
+}
+
 export function ductUnitReview(unit: AutoRouteDuctUnit) {
   const diagnostics = unit.diagnostics ?? [];
   const errors = diagnostics.filter(issue => issue.severity === 'error');
   const details: RouteReviewIssue[] = errors.map((issue, index) => ({
-    key: `${unit.unitId}:${issue.code}:${index}`, title: DUCT_TITLES[issue.code] ?? 'Duct layout constraint',
+    key: `${unit.unitId}:${issue.code}:${index}`, title: issue.code === 'DU_CLASH' ? ductClashTitle(issue.message) : DUCT_TITLES[issue.code] ?? 'Duct layout constraint',
     message: issue.message, elementIds: [unit.unitId],
   }));
   // Older previews still carry plain notes. Keep all actionable evidence, but

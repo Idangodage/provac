@@ -99,8 +99,10 @@ describe('duct design checks', () => {
       points: [{ x: supply.lip.x + 2000, y: crossY }], legSizes: [{ widthMm: 400, heightMm: 200 }],
     }, 'other'), label: 'Other' };
     const report = validateDuctRuns([unit, duct, other], settings);
+    // (Both runs flagged, each naming the other's piece: 15 November 2026.)
     expect(report.issues.filter((issue) => issue.code === 'DU_CLASH').map((issue) => issue.message)).toEqual([
-      expect.stringMatching(/clashes with the duct run Other/),
+      expect.stringMatching(/runs through S-\d+ of the duct run Other/),
+      expect.stringMatching(/^Other: S-\d+ has the duct run .* through it/),
     ]);
     const plan = getDuctRunPlan(duct, [unit, duct], settings)!;
     const otherPlan = getDuctRunPlan(other, [other], settings)!;
@@ -126,7 +128,8 @@ describe('duct design checks', () => {
     expect(validateDuctRuns([unit, duct, straight], settings).issues.filter(issue => issue.code === 'DU_CLASH')).toEqual([]);
     const loop = buildDuctRunDraftElement({ origin, points: [{ x: start.x + 2000, y: start.y },
       { x: start.x + 2000, y: start.y - 1500 }, { x: start.x - 2000, y: start.y - 1500 }], legSizes: [roundLeg(150)] }, 'branch');
-    expect(validateDuctRuns([unit, duct, loop], settings).issues.filter(issue => issue.code === 'DU_CLASH')).toHaveLength(1);
+    // (The loop and its parent both flagged, at the point.)
+    expect(validateDuctRuns([unit, duct, loop], settings).issues.filter(issue => issue.code === 'DU_CLASH').map((issue) => issue.entityId).sort()).toEqual(['branch', 'duct']);
   });
 
   it('does not exempt a served terminal plenum from a run looping through its body', () => {

@@ -206,7 +206,8 @@ describe('turnRedesignCommand: the optimiser\'s design for the turned collar', (
     // Turned 45°, the re-route also runs back over itself: a clash of its own.
     expect(findDuctClashes(at45, settings, []).filter((clash) => target45.runIds.includes(clash.ductId)).map((clash) => clash.kind)).toContain('self');
     expect(r45.appraisal.errors).toEqual([]);
-    expect(r45.choice).toEqual({ take: 'design', why: 'the turn\'s re-route would break 2 clashes' });
+    // (3 since the bends' outsides are solid: the re-route's heel runs into something too. 15 November 2026.)
+    expect(r45.choice).toEqual({ take: 'design', why: 'the turn\'s re-route would break 3 clashes' });
     const at90 = turned(designed, ['fdum'], 90);
     const r90 = redesign(at90, turnRedesignTargets(designed, at90, new Set(['fdum']), new Set(), settings).targets[0]!);
     expect(r90.reroute.errors).toEqual([]);

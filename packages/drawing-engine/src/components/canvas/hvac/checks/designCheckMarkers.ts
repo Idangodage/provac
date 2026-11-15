@@ -18,6 +18,8 @@ export type MarkerLevel = Exclude<ValidationLevel, 'information'>;
 export const LEVEL_RANK: Readonly<Record<ValidationLevel, number>> = { error: 0, warning: 1, advisory: 2, information: 3 };
 
 export interface CheckMarker {
+  /** The element's id, and the point for checks found at one (two clashes on a run are two signs). */
+  key: string;
   element: HvacElement;
   /** Its checks, most severe first. */
   issues: VrfValidationIssue[];
@@ -130,18 +132,20 @@ export function checkMarkers(
   resolve: (issue: VrfValidationIssue) => HvacElement | null,
   options: { showNotes: boolean },
 ): CheckMarker[] {
-  const byElement = new Map<string, { element: HvacElement; issues: VrfValidationIssue[] }>();
+  const byElement = new Map<string, { element: HvacElement; issues: VrfValidationIssue[]; point: Point2D | null }>();
   for (const issue of issues) {
     if (issue.level === 'information' || (issue.level === 'advisory' && !options.showNotes) || isProjectWideCheck(issue.code)) continue;
     const element = resolve(issue);
     if (!element) continue;
-    const entry = byElement.get(element.id);
+    // (A check found at a point, a clash, has its own sign there.)
+    const key = issue.point ? `${element.id}@${Math.round(issue.point.x)},${Math.round(issue.point.y)}` : element.id;
+    const entry = byElement.get(key);
     if (entry) entry.issues.push(issue);
-    else byElement.set(element.id, { element, issues: [issue] });
+    else byElement.set(key, { element, issues: [issue], point: issue.point ? { x: issue.point.x, y: issue.point.y } : null });
   }
-  return [...byElement.values()].map(({ element, issues: own }) => {
+  return [...byElement.entries()].map(([key, { element, issues: own, point }]) => {
     const sorted = [...own].sort((left, right) => LEVEL_RANK[left.level] - LEVEL_RANK[right.level]);
-    return { element, issues: sorted, level: sorted[0]!.level as MarkerLevel, anchor: elementAnchor(element) };
+    return { key, element, issues: sorted, level: sorted[0]!.level as MarkerLevel, anchor: point ?? elementAnchor(element) };
   });
 }
 
@@ -151,7 +155,7 @@ export function checkMarkers(
  */
 export function clusterMarkers(markers: readonly ScreenMarker[], radiusPx = 26): MarkerCluster[] {
   const order = [...markers].sort((left, right) => LEVEL_RANK[left.level] - LEVEL_RANK[right.level]
-    || right.issues.length - left.issues.length || left.element.id.localeCompare(right.element.id));
+    || right.issues.length - left.issues.length || left.key.localeCompare(right.key));
   const clusters: MarkerCluster[] = [];
   for (const marker of order) {
     const home = clusters.find((cluster) => Math.hypot(cluster.x - marker.x, cluster.y - marker.y) < radiusPx);
@@ -159,7 +163,7 @@ export function clusterMarkers(markers: readonly ScreenMarker[], radiusPx = 26):
       home.members.push(marker);
       home.issueCount += marker.issues.length;
     } else {
-      clusters.push({ key: marker.element.id, x: marker.x, y: marker.y, members: [marker], level: marker.level, issueCount: marker.issues.length });
+      clusters.push({ key: marker.key, x: marker.x, y: marker.y, members: [marker], level: marker.level, issueCount: marker.issues.length });
     }
   }
   return clusters;

@@ -7,6 +7,12 @@
  * segment-to-box distance below the tube radius; duct to duct is a
  * separating-axis overlap. Body interference only (not flanges or hangers).
  * Air terminals add their plenum box above the ceiling face.
+ *
+ * The boxes reach the whole body: where two meet at a bend, each reaches past
+ * the joint so their outer faces meet (a square vaned elbow's heel, a radius
+ * elbow's outside between its samples, a drop's elbows in their vertical
+ * plane); an end cap has its face. The router keeps clear of these solids
+ * (ductRouteVolumes), not of boxes round centreline legs.
  */
 import type { HvacElement, Point2D } from '../../../../types';
 import { activeKeepOutBoxes } from '../buildingRoutingState';
@@ -43,6 +49,9 @@ const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
 const cross = (a: Vec3, b: Vec3): Vec3 => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
 const norm = (a: Vec3) => Math.hypot(a.x, a.y, a.z);
 
+/** An end cap's face past the run's last joint (its panel and flange frame, mm). */
+const END_CAP_FACE_MM = 10;
+
 function box(elementId: string, mark: string, a: Vec3, b: Vec3, halfWidth: number, halfHeight: number, across?: Point2D): DuctBox | null {
   const along = sub(b, a);
   const length = norm(along);
@@ -68,6 +77,38 @@ function box(elementId: string, mark: string, a: Vec3, b: Vec3, halfWidth: numbe
 }
 
 /**
+ * Boxes along a bent centreline, each reaching past its joints by the half-size in the plane of the bend times the
+ * tangent of half the turn (at most the half-size, a right angle): two boxes meeting at an angle then meet at their
+ * outer faces too, and nothing of the body's outside is left open.
+ */
+function bentBoxes(elementId: string, mark: string, points: readonly Vec3[], halfWidth: number, halfHeight: number, across?: Point2D): DuctBox[] {
+  const reach = (index: number): number => {
+    if (index <= 0 || index >= points.length - 1) return 0;
+    const a = sub(points[index]!, points[index - 1]!);
+    const b = sub(points[index + 1]!, points[index]!);
+    const la = norm(a);
+    const lb = norm(b);
+    if (la < 1 || lb < 1) return 0;
+    const cos = Math.max(-1, Math.min(1, dot(a, b) / (la * lb)));
+    if (cos > 1 - 1e-9) return 0;
+    // (Level bends turn in plan, across the width; any other in a vertical plane, across the height.)
+    const half = Math.abs(a.z) < 1e-6 && Math.abs(b.z) < 1e-6 ? halfWidth : halfHeight;
+    return Math.min(half, half * Math.tan(Math.acos(cos) / 2));
+  };
+  const out: DuctBox[] = [];
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1]!;
+    const b = points[index]!;
+    const length = norm(sub(b, a));
+    if (length < 1) continue;
+    const t = scale(sub(b, a), 1 / length);
+    const next = box(elementId, mark, sub(a, scale(t, reach(index - 1))), add(b, scale(t, reach(index))), halfWidth, halfHeight, across);
+    if (next) out.push(next);
+  }
+  return out;
+}
+
+/**
  * A split fitting's body: where its legs part on the main, and each leg to its
  * outlet (a bullhead's outlets are faces of its body). An outlet's branch meets
  * it there, which is no clash (splitContact).
@@ -85,16 +126,15 @@ function splitBoxes(elementId: string, piece: DuctPiece, insulationMm: number): 
     const next = box(elementId, piece.mark, at(a), at(b), widthMm / 2 + skin, halfHeight + skin);
     if (next) boxes.push(next);
   };
+  // (A bent leg's two boxes meet at its outer corner too.)
+  const bent = (points: Point2D[], widthMm: number) => boxes.push(...bentBoxes(elementId, piece.mark, points.map(at), widthMm / 2 + skin, halfHeight + skin));
   const reach = split.style === 'bullhead' ? split.depthMm : split.neckMm;
   body(split.origin, { x: split.origin.x + split.direction.x * reach, y: split.origin.y + split.direction.y * reach }, widthOf(main));
   for (const branch of split.branches) {
     if (branch.elbow && branch.taper) {
-      const wider = Math.max(widthOf(branch.leg), widthOf(branch.section));
-      body(branch.elbow.startPoint, branch.elbow.corner, wider);
-      body(branch.elbow.corner, branch.outlet.point, wider);
+      bent([branch.elbow.startPoint, branch.elbow.corner, branch.outlet.point], Math.max(widthOf(branch.leg), widthOf(branch.section)));
     } else if (branch.elbow) {
-      body(branch.elbow.startPoint, branch.elbow.corner, widthOf(branch.leg));
-      body(branch.elbow.corner, branch.elbow.endPoint, widthOf(branch.leg));
+      bent([branch.elbow.startPoint, branch.elbow.corner, branch.elbow.endPoint], widthOf(branch.leg));
     } else if (split.style === 'wye') {
       body(split.origin, branch.outlet.point, Math.max(widthOf(main), widthOf(branch.section)));
     }
@@ -155,7 +195,10 @@ function pieceCentreline(piece: DuctPiece): { points: Vec3[]; across?: Point2D }
     return { points: plan.map((point) => at(point, piece.centreZ)) };
   }
   if (piece.kind === 'offset' && piece.offset) return { points: piece.offset.centreline.map((point) => at(point, piece.centreZ)) };
-  if (piece.kind === 'end-cap' || piece.kind === 'split') return null;
+  if (piece.kind === 'end-cap') {
+    return { points: [at(piece.end, piece.centreZ), at({ x: piece.end.x + piece.direction.x * END_CAP_FACE_MM, y: piece.end.y + piece.direction.y * END_CAP_FACE_MM }, piece.centreZ)] };
+  }
+  if (piece.kind === 'split') return null;
   // A flat-bottom transition: the bigger section, centred on the bigger end.
   const z = piece.kind === 'transition' && !piece.vertical ? piece.bottomZ + Math.max(piece.heightMm, piece.endHeightMm) / 2 : piece.centreZ;
   return { points: [at(piece.start, z), at(piece.end, z)] };
@@ -186,13 +229,54 @@ export function ductBoxesOf(plan: DuctFabricationPlan): DuctBox[] {
     const skin = piece.kind === 'flex' ? (piece.flex?.jacketMm ?? 0) : t + plan.insulationMm;
     const halfWidth = width / 2 + skin;
     const halfHeight = height / 2 + skin;
-    for (let index = 1; index < line.points.length; index += 1) {
-      const next = box(plan.elementId, piece.mark, line.points[index - 1]!, line.points[index]!, halfWidth, halfHeight, line.across);
-      if (next) boxes.push(next);
-    }
+    boxes.push(...bentBoxes(plan.elementId, piece.mark, line.points, halfWidth, halfHeight, line.across));
   }
   BOX_CACHE.set(plan, boxes);
   return boxes;
+}
+
+/** An existing duct as the router sees it: a solid's outline in plan (its corners) and its level band. */
+export interface DuctRouteVolume {
+  id: string;
+  corners: Point2D[];
+  /** Grown this much all round in plan (a run with no plan: half its width round its legs). */
+  padMm: number;
+  zMin: number;
+  zMax: number;
+}
+
+/** A box's eight corners in plan. */
+function planCorners(body: DuctBox): Point2D[] {
+  const out: Point2D[] = [];
+  for (const t of [-1, 1]) for (const n of [-1, 1]) for (const u of [-1, 1]) {
+    out.push({
+      x: body.centre.x + body.axisT.x * t * body.halfLength + body.axisN.x * n * body.halfWidth + body.axisU.x * u * body.halfHeight,
+      y: body.centre.y + body.axisT.y * t * body.halfLength + body.axisN.y * n * body.halfWidth + body.axisU.y * u * body.halfHeight,
+    });
+  }
+  return out;
+}
+
+/**
+ * Another duct as the router keeps clear of it: its fabrication solids (ductBoxesOf of its plan: its elbows' sweep,
+ * take-offs, splits, runouts, transitions, end cap), sheet and insulation included. A run with no plan (an old
+ * straight stub) as boxes round its legs, as before.
+ */
+export function ductRouteVolumes(element: HvacElement, scene: readonly HvacElement[], settings: DuctDesignSettings): DuctRouteVolume[] {
+  const plan = getDuctRunPlan(element, scene, settings);
+  if (plan && !plan.spec.legacy) {
+    return ductBoxesOf(plan).map((body) => ({ id: element.id, corners: planCorners(body), padMm: 0, zMin: body.bounds.minZ, zMax: body.bounds.maxZ }));
+  }
+  const spec = readDuctRunSpec(element);
+  if (!spec || spec.legacy) return [];
+  return spec.legs.map((leg, index) => {
+    const a = spec.path[index]!;
+    const b = spec.path[index + 1]!;
+    return {
+      id: element.id, corners: [{ x: a.x, y: a.y }, { x: b.x, y: b.y }], padMm: (leg.diameterMm ?? leg.widthMm) / 2 + spec.insulationThicknessMm,
+      zMin: Math.min(a.z, b.z), zMax: Math.max(a.z, b.z) + (leg.diameterMm ?? leg.heightMm),
+    };
+  });
 }
 
 /** An air terminal's plenum box, above its face (the face sits in the ceiling). */
@@ -381,7 +465,20 @@ export interface DuctClash {
 /** A clash in a sentence, as Auto duct and the sizing report it ("S-004 crosses R-01 of its own run."). */
 export function clashMessage(clash: DuctClash): string {
   if (clash.kind === 'self') return `${clash.mark} crosses ${clash.otherMark ?? 'another piece'} of its own run.`;
-  return `${clash.mark} clashes with ${clash.kind === 'pipe' ? `a ${clash.service ?? 'pipe'}` : clash.kind === 'terminal' ? 'an air terminal' : clash.kind === 'equipment' ? 'an equipment casing' : 'another duct'}.`;
+  if (clash.kind === 'duct') return `${clash.mark} runs through ${clash.otherMark ? `${clash.otherMark} of ` : ''}another duct.`;
+  return `${clash.mark} clashes with ${clash.kind === 'pipe' ? `a ${clash.service ?? 'pipe'}` : clash.kind === 'terminal' ? 'an air terminal' : 'an equipment casing'}.`;
+}
+
+/** What a clash crosses, as a check's title says it. */
+export function clashTitle(kind: DuctClash['kind'] | null | undefined): string {
+  switch (kind) {
+    case 'duct': return 'Duct crosses duct';
+    case 'self': return 'Duct crosses itself';
+    case 'pipe': return 'Duct crosses a pipe';
+    case 'terminal': return 'Duct crosses an air terminal';
+    case 'equipment': return 'Duct crosses equipment';
+    default: return 'Duct clash';
+  }
 }
 
 /**
@@ -516,7 +613,7 @@ export function findDuctClashes(
           if (attachmentContact(plansByRun.get(a.id)!, boxA, b.id) || attachmentContact(plansByRun.get(b.id)!, boxB, a.id)) continue;
           if (splitContact(plansByRun.get(a.id)!, boxA, plansByRun.get(b.id)!, boxB) || splitContact(plansByRun.get(b.id)!, boxB, plansByRun.get(a.id)!, boxA)) continue;
           if (boxesOverlap(boxA, boxB)) {
-            clashes.push({ ductId: a.id, mark: boxA.mark, otherId: b.id, kind: 'duct', point: scale(add(boxA.centre, boxB.centre), 0.5) });
+            clashes.push({ ductId: a.id, mark: boxA.mark, otherId: b.id, otherMark: boxB.mark, kind: 'duct', point: scale(add(boxA.centre, boxB.centre), 0.5) });
             break search;
           }
         }

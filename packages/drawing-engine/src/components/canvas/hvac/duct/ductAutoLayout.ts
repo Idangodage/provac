@@ -41,6 +41,7 @@ import {
   flexFit,
   flexOk,
   footprintCorners,
+  mergeRouteObstacles,
   newBuild,
   obstaclesFor,
   polylineHits,
@@ -105,7 +106,7 @@ import {
   type DuctSystemSizing,
 } from './ductTypes';
 import { unitTurnToFaceTerminals } from './ductUnitAdvice';
-import { boxesOverlap, ductBoxesOf, findDuctClashes, terminalBoxOf } from './ductVolumes';
+import { boxesOverlap, clashMessage, ductBoxesOf, ductRouteVolumes, findDuctClashes, terminalBoxOf } from './ductVolumes';
 import { allRuns, designFromRuns, withReplaced, type ServiceDesign } from './optimizer/designTree';
 import { optimiseService, verifyRuns, type ServiceOption, type TreeFailure } from './optimizer/ductOptimizer';
 import { explainBlockedCollar, explainNoCleanDesign, explainNoLayout } from './optimizer/failureMessages';
@@ -1862,19 +1863,16 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       if (element.width <= 0 || element.depth <= 0) continue;
       obstacles.push({ ...boxToLocal(frame, footprintCorners(element), 0, element.id), zMin: element.elevation, zMax: element.elevation + Math.max(element.height, 1) });
     }
+    // Other ducts (in the drawing, and the other service's design) as their solids: an elbow's sweep, a take-off or a
+    // runout is as much in the way as a straight. Straights along one line in one box.
+    const ductObstacles: ServiceCtx['obstacles'] = [];
     for (const element of baseScene) {
       if (!isDuctElement(element)) continue;
-      const spec = readDuctRunSpec(element);
-      if (!spec || spec.legacy) continue;
-      spec.legs.forEach((leg, index) => {
-        const a = spec.path[index]!;
-        const b = spec.path[index + 1]!;
-        const half = (leg.diameterMm ?? leg.widthMm) / 2 + spec.insulationThicknessMm;
-        const corners = [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
-        const box = boxToLocal(frame, corners, half, element.id);
-        obstacles.push({ ...box, zMin: Math.min(a.z, b.z), zMax: Math.max(a.z, b.z) + leg.heightMm });
-      });
+      for (const volume of ductRouteVolumes(element, baseScene, settings)) {
+        ductObstacles.push({ ...boxToLocal(frame, volume.corners, volume.padMm, element.id), zMin: volume.zMin, zMax: volume.zMax });
+      }
     }
+    obstacles.push(...mergeRouteObstacles(ductObstacles));
     // Walls in their own height band (a duct above a wall's top passes over it): a duct keeps its clearance off
     // them like any other obstacle, unless the system may pass through them (below).
     for (const wall of walls) {
@@ -2157,14 +2155,24 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     const runs = parts.flatMap((option) => option.runs);
     const terminalUpdates = parts.flatMap((option) => option.terminalUpdates);
     let errors = parts.reduce((sum, option) => sum + option.errors, 0);
-    // A later service was checked against the earlier one's best option; another pairing is checked here.
+    // A later service was checked against the earlier one's best option; another pairing is checked here, as it would
+    // be applied: a duct of one through a duct of the other is an error of the design, said where and which.
     if (parts.length > 1 && parts.slice(0, -1).some((option) => option.runs.some((run) => !contextIds.has(run.id)))) {
       const ids = parts.map((option) => new Set(option.runs.map((run) => run.id)));
       const all = [...withReplaced(scene.filter((element) => !removed.has(element.id)), terminalUpdates), ...runs];
       for (const clash of findDuctClashes(all, settings, listNetworkPipeLanes(all))) {
         const a = ids.findIndex((set) => set.has(clash.ductId));
         const b = ids.findIndex((set) => set.has(clash.otherId));
-        if (a >= 0 && b >= 0 && a !== b) errors += 1;
+        if (a < 0 || b < 0 || a === b) continue;
+        errors += 1;
+        const later = Math.max(a, b);
+        services[later] = {
+          ...services[later]!,
+          issues: [...services[later]!.issues, {
+            code: 'DU_CLASH', severity: 'error', service: services[later]!.service, runId: clash.ductId, point: { x: clash.point.x, y: clash.point.y },
+            message: `${clashMessage(clash)} The ${services[a]!.service} and the ${services[b]!.service} cross at (${Math.round(clash.point.x)}, ${Math.round(clash.point.y)}): one passes under the other, or goes round it.`,
+          }],
+        };
       }
     }
     const cost = addCosts(parts.map((option) => option.cost));
