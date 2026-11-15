@@ -37,6 +37,7 @@ import {
   type TerminalCtx,
 } from '../ductAutoContext';
 import { spigotOrigin, splitOrigin, tapOrigin } from '../ductBranchTargets';
+import { crossoverZones, withDuctCrossings } from '../ductCrossing';
 import { buildDuctRunDraft, buildDuctRunDraftElement, type DuctDraftOrigin, type DuctDraftPoint } from '../ductDraft';
 import { ductRunElementWithSpec } from '../ductFollow';
 import { polylinePenetrationZones } from '../ductPenetrations';
@@ -283,11 +284,17 @@ export function realiseDesign(ctx: ServiceCtx, model: SizingModel, sized: SizedD
     }
     const biggest = sections.reduce((best, section) => (section.widthMm * section.heightMm > best.widthMm * best.heightMm ? section : best), first);
     const end = run.end;
-    // The walls this run passes through (a system spanning rooms), as zones along it.
-    const wallZonesOf = (points: readonly Point2D[]): Array<[number, number]> => (ctx.crossing && ctx.walls?.length
-      ? polylinePenetrationZones(points.map((point) => toWorld(ctx.frame, point)), origin ? origin.bottomZ : ctx.bottomZ,
-        biggest.diameterMm ?? biggest.heightMm, ctx.walls, settings).map((zone): [number, number] => [zone.from, zone.to])
-      : []);
+    // The walls this run passes through (a system spanning rooms), as zones along it; and the ducts it passes under
+    // or over (its crossovers: no take-off or reducer in their offsets), as zones the same way.
+    const wallZonesOf = (points: readonly Point2D[]): Array<[number, number]> => [
+      ...(ctx.crossing && ctx.walls?.length
+        ? polylinePenetrationZones(points.map((point) => toWorld(ctx.frame, point)), origin ? origin.bottomZ : ctx.bottomZ,
+          biggest.diameterMm ?? biggest.heightMm, ctx.walls, settings).map((zone): [number, number] => [zone.from, zone.to])
+        : []),
+      ...(ctx.crossovers
+        ? crossoverZones(points.map((point) => toWorld(ctx.frame, point)), origin ? origin.bottomZ : ctx.bottomZ, sections, ctx.crossovers.ducts, ctx.crossovers, settings)
+        : []),
+    ].sort((a, b) => a[0] - b[0]);
     if (end.kind === 'terminal' && !run.allFlex) {
       extendTerminalApproach(ctx, model, polyline, end.terminal, sections[sections.length - 1]!, origin ? origin.bottomZ : ctx.bottomZ);
     }
@@ -569,6 +576,12 @@ export function realiseDesign(ctx: ServiceCtx, model: SizingModel, sized: SizedD
         if (node > 0) nodeOverrides[String(node)] = { ...nodeOverrides[String(node)], elbowStyle: 'square-vaned' };
       }
       element = ductRunElementWithSpec(element, { ...spec, nodeOverrides });
+    }
+    // Its crossovers: under (or over) the ducts it passes at its level (ductCrossing.ts), before its branches are
+    // placed on it (they find their legs on the run as made).
+    if (ctx.crossovers) {
+      const crossed = withDuctCrossings(readDuctRunSpec(element)!, ctx.crossovers.ducts, ctx.crossovers, settings);
+      if (crossed.made.length) element = ductRunElementWithSpec(element, crossed.spec);
     }
     runs.push(element);
     runKeys.set(element.id, run.key);

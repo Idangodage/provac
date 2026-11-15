@@ -172,6 +172,11 @@ export interface DuctDesignSettings {
   autoTimeBudgetMs: number;
   /** Optimiser: it may turn the spigot of a terminal on a square or round plenum box (not a linear slot) to the side the duct reaches best. */
   autoChooseSpigotSide: boolean;
+  /**
+   * Optimiser: a duct may cross another (in the drawing, or the other service's) under it, or over it where only the
+   * upper room fits, with a crossover where one fits (ductCrossing.ts); off, it only goes round, as before.
+   */
+  autoDuctCrossovers: boolean;
   /** Where a new air terminal's collar goes on its plenum box: a side (a shallow void), or its top (the runout drops into it). */
   defaultCollarEntry: 'side' | 'top';
   /** Optimiser: the round-main take-offs it may use, and whether a round main may end in a wye. */
@@ -319,6 +324,7 @@ export const DEFAULT_DUCT_SETTINGS: DuctDesignSettings = {
   autoExactTerminals: 8,
   autoTimeBudgetMs: DEFAULT_TIME_BUDGET_MS,
   autoChooseSpigotSide: true,
+  autoDuctCrossovers: true,
   defaultCollarEntry: 'side',
   autoRoundMainStyles: ['round-conical', 'round-tee', 'round-lateral'],
   autoAllowWye: true,
@@ -445,6 +451,7 @@ export const DUCT_RULE_SOURCES: Partial<Record<keyof DuctDesignSettings, DuctRul
   autoExactTerminals: practice('The exact tree search grows as 3^k in time and 2^k in memory; above this many terminals only the layout candidates are sized (labelled, not exact).'),
   autoTimeBudgetMs: practice('A safety net far above what a design takes: past this time the optimiser stops searching and keeps the best verified design, and the result says so. Below it the same drawing gets the same design on any computer, however slow; set it lower only to have a quick answer that may differ.'),
   autoChooseSpigotSide: practice('A symmetric face throws the same pattern whichever side its plenum box is fed from; the optimiser picks the side the duct reaches best. Linear slots keep theirs.'),
+  autoDuctCrossovers: practice('Mains are laid first and keep their level; a smaller duct crosses under one (over where only the upper room fits) with vertical offsets, 25 mm clear, flattened to the same area within 4 : 1 (never under 150 mm) where the void is short. Never through.'),
   defaultCollarEntry: practice('A side collar suits a shallow void; a top collar takes its runout from above (the flexible duct bending at a diameter or more, SMACNA S3.24) and needs room over the box.'),
   autoRoundMainStyles: { sourceId: 'smacna-1995', reference: 'Fig. 3-4 (p.3.11), Fig. 3-5 (p.3.12)', verified: true, note: 'Which of the SMACNA round-main fittings the optimiser may choose; it picks per branch by cost and loss.' },
   autoAllowWye: { sourceId: 'smacna-1995', reference: 'Fig. 3-5 (p.3.12)', verified: true, note: 'A round main may end in a wye.' },
@@ -645,6 +652,7 @@ export function resolveDuctSettings(input?: Partial<DuctDesignSettings> | null):
     autoExactTerminals: Math.round(clampNumber(raw.autoExactTerminals, d.autoExactTerminals, 1, 10)),
     autoTimeBudgetMs: Math.round(clampNumber(raw.autoTimeBudgetMs, d.autoTimeBudgetMs, 1000, MAX_TIME_BUDGET_MS)),
     autoChooseSpigotSide: bool(raw.autoChooseSpigotSide, d.autoChooseSpigotSide),
+    autoDuctCrossovers: bool(raw.autoDuctCrossovers, d.autoDuctCrossovers),
     defaultCollarEntry: oneOf(raw.defaultCollarEntry, ['side', 'top'] as const, d.defaultCollarEntry),
     autoRoundMainStyles: Array.isArray(raw.autoRoundMainStyles)
       ? [...new Set((raw.autoRoundMainStyles as unknown[]).filter((style): style is DuctRoundMainTapStyle => (ROUND_MAIN_TAP_STYLES as readonly unknown[]).includes(style)))]

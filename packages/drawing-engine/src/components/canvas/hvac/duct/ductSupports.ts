@@ -37,7 +37,8 @@ import {
   type MetricRod,
   type TrapezeMember,
 } from './ductSupportTables';
-import type { DuctPoint3 } from './ductTypes';
+import { isDuctElement, type DuctPoint3 } from './ductTypes';
+import { ductBoxesOf } from './ductVolumes';
 
 export type DuctSupportReason = 'spacing' | 'elbow' | 'branch' | 'unit' | 'end';
 
@@ -113,6 +114,56 @@ const RISER_BEARING_MM = 150;
 export const DUCT_BAND_RADIAL_OFFSET_MM = 1.5;
 /** Reserve the widest table angle's half length along the duct at take-offs. */
 const HANGER_HALF_LENGTH_MM = Math.max(...TABLE_4_3M_MEMBERS.map((member) => member.legMm)) / 2;
+/** A trapeze bar under a duct and its nuts: another duct passing this close under it takes the hanger's place (mm). */
+const BAR_UNDER_MM = 150;
+
+/**
+ * Where another duct passes over or under a run (a crossover, ductCrossing.ts), as windows along the run: a hanger
+ * there would run its rods through the duct above, or its bar into the duct just below. Its supports stand either side.
+ */
+function crossingWindows(plan: DuctFabricationPlan, scene: readonly HvacElement[], settings: DuctDesignSettings, legStartStation: readonly number[], insulation: number): Array<{ from: number; to: number }> {
+  const others = scene.filter((element) => isDuctElement(element) && element.id !== plan.elementId);
+  if (!others.length) return [];
+  const legs = ductLegs(plan.spec);
+  const xs = plan.spec.path.map((point) => point.x);
+  const ys = plan.spec.path.map((point) => point.y);
+  const reach = Math.max(...plan.spec.legs.map((leg) => leg.widthMm)) + 2 * insulation + 200;
+  const near = { minX: Math.min(...xs) - reach, maxX: Math.max(...xs) + reach, minY: Math.min(...ys) - reach, maxY: Math.max(...ys) + reach };
+  const boxes = others.flatMap((other) => {
+    const otherPlan = getDuctRunPlan(other, scene, settings);
+    return otherPlan ? ductBoxesOf(otherPlan) : [];
+  }).filter((box) => box.bounds.maxX > near.minX && box.bounds.minX < near.maxX && box.bounds.maxY > near.minY && box.bounds.minY < near.maxY);
+  const windows: Array<{ from: number; to: number }> = [];
+  legs.forEach((leg, index) => {
+    if (leg.vertical || leg.lengthMm < 1) return;
+    const section = plan.spec.legs[index]!;
+    const half = (section.diameterMm ?? section.widthMm) / 2 + insulation + 50;
+    const bottom = plan.spec.path[index]!.z - insulation;
+    const top = plan.spec.path[index]!.z + (section.diameterMm ?? section.heightMm) + insulation;
+    for (const box of boxes) {
+      const above = box.bounds.minZ >= top - 1;
+      const justBelow = box.bounds.maxZ <= bottom + 1 && box.bounds.maxZ > bottom - BAR_UNDER_MM;
+      if (!above && !justBelow) continue;
+      // The run's corridor (its half and a margin) through the other's box, in plan.
+      let t0 = 0;
+      let t1 = 1;
+      let through = true;
+      for (const [p, d, lo, hi] of [[leg.start.x, leg.end.x - leg.start.x, box.bounds.minX - half, box.bounds.maxX + half],
+        [leg.start.y, leg.end.y - leg.start.y, box.bounds.minY - half, box.bounds.maxY + half]] as const) {
+        if (Math.abs(d) < 1e-9) { if (p < lo || p > hi) through = false; continue; }
+        const u0 = Math.min((lo - p) / d, (hi - p) / d);
+        const u1 = Math.max((lo - p) / d, (hi - p) / d);
+        t0 = Math.max(t0, u0);
+        t1 = Math.min(t1, u1);
+      }
+      if (!through || t0 >= t1) continue;
+      const from = legStartStation[index]! + t0 * leg.lengthMm;
+      const to = legStartStation[index]! + t1 * leg.lengthMm;
+      windows.push({ from: from - HANGER_HALF_LENGTH_MM, to: to + HANGER_HALF_LENGTH_MM });
+    }
+  });
+  return windows;
+}
 
 interface Interval {
   from: number;
@@ -200,6 +251,8 @@ export function planDuctSupports(
   }
 
   // Nor inside a wall the run passes through: its bar and rods stay clear of the wall faces.
+  // Nor where another duct passes over or under it: its supports stand either side of a crossover.
+  const crossed = crossingWindows(plan, scene, settings, legStartStation, insulation);
   const wallWindows = (plan.penetrations ?? []).map((penetration) => ({
     from: penetration.fromStationMm - HANGER_HALF_LENGTH_MM - insulation, to: penetration.toStationMm + HANGER_HALF_LENGTH_MM + insulation,
   }));
@@ -239,7 +292,7 @@ export function planDuctSupports(
       const mid = (piece.stationStartMm + piece.stationEndMm) / 2;
       spans.push({ from: mid, to: mid, piece });
     }
-    for (const window of [...takeoffWindows, ...wallWindows]) {
+    for (const window of [...takeoffWindows, ...wallWindows, ...crossed]) {
       spans = spans.flatMap((span) => {
         if (window.to < span.from || window.from > span.to) return [span];
         const remaining: Interval[] = [];

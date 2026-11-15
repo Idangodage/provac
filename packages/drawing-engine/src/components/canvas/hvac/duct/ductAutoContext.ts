@@ -10,6 +10,7 @@ import { lazyBoxIndex } from '../spatial/boxIndex';
 
 import { portEntryDirection, type DuctAirPort } from './ductAirPorts';
 import type { DuctRoomOutline, DuctWall } from './ductBuilding';
+import type { CrossedDuct } from './ductCrossing';
 import { flexCurve, RUNOUT_MAX_TURN_DEG, runoutPlanTurnDeg } from './ductFlex';
 import type { WallCrossingRule } from './ductPenetrations';
 import type { DuctDesignSettings } from './ductSettings';
@@ -234,8 +235,13 @@ export interface ServiceCtx {
   airflowM3h: number;
   baseScene: HvacElement[];
   settings: DuctDesignSettings;
-  /** Obstacles in the local frame, unpadded; routes pad them by their own half width. */
-  obstacles: Array<OrthogonalRouteObstacle & { zMin: number; zMax: number }>;
+  /**
+   * Obstacles in the local frame, unpadded; routes pad them by their own half width. Another duct is `crossable`
+   * (its outer band): a route may pass under or over it where a crossover fits (ductCrossing.ts).
+   */
+  obstacles: Array<OrthogonalRouteObstacle & { zMin: number; zMax: number; crossable?: { bottomZ: number; topZ: number } }>;
+  /** Ducts may be crossed (the project's setting): the room a crossover has there, and the ducts (world) a run may cross. */
+  crossovers?: { soffitZ: number; floorZ: number | null; insulationMm: number; ducts: CrossedDuct[] };
   /** The drawing's walls (centre lines, world, their height bands) and rooms: the plans find the runs' wall penetrations. */
   walls?: readonly DuctWall[];
   rooms?: readonly DuctRoomOutline[];

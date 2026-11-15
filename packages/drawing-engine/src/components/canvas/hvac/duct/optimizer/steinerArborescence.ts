@@ -36,6 +36,7 @@
  */
 import type { Point2D } from '../../../../../types';
 import { branchStubMm, flexClear, flexOk, runoutPath, runoutStaysOut, simplifyCollinear, type AutoDuctIssue, type ServiceCtx, type TerminalCtx } from '../ductAutoContext';
+import { planDuctCrossing, verticalOffsetReachMm } from '../ductCrossing';
 import { PENETRATION_JOINT_MARGIN_MM } from '../ductPenetrations';
 import { flexBendLossPa, flexInletBendLossPa } from '../ductPressure';
 import { maxRoundBranchMm } from '../ductRoundFittings';
@@ -631,10 +632,65 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
   const crossAfter = graph.crossAfter!;
   /** Straight a fitting needs off a wall face on this layer (its reach and the joint margin), in levels. */
   const wallStepsOf = (layer: LayerPrice) => Math.min(topOf(layer), Math.ceil((layer.reachMm + PENETRATION_JOINT_MARGIN_MM) / CLEAR_STEP_MM));
-  /** Level on arriving past the wall of edge e: as if a fitting had ended at its far face. */
-  const crossArrival = (e: number, top: number, wallSteps: number) => Math.min(top, top - wallSteps + stepsOf(crossAfter[e]!));
-  /** The least level a duct may enter edge e at (≤ 0: right after a fitting; `collar`: a branch's own collar and damper first). */
-  const crossNeed = (e: number, wallSteps: number, collar = 0) => wallSteps - stepsOf(Math.max(0, crossBefore[e]! - collar));
+  // Under or over another duct (a crossover, ductCrossing.ts), planned for the layer's cheapest section: the room it
+  // takes each side of that duct (its offsets, the gap and any flattening) and its price (its offsets' bends, the duct
+  // the steps add, the flattening's transitions). None fitting: no way through there on this layer.
+  const crossDucts = graph.crossDucts ?? null;
+  const crossovers = new Map<LayerPrice, Map<number, { reachMm: number; price: number } | null>>();
+  const isCrossover = (e: number) => Boolean(crossDucts && crossDucts[cross![e]!]);
+  const crossoverOf = (layer: LayerPrice, e: number): { reachMm: number; price: number } | null => {
+    const index = cross![e]!;
+    let byLayer = crossovers.get(layer);
+    if (!byLayer) { byLayer = new Map(); crossovers.set(layer, byLayer); }
+    const known = byLayer.get(index);
+    if (known !== undefined) return known;
+    const band = crossDucts![index]!;
+    const room = ctx.crossovers;
+    const made = layer.best && room ? planDuctCrossing(layer.best, {
+      crossedBottomZ: band.bottomZ, crossedTopZ: band.topZ, soffitZ: room.soffitZ, floorZ: room.floorZ, levelZ: ctx.bottomZ, insulationMm: room.insulationMm,
+    }, ctx.settings) : null;
+    let value: { reachMm: number; price: number } | null = null;
+    if (made?.ok) {
+      const plan = made.plan;
+      const twoElbows = plan.stepMm >= 2 * verticalOffsetReachMm(plan.stepMm, plan.section.diameterMm ?? plan.section.heightMm, ctx.settings) - 1e-6;
+      value = {
+        reachMm: plan.approachMm + plan.leadMm,
+        price: (twoElbows ? 4 : 2) * layer.elbow + 2 * plan.stepMm * (layer.prices[layer.prices.length - 1] ?? 0) + (plan.flattened ? layer.elbow : 0),
+      };
+    }
+    byLayer.set(index, value);
+    return value;
+  };
+  /** Edge e's crossing on this layer: a wall's sleeve (and fire damper), a crossover's price; INF where none fits. */
+  const crossPriceOf = (layer: LayerPrice, e: number) => (isCrossover(e) ? crossoverOf(layer, e)?.price ?? INF : crossCost[e]!);
+  /**
+   * Level on arriving past the wall of edge e: as if a fitting had ended at its far face (a crossover's: at the end of
+   * its rise, its reach past the duct's far face). −1: the edge's straight after it holds no crossover.
+   */
+  const crossArrival = (e: number, top: number, layer: LayerPrice) => {
+    const steps = wallStepsOf(layer);
+    if (!isCrossover(e)) return Math.min(top, top - steps + stepsOf(crossAfter[e]!));
+    const made = crossoverOf(layer, e);
+    if (!made) return -1;
+    // (Its rise's reach past the far face is straight the run keeps before its next fitting: on this edge, or carried.)
+    const after = crossAfter[e]!;
+    const level = after >= made.reachMm ? top - steps + stepsOf(after - made.reachMm) : top - steps - Math.ceil((made.reachMm - after) / CLEAR_STEP_MM);
+    return level < 0 ? -1 : Math.min(top, level);
+  };
+  /**
+   * The least level a duct may enter edge e at (≤ 0: right after a fitting; `collar`: a branch's own collar and damper
+   * first); a crossover needs its reach before the duct's near face too. INF: never.
+   */
+  const crossNeed = (e: number, layer: LayerPrice, collar = 0) => {
+    const steps = wallStepsOf(layer);
+    if (!isCrossover(e)) return steps - stepsOf(Math.max(0, crossBefore[e]! - collar));
+    const made = crossoverOf(layer, e);
+    if (!made) return Number.POSITIVE_INFINITY;
+    // (Its drop's reach before the near face is straight the run brings: on this edge, or from the edges before.)
+    const before = crossBefore[e]! - collar;
+    const need = before >= made.reachMm ? steps - stepsOf(before - made.reachMm) : steps + Math.ceil((made.reachMm - before) / CLEAR_STEP_MM);
+    return need > topOf(layer) ? Number.POSITIVE_INFINITY : need;
+  };
   /**
    * Straight on out of (v, h) right after a fitting at v for at least `minMm`
    * on layer S: its cost (walls crossed included), where it stops and the
@@ -644,7 +700,6 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
    */
   const straightOn = (S: number, start: number, minMm: number, layer: LayerPrice, discountMm = 0): { cost: number; node: number; level: number; crossed: boolean } | null => {
     const top = topOf(layer);
-    const wallSteps = wallStepsOf(layer);
     const h = start & 3;
     let node = start >> 2;
     let cost = 0;
@@ -659,9 +714,11 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       if (u < 0 || isBlocked(S, node, h)) return null;
       cost += graph.edgeLength[e]! * priceFor(layer, graph.corridor[e]!);
       if (cross && cross[e]! >= 0) {
-        if (arrive(top, base, since) < crossNeed(e, wallSteps)) return null;
-        cost += crossCost[e]!;
-        base = crossArrival(e, top, wallSteps);
+        if (arrive(top, base, since) < crossNeed(e, layer)) return null;
+        const past = crossArrival(e, top, layer);
+        if (past < 0) return null;
+        cost += crossPriceOf(layer, e);
+        base = past;
         since = 0;
         crossed = true;
       } else {
@@ -830,10 +887,9 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
     const edgeCost = new Float64Array(directed);
     for (let e = 0; e < directed; e += 1) {
       edgeCost[e] = nb[e]! < 0 ? INF : graph.edgeLength[e]! * priceFor(layer, graph.corridor[e]!);
-      // Through a wall: its sleeve (and fire damper) too.
-      if (cross && cross[e]! >= 0) edgeCost[e] += crossCost[e]!;
+      // Through a wall: its sleeve (and fire damper) too; under or over a duct, the crossover.
+      if (cross && cross[e]! >= 0) edgeCost[e] += crossPriceOf(layer, e);
     }
-    const wallSteps = wallStepsOf(layer);
     const turnRoom = layer.halfMm + ROUTE_CLEARANCE_MM;
     const anyBlocked = Boolean(blocked?.size);
     const elbowPrice = layer.elbow;
@@ -860,8 +916,8 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       if (cross && cross[v * 4 + dir]! >= 0) {
         // Through a wall: it arrives past the far face at one level, from any level that clears the near face.
         const e = v * 4 + dir;
-        if (level !== crossArrival(e, top, wallSteps)) continue;
-        const need = crossNeed(e, wallSteps);
+        if (level !== crossArrival(e, top, layer)) continue;
+        const need = crossNeed(e, layer);
         const into = (v * 4 + dir) * LEVELS;
         for (let c = Math.max(0, need); c <= top; c += 1) {
           if (value < d[into + c]! - 1e-9) { d[into + c] = value; dec[into + c] = move; if (label) label[into + c] = carried; heap.push(value, into + c); }
@@ -909,10 +965,13 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       if (!Number.isFinite(edge)) continue;
       if (cross && cross[s]! >= 0) {
         // Straight into a wall after the fitting: only with its reach clear of the near face.
-        const into = (u * 4 + h) * LEVELS + crossArrival(s, top, wallSteps);
+        const past = crossArrival(s, top, layer);
+        if (past < 0) continue;
+        const into = (u * 4 + h) * LEVELS + past;
         const arrival = d[into]!;
-        if (crossNeed(s, wallSteps) <= 0) { gs[s] = edge + crossCost[s]! + arrival; gsFrom[s] = into; }
-        if (crossNeed(s, wallSteps, collarMm) <= 0) { gb[s] = edge + crossCost[s]! + arrival; gbFrom[s] = into; }
+        const price = crossPriceOf(layer, s);
+        if (crossNeed(s, layer) <= 0) { gs[s] = edge + price + arrival; gsFrom[s] = into; }
+        if (crossNeed(s, layer, collarMm) <= 0) { gb[s] = edge + price + arrival; gbFrom[s] = into; }
         continue;
       }
       gsFrom[s] = (u * 4 + h) * LEVELS + arrive(top, 0, length);
@@ -940,7 +999,6 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
    */
   const growSensed = (S: number, layer: LayerPrice, d: Float64Array, dec: Int8Array, label: Int8Array | null, sense: Int8Array, edgeCost: Float64Array): Sensed => {
     const top = topOf(layer);
-    const wallSteps = wallStepsOf(layer);
     const turnRoom = layer.halfMm + ROUTE_CLEARANCE_MM;
     const anyBlocked = Boolean(blocked?.size);
     const elbowPrice = layer.elbow;
@@ -992,8 +1050,8 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       };
       if (cross && cross[v * 4 + dir]! >= 0) {
         const e = v * 4 + dir;
-        if (level !== crossArrival(e, top, wallSteps)) continue;
-        const need = crossNeed(e, wallSteps);
+        if (level !== crossArrival(e, top, layer)) continue;
+        const need = crossNeed(e, layer);
         const into = (v * 4 + dir) * LEVELS;
         for (let c = Math.max(0, need); c <= top; c += 1) relax((into + c) * 3 + towards, value, move, carried, towards);
         if (need <= 0 && graph.nodeClear[v]! >= turnRoom) {
@@ -1339,7 +1397,7 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       const u = nb[v * 4 + dir]!;
       const length = graph.edgeLength[v * 4 + dir]!;
       const top = topOf(layers[S]!);
-      if (cross && cross[v * 4 + dir]! >= 0) return (u * 4 + dir) * LEVELS + crossArrival(v * 4 + dir, top, wallStepsOf(layers[S]!));
+      if (cross && cross[v * 4 + dir]! >= 0) return (u * 4 + dir) * LEVELS + Math.max(0, crossArrival(v * 4 + dir, top, layers[S]!));
       return (u * 4 + dir) * LEVELS + arrive(top, 0, branch ? Math.max(0, length - collarMm) : length);
     };
     /** `startSide`: for a single terminal under the approach rule, the inlet side's layer chosen (−1: its own). */
@@ -1370,7 +1428,7 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
           if (dir !== h) constrain(run, graph.nodeClear[v]!);
           use(run, S, v, u);
           const next = cross && cross[v * 4 + dir]! >= 0
-            ? crossArrival(v * 4 + dir, top, wallStepsOf(layers[S]!))
+            ? Math.max(0, crossArrival(v * 4 + dir, top, layers[S]!))
             : arrive(top, dir === h ? level : 0, graph.edgeLength[v * 4 + dir]!);
           if (sensed && dir !== h) towards = sensed.from3[s3 * 3 + towards]!;
           s3 = (u * 4 + dir) * LEVELS + next;

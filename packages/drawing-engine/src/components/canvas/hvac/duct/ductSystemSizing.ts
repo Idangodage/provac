@@ -838,12 +838,25 @@ export function sizeDuctSystem(
       const forbidden: Array<[number, number]> = [];
       // (A packaged unit's connection keeps every vertex: the node of its drop's transition is straight through.)
       const headLegs = node.headLegs ?? 0;
+      // A crossover's stretch (from a crossing start to its end: ductCrossing.ts) keeps its vertices, its sections and
+      // its levels: its offsets and its room under (or over) the other duct were made for them; no reducer in it.
+      const crossingLegs = new Set<number>();
+      let crossingFrom = -1;
+      for (let index = 0; index < rigid.length; index += 1) {
+        const marker = spec.nodeOverrides[String(index)]?.crossing;
+        if (marker?.role === 'start') crossingFrom = index;
+        else if (marker?.role === 'end' && crossingFrom >= 0) {
+          for (let leg = crossingFrom; leg < index; leg += 1) crossingLegs.add(leg);
+          forbidden.push([stations[crossingFrom]! - 25, stations[index]! + 300]);
+          crossingFrom = -1;
+        }
+      }
       for (let index = 1; index < rigid.length - 1; index += 1) {
         const a = directions[index - 1]!;
         const b = directions[index]!;
         const cos = Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y + a.z * b.z));
         if (cos > 1 - 1e-9) {
-          if (index <= headLegs) kept.push(index);
+          if (index <= headLegs || spec.nodeOverrides[String(index)]?.crossing) kept.push(index);
           continue;
         }
         kept.push(index);
@@ -1001,7 +1014,12 @@ export function sizeDuctSystem(
       };
       rigid = vertices.map((vertex) => vertex.point);
       // (The connection's legs at their own sections; the sizes start where it ends.)
-      legs = vertices.slice(0, -1).map((vertex, index) => (index < headLegs && vertex.old === index ? { ...spec.legs[index]! } : sectionFrom(vertex.station)));
+      legs = vertices.slice(0, -1).map((vertex, index) => {
+        if (index < headLegs && vertex.old === index) return { ...spec.legs[index]! };
+        // (A crossover's leg as made: kept whole, its next vertex its own.)
+        if (vertex.old !== null && crossingLegs.has(vertex.old) && vertices[index + 1]?.old === vertex.old + 1) return { ...spec.legs[vertex.old]! };
+        return sectionFrom(vertex.station);
+      });
       const renumbered: Record<string, (typeof overrides)[string]> = {};
       vertices.forEach((vertex, index) => {
         if (vertex.old !== null && spec.nodeOverrides[String(vertex.old)]) renumbered[String(index)] = spec.nodeOverrides[String(vertex.old)]!;

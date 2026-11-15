@@ -206,6 +206,11 @@ export interface DuctNodeOverride {
   vaneType?: DuctVaneType;
   /** The taper of the transition starting at this node (degrees per side; the project's otherwise). */
   taperDeg?: number;
+  /**
+   * A crossover (ductCrossing.ts) starts or ends at this node: between a start and its end the run goes under (or
+   * over) another duct, flattened to `heightMm` (the same area) where the room was short. The system resize keeps it.
+   */
+  crossing?: { side: 'under' | 'over'; role: 'start' | 'end'; heightMm?: number };
 }
 
 /**
@@ -651,6 +656,10 @@ export function readDuctRunSpec(
       if (finite(candidate.centrelineRatio)) override.centrelineRatio = candidate.centrelineRatio;
       if (typeof candidate.vaneType === 'string' && candidate.vaneType in DUCT_VANES) override.vaneType = candidate.vaneType as DuctVaneType;
       if (finite(candidate.taperDeg) && candidate.taperDeg >= 5 && candidate.taperDeg <= 45) override.taperDeg = candidate.taperDeg;
+      const crossing = candidate.crossing as Record<string, unknown> | undefined;
+      if (crossing && (crossing.side === 'under' || crossing.side === 'over') && (crossing.role === 'start' || crossing.role === 'end')) {
+        override.crossing = { side: crossing.side, role: crossing.role, ...(finite(crossing.heightMm) && crossing.heightMm > 0 ? { heightMm: crossing.heightMm } : {}) };
+      }
       overrides[key] = override;
     }
   }

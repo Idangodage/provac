@@ -1092,6 +1092,14 @@ export function DuctSystemsSection() {
         </label>
         <SourceBadge settingKey="autoChooseSpigotSide" />
       </Row>
+      <Row label="Ducts may cross ducts">
+        <label className="flex items-center gap-1 text-xs">
+          <input type="checkbox" checked={ductSettings.autoDuctCrossovers} aria-label="Ducts may cross other ducts"
+            onChange={(event) => setDuctSettings({ autoDuctCrossovers: event.target.checked })} />
+          Under (or over), with a crossover
+        </label>
+        <SourceBadge settingKey="autoDuctCrossovers" />
+      </Row>
       <Row label="Round-main fittings">
         <span className="flex flex-col items-end gap-0.5">
           {([['round-conical', 'Conical tap (Fig. 3-5)'], ['round-tee', '90° tap (Fig. 3-4)'], ['round-lateral', '45° lateral (Fig. 3-4)']] as const).map(([style, label]) => (

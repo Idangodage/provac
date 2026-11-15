@@ -38,3 +38,39 @@ cross in a ceiling void the smaller goes under (or over) the larger with a cross
   moved by a millimetre or so and the exact drain search followed. Re-recorded: the user's building as drawn
   improves (2 clashes to none, drains 10 m shorter, 2 fewer hops, fewer bends and risers); as put right, its drains
   make 2 fewer crossings but run 1.7 m longer with 5 more fittings; the mixed buildings move by millimetres.
+
+## Part C: crossovers within a limited void
+
+Where a route has to cross another duct (the other service's, another unit's, one in the drawing), Auto duct and
+Auto route may now take it under (or over) that duct with a crossover, where one fits and costs less than going round.
+Setting: "Ducts may cross ducts" (duct settings, on by default; off: only round, as before).
+
+- **One geometry** (`duct/ductCrossing.ts` `planDuctCrossing`), read by the router, the realiser, the resize and the
+  supports so they agree: the crossed duct keeps its level; the crossing one goes under first, 25 mm clear of the
+  insulated main, its outer bottom on or above the void's floor (the building's ceiling where it is drawn, else the
+  tops of the service's terminals' boxes); over where only the upper room fits (under the soffit's 50 mm hanger gap);
+  with no floor known, over only. Short of room, a rectangular duct is flattened to the same area, up to 4 : 1 and
+  never under 150 mm (round ducts cross at their size); below that no crossing, and the reason ("the void is 600 mm
+  at the crossing; the two ducts need 675").
+- **The path** (`withDuctCrossings`): the leg breaks into the run up to the drop, the drop, the stretch under (or over),
+  the rise and the run on; a flattened crossing makes its transitions on its own level, before the drop and after the
+  rise. The drop and rise are vertical offsets: two elbows where the step holds them, else one ogee (the planner's
+  mergeOffsets). Nodes carry the crossing (`DuctNodeOverride.crossing`, start and end).
+- **The router** (`optimizer/routingGraph.ts`, `steinerArborescence.ts`): another duct's straight square across an edge
+  is crossable, as a wall is: the edge spans it, priced per layer from that layer's cheapest section (the offsets'
+  bends, the duct the steps add, a flattening's transitions) and given the crossover's reach either side (the straight
+  it needs before the near face and after the far face, carried over from the edges before and after); none fitting,
+  no way through there on that layer. The search gains no states.
+- **The realiser** (`optimizer/realiseDesign.ts`): a crossover's stretch is a zone no take-off or reducer may enter (as
+  a wall's), at the longest reach of the sections the run may have; each run gets its crossovers before its branches
+  are placed on it.
+- **Kept afterwards**: the system resize keeps a crossover's vertices, sections and levels (no reducer in it); the
+  supports put no hanger where another duct passes over the run (its rods would run through it) or just under it (its
+  trapeze bar), standing either side instead.
+- **Tests**: `ductCrossing.test.ts` (under, flattened, over, no floor, round, offsets' reach, the path planned clean and
+  clear of the main, no room), `ductCrossover.integration.test.ts` (Auto duct under a main it cannot go round, every
+  diffuser served, nothing through anything, no hanger at the crossing; off: as before; too shallow: the reason).
+
+Known limits: the router prices a crossover on its layer's cheapest section, the realiser makes it for the section
+sized there, which may be flatter; a crossover's stretch keeps its sections through a later resize; a clash drawn by
+hand is flagged with the crossover as its fix, not yet made with one click.

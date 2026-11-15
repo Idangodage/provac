@@ -107,9 +107,14 @@ export interface RoutingGraph {
   crossBefore?: Float64Array;
   crossAfter?: Float64Array;
   crossWalls?: string[];
+  /**
+   * Per crossing (`cross`'s index): another duct's outer band where the edge passes under or over it (a crossover,
+   * priced and given its room per section by the router: ductCrossing.ts); null for a wall.
+   */
+  crossDucts?: Array<{ bottomZ: number; topZ: number } | null>;
 }
 
-interface Box { minX: number; maxX: number; minY: number; maxY: number; id?: string }
+interface Box { minX: number; maxX: number; minY: number; maxY: number; id?: string; crossable?: { bottomZ: number; topZ: number } }
 
 /** Merges lines closer than MERGE_MM, keeping the more important one: `must` (the source axis, the roots), then `keep` (the runout lines). */
 function mergeLines(values: number[], keep: ReadonlySet<number>, must: ReadonlySet<number>): number[] {
@@ -141,7 +146,7 @@ function levelObstacles(ctx: ServiceCtx, bandMm: number): Box[] {
   const zMax = ctx.bottomZ + bandMm;
   return ctx.obstacles
     .filter((box) => box.id !== ctx.unitId && box.zMax > zMin && box.zMin < zMax)
-    .map((box) => ({ minX: box.minX, maxX: box.maxX, minY: box.minY, maxY: box.maxY, ...(box.id ? { id: box.id } : {}) }));
+    .map((box) => ({ minX: box.minX, maxX: box.maxX, minY: box.minY, maxY: box.maxY, ...(box.id ? { id: box.id } : {}), ...(box.crossable ? { crossable: box.crossable } : {}) }));
 }
 
 /**
@@ -266,7 +271,10 @@ function buildGraph(ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, mi
   // The walls a system spanning rooms may pass through, and the edges that do.
   const crossable = new Map<string, DuctWall>();
   if (ctx.crossing) for (const wall of ctx.walls ?? []) crossable.set(wall.id, wall);
-  const cross = crossable.size ? new Int32Array(count * 4).fill(-1) : null;
+  // Other ducts a route may pass under or over (the project allows crossovers).
+  const ductCrossable = Boolean(ctx.crossovers) && boxes.some((box) => box.crossable);
+  const crossDucts: Array<{ bottomZ: number; topZ: number } | null> = [];
+  const cross = crossable.size || ductCrossable ? new Int32Array(count * 4).fill(-1) : null;
   const crossCost = cross ? new Float64Array(count * 4) : null;
   const crossBefore = cross ? new Float64Array(count * 4) : null;
   const crossAfter = cross ? new Float64Array(count * 4) : null;
@@ -283,7 +291,7 @@ function buildGraph(ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, mi
         // A line inside a wall the system may pass through holds no node there: the edge runs on to the next line
         // that does (kept only if it is that crossing; anything else in its way blocks it below).
         let stepped = false;
-        while (other < 0 && crossable.size) {
+        while (other < 0 && (crossable.size || ductCrossable)) {
           ti += ni - i;
           tj += nj - j;
           if (ti < 0 || tj < 0 || ti >= xs.length || tj >= ys.length) break;
@@ -296,7 +304,7 @@ function buildGraph(ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, mi
         // The edge must not cross an obstacle; its corridor is the gap to the nearest one beside it.
         let free = Number.POSITIVE_INFINITY;
         let blocked = false;
-        let crossed: { box: Box; wall: DuctWall } | null = null;
+        let crossed: { box: Box; wall: DuctWall | null } | null = null;
         const horizontal = a.y === b.y;
         const lo = horizontal ? Math.min(a.x, b.x) : Math.min(a.y, b.y);
         const hi = horizontal ? Math.max(a.x, b.x) : Math.max(a.y, b.y);
@@ -315,14 +323,38 @@ function buildGraph(ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, mi
               crossed = { box, wall };
               continue;
             }
+            // Another duct's straight square across the edge (it spans it, and the duct runs on well past it).
+            if (ductCrossable && box.crossable && !crossed && lo < from && hi > to && high - low >= 2 * (to - from)) {
+              crossed = { box, wall: null };
+              continue;
+            }
             blocked = true;
             break;
           }
           free = Math.min(free, gap);
         }
         if (blocked || (stepped && !crossed)) continue;
-        if (crossed) {
-          const { box, wall } = crossed;
+        if (crossed && !crossed.wall) {
+          // Under or over another duct: the crossover's room each side is the router's, per section; here the straight
+          // the edge keeps before its near face and after its far face, and which duct (its band).
+          const { box } = crossed;
+          const at = horizontal ? a.y : a.x;
+          const endGap = horizontal ? Math.min(at - box.minY, box.maxY - at) : Math.min(at - box.minX, box.maxX - at);
+          if (endGap <= ROUTE_CLEARANCE_MM) continue;
+          const forward = d === 0 || d === 1;
+          const [near, far] = horizontal ? (forward ? [box.minX, box.maxX] : [box.maxX, box.minX]) : (forward ? [box.minY, box.maxY] : [box.maxY, box.minY]);
+          const start = horizontal ? a.x : a.y;
+          const end = horizontal ? b.x : b.y;
+          const key = `duct:${box.id ?? ''}:${Math.round(box.crossable!.bottomZ)}:${Math.round(box.crossable!.topZ)}`;
+          let index = crossWalls.indexOf(key);
+          if (index < 0) { index = crossWalls.push(key) - 1; crossDucts[index] = { ...box.crossable! }; }
+          cross![node * 4 + d] = index;
+          crossCost![node * 4 + d] = 0;
+          crossBefore![node * 4 + d] = Math.abs(near - start);
+          crossAfter![node * 4 + d] = Math.abs(end - far);
+        } else if (crossed) {
+          const { box } = crossed;
+          const wall = crossed.wall!;
           const half = wall.thicknessMm / 2;
           const at = horizontal ? a.y : a.x;
           // Through the wall, not past its end: the duct's half and clearance stay inside its length.
@@ -337,7 +369,7 @@ function buildGraph(ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, mi
           // A fire damper's sleeve stands out of each face: the straight either side is that much shorter.
           const sleeve = ctx.crossing!.fireDamper(wall) ? ctx.settings.fireDamperSleeveExtensionMm : 0;
           let index = crossWalls.indexOf(wall.id);
-          if (index < 0) index = crossWalls.push(wall.id) - 1;
+          if (index < 0) { index = crossWalls.push(wall.id) - 1; crossDucts[index] = null; }
           cross![node * 4 + d] = index;
           crossCost![node * 4 + d] = ctx.crossing!.price(wall);
           crossBefore![node * 4 + d] = Math.max(0, Math.abs(near - start) - sleeve);
@@ -423,5 +455,6 @@ function buildGraph(ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, mi
     neighbour, edgeLength, corridor, nodeClear, leaves, roots, leafReport,
     ...(behind ? { reachesBehind: true } : {}),
     ...(cross && crossWalls.length ? { cross, crossCost: crossCost!, crossBefore: crossBefore!, crossAfter: crossAfter!, crossWalls } : {}),
+    ...(cross && crossDucts.some((entry) => entry) ? { crossDucts } : {}),
   };
 }

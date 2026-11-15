@@ -20,6 +20,7 @@
  */
 import type { HvacElement, Point2D } from '../../../../types';
 import { tickWork, workRange } from '../autoRouteWork';
+import { getActiveRoutingBuilding } from '../buildingRoutingState';
 import { isCondensatePipe } from '../condensate/condensateTypes';
 import { listNetworkPipeLanes } from '../networkPipeClearance';
 import { findObstacleAwareOrthogonalRoute } from '../obstacleAwareOrthogonalRoute';
@@ -64,6 +65,7 @@ import { windingIssues } from './ductAutoWinding';
 import { spigotOrigin, splitOrigin, tapOrigin } from './ductBranchTargets';
 import { legNormal } from './ductBranches';
 import { ductWallsFromInputs, withActiveDuctBuilding, type DuctRoomOutline, type DuctWall, type DuctWallInput } from './ductBuilding';
+import { DUCT_CROSSING_GAP_MM, planDuctCrossing, type CrossedDuct } from './ductCrossing';
 import { buildDuctRunDraft, buildDuctRunDraftElement, type DuctDraftOrigin, type DuctDraftPoint } from './ductDraft';
 import { EMPTY_COST, energyPricePerPa, formatCost, priceDuctPlans, type DuctCostBreakdown } from './ductEconomics';
 import { planDuctRunSpec, transitionMinLengthMm, type DuctFabricationPlan } from './ductFabricationPlanner';
@@ -908,6 +910,22 @@ function buildTrunkRun(
     terminalRuns.set(tap.terminal.element.id, branch.id);
   }
   return { run, branches, terminalRuns, sections: sized.sections, hits: trunkObstacleHits(ctx, sized.vertices, sized.sections[0]!.widthMm, heightMm), notes: build.notes, ...candidateTerminalSides(ctx, build) };
+}
+
+/**
+ * Why a duct in the service's way at its level cannot be crossed: the least duct a service carries past a main
+ * (200 x 150, flattened no further) under it and over it; null where one would fit, or crossovers are off.
+ */
+function noCrossoverReason(ctx: ServiceCtx): string | null {
+  const room = ctx.crossovers;
+  if (!room) return null;
+  const least = { widthMm: 200, heightMm: 150 };
+  for (const duct of room.ducts) {
+    if (!(duct.bottomZ < ctx.bottomZ + least.heightMm + DUCT_CROSSING_GAP_MM && duct.topZ > ctx.bottomZ - DUCT_CROSSING_GAP_MM)) continue;
+    const made = planDuctCrossing(least, { crossedBottomZ: duct.bottomZ, crossedTopZ: duct.topZ, soffitZ: room.soffitZ, floorZ: room.floorZ, levelZ: ctx.bottomZ, insulationMm: room.insulationMm }, ctx.settings);
+    if (!made.ok) return `no crossover fits past the duct in the way: ${made.reason}`;
+  }
+  return null;
 }
 
 function trunkCandidatesAt(ctx: ServiceCtx, exit: number): Candidate[] {
@@ -1865,14 +1883,24 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     }
     // Other ducts (in the drawing, and the other service's design) as their solids: an elbow's sweep, a take-off or a
     // runout is as much in the way as a straight. Straights along one line in one box.
+    // Each may be crossed under or over where a crossover fits (the project allows it): its band goes with it, and
+    // the realiser gets it in world terms to build the crossover on a run that passes it.
     const ductObstacles: ServiceCtx['obstacles'] = [];
+    const crossedDucts: CrossedDuct[] = [];
     for (const element of baseScene) {
       if (!isDuctElement(element)) continue;
       for (const volume of ductRouteVolumes(element, baseScene, settings)) {
-        ductObstacles.push({ ...boxToLocal(frame, volume.corners, volume.padMm, element.id), zMin: volume.zMin, zMax: volume.zMax });
+        const band = { bottomZ: volume.zMin, topZ: volume.zMax };
+        ductObstacles.push({ ...boxToLocal(frame, volume.corners, volume.padMm, element.id), zMin: volume.zMin, zMax: volume.zMax, ...(settings.autoDuctCrossovers ? { crossable: band } : {}) });
+        const xs = volume.corners.map((corner) => corner.x);
+        const ys = volume.corners.map((corner) => corner.y);
+        crossedDucts.push({ id: element.id, minX: Math.min(...xs) - volume.padMm, maxX: Math.max(...xs) + volume.padMm, minY: Math.min(...ys) - volume.padMm, maxY: Math.max(...ys) + volume.padMm, ...band });
       }
     }
     obstacles.push(...mergeRouteObstacles(ductObstacles));
+    // (A duct's straights in one box each way, as the router has them: a run crossing at a joint meets one duct.)
+    const mergedDucts = mergeRouteObstacles(crossedDucts.map((duct) => ({ ...duct, zMin: duct.bottomZ, zMax: duct.topZ })))
+      .map(({ zMin: _zMin, zMax: _zMax, ...duct }) => duct as CrossedDuct);
     // Walls in their own height band (a duct above a wall's top passes over it): a duct keeps its clearance off
     // them like any other obstacle, unless the system may pass through them (below).
     for (const wall of walls) {
@@ -1902,8 +1930,15 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     // The spigot sides the tree router may choose from: a symmetric face's sides with room in front (the
     // placed side otherwise).
     for (const terminal of terminals) terminal.variants = spigotVariants(frame, terminal, settings.autoChooseSpigotSide, obstacles);
+    // The room a crossover has: the soffit over it, and the void's floor (the building's ceiling where it is drawn,
+    // else the tops of the service's terminals' boxes).
+    const terminalTops = terminals.map((terminal) => terminalBoxOf(terminal.element)?.bounds.maxZ).filter((z): z is number => z !== undefined);
+    const voidFloor = getActiveRoutingBuilding()?.voidBottomMm ?? (terminalTops.length ? Math.max(...terminalTops) : null);
+    const crossovers = settings.autoDuctCrossovers && mergedDucts.length
+      ? { soffitZ: resolveSoffitZ(settings), floorZ: voidFloor, insulationMm: insulation, ducts: mergedDucts } : null;
     const ctx: ServiceCtx = {
       service, unitId: unit.id, frame, port, bottomZ, terminals, airflowM3h: total, baseScene, settings, obstacles, maxHeightMm,
+      ...(crossovers ? { crossovers } : {}),
       ...(walls.length ? { walls } : {}),
       ...(rooms.length ? { rooms } : {}),
       ...(spansRooms ? { crossing: wallCrossingRule(rooms, settings) } : {}),
@@ -2123,13 +2158,15 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     // (Tests see the options, and why trees failed, before the shortlist: none at all included.)
     optionsInspector?.(ctx, options, failures);
     if (!options.length) {
-      // Never a bare "no layout": why, the most actionable cause first.
+      // Never a bare "no layout": why, the most actionable cause first; and where a duct is in the way at this level,
+      // why no crossover fits past it ("the void is 450 mm at the crossing; the two ducts need 620").
       const why = explainNoLayout(ctx, routers.map((router) => router.graph), failures);
+      const crossingWhy = noCrossoverReason(ctx);
       serviceResult.issues.push(...why.issues, {
         code: 'DU_AUTO_NO_LAYOUT', severity: 'error', service,
         message: shape === 'round' && !why.reason
           ? 'No buildable round layout for these terminals: the square-to-round off the collar and the round-main taps need more straight than the room gives. Try Optimal or Rectangular.'
-          : `No buildable layout for these terminals${why.reason ? `: ${why.reason}` : ''}.`,
+          : `No buildable layout for these terminals${why.reason ? `: ${why.reason}` : ''}${crossingWhy ? `; ${crossingWhy}` : ''}.`,
       });
       result.staticServices.push(serviceResult);
       continue;
