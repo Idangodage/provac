@@ -23,6 +23,12 @@ import type { DuctRunSpec } from './ductTypes';
 export const PENETRATION_MAX_ANGLE_DEG = 10;
 /** Clear of joints either side of the wall zone (mm, practice: the take-off window margin). */
 export const PENETRATION_JOINT_MARGIN_MM = 50;
+/**
+ * A duct's own curb where it goes down through a roof: its upstand 300 mm high, so the flashing stands at least
+ * 203 mm (8 in.) above the finished roofing (NRCA); its rails 50 mm round the opening.
+ */
+export const DUCT_CURB_HEIGHT_MM = 300;
+export const DUCT_CURB_RAIL_MM = 50;
 /** How far beyond a wall's half thickness the rooms it divides are looked for (mm). */
 const SIDE_PROBE_MM = 60;
 
@@ -176,8 +182,9 @@ export interface DuctPenetration extends DuctWallCrossing {
 
 /**
  * Where a packaged unit's duct goes down through the roof the unit stands on: inside the unit's curb (a down-flow
- * unit's drop: the curb is flashed into the roof and the duct hangs from its supports) or beside the unit (a horizontal
- * unit's drop: a duct curb of its own, flashed and sealed). Derived from the run and its unit each time it is planned.
+ * unit's drop, or a side-discharge unit's from its curb adapter: the curb is flashed into the roof and the duct hangs
+ * from its supports) or beside the unit (a side-discharge unit's drop from its frame: a duct curb of its own, flashed
+ * and sealed). Derived from the run and its unit each time it is planned.
  */
 export interface DuctRoofPenetration {
   /** RP-01 on the run. */
@@ -194,6 +201,10 @@ export interface DuctRoofPenetration {
   outerWidthMm: number;
   outerHeightMm: number;
   opening: { widthMm: number; heightMm: number };
+  /** The drop's heading (its section's height lies along it, its width across it). */
+  direction: Point2D;
+  /** A duct curb of its own: its upstand above the roof's top and its rails round the opening (mm). */
+  curb?: { heightMm: number; railMm: number };
   /** The roof part the unit stands on, as its placement recorded it. */
   partId?: string;
 }

@@ -184,7 +184,8 @@ export function buildDuctRunSpecFromOrigin(input: DuctDraftInput): DuctRunSpec {
   let startEnd: DuctEnd;
   let service: DuctService;
   if (origin.kind === 'port') {
-    startEnd = { kind: 'unit-port', unitId: origin.port.unitId, portId: origin.port.portId, connector: true };
+    // (From a curb adapter's outlet, no connector of its own: the unit's is inside the adapter.)
+    startEnd = { kind: 'unit-port', unitId: origin.port.unitId, portId: origin.port.portId, connector: !origin.port.adapter };
     service = origin.port.kind;
   } else if (origin.kind === 'tap') {
     startEnd = { kind: 'tap', parentRunId: origin.parentRunId, legIndex: origin.legIndex, stationMm: origin.stationMm, side: origin.side, style: origin.style, vcd: origin.vcd };
@@ -210,9 +211,10 @@ export function buildDuctRunSpecFromOrigin(input: DuctDraftInput): DuctRunSpec {
     jointSystem: null,
     start: startEnd,
     end: draftEnd(input.end),
-    // (A packaged unit's connection may fix an elbow's style: its nodes come first in the path.)
+    // (A packaged unit's connection may fix an elbow's style or a taper: its nodes come first in the path.)
     nodeOverrides: lead?.nodeOverrides ? { ...lead.nodeOverrides } : {},
     locked: false,
+    ...(lead ? { leadLegs: lead.legs.length } : {}),
   };
 }
 

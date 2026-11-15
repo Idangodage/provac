@@ -45,6 +45,7 @@ import {
   savedDuctSettings,
   type DuctDesignSettings,
 } from '../components/canvas/hvac/duct/ductSettings';
+import { upgradePackagedSupport } from '../components/canvas/hvac/packaged/packagedPlacement';
 import {
   getAutoRouteOwnership,
   retainGeneratedPipeEdit,
@@ -583,7 +584,7 @@ function normalizeHvacElement(
     ? element.supplyZoneRatio
     : 0.5;
 
-  return {
+  const normalized: HvacElement = {
     id: element.id ?? generateId(),
     type: element.type,
     category: element.category ?? inferHvacElementCategory(element.type),
@@ -609,6 +610,8 @@ function normalizeHvacElement(
     ),
     properties: element.properties ? { ...element.properties } : {},
   };
+  // (A packaged unit placed before it had a support: raised onto its default one.)
+  return upgradePackagedSupport(normalized);
 }
 
 function normalizeBevelControl(bevel?: Partial<BevelControl> | null): BevelControl {

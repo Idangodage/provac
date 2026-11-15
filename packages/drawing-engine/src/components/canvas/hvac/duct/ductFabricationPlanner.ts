@@ -16,7 +16,7 @@
  */
 import type { HvacElement, Point2D } from '../../../../types';
 import { buildingSoffitMm } from '../buildingSection';
-import { packagedUnitModel } from '../packaged/packagedUnitModel';
+import { packagedBaseTopMm } from '../packaged/packagedPlacement';
 import { getActivePipeRoutingSettings } from '../pipeRoutingSettings';
 import { activeRoutingSession } from '../routingSession';
 
@@ -69,6 +69,8 @@ import { jointHardware, roundTakeoffHardware, slipOverHardware, takeoffHardware,
 import { ductBranchesOf, ductParentOf, type DuctBranchRef } from './ductNetwork';
 import { jogOffset, tightestOgee, type DuctOffsetGeometry } from './ductOffsets';
 import {
+  DUCT_CURB_HEIGHT_MM,
+  DUCT_CURB_RAIL_MM,
   PENETRATION_JOINT_MARGIN_MM,
   PENETRATION_MAX_ANGLE_DEG,
   ductWallCrossings,
@@ -1120,22 +1122,24 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
       message: 'The first leg must leave its collar or parent level; add a level leg before the riser.' });
   }
 
-  // A packaged unit's connection (its first legs, of one section) ends in the transition to the designed main, at
-  // the steeper taper its wide opening takes (PACKAGED_COLLAR_TAPER_DEG; a node's own taper still rules).
-  const packagedLeadEnd = (() => {
+  // A packaged unit's connection (its first legs: packagedDuctConnection.ts) makes its transitions, and the one to
+  // the designed main where it ends, at the steeper taper its wide opening takes (PACKAGED_COLLAR_TAPER_DEG; a node's
+  // own taper still rules). (A run drawn before it recorded its legs: those of the first leg's section.)
+  const packagedLead = (() => {
     const start = spec.start;
-    if (start.kind !== 'unit-port' || !startPort) return -1;
+    if (start.kind !== 'unit-port' || !startPort) return null;
     const unit = scene.find((element) => element.id === start.unitId);
-    if (!unit || !isPackagedUnit(unit)) return -1;
+    if (!unit || !isPackagedUnit(unit)) return null;
+    if (spec.leadLegs) return { from: 0, to: spec.leadLegs };
     let count = 0;
     while (count < spec.legs.length && sameSection(spec.legs[count]!, spec.legs[0]!)) count += 1;
-    return count < spec.legs.length ? count : -1;
+    return count < spec.legs.length ? { from: count, to: count } : null;
   })();
   // ---- Transitions: where the section changes along the path. ----
   const transitions: Array<TransitionPlan | null> = spec.legs.map((section, index) => {
     const previous = index === 0 ? entrySection : spec.legs[index - 1]!;
     const taper = spec.nodeOverrides[String(index)]?.taperDeg
-      ?? (index === packagedLeadEnd ? Math.max(settings.transitionTaperDeg, PACKAGED_COLLAR_TAPER_DEG) : undefined);
+      ?? (packagedLead && index >= packagedLead.from && index <= packagedLead.to ? Math.max(settings.transitionTaperDeg, PACKAGED_COLLAR_TAPER_DEG) : undefined);
     return sameSection(previous, section) ? null : planTransition(previous, section, settings, Boolean(legs[index]?.vertical), taper);
   });
   if (transitions.some(Boolean)) practice.add(PRACTICE.transitionTaper);
@@ -1983,14 +1987,14 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
     const unit = scene.find((element) => element.id === start.unitId);
     const soffitZ = buildingSoffitMm(getActivePipeRoutingSettings(), settings.soffitMm);
     if (!unit || !isPackagedUnit(unit) || !packagedStandsOnRoof(unit, soffitZ)) return [];
-    const index = legs.findIndex((leg) => leg.vertical === -1);
+    // The roof's top: what the unit's support stands on (its curb's foot, its plinths'). The drop's leg that passes
+    // through it (below a transition in the drop). (The soffit given is the duct settings', for the opening's depth.)
+    const roofTopZ = packagedBaseTopMm(unit);
+    const index = legs.findIndex((leg) => leg.vertical === -1 && Math.min(leg.startCentreZ, leg.endCentreZ) < roofTopZ - 1
+      && Math.max(leg.startCentreZ, leg.endCentreZ) >= roofTopZ - 1);
     const leg = legs[index];
     const section = spec.legs[index];
     if (!leg || !section) return [];
-    // A down-flow unit stands on its curb: the roof's top is the curb's foot. (The drop of a unit on the roof always
-    // goes through it; the soffit given is the duct settings', for the opening's depth.)
-    const roofTopZ = unit.elevation - (startPort.base ? packagedUnitModel(unit).curb?.heightMm ?? 0 : 0);
-    if (Math.min(leg.startCentreZ, leg.endCentreZ) > roofTopZ - 1) return [];
     const skin = (sheetOf(section) ?? 1) + insulationMm;
     const outerWidthMm = section.widthMm + 2 * skin;
     const outerHeightMm = section.heightMm + 2 * skin;
@@ -2000,6 +2004,8 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
       within: startPort.base ? 'unit-curb' : 'own-curb',
       widthMm: section.widthMm, heightMm: section.heightMm, outerWidthMm, outerHeightMm,
       opening: { widthMm: outerWidthMm + 2 * settings.penetrationClearanceMm, heightMm: outerHeightMm + 2 * settings.penetrationClearanceMm },
+      direction: { ...leg.direction },
+      ...(startPort.base ? {} : { curb: { heightMm: DUCT_CURB_HEIGHT_MM, railMm: DUCT_CURB_RAIL_MM } }),
       ...(partId ? { partId } : {}),
     }];
   })();
@@ -2009,7 +2015,7 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
       code: 'DU_ROOF_PENETRATION', severity: 'info', legIndex: roof.legIndex, point: roof.point,
       message: roof.within === 'unit-curb'
         ? `${roof.mark}: the drop goes through the roof inside the unit's curb (the curb is flashed into the roof and the duct hangs from its supports); opening ${opening}.`
-        : `${roof.mark}: the duct goes down through the roof beside the unit: a duct curb of its own, flashed and sealed; opening ${opening}.`,
+        : `${roof.mark}: the duct goes down through the roof in front of the unit: a duct curb of its own (${roof.curb?.heightMm ?? DUCT_CURB_HEIGHT_MM} mm upstand, its flashing at least 203 mm above the roofing), flashed and sealed; opening ${opening}. The duct outside is insulated and weatherproofed.`,
     });
   }
 

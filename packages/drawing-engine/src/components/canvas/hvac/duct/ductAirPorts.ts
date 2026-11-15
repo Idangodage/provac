@@ -44,6 +44,11 @@ export interface LocalAirPortSpec {
    * casing's centre), `widthMm` the opening across that and `heightMm` along it.
    */
   base?: boolean;
+  /**
+   * A curb adapter's down opening (packaged/packagedSupport.ts): the plenum's outlet, its flexible connector at the
+   * unit's collar inside the adapter, so the duct from here has none of its own.
+   */
+  adapter?: boolean;
 }
 
 export interface DuctAirPort {
@@ -66,6 +71,8 @@ export interface DuctAirPort {
   vertical?: boolean;
   /** An opening in the unit's base: its duct drops straight from the lip (`normal` is the way its elbow turns by default). */
   base?: boolean;
+  /** A curb adapter's down opening: the flexible connector is at the unit's collar, inside the adapter, not on the duct. */
+  adapter?: boolean;
   /**
    * A packaged unit's collar in the void (packagedDuctConnection.ts): the connection from the unit's own port to here
    * (its path at clear-bottom levels, from the unit's lip to this lip, and a section per leg). A run drawn from this
@@ -199,7 +206,16 @@ export const PACKAGED_COLLAR_MM = 25;
  * turned the other way the duct would stand 1.75 m tall in the void), away from the casing's centre by default.
  */
 function packagedAirPorts(element: UnitShape): LocalAirPortSpec[] {
-  return packagedUnitModel(element).openings.map((opening): LocalAirPortSpec => {
+  const model = packagedUnitModel(element);
+  // On a full roof curb with its adapter, the ducts start from the plenums' down openings into the curb, their
+  // elbows in the void turning out from the face as the side openings blew (packagedSupport.ts).
+  if (model.support.adapterOpenings.length) {
+    return model.support.adapterOpenings.map((opening): LocalAirPortSpec => ({
+      id: opening.kind, kind: opening.kind, lip: { ...opening.centre }, normal: { ...opening.normal },
+      widthMm: opening.widthMm, heightMm: opening.heightMm, collarDepthMm: 0, base: true, adapter: true,
+    }));
+  }
+  return model.openings.map((opening): LocalAirPortSpec => {
     const normal = packagedFaceNormal(opening.face);
     if (normal) {
       return {
@@ -280,6 +296,7 @@ export function toWorldAirPort(
     provenance: provenance ?? (source === 'measured' ? MEASURED_PROVENANCE : source === 'element' ? ELEMENT_PROVENANCE : PROCEDURAL_PROVENANCE),
     ...(local.vertical ? { vertical: true } : {}),
     ...(local.base ? { base: true } : {}),
+    ...(local.adapter ? { adapter: true } : {}),
   };
 }
 

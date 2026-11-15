@@ -16,6 +16,8 @@ import {
 } from '../../../../data/packagedUnitSpecifications';
 import type { HvacElement } from '../../../../types';
 
+import { packagedSupport, type PackagedStandKind, type PackagedSupport } from './packagedSupport';
+
 export interface PackagedFan { x: number; y: number; diameterMm: number }
 
 export interface PackagedUnitModel {
@@ -23,8 +25,10 @@ export interface PackagedUnitModel {
   configuration: PackagedConfiguration;
   casing: { width: number; depth: number; height: number };
   openings: PackagedOpening[];
-  /** The roof curb under a down-flow unit: outside length (y) × width (x), height, centre (mm); z from -height to 0. */
+  /** The maker's roof curb under a down-flow unit: outside length (y) × width (x), height, centre (mm); z from -height to 0. */
   curb: { lengthMm: number; widthMm: number; heightMm: number; centreY: number } | null;
+  /** What it stands on where it stands (packagedSupport.ts): curb, plinths and frame, curb with adapter, or pad. */
+  support: PackagedSupport;
   drain: PackagedUnitSpecification['drain'];
   /** On top, over the condenser coil. */
   fans: PackagedFan[];
@@ -61,6 +65,16 @@ function fanLayout(casing: { width: number; depth: number }, count: number, diam
   return fans;
 }
 
+/** Where a placed unit stands, as its placement recorded it (a unit not yet placed: on a roof). */
+export function packagedStandOf(element: Pick<HvacElement, 'properties'>): PackagedStandKind {
+  return element.properties?.packagedStand === 'ground' ? 'ground' : 'roof';
+}
+
+/** The support a unit's properties ask for, on the unit as modelled. */
+function supportOf(element: UnitShape, unit: Pick<PackagedUnitModel, 'casing' | 'configuration' | 'curb' | 'openings'>): PackagedSupport {
+  return packagedSupport(unit, packagedStandOf(element), { kind: element.properties?.packagedSupport, heightMm: element.properties?.packagedSupportHeightMm });
+}
+
 export function packagedUnitModel(element: UnitShape): PackagedUnitModel {
   const casing = { width: Math.max(1, element.width), depth: Math.max(1, element.depth), height: Math.max(1, element.height) };
   const spec = packagedSpecificationFor(element);
@@ -70,14 +84,17 @@ export function packagedUnitModel(element: UnitShape): PackagedUnitModel {
     const sy = casing.depth / spec.casingMm.depth;
     const sz = casing.height / spec.casingMm.height;
     const scale = (point: { x: number; y: number; z: number }) => ({ x: point.x * sx, y: point.y * sy, z: point.z * sz });
+    const openings = spec.openings.map((opening) => ({ ...opening, centre: scale(opening.centre),
+      widthMm: opening.widthMm * (opening.face === 'left' || opening.face === 'right' ? sy : sx),
+      heightMm: opening.heightMm * (opening.face === 'base' ? sy : sz) }));
+    const curb = spec.curb ? { lengthMm: spec.curb.lengthMm * sy, widthMm: spec.curb.widthMm * sx, heightMm: spec.curb.heightMm, centreY: spec.curb.centreY * sy } : null;
     return {
       spec,
       configuration: spec.configuration,
       casing,
-      openings: spec.openings.map((opening) => ({ ...opening, centre: scale(opening.centre),
-        widthMm: opening.widthMm * (opening.face === 'left' || opening.face === 'right' ? sy : sx),
-        heightMm: opening.heightMm * (opening.face === 'base' ? sy : sz) })),
-      curb: spec.curb ? { lengthMm: spec.curb.lengthMm * sy, widthMm: spec.curb.widthMm * sx, heightMm: spec.curb.heightMm, centreY: spec.curb.centreY * sy } : null,
+      openings,
+      curb,
+      support: supportOf(element, { casing, configuration: spec.configuration, curb, openings }),
       drain: { ...spec.drain, centre: scale(spec.drain.centre) },
       fans: fanLayout(casing, spec.condenserFans.count, spec.condenserFans.diameterMm, spec.condenserFans.end),
       coilEnd: spec.condenserFans.end,
@@ -90,15 +107,17 @@ export function packagedUnitModel(element: UnitShape): PackagedUnitModel {
   const widthMm = Math.min(casing.width * 0.4, (airflowLs / 1000 / 5) / (heightMm / 1000) * 1000);
   const gap = casing.width * 0.05;
   const z = casing.height * 0.15 + heightMm / 2;
+  const openings: PackagedOpening[] = [
+    { kind: 'supply', face: 'front', centre: { x: -casing.width / 2 + gap + widthMm / 2, y: casing.depth / 2, z }, widthMm, heightMm, basis: 'planning' },
+    { kind: 'return', face: 'front', centre: { x: casing.width / 2 - gap - widthMm / 2, y: casing.depth / 2, z }, widthMm, heightMm, basis: 'planning' },
+  ];
   return {
     spec: null,
     configuration: 'horizontal',
     casing,
-    openings: [
-      { kind: 'supply', face: 'front', centre: { x: -casing.width / 2 + gap + widthMm / 2, y: casing.depth / 2, z }, widthMm, heightMm, basis: 'planning' },
-      { kind: 'return', face: 'front', centre: { x: casing.width / 2 - gap - widthMm / 2, y: casing.depth / 2, z }, widthMm, heightMm, basis: 'planning' },
-    ],
+    openings,
     curb: null,
+    support: supportOf(element, { casing, configuration: 'horizontal', curb: null, openings }),
     drain: { connection: '3/4 in. (planning)', diameterMm: 19.05, face: 'right', centre: { x: casing.width / 2, y: casing.depth / 2 - 500, z: 150 }, basis: 'planning' },
     fans: fanLayout(casing, 2, Math.min(762, casing.width / 2.6), 'back'),
     coilEnd: 'back',

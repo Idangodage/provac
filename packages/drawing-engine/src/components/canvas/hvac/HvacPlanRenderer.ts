@@ -3974,12 +3974,36 @@ export class HvacPlanRenderer {
           this.annotate(object, element.id, "hvac-detail");
           objects.push(object);
         };
+        // What it stands on (packaged/packagedSupport.ts), under the casing: a curb's outline dashed, a frame's rails
+        // dashed and its plinths, an adapter's plenums crossed (their air turns down), a pad's outline.
+        const support = model.support;
+        const dashed = [toPx(120), toPx(80)];
+        const rect = (centre: { x: number; y: number }, w: number, d: number, extra: Partial<fabric.RectProps>) => new fabric.Rect({
+          left: toPx(centre.x), top: toPx(centre.y), width: toPx(w), height: toPx(d), originX: "center", originY: "center",
+          fill: "transparent", stroke: palette.detail, strokeWidth: line(16), ...plain, ...extra,
+        });
+        if (support.kind === "maker-curb" || support.kind === "curb-adapter" || support.kind === "pad") {
+          const xs = support.footprint.map((corner) => corner.x);
+          const ys = support.footprint.map((corner) => corner.y);
+          const x0 = Math.min(...xs); const x1 = Math.max(...xs); const y0 = Math.min(...ys); const y1 = Math.max(...ys);
+          pushDetail(rect({ x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, x1 - x0, y1 - y0, support.kind === "pad" ? {} : { strokeWidth: line(18), strokeDashArray: dashed }));
+        }
+        for (const part of support.parts) {
+          if (part.part === "rail" || part.part === "cross-member") {
+            pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeDashArray: dashed }));
+          } else if (part.part === "plinth") {
+            pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeWidth: line(18) }));
+          } else if (part.part === "adapter") {
+            pushDetail(rect(part.centre, part.size.x, part.size.y, { stroke: palette.stroke, strokeWidth: line(20) }));
+            const hx = part.size.x / 2; const hy = part.size.y / 2;
+            for (const [ax, ay, bx, by] of [[-hx, -hy, hx, hy], [-hx, hy, hx, -hy]] as const) {
+              pushDetail(new fabric.Line([toPx(part.centre.x + ax), toPx(part.centre.y + ay), toPx(part.centre.x + bx), toPx(part.centre.y + by)],
+                { stroke: palette.detail, strokeWidth: line(14), ...plain }));
+            }
+          }
+        }
         pushDetail(new fabric.Rect({ left: 0, top: 0, width: toPx(model.casing.width), height: toPx(model.casing.depth), originX: "center", originY: "center",
           fill: "transparent", stroke: palette.stroke, strokeWidth: line(30), ...plain }));
-        if (model.curb) {
-          pushDetail(new fabric.Rect({ left: 0, top: toPx(model.curb.centreY), width: toPx(model.curb.widthMm), height: toPx(model.curb.lengthMm),
-            originX: "center", originY: "center", fill: "transparent", stroke: palette.detail, strokeWidth: line(18), strokeDashArray: [toPx(120), toPx(80)], ...plain }));
-        }
         for (const fan of model.fans) {
           pushDetail(new fabric.Circle({ left: toPx(fan.x), top: toPx(fan.y), radius: toPx(fan.diameterMm / 2), originX: "center", originY: "center",
             fill: "transparent", stroke: palette.detail, strokeWidth: line(22), ...plain }));

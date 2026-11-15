@@ -517,23 +517,24 @@ export function useHvacPlacement(options: UseHvacPlacementOptions) {
         }
 
         if (spec.placementMode === 'packaged') {
-            // On a flat roof where one covers it (a down-flow unit on its curb), else on the ground outside.
+            // On a flat roof where one covers it, else on the ground outside; on its support (curb, plinths and
+            // frame, or pad), its base that high above the top it stands on.
             const state = useSmartDrawingStore.getState();
             const building = resolveBuilding(state.buildingParts, state.walls, state.rooms);
-            const halfW = spec.widthMm / 2;
-            const halfD = spec.depthMm / 2;
-            const footprint = [{ x: -halfW, y: -halfD }, { x: halfW, y: -halfD }, { x: halfW, y: halfD }, { x: -halfW, y: halfD }]
-                .map((corner) => addPoints(point, rotatePoint(corner, spec.rotationDeg)));
             const model = packagedUnitModel({ width: spec.widthMm, depth: spec.depthMm, height: spec.heightMm, properties: spec.defaultProperties });
-            const stand = packagedStandAt(building, footprint, {
-                downflow: model.configuration === 'downflow', curbHeightMm: model.curb?.heightMm ?? 0, insideRoom: Boolean(findRoomAtPoint(point)),
+            const stand = packagedStandAt(building, model, {
+                centre: point, rotationDeg: spec.rotationDeg, insideRoom: Boolean(findRoomAtPoint(point)),
+                support: spec.defaultProperties.packagedSupport, supportHeightMm: spec.defaultProperties.packagedSupportHeightMm,
             });
             return defaultResult(point, {
                 valid: stand.invalidReason === null,
                 roomId: null,
                 invalidReason: stand.invalidReason,
                 elevationMm: stand.elevationMm,
-                placementProperties: { packagedStand: stand.kind, ...(stand.partId ? { packagedRoofPartId: stand.partId } : {}) },
+                placementProperties: {
+                    packagedStand: stand.kind, packagedBaseTopMm: stand.baseTopMm, packagedSupport: stand.support,
+                    ...(stand.partId ? { packagedRoofPartId: stand.partId } : {}),
+                },
             });
         }
 

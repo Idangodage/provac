@@ -767,17 +767,31 @@ export function buildDuctPlanPresentation(plan: DuctFabricationPlan): DuctPlanPr
     fireDampers,
     accessDoors,
     attenuators,
-    sleeves: (plan.penetrations ?? []).map((penetration) => {
-      // The opening across the duct, the wall's depth along it (an oblique crossing's longer zone).
-      const half = (penetration.toStationMm - penetration.fromStationMm) / 2;
-      const along = penetration.direction;
-      const outline = rectangle(sub(penetration.point, scale(along, half)), add(penetration.point, scale(along, half)), along, penetration.opening.widthMm / 2);
-      const size = penetration.opening.round ? `Ø${Math.round(penetration.opening.widthMm)}` : `${Math.round(penetration.opening.widthMm)}×${Math.round(penetration.opening.heightMm)}`;
-      return {
-        outline, fireDamper: penetration.fireDamper, label: `${penetration.mark} · SLV ${size}`,
-        labelPoint: add(add(penetration.point, scale(along, half + 40)), scale(normalOf(along), -(penetration.opening.widthMm / 2 + 45))),
-      };
-    }),
+    sleeves: [
+      ...(plan.penetrations ?? []).map((penetration) => {
+        // The opening across the duct, the wall's depth along it (an oblique crossing's longer zone).
+        const half = (penetration.toStationMm - penetration.fromStationMm) / 2;
+        const along = penetration.direction;
+        const outline = rectangle(sub(penetration.point, scale(along, half)), add(penetration.point, scale(along, half)), along, penetration.opening.widthMm / 2);
+        const size = penetration.opening.round ? `Ø${Math.round(penetration.opening.widthMm)}` : `${Math.round(penetration.opening.widthMm)}×${Math.round(penetration.opening.heightMm)}`;
+        return {
+          outline, fireDamper: penetration.fireDamper, label: `${penetration.mark} · SLV ${size}`,
+          labelPoint: add(add(penetration.point, scale(along, half + 40)), scale(normalOf(along), -(penetration.opening.widthMm / 2 + 45))),
+        };
+      }),
+      // A drop's own curb on the roof, round its opening (the drop's height along its heading, its width across).
+      ...(plan.roofPenetrations ?? []).flatMap((roof) => {
+        if (!roof.curb) return [];
+        const along = roof.direction;
+        const halfAlong = roof.opening.heightMm / 2 + roof.curb.railMm;
+        const halfAcross = roof.opening.widthMm / 2 + roof.curb.railMm;
+        const outline = rectangle(sub(roof.point, scale(along, halfAlong)), add(roof.point, scale(along, halfAlong)), along, halfAcross);
+        return [{
+          outline, fireDamper: false, label: `${roof.mark} · duct curb ${Math.round(2 * halfAcross)}×${Math.round(2 * halfAlong)}`,
+          labelPoint: add(add(roof.point, scale(along, halfAlong + 40)), scale(normalOf(along), -(halfAcross + 45))),
+        }];
+      }),
+    ],
     insulationOutlines: insulated.map((entry) => entry.outline),
     insulationStrokes: insulated.map((entry) => entry.strokes),
   };

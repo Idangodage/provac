@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_AC_EQUIPMENT_LIBRARY } from '../../../../data/ac-equipment-library';
 import type { HvacElement, Point2D } from '../../../../types';
+import { upgradePackagedSupport } from '../packaged/packagedPlacement';
 
 import { assignmentCostMm } from './airSystemAssignment';
 import { isAirSystemUnit } from './airSystemUnits';
@@ -13,25 +14,31 @@ import { listAirPorts, resolveUnitAirPorts } from './ductAirPorts';
 import { generateAutoDuct, type AutoDuctRequest, type AutoDuctResult } from './ductAutoLayout';
 import { planAutoRouteDucts } from './ductAutoRoute';
 import { ductWallsFromInputs, type DuctWallInput } from './ductBuilding';
-import { buildDuctRunSpecFromOrigin } from './ductDraft';
+import { buildDuctRunDraftElement, buildDuctRunSpecFromOrigin } from './ductDraft';
 import { planDuctRunSpec } from './ductFabricationPlanner';
 import { ductLegs } from './ductGeometry';
 import { resolveDuctSettings } from './ductSettings';
-import { terminalEnvelope, typicalTerminalSpec, type DuctTerminalKind } from './ductTerminals';
+import { getDuctSupportPlan } from './ductSupports';
+import { initialSizingBasis, sizeDuctSystem } from './ductSystemSizing';
+import { terminalEnvelope, terminalSpigotPort, typicalTerminalSpec, type DuctTerminalKind } from './ductTerminals';
 import { readDuctRunSpec } from './ductTypes';
 import { unitTurnToFaceTerminals } from './ductUnitAdvice';
 import { packagedConnectionSection, packagedDuctConnection } from './packagedDuctConnection';
 
 const settings = resolveDuctSettings({ soffitMm: 3600 });
 
-/** A packaged unit from its library entry, centred at `centre`, its base at `elevation`. */
-function packaged(modelCode: string, centre: Point2D, elevation: number, stand: 'roof' | 'ground', rotation = 0): HvacElement {
+/**
+ * A packaged unit from its library entry, centred at `centre`: on `stand` at `elevation` as Part 2 placed it (a
+ * down-flow unit on its curb's top, any other on the roof's or the ground's top), then onto its support as it is
+ * placed now (a side-discharge unit's frame, a pad), `properties` asking for another.
+ */
+function packaged(modelCode: string, centre: Point2D, elevation: number, stand: 'roof' | 'ground', rotation = 0, properties: Record<string, unknown> = {}): HvacElement {
   const definition = DEFAULT_AC_EQUIPMENT_LIBRARY.find((entry) => entry.defaultProperties?.modelCode === modelCode)!;
-  return {
+  return upgradePackagedSupport({
     id: 'pk', type: 'packaged-ac', category: 'packaged-unit', position: { x: centre.x - definition.widthMm / 2, y: centre.y - definition.depthMm / 2 },
     rotation, width: definition.widthMm, depth: definition.depthMm, height: definition.heightMm, elevation, mountType: 'floor',
-    label: 'RTU-1', supplyZoneRatio: 0.5, properties: { ...definition.defaultProperties, packagedStand: stand },
-  } as HvacElement;
+    label: 'RTU-1', supplyZoneRatio: 0.5, properties: { ...definition.defaultProperties, packagedStand: stand, ...properties },
+  } as HvacElement);
 }
 
 /** A terminal centred at `centre` in a ceiling at 2700, its spigot facing `facing` (world). */
@@ -78,13 +85,13 @@ describe('a packaged unit\'s collars as ports', () => {
     expect(listAirPorts([unit])).toHaveLength(2);
   });
 
-  it('a side-discharge unit: collars on its front face, a flange beyond the casing', () => {
+  it('a side-discharge unit: collars on its front face, a flange beyond the casing (on its 150 mm pad)', () => {
     const unit = packaged('50TJM-24', { x: 0, y: 0 }, 0, 'ground');
     const supply = resolveUnitAirPorts(unit).find((port) => port.kind === 'supply')!;
     expect(supply).toMatchObject({ widthMm: 638, heightMm: 898, normal: { x: 0, y: 1 } });
     expect(supply.base).toBeUndefined();
     expect(supply.lip.y).toBeCloseTo(2338 / 2 + 25, 6);
-    expect(supply.lip.z).toBeCloseTo(225 + 898 / 2, 6);
+    expect(supply.lip.z).toBeCloseTo(150 + 225 + 898 / 2, 6);
   });
 });
 
@@ -96,6 +103,8 @@ describe('the connection into the void', () => {
     expect(packagedConnectionSection({ widthMm: 638, heightMm: 898 }, 560, 50, 909)).toEqual({ widthMm: 900, heightMm: 550 });
     expect(packagedConnectionSection({ widthMm: 1765, heightMm: 694, base: true }, 560, 50)).toEqual({ widthMm: 1765, heightMm: 550 });
     expect(packagedConnectionSection({ widthMm: 1765, heightMm: 694, base: true }, 900, 50)).toEqual({ widthMm: 1765, heightMm: 694 });
+    // A base opening's no flatter than 4 : 1 in a short void.
+    expect(packagedConnectionSection({ widthMm: 1765, heightMm: 694, base: true }, 360, 50)).toEqual({ widthMm: 1400, heightMm: 350 });
     expect(packagedConnectionSection({ widthMm: 600, heightMm: 400 }, 120, 50)).toBeNull();
   });
 
@@ -168,28 +177,103 @@ describe('the connection into the void', () => {
     expect(right.ok && right.connection.entry.normal).toEqual({ x: 1, y: 0 });
   });
 
-  it('a horizontal unit on the roof: out of its collar over the roof, then down through it; not where its collar faces off the roof', () => {
+  it('a horizontal unit on its frame: out of its collar at its own size, the transition in the drop, down through a duct curb', () => {
+    // The roof's top 3800 (its soffit 3600); the unit's base 1219 above it on its frame.
     const rooms = [room('r', 0, 0, 12000, 8000)];
-    const connect = (centre: Point2D, rotation = 0) => {
-      const unit = packaged('50TJM-24', centre, 3800, 'roof', rotation);
+    const connect = (centre: Point2D, properties: Record<string, unknown> = {}) => {
+      const unit = packaged('50TJM-24', centre, 3800, 'roof', 0, properties);
       const ports = resolveUnitAirPorts(unit);
       const port = ports.find((candidate) => candidate.kind === 'supply')!;
-      return { port, made: packagedDuctConnection({ unit, port, others: ports.filter((candidate) => candidate !== port), towards: null, soffitZ: 3600, floorZ: 3000, insulationMm: 0, settings: ductSettings, walls: [], rooms }) };
+      return { unit, port, made: packagedDuctConnection({ unit, port, others: ports.filter((candidate) => candidate !== port), towards: null, soffitZ: 3600, floorZ: 3000, insulationMm: 0, settings: ductSettings, walls: [], rooms }) };
     };
-    const { port, made } = connect({ x: 6000, y: 3000 });
+    const { unit, port, made } = connect({ x: 6000, y: 3000 });
+    expect(unit.elevation).toBe(3800 + 1219);
     expect(made.ok).toBe(true);
     if (!made.ok) return;
     expect(made.connection.kind).toBe('roof-drop');
-    const path = made.connection.entry.lead!.path;
-    // Level out of the collar (at its own level, above the roof), then the drop, in the collar's direction.
-    expect(path).toHaveLength(3);
-    expect(path[1]!.z).toBeCloseTo(path[0]!.z, 6);
-    expect(path[1]!.y).toBeGreaterThan(port.lip.y + 500);
-    expect(path[2]).toMatchObject({ x: path[1]!.x, y: path[1]!.y, z: 3000 });
+    const lead = made.connection.entry.lead!;
+    // Level out of the collar at the collar's size; down, the drop's upper part still at it; the void's section from
+    // the transition (just below the first elbow, 900 x 550: 550 the void, 900 the room beside the return) down.
+    expect(lead.path).toHaveLength(4);
+    expect(lead.legs).toEqual([{ widthMm: 638, heightMm: 898 }, { widthMm: 638, heightMm: 898 }, { widthMm: 900, heightMm: 550 }]);
+    expect(lead.path[1]!.z).toBeCloseTo(lead.path[0]!.z, 6);
+    expect(lead.path[1]!.y).toBeGreaterThan(port.lip.y + 500);
+    const collarCentre = port.lip.z;
+    expect(lead.path[2]).toMatchObject({ x: lead.path[1]!.x, y: lead.path[1]!.y });
+    expect(lead.path[2]!.z + 898 / 2).toBeCloseTo(collarCentre - 898 / 2 - 50, 6);
+    expect(lead.path[3]).toMatchObject({ x: lead.path[1]!.x, y: lead.path[1]!.y, z: 3000 });
+    expect(lead.nodeOverrides).toEqual({ 2: { taperDeg: 22 } });
     expect(made.connection.entry.normal).toEqual({ x: 0, y: 1 });
+
+    // As planned: the transition in the drop above the duct curb, the drop through the roof inside its own curb.
+    const spec = buildDuctRunSpecFromOrigin({ port: made.connection.entry, points: [{ x: lead.path[3]!.x, y: lead.path[3]!.y + 3000, z: 3000 }], legSizes: [{ widthMm: 900, heightMm: 550 }], end: 'end-cap' });
+    expect(spec.leadLegs).toBe(3);
+    const plan = planDuctRunSpec('run', spec, { settings: ductSettings, scene: [unit] });
+    expect(plan.issues.filter((issue) => issue.severity === 'error')).toEqual([]);
+    const transition = plan.pieces.find((piece) => piece.kind === 'transition')!;
+    expect(transition.legIndex).toBe(2);
+    expect(Math.min(transition.centreZ, transition.endCentreZ)).toBeGreaterThanOrEqual(3800 + 300);
+    expect(plan.pieces.filter((piece) => piece.legIndex === 0).every((piece) => piece.kind !== 'transition')).toBe(true);
+    expect(plan.roofPenetrations?.[0]).toMatchObject({ mark: 'RP-01', within: 'own-curb', legIndex: 2, roofTopZ: 3800, curb: { heightMm: 300, railMm: 50 } });
+    // On the roof it is carried by the unit's collar and its curb: nothing hung from the soffit below it.
+    const supports = getDuctSupportPlan(plan, [unit], ductSettings);
+    expect(supports.hangers.filter((hanger) => hanger.supportZ >= 3600)).toEqual([]);
+    expect(supports.issues.filter((issue) => issue.severity === 'error')).toEqual([]);
+
     // Near the roof's edge with its collars facing out: no drop into the building there.
     const off = connect({ x: 6000, y: 7000 }).made;
     expect(off.ok ? null : off.message).toMatch(/faces off the roof/);
+    // On a frame too low for the transition above the curb: right after the connector, on the roof's level leg.
+    const low = connect({ x: 6000, y: 3000 }, { packagedSupportHeightMm: 375 }).made;
+    expect(low.ok && low.connection.entry.lead!.legs).toEqual([{ widthMm: 900, heightMm: 550 }, { widthMm: 900, heightMm: 550 }]);
+  });
+
+  it('sized at constant friction (twice over): the connection keeps its nodes and its own sections, the sizes start past it', () => {
+    // (The resize drops straight-through vertices; the drop's transition node is one, and losing it re-sized the
+    // collar's duct on the roof down to the main, its transition crammed at 59 degrees: 15 November.)
+    const unit = packaged('50TJM-24', { x: 6000, y: 3000 }, 3800, 'roof');
+    const ports = resolveUnitAirPorts(unit);
+    const port = ports.find((candidate) => candidate.kind === 'supply')!;
+    const made = packagedDuctConnection({ unit, port, others: ports.filter((candidate) => candidate !== port), towards: null, soffitZ: 3600, floorZ: 3000, insulationMm: 0, settings: ductSettings, walls: [], rooms: [room('r', 0, 0, 12000, 8000)] });
+    if (!made.ok) throw new Error(made.message);
+    const entry = made.connection.entry;
+    const diffuser = terminal('sd1', { x: entry.lip.x + 1200, y: entry.lip.y + 4500 }, { x: 0, y: -1 }, 'square-4way', 300);
+    const spigot = terminalSpigotPort(diffuser)!;
+    const ahead = { x: entry.lip.x, y: entry.lip.y + 3500, z: 3000 };
+    const root = buildDuctRunDraftElement({
+      port: entry, points: [ahead, { x: spigot.lip.x, y: spigot.lip.y, z: spigot.lip.z - spigot.heightMm / 2 }],
+      legSizes: [made.connection.section, { widthMm: 300, heightMm: 300, diameterMm: 300 }],
+      end: { kind: 'terminal', terminalId: diffuser.id, portId: spigot.portId, flex: true },
+    }, 'root');
+    const before = readDuctRunSpec(root)!;
+    let scene: HvacElement[] = [unit, diffuser, root];
+    const basis = initialSizingBasis(ductSettings, 'supply', 1500);
+    for (let pass = 0; pass < 2; pass += 1) {
+      const sized = sizeDuctSystem(scene, 'root', { basis }, ductSettings);
+      scene = scene.map((element) => sized.runs.find((run) => run.id === element.id) ?? element);
+      const spec = readDuctRunSpec(scene.find((element) => element.id === 'root')!)!;
+      expect(spec.leadLegs, `pass ${pass}`).toBe(before.leadLegs);
+      expect(spec.legs.slice(0, before.leadLegs), `pass ${pass}`).toEqual(before.legs.slice(0, before.leadLegs));
+      expect(spec.path.slice(0, before.leadLegs! + 1), `pass ${pass}`).toEqual(before.path.slice(0, before.leadLegs! + 1));
+    }
+  });
+
+  it('a horizontal unit on a curb with its adapter: its ducts drop from the plenums, through the roof inside the curb', () => {
+    const rooms = [room('r', 0, 0, 12000, 8000)];
+    const unit = packaged('50TJM-24', { x: 6000, y: 3000 }, 3800, 'roof', 0, { packagedSupport: 'curb-adapter' });
+    expect(unit.elevation).toBe(3800 + 356);
+    const ports = resolveUnitAirPorts(unit);
+    const port = ports.find((candidate) => candidate.kind === 'supply')!;
+    expect(port).toMatchObject({ base: true, normal: { x: 0, y: 1 }, widthMm: 638, heightMm: 898 });
+    const made = packagedDuctConnection({ unit, port, others: ports.filter((candidate) => candidate !== port), towards: null, soffitZ: 3600, floorZ: 3000, insulationMm: 0, settings: ductSettings, walls: [], rooms });
+    expect(made.ok).toBe(true);
+    if (!made.ok) return;
+    expect(made.connection.kind).toBe('drop');
+    expect(made.connection.section).toEqual({ widthMm: 638, heightMm: 550 });
+    const spec = buildDuctRunSpecFromOrigin({ port: made.connection.entry, points: [{ x: port.lip.x, y: port.lip.y + 3000, z: 3000 }], legSizes: [{ widthMm: 638, heightMm: 550 }], end: 'end-cap' });
+    const plan = planDuctRunSpec('run', spec, { settings: ductSettings, scene: [unit] });
+    expect(plan.roofPenetrations?.[0]).toMatchObject({ within: 'unit-curb', roofTopZ: 3800 });
+    expect(plan.roofPenetrations?.[0]?.curb).toBeUndefined();
   });
 
   it('no connection where there is none to make: too close to the wall, facing away from the building, no void', () => {

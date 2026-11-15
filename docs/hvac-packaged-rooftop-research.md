@@ -159,6 +159,43 @@ Trane IntelliPak-20 placed from the toolbox over the top hall on its curb (4357)
 (RP-01), all ten terminals served, applied with no errors (duct defaults for the test scene; at the project's 14° taper
 and 20 s budget this tight hall has no clean layout, as above).
 
+## What a packaged unit stands on (before Part 4)
+
+Your screenshot of 15 November showed a side-discharge unit straight on the roof slab, its duct running a long sloped
+transition along the roof before a short drop. Now every unit stands on a support of its own, chosen on its card
+(`packaged/packagedSupport.ts`), its base that high above the roof's (or the ground's) top:
+
+| Unit and place | Support (default first) | Height | Source |
+|---|---|---|---|
+| Down-flow, roof | The maker's roof curb | the maker's (IntelliPak 357 mm) | Trane RT-PRC121H fig. 40 |
+| Side discharge, roof | Concrete plinths and a steel frame, anti-vibration mounts | clear under it by its width: 356 / 457 / 610 / 762 / 1219 mm up to 610 / 914 / 1219 / 1524 mm wide and over (every unit in the library 1219), typed lower where the authority accepts it (least 375) | AHRI Guideline B table 1 (formerly IBC 1509.7.2) |
+| Side discharge, roof | Full roof curb with a horizontal-to-down adapter | 356 mm (14 in.) | the makers' factory curbs; flashing at least 203 mm above the roofing (NRCA) |
+| Any, ground | Concrete pad | 150 mm, 150 mm beyond the casing | Carrier, slab mounting |
+
+- **The frame**: two rails (channel 150 × 90) along the collars' face, under the casing's edges, 300 mm past it at
+  each end (Greenheck: at least 12 in.), cross members there; legs (SHS 100) on 400 × 400 concrete plinths (150 to
+  300 mm high, the roofing turned up over them); mounts (75 mm) under the casing. Nothing stands in front of the
+  discharge. It must stand on the roof with its plinths, not only its casing.
+- **The adapter**: the curb under the whole casing, grown on the collars' face by the plenums' depth (the deeper
+  collar's height + 100); a plenum per collar turns its air down into the curb, its down opening the collar's width
+  by its height (the same area). The ducts start there (ports `base` and `adapter`), drop through the roof inside the
+  curb as a down-flow unit's do; the flexible connector is at the unit's collar inside the adapter, not on the drop.
+- **The connection from a frame** (`duct/packagedDuctConnection.ts`): out of the collar at the collar's own size (no
+  transition on the roof), a short square vaned elbow down, the transition to the void's section in the drop right
+  below it (concentric, at least 22° a side), then down through a duct curb of its own (300 mm upstand, rails 50 mm)
+  and the roof. Where the frame is too low for the transition to end above the curb, it is made right after the
+  connector, as before. The run records its connection's legs (`leadLegs`): the sizes start where it ends.
+- **A down-flow unit's drop** keeps its opening's width in the void, but no flatter than 4 : 1.
+- **Roof penetration** RP-01: inside the unit's curb (maker's curb, adapter), or the drop's own duct curb (frame),
+  drawn in plan and 3D round the drop.
+- **Supports**: the connection above the roof is carried by the unit's collar and the duct curb: no hanger from the
+  soffit below it.
+- **Drawings placed before**: a unit placed before it had a support is raised onto its default one when the drawing
+  loads (a side-discharge unit on the roof onto its frame, 1219 mm; a ground unit onto its pad); its ducts are then
+  Auto routed again.
+- **Bill of materials** (`packagedSupportBill`, listed in Part 4): plinths and their concrete, channel, legs, steel
+  weight, mounts; curb length and adapter plenums; the maker's curb; the pad's concrete.
+
 ## Not in this phase
 
 Gas heat sections, heat recovery, return fans and their controls; floor-standing ducted VRF indoor units (Phase 3,

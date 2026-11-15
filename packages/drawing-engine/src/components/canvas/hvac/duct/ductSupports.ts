@@ -20,6 +20,7 @@ import { buildingSoffitMm } from '../buildingSection';
 import { buildingUndersideRevision, hangerTopAt } from '../buildingUnderside';
 import { getActivePipeRoutingSettings } from '../pipeRoutingSettings';
 
+import { isPackagedUnit } from './airSystemUnits';
 import { tapAttachment } from './ductBranches';
 import { getDuctRunPlan, type DuctFabricationPlan, type DuctIssue, type DuctPiece } from './ductFabricationPlanner';
 import { FLEX_RULES, flexPointAt, flexSupportStations } from './ductFlex';
@@ -203,10 +204,33 @@ export function planDuctSupports(
     from: penetration.fromStationMm - HANGER_HALF_LENGTH_MM - insulation, to: penetration.toStationMm + HANGER_HALF_LENGTH_MM + insulation,
   }));
 
+  // A packaged unit's connection on the roof, above the structure (out of its collar and down through its duct curb),
+  // is carried by the unit's collar and the curb: nothing hangs it from the soffit below. (Any other duct up there is
+  // flagged as it reaches the soffit.)
+  const runStart = spec.start;
+  const packagedUnit = runStart.kind === 'unit-port' ? scene.find((element) => element.id === runStart.unitId) : undefined;
+  const leadLegs = packagedUnit && isPackagedUnit(packagedUnit) ? spec.leadLegs ?? spec.legs.length : 0;
+  const outside = (piece: DuctPiece) => piece.legIndex < leadLegs && piece.bottomZ >= soffitZ - EPSILON;
+  const outsideSpans = pieces.filter(outside).map((piece) => ({ from: piece.stationStartMm, to: piece.stationEndMm }))
+    .sort((a, b) => a.from - b.from)
+    .reduce<Array<{ from: number; to: number }>>((merged, span) => {
+      const last = merged.at(-1);
+      if (last && span.from <= last.to + EPSILON) last.to = Math.max(last.to, span.to);
+      else merged.push({ ...span });
+      return merged;
+    }, []);
+  // (A support wanted only there: none. Its window clipped to the run first.)
+  const carriedOutside = (window: { from: number; to: number }) => {
+    const from = Math.max(0, window.from);
+    const to = Math.min(runEnd, window.to);
+    return outsideSpans.some((span) => from >= span.from - EPSILON && to <= span.to + EPSILON);
+  };
+
   // Where a hanger may go: level straights and transitions, clear of joints, take-offs and walls.
   const allowed: Interval[] = [];
   for (const piece of pieces) {
     if (isBreak(piece) || (piece.kind !== 'straight' && piece.kind !== 'transition' && piece.kind !== 'plenum')) continue;
+    if (outside(piece)) continue;
     const length = piece.stationEndMm - piece.stationStartMm;
     const clear = settings.hangerJointClearanceMm;
     let spans: Interval[] = [];
@@ -308,6 +332,7 @@ export function planDuctSupports(
   const metGroups = new Set<string>();
   const unseated: Requirement[] = [];
   for (const requirement of requirements) {
+    if (requirement.windows.every(carriedOutside)) continue;
     const existing = chosen.find((support) => requirement.windows.some((window) => support.station >= window.from - EPSILON && support.station <= window.to + EPSILON));
     if (existing) {
       existing.reasons.add(requirement.reason);

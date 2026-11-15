@@ -21,29 +21,37 @@ const pitchedRoof = (points: Point2D[]): BuildingPart => ({
   wallPlateMm: 3000, overhangMm: 0, covering: 'metal-sheet', structure: 'steel-purlins', depthMm: 250,
 } as BuildingPart);
 const building = (parts: BuildingPart[]) => resolveBuilding(parts, [] as Wall[], [] as Room[]);
-const footprint = (centre: Point2D, width: number, depth: number) => square(centre.x - width / 2, centre.y - depth / 2, centre.x + width / 2, centre.y + depth / 2);
+const at = (centre: Point2D, insideRoom: boolean) => ({ centre, rotationDeg: 0, insideRoom });
 
 describe('where a packaged unit stands', () => {
   const roof = building([roofSlab(square(0, 0, 20000, 12000))]);
+  const generic = () => packagedUnitModel(element(null, { width: 2200, depth: 2400, properties: { capacityKw: 60 } }));
 
-  it('on a flat roof: its base at the roof\'s top, a down-flow unit\'s on its curb', () => {
-    expect(packagedStandAt(roof, footprint({ x: 6000, y: 6000 }, 2200, 2400), { downflow: false, curbHeightMm: 0, insideRoom: true }))
-      .toEqual({ kind: 'roof', elevationMm: 3200, roofTopMm: 3200, partId: 'roof-slab', invalidReason: null });
-    expect(packagedStandAt(roof, footprint({ x: 10000, y: 6000 }, 2300, 7350), { downflow: true, curbHeightMm: 357, insideRoom: true }).elevationMm).toBe(3557);
+  it('on a flat roof on its support: a side-discharge unit on plinths and a frame, a down-flow unit on its curb', () => {
+    // 2200 mm wide: 1219 mm (48 in.) clear under it (AHRI Guideline B, table 1).
+    expect(packagedStandAt(roof, generic(), at({ x: 6000, y: 6000 }, true))).toEqual({
+      kind: 'roof', elevationMm: 3200 + 1219, baseTopMm: 3200, roofTopMm: 3200, partId: 'roof-slab',
+      support: 'plinths-frame', supportHeightMm: 1219, invalidReason: null,
+    });
+    expect(packagedStandAt(roof, packagedUnitModel(element('IntelliPak-20')), at({ x: 10000, y: 6000 }, true))).toMatchObject({ elevationMm: 3557, support: 'maker-curb' });
+    // On its full roof curb with the adapter: 356 mm.
+    expect(packagedStandAt(roof, generic(), { ...at({ x: 6000, y: 6000 }, true), support: 'curb-adapter' })).toMatchObject({ elevationMm: 3556, support: 'curb-adapter' });
   });
 
-  it('not partly off the roof, not on a pitched roof', () => {
-    expect(packagedStandAt(roof, footprint({ x: 19500, y: 6000 }, 2200, 2400), { downflow: false, curbHeightMm: 0, insideRoom: false }).invalidReason).toMatch(/Partly off the roof/);
+  it('not partly off the roof, its frame\'s plinths with it; not on a pitched roof', () => {
+    expect(packagedStandAt(roof, generic(), at({ x: 19500, y: 6000 }, false)).invalidReason).toMatch(/Partly off the roof/);
+    // The casing is on the roof; the plinths, 455 mm past its side, are not.
+    expect(packagedStandAt(roof, generic(), at({ x: 20000 - 1100 - 200, y: 6000 }, true)).invalidReason).toMatch(/plinths reach off the roof/);
     const pitched = building([pitchedRoof(square(0, 0, 10000, 8000))]);
-    expect(packagedStandAt(pitched, footprint({ x: 5000, y: 4000 }, 2200, 2400), { downflow: false, curbHeightMm: 0, insideRoom: true }).invalidReason).toMatch(/flat roof/);
+    expect(packagedStandAt(pitched, generic(), at({ x: 5000, y: 4000 }, true)).invalidReason).toMatch(/flat roof/);
   });
 
-  it('on the ground outside the building; not in a room; a down-flow unit only on a roof', () => {
+  it('on the ground outside the building, on its pad; not in a room; a down-flow unit only on a roof', () => {
     const none = building([]);
-    expect(packagedStandAt(none, footprint({ x: 0, y: 0 }, 2200, 2400), { downflow: false, curbHeightMm: 0, insideRoom: false }))
-      .toMatchObject({ kind: 'ground', elevationMm: 0, invalidReason: null });
-    expect(packagedStandAt(none, footprint({ x: 0, y: 0 }, 2200, 2400), { downflow: false, curbHeightMm: 0, insideRoom: true }).invalidReason).toMatch(/outside the building/);
-    expect(packagedStandAt(none, footprint({ x: 0, y: 0 }, 2300, 7350), { downflow: true, curbHeightMm: 357, insideRoom: false }).invalidReason).toMatch(/roof curb/);
+    expect(packagedStandAt(none, generic(), at({ x: 0, y: 0 }, false)))
+      .toMatchObject({ kind: 'ground', elevationMm: 150, baseTopMm: 0, support: 'pad', invalidReason: null });
+    expect(packagedStandAt(none, generic(), at({ x: 0, y: 0 }, true)).invalidReason).toMatch(/outside the building/);
+    expect(packagedStandAt(none, packagedUnitModel(element('IntelliPak-20')), at({ x: 0, y: 0 }, false)).invalidReason).toMatch(/roof curb/);
   });
 });
 
@@ -96,7 +104,7 @@ describe('the library and the 3D body', () => {
     expect(tjm.defaultProperties).toMatchObject({ airflowM3min: { hi: 254.9 }, maxEspPa: 299 });
   });
 
-  it('draws the casing, its condenser fans on top and, under a down-flow unit, its curb', () => {
+  it('draws the casing, its condenser fans on top and, under it, its support', () => {
     const rooftop = element('IntelliPak-30');
     const mesh = buildHvacElementMesh(rooftop, { allElements: [rooftop] }) as THREE.Group;
     expect(mesh).toBeTruthy();

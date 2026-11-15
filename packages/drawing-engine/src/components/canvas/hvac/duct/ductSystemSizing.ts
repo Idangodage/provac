@@ -351,6 +351,11 @@ interface RunNode {
   fixed: 'locked' | 'stub' | 'drawn' | null;
   /** The collar's own section up to a first turn (a root that turned at the collar first), kept. */
   head: { end: number; section: DuctLeg } | null;
+  /**
+   * A packaged unit's connection as its run records it (leadLegs): its legs kept vertex for vertex, each at its own
+   * section (the collar's on the roof, the void's below the transition in its drop).
+   */
+  headLegs?: number;
   airflow: number;
   served: number;
   /** Take-offs off its side, in station order (old geometry). */
@@ -503,11 +508,14 @@ export function sizeDuctSystem(
   // keeps its section: the sizes start where it ends, the transition after its last elbow (in a drop it has no room).
   const packagedRoot = rootSpec.start.kind === 'unit-port' && isPackagedUnit(elementsById.get(rootSpec.start.unitId) ?? { type: 'duct' });
   if (packagedRoot && !root.fixed) {
-    const lead = rootSpec.legs[0]!;
     const legs = root.rigid.length - 1;
-    let count = 0;
-    while (count < legs && sameLeg(rootSpec.legs[count]!, lead)) count += 1;
-    if (count > 0 && count < legs) root.head = { end: root.stations[count]!, section: lead };
+    // (Its legs as the run records them; a run drawn before it did: those of the first leg's section.)
+    let count = rootSpec.leadLegs ?? 0;
+    if (!rootSpec.leadLegs) while (count < legs && sameLeg(rootSpec.legs[count]!, rootSpec.legs[0]!)) count += 1;
+    if (count > 0 && count < legs) {
+      root.head = { end: root.stations[count]!, section: rootSpec.legs[count - 1]! };
+      if (rootSpec.leadLegs) root.headLegs = count;
+    }
   }
   // The collar's own section up to a first turn stays (the run turned at the collar before its transition).
   if (rootSpec.start.kind === 'unit-port' && !root.fixed && !packagedRoot) {
@@ -828,11 +836,16 @@ export function sizeDuctSystem(
       const directions = rigid.slice(1).map((point, index) => unit3(rigid[index]!, point));
       const kept: number[] = [0];
       const forbidden: Array<[number, number]> = [];
+      // (A packaged unit's connection keeps every vertex: the node of its drop's transition is straight through.)
+      const headLegs = node.headLegs ?? 0;
       for (let index = 1; index < rigid.length - 1; index += 1) {
         const a = directions[index - 1]!;
         const b = directions[index]!;
         const cos = Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y + a.z * b.z));
-        if (cos > 1 - 1e-9) continue;
+        if (cos > 1 - 1e-9) {
+          if (index <= headLegs) kept.push(index);
+          continue;
+        }
         kept.push(index);
         const angle = Math.acos(cos);
         const plan = Math.abs(a.z) < 1e-6 && Math.abs(b.z) < 1e-6;
@@ -987,7 +1000,8 @@ export function sizeDuctSystem(
         return section;
       };
       rigid = vertices.map((vertex) => vertex.point);
-      legs = vertices.slice(0, -1).map((vertex) => sectionFrom(vertex.station));
+      // (The connection's legs at their own sections; the sizes start where it ends.)
+      legs = vertices.slice(0, -1).map((vertex, index) => (index < headLegs && vertex.old === index ? { ...spec.legs[index]! } : sectionFrom(vertex.station)));
       const renumbered: Record<string, (typeof overrides)[string]> = {};
       vertices.forEach((vertex, index) => {
         if (vertex.old !== null && spec.nodeOverrides[String(vertex.old)]) renumbered[String(index)] = spec.nodeOverrides[String(vertex.old)]!;

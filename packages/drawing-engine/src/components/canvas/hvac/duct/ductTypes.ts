@@ -376,6 +376,12 @@ export interface DuctRunSpec {
   penetrations?: Record<string, DuctPenetrationOverride>;
   /** Accessories set into the legs' straights (volume dampers, access doors, sound attenuators). */
   inline?: DuctInlineAccessory[];
+  /**
+   * A packaged unit's connection: its first legs, from the unit's own opening to its collar in the void
+   * (packagedDuctConnection.ts), of the sections the unit fixes (the collar's on the roof, the void's below the
+   * transition in its drop). The sizes start where it ends.
+   */
+  leadLegs?: number;
   /** Read from the old straight-stub format (no connector, no end cap). */
   legacy?: boolean;
 }
@@ -670,6 +676,7 @@ export function readDuctRunSpec(
     ...(initialSizing ? { initialSizing } : {}),
     ...(penetrations ? { penetrations } : {}),
     ...(inline ? { inline } : {}),
+    ...(finite(record.leadLegs) && record.leadLegs >= 1 && record.leadLegs <= legs.length ? { leadLegs: Math.round(record.leadLegs) } : {}),
   };
 }
 

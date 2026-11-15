@@ -16,6 +16,7 @@ import {
   DUCTED_INDOOR_UNIT_COLOR_PALETTE,
 } from "../ductedIndoorUnitModel";
 import { resolveFieldPipeBendRadiusMm } from "../fieldPipeBends";
+import type { PackagedSupportMaterial } from "../packaged/packagedSupport";
 import { packagedFaceNormal, packagedUnitModel } from "../packaged/packagedUnitModel";
 import type { PipeBypass } from "../pipeBypass";
 import { liftPipePlanRouteTo3d, readPipeRouteNodes3d } from "../pipeRoute3d";
@@ -1016,18 +1017,27 @@ function resolveMinimumProjectionHeight(type: HvacElement["type"]): number {
   }
 }
 
+/** The colours of a packaged unit's support: concrete, galvanised steel, the mounts' rubber and springs. */
+const PACKAGED_SUPPORT_COLOURS: Readonly<Record<PackagedSupportMaterial, string>> = {
+  concrete: "#a8a29e",
+  steel: "#8b98a8",
+  "galvanised-sheet": "#b6bfca",
+  isolator: "#1f2937",
+};
+
 /**
  * A packaged or rooftop unit (packaged/packagedUnitModel.ts): its casing on base rails, the condenser coil's louvres at
  * its coil end, the condenser fans with their guards on top, the supply and return openings framed on their face (a
- * down-flow unit's are in its base, inside the curb), the drain stub, and under a down-flow unit its roof curb.
+ * down-flow unit's are in its base, inside the curb), the drain stub, and under it what it stands on
+ * (packaged/packagedSupport.ts): its roof curb, its plinths, frame and mounts, its curb and adapter, or its pad.
  */
 function addPackagedUnitBody(group: THREE.Group, element: HvacElement, palette: Hvac3DPalette): void {
   const model = packagedUnitModel(element);
   const { width, depth, height } = model.casing;
   const rail = Math.min(80, height * 0.06);
-  if (model.curb) {
-    const { widthMm, lengthMm, heightMm, centreY } = model.curb;
-    group.add(createLocalBoxMesh(widthMm, lengthMm, heightMm, palette.metal, new THREE.Vector3(0, centreY, -heightMm / 2)));
+  for (const part of model.support.parts) {
+    const colour = part.part === "adapter" ? palette.body : PACKAGED_SUPPORT_COLOURS[part.material];
+    group.add(createLocalBoxMesh(part.size.x, part.size.y, part.size.z, colour, new THREE.Vector3(part.centre.x, part.centre.y, part.centre.z)));
   }
   group.add(createLocalBoxMesh(width, depth, rail, palette.metal, new THREE.Vector3(0, 0, rail / 2)));
   const radius = Math.min(width, depth) * 0.02;

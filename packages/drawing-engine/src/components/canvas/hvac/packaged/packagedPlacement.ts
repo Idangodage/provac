@@ -1,40 +1,64 @@
 /**
  * Where a packaged unit stands (Phase 2): on a flat roof where one covers it — a roof slab, open to the sky, or a
- * flat roof — its base at the roof's top, a down-flow unit's at its curb's top; else on the ground outside the
- * building. Not on a pitched roof, not partly off a roof, not on the ground inside a room; a down-flow unit only on a
- * roof (its supply and return drop through its curb into the void below).
+ * flat roof — else on the ground outside the building; and on what (packagedSupport.ts): its base at the top it stands
+ * on plus its support's height. Not on a pitched roof, not partly off a roof (the support with it: a frame's plinths
+ * reach past the casing), not on the ground inside a room; a down-flow unit only on a roof (its supply and return drop
+ * through its curb into the void below).
  *
- * PURE: the resolved building and the unit's plan footprint in, where it stands out.
+ * PURE: the resolved building and the unit's plan placement in, where it stands out.
  */
 import type { ResolvedBuilding } from '../../../../building/buildingModel';
 import { pointInPolygon } from '../../../../building/polygon2d';
 import { roofUndersideAt } from '../../../../building/roofGeometry';
-import type { Point2D } from '../../../../types';
+import type { HvacElement, Point2D } from '../../../../types';
+
+import { packagedSupport, type PackagedSupportKind, type PackagedSupportUnit } from './packagedSupport';
+import { packagedStandOf, packagedUnitModel } from './packagedUnitModel';
 
 export interface PackagedStand {
   kind: 'roof' | 'ground';
-  /** The unit's base (mm above the floor): the roof's top, the curb's height over it under a down-flow unit; 0 on the ground. */
+  /** The unit's base (mm above the floor): the top it stands on and its support's height. */
   elevationMm: number;
+  /** The top it stands on (mm): the roof's, or the ground's (0). */
+  baseTopMm: number;
   roofTopMm: number | null;
   /** The roof part it stands on. */
   partId: string | null;
+  support: PackagedSupportKind;
+  supportHeightMm: number;
   /** Why it cannot stand here (null: it can). */
   invalidReason: string | null;
 }
 
 interface FlatTop { topMm: number; partId: string; covers: (point: Point2D) => boolean }
 
-const invalid = (reason: string): PackagedStand => ({ kind: 'ground', elevationMm: 0, roofTopMm: null, partId: null, invalidReason: reason });
+export interface PackagedPlacementInput {
+  /** The casing's footprint centre and the unit's rotation in plan. */
+  centre: Point2D;
+  rotationDeg: number;
+  /** The centre is inside a room. */
+  insideRoom: boolean;
+  /** The support asked for and the frame's height (else the default where it stands, at the rule's height). */
+  support?: unknown;
+  supportHeightMm?: unknown;
+}
 
-/** `footprint`: the casing's corners in plan; `insideRoom`: its centre is inside a room. */
-export function packagedStandAt(
-  building: ResolvedBuilding,
-  footprint: readonly Point2D[],
-  options: { downflow: boolean; curbHeightMm: number; insideRoom: boolean },
-): PackagedStand {
-  const centre = {
-    x: footprint.reduce((sum, point) => sum + point.x, 0) / Math.max(1, footprint.length),
-    y: footprint.reduce((sum, point) => sum + point.y, 0) / Math.max(1, footprint.length),
+const toWorld = (input: Pick<PackagedPlacementInput, 'centre' | 'rotationDeg'>) => {
+  const radians = (input.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  return (point: Point2D): Point2D => ({ x: input.centre.x + point.x * cos - point.y * sin, y: input.centre.y + point.x * sin + point.y * cos });
+};
+
+export function packagedStandAt(building: ResolvedBuilding, unit: PackagedSupportUnit, input: PackagedPlacementInput): PackagedStand {
+  const world = toWorld(input);
+  const { width, depth } = unit.casing;
+  const casing = [{ x: -width / 2, y: -depth / 2 }, { x: width / 2, y: -depth / 2 }, { x: width / 2, y: depth / 2 }, { x: -width / 2, y: depth / 2 }].map(world);
+  const centre = input.centre;
+  const request = { kind: input.support, heightMm: input.supportHeightMm };
+  const invalid = (reason: string, kind: 'roof' | 'ground' = 'ground'): PackagedStand => {
+    const support = packagedSupport(unit, kind, request);
+    return { kind, elevationMm: support.heightMm, baseTopMm: 0, roofTopMm: null, partId: null, support: support.kind, supportHeightMm: support.heightMm, invalidReason: reason };
   };
   // Roof slabs first (open to the sky); a flat roof on its structure next; the highest that covers the centre wins.
   const tops: FlatTop[] = building.slabs
@@ -49,11 +73,62 @@ export function packagedStandAt(
   }
   const under = tops.filter((top) => top.covers(centre)).sort((a, b) => b.topMm - a.topMm)[0];
   if (under) {
-    if (!footprint.every((corner) => under.covers(corner))) return invalid('Partly off the roof: move it fully onto the roof.');
-    return { kind: 'roof', elevationMm: under.topMm + (options.downflow ? options.curbHeightMm : 0), roofTopMm: under.topMm, partId: under.partId, invalidReason: null };
+    const support = packagedSupport(unit, 'roof', request);
+    if (!casing.every((corner) => under.covers(corner))) return invalid('Partly off the roof: move it fully onto the roof.', 'roof');
+    if (!support.footprint.map(world).every((corner) => under.covers(corner))) {
+      return invalid(`Its ${support.kind === 'plinths-frame' ? 'frame\'s plinths reach' : 'curb reaches'} off the roof: move it further onto the roof.`, 'roof');
+    }
+    return {
+      kind: 'roof', elevationMm: under.topMm + support.heightMm, baseTopMm: under.topMm, roofTopMm: under.topMm, partId: under.partId,
+      support: support.kind, supportHeightMm: support.heightMm, invalidReason: null,
+    };
   }
   if (pitched) return invalid('A rooftop unit needs a flat roof: this roof is pitched.');
-  if (options.downflow) return invalid('A down-flow unit stands on a roof curb: place it on a flat roof.');
-  if (options.insideRoom) return invalid('Place it on the ground outside the building, or on a flat roof.');
-  return { kind: 'ground', elevationMm: 0, roofTopMm: null, partId: null, invalidReason: null };
+  if (unit.configuration === 'downflow') return invalid('A down-flow unit stands on a roof curb: place it on a flat roof.');
+  if (input.insideRoom) return invalid('Place it on the ground outside the building, or on a flat roof.');
+  const pad = packagedSupport(unit, 'ground', request);
+  return { kind: 'ground', elevationMm: pad.heightMm, baseTopMm: 0, roofTopMm: null, partId: null, support: pad.kind, supportHeightMm: pad.heightMm, invalidReason: null };
+}
+
+type PlacedUnit = Pick<HvacElement, 'type' | 'width' | 'depth' | 'height' | 'elevation' | 'properties'>;
+
+/** The top a placed unit stands on (mm): as its placement recorded it, else its base less its support's height. */
+export function packagedBaseTopMm(element: PlacedUnit): number {
+  const recorded = element.properties.packagedBaseTopMm;
+  if (typeof recorded === 'number' && Number.isFinite(recorded)) return recorded;
+  return element.elevation - packagedUnitModel(element).support.heightMm;
+}
+
+/**
+ * A placed unit on another support, or its frame at another height: its new base (the top it stands on and the new
+ * support's height) and the properties that record it.
+ */
+export function packagedSupportChange(element: PlacedUnit, change: { kind?: PackagedSupportKind; heightMm?: number }): Pick<HvacElement, 'elevation' | 'properties'> {
+  const baseTopMm = packagedBaseTopMm(element);
+  const properties = {
+    ...element.properties,
+    ...(change.kind ? { packagedSupport: change.kind } : {}),
+    ...(change.heightMm !== undefined ? { packagedSupportHeightMm: change.heightMm } : {}),
+    packagedBaseTopMm: baseTopMm,
+  };
+  const support = packagedUnitModel({ ...element, properties }).support;
+  return { elevation: baseTopMm + support.heightMm, properties: { ...properties, packagedSupport: support.kind } };
+}
+
+/**
+ * A packaged unit placed before it had a support (15 November 2026: a side-discharge unit straight on the roof or the
+ * ground, a down-flow unit on its curb): the top it stood on recorded, its support set (the default where it stands)
+ * and its base raised onto it. A unit already recorded, or never placed, as it is.
+ */
+export function upgradePackagedSupport<T extends PlacedUnit>(element: T): T {
+  if (element.type !== 'packaged-ac') return element;
+  const stand = element.properties.packagedStand;
+  if (stand !== 'roof' && stand !== 'ground') return element;
+  const recorded = element.properties.packagedBaseTopMm;
+  if (typeof recorded === 'number' && Number.isFinite(recorded)) return element;
+  const model = packagedUnitModel(element);
+  // (Then: a down-flow unit's base on its curb's top; any other unit's on the roof's or the ground's top.)
+  const baseTopMm = element.elevation - (model.configuration === 'downflow' && packagedStandOf(element) === 'roof' ? model.curb?.heightMm ?? 0 : 0);
+  const properties = { ...element.properties, packagedBaseTopMm: baseTopMm, packagedSupport: model.support.kind };
+  return { ...element, elevation: baseTopMm + model.support.heightMm, properties };
 }

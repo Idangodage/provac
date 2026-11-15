@@ -1409,6 +1409,21 @@ export function addDuctRunMeshes(group: THREE.Group, element: HvacElement, conte
         : sweepRectangularTube([face, out], centreZ, penetration.opening.widthMm / 2, penetration.opening.heightMm / 2));
     }
   }
+  // A drop's own curb on the roof: an upstand of four rails round its opening, from the roof's top.
+  for (const roof of plan.roofPenetrations ?? []) {
+    if (!roof.curb) continue;
+    const along = roof.direction;
+    const across = { x: -along.y, y: along.x };
+    const rail = roof.curb.railMm;
+    const halfAlong = roof.opening.heightMm / 2 + rail / 2;
+    const halfAcross = roof.opening.widthMm / 2 + rail / 2;
+    const z = roof.roofTopZ + roof.curb.heightMm / 2;
+    const at = (a: number, c: number) => new THREE.Vector3(roof.point.x + along.x * a + across.x * c, roof.point.y + along.y * a + across.y * c, z);
+    for (const side of [-1, 1]) {
+      push('duct-sleeves', sleeve, orientedBox(at(side * halfAlong, 0), along, rail, 2 * halfAcross + rail, roof.curb.heightMm));
+      push('duct-sleeves', sleeve, orientedBox(at(0, side * halfAcross), along, 2 * halfAlong - rail, rail, roof.curb.heightMm));
+    }
+  }
   if (settings.showSupports) addDuctSupportMeshes(getDuctSupportPlan(plan, context.allElements, settings), push);
   addOpenEndMeshes(plan.spec, push);
   for (const [name, bucket] of buckets) {

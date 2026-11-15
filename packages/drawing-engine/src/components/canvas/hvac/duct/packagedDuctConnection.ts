@@ -5,15 +5,19 @@
  *  - a down-flow rooftop unit: the drop from its base opening straight down through the curb and the roof, its elbow
  *    in the void turning along the opening's short side, toward the terminals (Trane RT-PRC121H: supply and return
  *    through the curb, the ductwork hung from the curb's duct supports);
- *  - a horizontal unit on a flat roof: out of its side collar, then down through the roof (a duct curb and flashing
- *    of its own) into the void;
+ *  - a horizontal unit on a flat roof, on its plinths and frame: out of its side collar at the collar's own size,
+ *    down in front of the unit, the transition to the void's section made in the drop (concentric, at the collar
+ *    taper), then down through a duct curb of its own (flashed, its upstand above the roofing) and the roof into the
+ *    void; on a full roof curb with its adapter, its ducts drop from the adapter's plenums inside the curb, as a
+ *    down-flow unit's do;
  *  - a horizontal unit on the ground beside the building: out of its side collar toward the building, up beside the
  *    outside wall, and through it into the void (a weatherproof sleeve).
  *
- * The connection keeps one section: the collar's, its height no more than the void takes (a side collar's widened to
- * keep its area, up to 4 : 1; a base opening's never wider than the opening, inside the curb). The transition from the
- * collar sits right after its flexible connector, so the run's elbows are all at the connection's section. The duct
- * hangs under the soffit, clear of it by the hanger gap.
+ * In the void the connection has one section: the collar's, its height no more than the void takes (a side collar's
+ * widened to keep its area, up to 4 : 1; a base opening's never wider than the opening, inside the curb, nor than
+ * 4 : 1). The transition to it is made in the drop (a base opening's under the opening, a side collar's below its first
+ * elbow on the roof); where a frame is too low to hold it there, right after the flexible connector. The duct hangs
+ * under the soffit, clear of it by the hanger gap.
  *
  * The layout designs from the connection's end, the "entry": a collar in the void facing the way the duct goes on,
  * with `lead`, the connection's path and legs, which the run off it starts with (ductDraft). Everything else (the
@@ -22,17 +26,19 @@
  * PURE.
  */
 import type { HvacElement, Point2D } from '../../../../types';
+import { packagedBaseTopMm } from '../packaged/packagedPlacement';
 
-import { packagedStandsOnRoof } from './airSystemUnits';
+import { PACKAGED_COLLAR_TAPER_DEG, packagedStandsOnRoof } from './airSystemUnits';
 import { listAirPorts, type DuctAirPort } from './ductAirPorts';
 import { roundUp } from './ductAutoContext';
 import type { DuctRoomOutline, DuctWall } from './ductBuilding';
 import { transitionMinLengthMm } from './ductFabricationPlanner';
-import { crossingParameter, PENETRATION_JOINT_MARGIN_MM, wallSides } from './ductPenetrations';
+import { transitionSlopeMm } from './ductFittingRules';
+import { crossingParameter, DUCT_CURB_HEIGHT_MM, PENETRATION_JOINT_MARGIN_MM, wallSides } from './ductPenetrations';
 import type { DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm } from './ductSizeCatalog';
 import { listTerminalPorts } from './ductTerminals';
-import type { DuctLeg, DuctPoint3 } from './ductTypes';
+import type { DuctLeg, DuctNodeOverride, DuctPoint3 } from './ductTypes';
 
 /** The duct's top under the soffit: the hangers' gap (mm, practice; ductAutoLayout keeps the same 50). */
 export const SOFFIT_GAP_MM = 50;
@@ -61,7 +67,7 @@ export interface PackagedConnection {
 export type PackagedConnectionResult = { ok: true; connection: PackagedConnection } | { ok: false; message: string };
 
 export interface PackagedConnectionInput {
-  unit: Pick<HvacElement, 'id' | 'label' | 'elevation' | 'properties'>;
+  unit: Pick<HvacElement, 'id' | 'label' | 'type' | 'width' | 'depth' | 'height' | 'elevation' | 'properties'>;
   /** The unit's own port (ductAirPorts). */
   port: DuctAirPort;
   /** The unit's other ports: a side collar's connection is no wider than the room beside the next one. */
@@ -75,7 +81,7 @@ export interface PackagedConnectionInput {
   insulationMm: number;
   settings: Pick<DuctDesignSettings,
     'flexibleConnectorAtUnit' | 'connectorFabricMm' | 'connectorMetalMm' | 'elbowNeckMm' | 'elbowCentrelineRatio' | 'rectStepMm' | 'sizeSeries'
-    | 'transitionMaxDivergingIncludedDeg' | 'transitionMaxConvergingIncludedDeg' | 'transitionMaxEccentricDeg'>;
+    | 'transitionTaperDeg' | 'transitionMaxDivergingIncludedDeg' | 'transitionMaxConvergingIncludedDeg' | 'transitionMaxEccentricDeg'>;
   walls: readonly DuctWall[];
   rooms: readonly DuctRoomOutline[];
 }
@@ -103,7 +109,7 @@ export function packagedConnectionSection(port: Pick<DuctAirPort, 'widthMm' | 'h
   if (roomMm < LEAST_DUCT_HEIGHT_MM) return null;
   const height = Math.min(port.heightMm, Math.floor(roomMm / stepMm) * stepMm);
   if (height >= port.heightMm - 0.5) return { widthMm: port.widthMm, heightMm: port.heightMm };
-  if (port.base) return { widthMm: port.widthMm, heightMm: height };
+  if (port.base) return { widthMm: Math.min(port.widthMm, MAX_ASPECT * height), heightMm: height };
   const widened = Math.min(MAX_ASPECT * height, roundUp((port.widthMm * port.heightMm) / height, stepMm));
   return { widthMm: Math.max(port.widthMm, Math.min(widened, Math.floor(maxWidthMm / stepMm) * stepMm)), heightMm: height };
 }
@@ -156,21 +162,6 @@ function roomBesideMm(port: DuctAirPort, others: readonly DuctAirPort[], insulat
   return room;
 }
 
-/**
- * The shortest a transition on a drop may be (necks included, mm): concentric both ways (a vertical leg has no flat
- * bottom), each side at half the included angle SMACNA Fig. 2-7 allows, diverging or converging with the air.
- */
-export function dropTransitionMinMm(from: DuctLeg, to: DuctLeg, settings: PackagedConnectionInput['settings'], flowAlongPath: boolean): number {
-  if (Math.abs(from.widthMm - to.widthMm) < 0.5 && Math.abs(from.heightMm - to.heightMm) < 0.5) return 0;
-  const halfTan = (fromMm: number, toMm: number) => Math.tan((((toMm > fromMm) === flowAlongPath
-    ? settings.transitionMaxDivergingIncludedDeg : settings.transitionMaxConvergingIncludedDeg) / 2) * Math.PI / 180);
-  const slope = Math.max(
-    Math.abs(to.widthMm - from.widthMm) / 2 / halfTan(from.widthMm, to.widthMm),
-    Math.abs(to.heightMm - from.heightMm) / 2 / halfTan(from.heightMm, to.heightMm),
-  );
-  return 2 * settings.elbowNeckMm + Math.ceil(slope / 10) * 10;
-}
-
 /** The first wall a ray from `from` along `direction` meets (its centre line), within the reach. */
 function wallAhead(from: Point2D, direction: Point2D, walls: readonly DuctWall[]): { wall: DuctWall; distance: number } | null {
   const far = { x: from.x + direction.x * WALL_REACH_MM, y: from.y + direction.y * WALL_REACH_MM };
@@ -182,6 +173,12 @@ function wallAhead(from: Point2D, direction: Point2D, walls: readonly DuctWall[]
     if (!best || distance < best.distance) best = { wall, distance };
   }
   return best;
+}
+
+/** The drop's transition: concentric (a vertical leg has no flat bottom), at the collar taper, its necks included (mm). */
+function dropTransitionMm(from: DuctLeg, to: DuctLeg, settings: PackagedConnectionInput['settings']): number {
+  if (Math.abs(from.widthMm - to.widthMm) < 0.5 && Math.abs(from.heightMm - to.heightMm) < 0.5) return 0;
+  return 2 * settings.elbowNeckMm + transitionSlopeMm(from, to, Math.max(settings.transitionTaperDeg, PACKAGED_COLLAR_TAPER_DEG), true);
 }
 
 function entryPort(port: DuctAirPort, lip: DuctPoint3, normal: Point2D, section: DuctLeg, lead: NonNullable<DuctAirPort['lead']>): DuctAirPort {
@@ -290,11 +287,13 @@ export function packagedDuctConnection(input: PackagedConnectionInput): Packaged
     return { ok: false, message: `The void under the soffit takes no ${port.kind} duct (${Math.max(0, Math.round(room))} mm between the soffit and the terminals): ${name}'s ducts cannot be run.` };
   }
   const bottomZ = top - section.heightMm;
-  const connector = settings.flexibleConnectorAtUnit ? settings.connectorFabricMm + 2 * settings.connectorMetalMm : 0;
+  // (A curb adapter's outlet has none: the unit's flexible connector is at its collar, inside the adapter.)
+  const connector = settings.flexibleConnectorAtUnit && !port.adapter ? settings.connectorFabricMm + 2 * settings.connectorMetalMm : 0;
   const collar: DuctLeg = { widthMm: port.widthMm, heightMm: port.heightMm };
   const supply = port.kind === 'supply';
+  // (A base opening's in its drop, as the planner makes it; a side collar's on the level, the shortest SMACNA allows.)
   const transition = port.base
-    ? dropTransitionMinMm(collar, section, settings, supply)
+    ? dropTransitionMm(collar, section, settings)
     : transitionMinLengthMm(collar, section, settings as DuctDesignSettings, supply);
   // The first elbow's room on the leg before it: a square vaned elbow's setback (half its in-plane size) and its neck.
   const elbowRoom = section.heightMm / 2 + settings.elbowNeckMm;
@@ -330,33 +329,49 @@ export function packagedDuctConnection(input: PackagedConnectionInput): Packaged
   // Side by side with the other collar, it turns away from it once in the void, toward its own terminals.
   const turn = turnAway(port, input.others, input.towards);
   if (packagedStandsOnRoof(input.unit, input.soffitZ)) {
-    // Out of the side collar over the roof, then down through it (a turn after: past the drop's elbow and its own).
-    const out = roundUp(firstStraight + 100, step);
+    // On its frame: out of the side collar at the collar's size, down in front of the unit (its first elbow a square
+    // vaned one, short), the transition to the void's section in the drop below that elbow, then down through the duct
+    // curb and the roof. Where the frame is too low to hold the transition above the curb: right after the connector.
+    const roofTopZ = packagedBaseTopMm(input.unit);
+    const collarCentreZ = start.z + collar.heightMm / 2;
+    const inDrop = dropTransitionMm(collar, section, settings);
+    const topElbow = collar.heightMm / 2 + settings.elbowNeckMm;
+    const transitionTopZ = collarCentreZ - topElbow;
+    const bottomElbow = section.heightMm / 2 + settings.elbowNeckMm;
+    const transitionInDrop = inDrop > 0
+      && transitionTopZ - inDrop >= roofTopZ + DUCT_CURB_HEIGHT_MM + PENETRATION_JOINT_MARGIN_MM - 0.5
+      && transitionTopZ - inDrop - bottomElbow >= bottomZ + section.heightMm / 2 - 0.5;
+    // (No transition at all, or one in the drop: the level leg at the collar's section; else at the void's.)
+    const level = transitionInDrop || inDrop === 0 ? collar : section;
+    const out = roundUp(connector + (level === collar ? 0 : transition) + level.heightMm / 2 + settings.elbowNeckMm + 100, step);
     const dropAt = at(out, start.z);
     if (input.rooms.length && !inRoom(dropAt, input.rooms)) {
       return { ok: false, message: `${name}'s ${port.kind} collar faces off the roof: turn the unit so its collars face over the building, where its ducts can drop into the void.` };
     }
+    // (The drop: the level leg, its upper part at the collar's section down to the transition, then the void's section.)
+    const head: DuctPoint3[] = transitionInDrop
+      ? [start, dropAt, { ...dropAt, z: transitionTopZ - collar.heightMm / 2 }, at(out, bottomZ)]
+      : [start, dropAt, at(out, bottomZ)];
+    const headLegs: DuctLeg[] = transitionInDrop ? [{ ...collar }, { ...collar }, { ...section }] : [{ ...level }, { ...section }];
+    const taper: Record<string, DuctNodeOverride> = transitionInDrop
+      ? { 2: { taperDeg: Math.max(settings.transitionTaperDeg, PACKAGED_COLLAR_TAPER_DEG) } } : {};
+    const through = { kind: 'roof' as const, point: { x: dropAt.x, y: dropAt.y } };
     if (!turn) {
-      const lead = { path: [start, dropAt, at(out, bottomZ)], legs: [{ ...section }, { ...section }] };
+      const lead = { path: head, legs: headLegs, ...(transitionInDrop ? { nodeOverrides: taper } : {}) };
       return {
         ok: true,
-        connection: {
-          kind: 'roof-drop', section,
-          entry: entryPort(port, { ...at(out, bottomZ + section.heightMm / 2) }, { ...n }, section, lead),
-          through: { kind: 'roof', point: { x: dropAt.x, y: dropAt.y } },
-        },
+        connection: { kind: 'roof-drop', section, entry: entryPort(port, { ...at(out, bottomZ + section.heightMm / 2) }, { ...n }, section, lead), through },
       };
     }
     const cornerAt = at(out + section.heightMm / 2 + section.widthMm / 2 + 2 * settings.elbowNeckMm + PENETRATION_JOINT_MARGIN_MM, bottomZ);
     const entryAt = past(cornerAt, turn, cornerRoom(section, settings));
-    const lead = { path: [start, dropAt, at(out, bottomZ), cornerAt, entryAt], legs: [{ ...section }, { ...section }, { ...section }, { ...section }], nodeOverrides: { 3: { ...TURN_CORNER } } };
+    const lead = {
+      path: [...head, cornerAt, entryAt], legs: [...headLegs, { ...section }, { ...section }],
+      nodeOverrides: { ...taper, [head.length]: { ...TURN_CORNER } },
+    };
     return {
       ok: true,
-      connection: {
-        kind: 'roof-drop', section,
-        entry: entryPort(port, { ...entryAt, z: bottomZ + section.heightMm / 2 }, turn, section, lead),
-        through: { kind: 'roof', point: { x: dropAt.x, y: dropAt.y } },
-      },
+      connection: { kind: 'roof-drop', section, entry: entryPort(port, { ...entryAt, z: bottomZ + section.heightMm / 2 }, turn, section, lead), through },
     };
   }
 
