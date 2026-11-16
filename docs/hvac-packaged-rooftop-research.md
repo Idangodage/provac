@@ -348,6 +348,21 @@ TTA condensing units) waits: its condensing units' 50 Hz data could not be loade
 - **Limits**: the card's arrangement switch moves the collars; ducts already drawn from it stay where they are (the
   card says so: design them again). The refrigerant lines, the drain and Auto route for the pair are Part C.
 
+### Auto route for the split units (Part C)
+
+- **Ducts** (`duct/airHandlerDuctConnection.ts`), made as a packaged unit's are: a lead from the collar to an entry in
+  the void, which the layout designs from. Upright, the supply rises straight off the fan outlet on top (the flexible
+  connector at the collar, the transition to the void's section in the rise), its elbow under the soffit turning
+  toward the terminals but never back over the return's riser. The return leaves its front and rises beside the unit;
+  a wide, low collar (the 40RUM's 1086 × 438) is made squarer in the riser (concentric, at the collar taper: 900 × 550),
+  so the duct reaches the void at a section a main grows from. Hung, a collar below the void's duct level is led out
+  and up; one already at that level needs no lead. A run's first leg may rise straight off a top collar (the planner's
+  "first leg level" rule makes that exception, as for a base opening's drop). Proof: an upright 40RUM07 with six
+  diffusers and four return grilles designs both services without an error (106 of its 400 Pa).
+- **Limit**: hung, the 40RUM's front return is tall (438 wide, 1086 high): its level transition to the void's section
+  is about 1.7 m, so return grilles closer than that to it cannot be served from it (a return plenum box, or a free
+  return, is the site's answer).
+
 ## Not in this phase
 
 Gas heat sections, heat recovery, return fans and their controls; floor-standing ducted VRF indoor units (Phase 3,

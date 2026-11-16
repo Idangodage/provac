@@ -1017,6 +1017,11 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
       issues.push({ code: 'DU_SLOPED_LEG', severity: 'error', legIndex: 0, point: spec.path[0],
         message: 'The duct leaves an opening in the unit\'s base: its first leg drops straight from it, through the curb.' });
     }
+    // A collar on the unit's top (a split air handler's fan outlet, upright): its duct rises straight from it.
+    if (startPort?.vertical && legs[0]?.vertical !== 1) {
+      issues.push({ code: 'DU_SLOPED_LEG', severity: 'error', legIndex: 0, point: spec.path[0],
+        message: 'The duct leaves a collar on the unit\'s top: its first leg rises straight from it.' });
+    }
   } else if (spec.start.kind === 'tap' || spec.start.kind === 'split-branch' || spec.start.kind === 'spigot') {
     const start = spec.start;
     let leaving: Point2D | null = null;
@@ -1116,8 +1121,9 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
     }
   }
 
-  // (Off a side collar or a parent the first leg is level: a riser needs a level leg before it. A base opening's drops.)
-  if (legs[0]?.vertical && spec.start.kind !== 'open' && !startPort?.base) {
+  // (Off a side collar or a parent the first leg is level: a riser needs a level leg before it. A base opening's drops;
+  // a top collar's rises.)
+  if (legs[0]?.vertical && spec.start.kind !== 'open' && !startPort?.base && !startPort?.vertical) {
     issues.push({ code: 'DU_SLOPED_LEG', severity: 'error', legIndex: 0, point: spec.path[0],
       message: 'The first leg must leave its collar or parent level; add a level leg before the riser.' });
   }

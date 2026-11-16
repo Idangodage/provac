@@ -43,7 +43,7 @@ import type { DuctLeg, DuctNodeOverride, DuctPoint3 } from './ductTypes';
 /** The duct's top under the soffit: the hangers' gap (mm, practice; ductAutoLayout keeps the same 50). */
 export const SOFFIT_GAP_MM = 50;
 /** Least clear height of the connection's duct (mm): below it the void takes no duct. */
-const LEAST_DUCT_HEIGHT_MM = 150;
+export const LEAST_DUCT_HEIGHT_MM = 150;
 /** A side collar's connection widened to keep its area: at most this aspect ratio. */
 const MAX_ASPECT = 4;
 /** A flattened section keeps the collar's area when it has at least this share of it (the size steps round it). */
@@ -55,15 +55,16 @@ const INSIDE_STRAIGHT_MM = 300;
 /** A ground unit's collar looks this far for the building's outside wall (mm). */
 const WALL_REACH_MM = 12_000;
 
-export type PackagedConnectionKind = 'drop' | 'roof-drop' | 'wall-entry';
+/** A packaged unit's ('drop', 'roof-drop', 'wall-entry'); a split air handler's (airHandlerDuctConnection.ts: 'rise' from its top collar, 'riser' out of a side collar and up). */
+export type PackagedConnectionKind = 'drop' | 'roof-drop' | 'wall-entry' | 'rise' | 'riser';
 
 export interface PackagedConnection {
   kind: PackagedConnectionKind;
   /** The collar in the void the layout designs from; it carries the connection as its `lead`. */
   entry: DuctAirPort;
   section: DuctLeg;
-  /** Where the connection passes through the roof (its drop) or the outside wall (plan). */
-  through: { kind: 'roof' | 'wall'; point: Point2D; wallId?: string };
+  /** Where the connection passes through the roof (its drop) or the outside wall (plan); null: through neither. */
+  through: { kind: 'roof' | 'wall'; point: Point2D; wallId?: string } | null;
 }
 
 export type PackagedConnectionResult = { ok: true; connection: PackagedConnection } | { ok: false; message: string };
@@ -134,7 +135,7 @@ const TURN_MIN_LATERAL_MM = 1000;
  * the collar beside it (supply one way, return the other: each main is then free to grow, neither runs along the
  * other's). Null: straight on (no collar beside it, or its terminals ahead or on the other's side).
  */
-function turnAway(port: DuctAirPort, others: readonly DuctAirPort[], towards: Point2D | null): Point2D | null {
+export function turnAway(port: DuctAirPort, others: readonly DuctAirPort[], towards: Point2D | null): Point2D | null {
   if (!towards) return null;
   const left = { x: -port.normal.y, y: port.normal.x };
   const sideOf = (point: Point2D) => (point.x - port.lip.x) * left.x + (point.y - port.lip.y) * left.y;
@@ -148,14 +149,14 @@ function turnAway(port: DuctAirPort, others: readonly DuctAirPort[], towards: Po
 }
 
 /** The corner where a connection turns inside: a square vaned elbow (its setback short, clear of the wall or the drop). */
-const TURN_CORNER = { elbowStyle: 'square-vaned' as const };
+export const TURN_CORNER = { elbowStyle: 'square-vaned' as const };
 
 /** Past a turned connection's corner, the straight that holds its elbow (setback half its width, its neck) and a margin. */
-function cornerRoom(section: DuctLeg, settings: Pick<DuctDesignSettings, 'elbowNeckMm'>): number {
+export function cornerRoom(section: DuctLeg, settings: Pick<DuctDesignSettings, 'elbowNeckMm'>): number {
   return section.widthMm / 2 + settings.elbowNeckMm + PENETRATION_JOINT_MARGIN_MM;
 }
 
-function past(point: DuctPoint3, direction: Point2D, distance: number): DuctPoint3 {
+export function past(point: DuctPoint3, direction: Point2D, distance: number): DuctPoint3 {
   return { x: point.x + direction.x * distance, y: point.y + direction.y * distance, z: point.z };
 }
 
@@ -184,12 +185,12 @@ function wallAhead(from: Point2D, direction: Point2D, walls: readonly DuctWall[]
 }
 
 /** The drop's transition: concentric (a vertical leg has no flat bottom), at the collar taper, its necks included (mm). */
-function dropTransitionMm(from: DuctLeg, to: DuctLeg, settings: PackagedConnectionInput['settings']): number {
+export function dropTransitionMm(from: DuctLeg, to: DuctLeg, settings: PackagedConnectionInput['settings']): number {
   if (Math.abs(from.widthMm - to.widthMm) < 0.5 && Math.abs(from.heightMm - to.heightMm) < 0.5) return 0;
   return 2 * settings.elbowNeckMm + transitionSlopeMm(from, to, Math.max(settings.transitionTaperDeg, PACKAGED_COLLAR_TAPER_DEG), true);
 }
 
-function entryPort(port: DuctAirPort, lip: DuctPoint3, normal: Point2D, section: DuctLeg, lead: NonNullable<DuctAirPort['lead']>): DuctAirPort {
+export function entryPort(port: DuctAirPort, lip: DuctPoint3, normal: Point2D, section: DuctLeg, lead: NonNullable<DuctAirPort['lead']>): DuctAirPort {
   const tangent = { x: -normal.y, y: normal.x };
   const half = section.widthMm / 2;
   const { base: _base, vertical: _vertical, ...rest } = port;

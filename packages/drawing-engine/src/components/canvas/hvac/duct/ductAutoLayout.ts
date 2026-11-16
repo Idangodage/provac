@@ -26,6 +26,7 @@ import { listNetworkPipeLanes } from '../networkPipeClearance';
 import { findObstacleAwareOrthogonalRoute } from '../obstacleAwareOrthogonalRoute';
 import { isRefrigerantPipeElementType } from '../refrigerantPipePairModel';
 
+import { airHandlerDuctConnection } from './airHandlerDuctConnection';
 import { isPackagedUnit } from './airSystemUnits';
 import { listAirPorts, type DuctAirPort } from './ductAirPorts';
 import { roomIdOf } from './ductAirSystems';
@@ -1743,8 +1744,11 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
   // A packaged unit's ducts reach the void through connections of their own (a drop through the roof, or up beside
   // the outside wall and through it), fixed by the unit: both are made first, so each service's design keeps clear of
   // the other's, and each is designed from its end, a collar in the void that carries it.
+  // A split air handler's likewise (airHandlerDuctConnection.ts): up from its top collar, or out of a side collar and
+  // up, into the void; none where its collar is at the duct's level already (hung in the void).
   const connections = new Map<DuctService, PackagedConnectionResult>();
-  if (isPackagedUnit(unit)) {
+  const airHandler = unit.type === 'air-handler';
+  if (isPackagedUnit(unit) || airHandler) {
     for (const service of ['supply', 'return'] as const) {
       const own = ports.find((candidate) => candidate.kind === service);
       if (!own || !request.services[service]) continue;
@@ -1758,13 +1762,16 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
         return top === undefined ? [] : [top];
       });
       const insulationMm = serviceInsulationMm(settings, service);
-      connections.set(service, packagedDuctConnection({
-        unit, port: own, others: ports.filter((candidate) => candidate !== own), insulationMm,
-        settings, walls, rooms, soffitZ: resolveSoffitZ(settings),
+      const input = {
+        unit, port: own, insulationMm, settings, walls, rooms, soffitZ: resolveSoffitZ(settings),
+        // (An air handler's: only the collars whose ducts this design makes stand in the way.)
+        others: ports.filter((candidate) => candidate !== own && (!airHandler || request.services[candidate.kind])),
         towards: lips.length ? { x: lips.reduce((sum, lip) => sum + lip.x, 0) / lips.length, y: lips.reduce((sum, lip) => sum + lip.y, 0) / lips.length } : null,
         floorZ: lips.length ? Math.max(...lips.map((lip) => lip.z)) + PACKAGED_FLOOR_ABOVE_SPIGOT_MM : null,
         overTerminalsZ: plenumTops.length ? Math.max(...plenumTops) + insulationMm + PACKAGED_OVER_PLENUM_MM : null,
-      }));
+      };
+      const made = airHandler ? airHandlerDuctConnection(input) : packagedDuctConnection(input);
+      if (made) connections.set(service, made);
     }
   }
   let removed = new Set<string>();
