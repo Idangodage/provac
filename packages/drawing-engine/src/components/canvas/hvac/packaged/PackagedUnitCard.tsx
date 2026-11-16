@@ -2,8 +2,9 @@
  * A selected packaged or rooftop unit's maker data (data/packagedUnitSpecifications.ts), as the properties panel
  * shows it: capacity, airflow, the fan's external static at that airflow, casing, weight, curb, drain, clearances,
  * power and the source. A figure the maker does not publish is marked planning; one read from the maker's drawing,
- * from the drawing. Below it, what the unit stands on (packagedSupport.ts): switched here where there is a choice,
- * a frame's height typed (its base rides on it).
+ * from the drawing. Below it, what the unit stands on (packagedSupport.ts): its construction switched here where there
+ * is a choice (all concrete, all steel, or both), its height typed where it can be (its base rides on it), and the
+ * isolators between it and the unit.
  */
 import { useState } from 'react';
 
@@ -12,21 +13,35 @@ import { useSmartDrawingStore } from '../../../../store';
 import type { HvacElement } from '../../../../types';
 import { useHvacUnits } from '../units/useHvacUnits';
 
-import { packagedSupportChange } from './packagedPlacement';
-import { PACKAGED_SUPPORT_LABELS, packagedSupportBill, packagedSupportKinds, type PackagedSupportKind } from './packagedSupport';
+import { packagedSupportChange, type PackagedSupportChange } from './packagedPlacement';
+import {
+  PACKAGED_CONSTRUCTION_LABELS,
+  PACKAGED_ISOLATION_LABELS,
+  PACKAGED_SUPPORT_LABELS,
+  packagedIsolationKinds,
+  packagedSupportBill,
+  packagedSupportConstruction,
+  packagedSupportKinds,
+  type PackagedIsolationKind,
+} from './packagedSupport';
 import { packagedStandOf, packagedUnitModel } from './packagedUnitModel';
 
 const BASIS_NOTE: Record<FigureBasis, string> = { published: '', figure: ' (from the drawing)', planning: ' (planning)' };
 
-/** What the unit stands on: the support (a choice where there is one), its height (a frame's typed), its source. */
+/**
+ * What the unit stands on: its construction (all concrete, all steel, or both: a choice where there is one), its
+ * height (typed where it can be built to another), its isolation and deflection, each isolator's load and rating.
+ */
 function PackagedSupportSection({ element }: { element: HvacElement }) {
   const units = useHvacUnits();
   const updateHvacElement = useSmartDrawingStore((state) => state.updateHvacElement);
   const model = packagedUnitModel(element);
   const { support } = model;
-  const kinds = packagedSupportKinds(model.configuration, packagedStandOf(element));
+  const stand = packagedStandOf(element);
+  const kinds = packagedSupportKinds(model.configuration, stand);
+  const isolations = packagedIsolationKinds(support.kind, stand);
   const [draft, setDraft] = useState<string | null>(null);
-  const apply = (change: { kind?: PackagedSupportKind; heightMm?: number }) => updateHvacElement(element.id, packagedSupportChange(element, change));
+  const apply = (change: PackagedSupportChange) => updateHvacElement(element.id, packagedSupportChange(element, change));
   const commit = () => {
     if (draft === null) return;
     const shown = Number(draft);
@@ -34,23 +49,36 @@ function PackagedSupportSection({ element }: { element: HvacElement }) {
     if (Number.isFinite(shown) && shown > 0) apply({ heightMm: Math.max(support.minHeightMm, Math.round(units.fromDisplay('size', shown))) });
   };
   const bill = packagedSupportBill(support).filter((row) => row.unit === 'no.' || row.unit === 'm');
+  const isolator = support.isolators[0] ?? null;
+  const framed = support.kind === 'plinths-frame' || support.kind === 'steel-frame';
   return (
     <div className="mt-2 border-t border-blue-100 pt-1.5" data-testid="packaged-support">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-semibold text-slate-700">Stands on</span>
-        {kinds.length > 1 ? (
-          <select
-            className="h-6 rounded border border-slate-200 bg-white px-1 text-[11px] text-slate-700"
-            value={support.kind}
-            data-testid="packaged-support-kind"
-            onChange={(event) => apply({ kind: event.target.value as PackagedSupportKind })}
-          >
-            {kinds.map((kind) => <option key={kind} value={kind}>{PACKAGED_SUPPORT_LABELS[kind]}</option>)}
-          </select>
-        ) : <span className="text-[11px] text-slate-700">{PACKAGED_SUPPORT_LABELS[support.kind]}</span>}
+        <span className="text-[11px] text-slate-700" data-testid="packaged-support-label">{PACKAGED_SUPPORT_LABELS[support.kind]}</span>
       </div>
+      {kinds.length > 1 ? (
+        <div className="mt-1 flex flex-wrap gap-1" role="group" aria-label="Construction" data-testid="packaged-support-kind">
+          {kinds.map((kind) => {
+            const active = kind === support.kind;
+            return (
+              <button
+                key={kind}
+                type="button"
+                data-kind={kind}
+                aria-pressed={active}
+                title={PACKAGED_SUPPORT_LABELS[kind]}
+                className={`h-6 rounded border px-2 text-[11px] ${active ? 'border-blue-500 bg-blue-50 font-medium text-blue-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}
+                onClick={() => { if (!active) apply({ kind }); }}
+              >
+                {PACKAGED_CONSTRUCTION_LABELS[packagedSupportConstruction(kind)]}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
       <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
-        <span className="text-slate-400">{support.kind === 'plinths-frame' ? 'Clear under the unit' : 'Height'}</span>
+        <span className="text-slate-400">{framed ? 'Clear under the unit' : 'Height'}</span>
         {support.adjustable ? (
           <span className="flex items-center gap-1">
             <input
@@ -65,7 +93,7 @@ function PackagedSupportSection({ element }: { element: HvacElement }) {
               onKeyDown={(event) => { if (event.key === 'Enter') commit(); if (event.key === 'Escape') setDraft(null); }}
             />
             <span className="text-slate-400">{units.unit('size')}</span>
-            {Math.abs(support.heightMm - support.ruleHeightMm) > 0.5 ? (
+            {framed && Math.abs(support.heightMm - support.ruleHeightMm) > 0.5 ? (
               <button type="button" className="rounded px-1 text-[10px] text-blue-600 hover:bg-blue-50" onClick={() => apply({ heightMm: support.ruleHeightMm })}>
                 {units.fmt('size', support.ruleHeightMm)}
               </button>
@@ -73,13 +101,47 @@ function PackagedSupportSection({ element }: { element: HvacElement }) {
           </span>
         ) : <span className="text-slate-700">{units.fmt('size', support.heightMm)}</span>}
       </div>
-      {support.heightMm < support.ruleHeightMm - 0.5 ? (
+      <div className="mt-1 text-[11px]">
+        <span className="text-slate-400">Isolation (static deflection)</span>
+        <span className="mt-0.5 flex items-center gap-1">
+          <select
+            className="h-6 min-w-0 flex-1 rounded border border-slate-200 bg-white px-1 text-[11px] text-slate-700"
+            value={support.isolation.kind}
+            data-testid="packaged-support-isolation"
+            onChange={(event) => apply({ isolation: event.target.value as PackagedIsolationKind })}
+          >
+            {isolations.map((kind) => <option key={kind} value={kind}>{PACKAGED_ISOLATION_LABELS[kind]}</option>)}
+          </select>
+          {support.isolation.deflections.length > 1 ? (
+            <select
+              className="h-6 w-20 shrink-0 rounded border border-slate-200 bg-white px-1 text-[11px] text-slate-700"
+              value={support.isolation.deflectionMm}
+              data-testid="packaged-support-deflection"
+              title="Static deflection"
+              onChange={(event) => apply({ deflectionMm: Number(event.target.value) })}
+            >
+              {support.isolation.deflections.map((value) => <option key={value} value={value}>{units.fmt('size', value)}</option>)}
+            </select>
+          ) : <span className="text-slate-500" title="Static deflection">{units.fmt('size', support.isolation.deflectionMm)}</span>}
+        </span>
+      </div>
+      {isolator ? (
+        <p className="mt-0.5 text-[10px] leading-4 text-slate-600" data-testid="packaged-support-load">
+          {support.isolators.length} isolators
+          {isolator.loadKg !== null ? `, ${isolator.loadKg} kg each${isolator.ratedKg !== null ? `, rated ${isolator.ratedKg} kg` : ''}` : ''}
+          {support.weight ? ` (the unit ${support.weight.kg} kg${support.weight.basis === 'planning' ? ', planning' : ''})` : ''}
+        </p>
+      ) : null}
+      {support.note ? (
+        <p className="mt-0.5 text-[10px] leading-4 text-amber-700" data-testid="packaged-support-low">{support.note}</p>
+      ) : framed && support.heightMm < support.ruleHeightMm - 0.5 ? (
         <p className="mt-0.5 text-[10px] leading-4 text-amber-700" data-testid="packaged-support-low">
           Lower than the {units.fmt('size', support.ruleHeightMm)} the rule asks for: the authority must accept it, and the roof under it stays reachable.
         </p>
       ) : null}
       {bill.length ? <p className="mt-0.5 text-[10px] leading-4 text-slate-500">{bill.map((row) => `${row.quantity}${row.unit === 'm' ? ' m' : ''} ${row.short}`).join(' · ')}</p> : null}
       <p className="mt-0.5 text-[10px] leading-4 text-slate-500">{support.heightSource}.</p>
+      <p className="mt-0.5 text-[10px] leading-4 text-slate-400">{support.isolation.source}.</p>
     </div>
   );
 }

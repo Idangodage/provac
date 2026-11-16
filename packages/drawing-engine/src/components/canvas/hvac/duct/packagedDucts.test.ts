@@ -85,13 +85,13 @@ describe('a packaged unit\'s collars as ports', () => {
     expect(listAirPorts([unit])).toHaveLength(2);
   });
 
-  it('a side-discharge unit: collars on its front face, a flange beyond the casing (on its 150 mm pad)', () => {
+  it('a side-discharge unit: collars on its front face, a flange beyond the casing (on its 150 mm pad and neoprene pads)', () => {
     const unit = packaged('50TJM-24', { x: 0, y: 0 }, 0, 'ground');
     const supply = resolveUnitAirPorts(unit).find((port) => port.kind === 'supply')!;
     expect(supply).toMatchObject({ widthMm: 638, heightMm: 898, normal: { x: 0, y: 1 } });
     expect(supply.base).toBeUndefined();
     expect(supply.lip.y).toBeCloseTo(2338 / 2 + 25, 6);
-    expect(supply.lip.z).toBeCloseTo(150 + 225 + 898 / 2, 6);
+    expect(supply.lip.z).toBeCloseTo(150 + 32 + 225 + 898 / 2, 6);
   });
 });
 

@@ -2,6 +2,7 @@
 // unit on the maker's curb; a side-discharge unit on a roof on concrete plinths and a steel frame (its base clear of
 // the roof by its width, AHRI Guideline B table 1), or on a full roof curb with a horizontal-to-down adapter; a unit
 // on the ground on a concrete pad. Its base rides on it; units placed before it had one are raised onto it.
+import type * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { PACKAGED_UNIT_SPECIFICATIONS } from '../../../../data/packagedUnitSpecifications';
@@ -34,9 +35,10 @@ describe('the clear height under rooftop equipment (AHRI Guideline B, table 1)',
 
 describe('the supports', () => {
   it('the choices: a down-flow unit its curb; a side-discharge unit plinths and frame (first) or a curb with adapter; the ground a pad', () => {
-    expect(packagedSupportKinds('downflow', 'roof')).toEqual(['maker-curb']);
-    expect(packagedSupportKinds('horizontal', 'roof')).toEqual(['plinths-frame', 'curb-adapter']);
-    expect(packagedSupportKinds('horizontal', 'ground')).toEqual(['pad']);
+    // (16 November: all concrete, all steel, or both, for each; the defaults first, as before.)
+    expect(packagedSupportKinds('downflow', 'roof')).toEqual(['maker-curb', 'concrete-kerb', 'curb-upstand']);
+    expect(packagedSupportKinds('horizontal', 'roof')).toEqual(['plinths-frame', 'concrete-plinths', 'steel-frame', 'curb-adapter']);
+    expect(packagedSupportKinds('horizontal', 'ground')).toEqual(['pad', 'skid-footings']);
     // A support not offered there falls back to the default.
     expect(packagedUnitModel(unit('IntelliPak-20', { packagedSupport: 'plinths-frame' })).support.kind).toBe('maker-curb');
   });
@@ -62,8 +64,9 @@ describe('the supports', () => {
   });
 
   it('the frame\'s height can be changed, down to a plinth, a rail and a mount', () => {
-    const low = packagedUnitModel(unit('50TJM-18', { packagedSupportHeightMm: 450 })).support;
-    expect(low.heightMm).toBe(450);
+    // (The least: a 150 mm plinth, the rail and a restrained spring mount, 180 mm.)
+    const low = packagedUnitModel(unit('50TJM-18', { packagedSupportHeightMm: 500 })).support;
+    expect(low.heightMm).toBe(500);
     expect(low.parts.filter((piece) => piece.part === 'leg')).toEqual([]);
     expect(packagedUnitModel(unit('50TJM-18', { packagedSupportHeightMm: 100 })).support.heightMm).toBe(FRAME_MIN_HEIGHT_MM);
   });
@@ -85,8 +88,9 @@ describe('the supports', () => {
 
   it('the maker\'s curb under a down-flow unit; a pad on the ground', () => {
     expect(packagedUnitModel(unit('IntelliPak-30')).support).toMatchObject({ kind: 'maker-curb', heightMm: 357 });
+    // (The pad and the neoprene pads on it.)
     const pad = packagedUnitModel(unit('50TJM-18', { packagedStand: 'ground' })).support;
-    expect(pad).toMatchObject({ kind: 'pad', heightMm: 150 });
+    expect(pad).toMatchObject({ kind: 'pad', heightMm: 150 + 32 });
     const xs = pad.footprint.map((corner) => corner.x);
     expect(Math.max(...xs)).toBeCloseTo(2182 / 2 + 150, 6);
   });
@@ -94,11 +98,12 @@ describe('the supports', () => {
   it('what it is built from (for the bill of materials)', () => {
     const frame = packagedSupportBill(packagedUnitModel(unit('50TJM-18')).support);
     expect(frame.find((row) => row.short === 'plinths')).toMatchObject({ quantity: 4, unit: 'no.' });
-    expect(frame.find((row) => row.short === 'mounts')).toMatchObject({ quantity: 6, unit: 'no.' });
+    expect(frame.find((row) => row.short === 'restrained springs')).toMatchObject({ quantity: 6, unit: 'no.' });
     // Rails 2 x 2.782 m, cross members 2 x (2338 - 180) mm: 9.88 m of channel; legs 4 x 0.694 m.
     expect(frame.find((row) => row.short === 'channel')!.quantity).toBeCloseTo(2 * 2.782 + 2 * 2.158, 2);
-    expect(frame.find((row) => row.short === 'legs')!.quantity).toBeCloseTo(4 * 0.694, 2);
-    expect(packagedSupportBill(packagedUnitModel(unit('50TJM-18', { packagedSupport: 'curb-adapter' })).support).map((row) => row.short)).toEqual(['curb', 'adapter plenums']);
+    // (Each post from its base plate on the plinth, 32 mm of plate and grout, to the rail under the 180 mm mounts.)
+    expect(frame.find((row) => row.short === 'posts')!.quantity).toBeCloseTo(4 * 0.557, 2);
+    expect(packagedSupportBill(packagedUnitModel(unit('50TJM-18', { packagedSupport: 'curb-adapter' })).support).map((row) => row.short)).toEqual(['curb', 'adapter plenums', 'curb strip']);
   });
 });
 
@@ -118,7 +123,7 @@ describe('its base rides on its support', () => {
     // A down-flow unit was on its curb already: where it was.
     expect(upgradePackagedSupport(unit('IntelliPak-20', {}, 3557))).toMatchObject({ elevation: 3557, properties: { packagedBaseTopMm: 3200 } });
     // On the ground: onto its pad.
-    expect(upgradePackagedSupport(unit('50TJM-18', { packagedStand: 'ground' }, 0))).toMatchObject({ elevation: 150, properties: { packagedBaseTopMm: 0, packagedSupport: 'pad' } });
+    expect(upgradePackagedSupport(unit('50TJM-18', { packagedStand: 'ground' }, 0))).toMatchObject({ elevation: 182, properties: { packagedBaseTopMm: 0, packagedSupport: 'pad', packagedIsolation: 'neoprene-pad' } });
     // Never placed (no stand recorded), or another element: as it is.
     const loose = { ...unit('50TJM-18'), properties: { modelCode: '50TJM-18' } } as HvacElement;
     expect(upgradePackagedSupport(loose)).toBe(loose);
@@ -129,10 +134,16 @@ describe('the drawing', () => {
   it('a frame has a body below the base, the casing above it', () => {
     const element = unit('50TJM-18', { packagedBaseTopMm: 3200 }, 4419);
     const group = buildHvacElementMesh(element, { allElements: [element] });
-    const below: number[] = [];
-    group?.traverse((child) => { const mesh = child as { isMesh?: boolean; position: { z: number } }; if (mesh.isMesh && mesh.position.z < -1) below.push(mesh.position.z); });
-    // Plinths, legs, rails, cross members and mounts: 4 + 4 + 2 + 2 + 6.
-    expect(below.length).toBeGreaterThanOrEqual(18);
-    expect(Math.min(...below)).toBeLessThan(-1000);
+    // Drawn as built, one mesh a material: concrete, grout, the roofing turned up, galvanised steel, zinc fixings,
+    // neoprene, the springs and their housings; the lowest at the roof.
+    const support: Array<{ name: string; lowest: number }> = [];
+    group?.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.name.startsWith('packaged-support-')) return;
+      mesh.geometry.computeBoundingBox();
+      support.push({ name: mesh.name.replace('packaged-support-', ''), lowest: mesh.position.z + mesh.geometry.boundingBox!.min.z });
+    });
+    expect(support.map((entry) => entry.name).sort()).toEqual(['concrete', 'galvanised', 'grout', 'membrane', 'neoprene', 'powder', 'spring', 'zinc']);
+    expect(Math.min(...support.map((entry) => entry.lowest))).toBeCloseTo(-1219, 0);
   });
 });

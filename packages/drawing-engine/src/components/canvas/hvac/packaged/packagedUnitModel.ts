@@ -70,9 +70,23 @@ export function packagedStandOf(element: Pick<HvacElement, 'properties'>): Packa
   return element.properties?.packagedStand === 'ground' ? 'ground' : 'roof';
 }
 
-/** The support a unit's properties ask for, on the unit as modelled. */
-function supportOf(element: UnitShape, unit: Pick<PackagedUnitModel, 'casing' | 'configuration' | 'curb' | 'openings'>): PackagedSupport {
-  return packagedSupport(unit, packagedStandOf(element), { kind: element.properties?.packagedSupport, heightMm: element.properties?.packagedSupportHeightMm });
+/** A unit's weight with no maker's figure: 20 kg per kW of cooling (planning, between the library's 14 and 27). */
+const PLANNING_KG_PER_KW = 20;
+
+/** The weight the support's isolators carry: the maker's figure, else the planning estimate from its capacity. */
+function weightOf(element: UnitShape, spec: PackagedUnitSpecification | null): PackagedSupport['weight'] {
+  if (spec?.weightKg) return { kg: spec.weightKg.value, basis: spec.weightKg.basis === 'published' ? 'published' : 'planning' };
+  const kw = typeof element.properties?.capacityKw === 'number' && element.properties.capacityKw > 0 ? element.properties.capacityKw : spec?.coolingKw ?? null;
+  return kw ? { kg: Math.round(kw * PLANNING_KG_PER_KW), basis: 'planning' } : null;
+}
+
+/** The support a unit's properties ask for (its kind, height, isolation and deflection), on the unit as modelled. */
+function supportOf(element: UnitShape, unit: Pick<PackagedUnitModel, 'casing' | 'configuration' | 'curb' | 'openings'>, spec: PackagedUnitSpecification | null): PackagedSupport {
+  const properties = element.properties ?? {};
+  return packagedSupport({ ...unit, weight: weightOf(element, spec) }, packagedStandOf(element), {
+    kind: properties.packagedSupport, heightMm: properties.packagedSupportHeightMm,
+    isolation: properties.packagedIsolation, deflectionMm: properties.packagedIsolationDeflectionMm,
+  });
 }
 
 export function packagedUnitModel(element: UnitShape): PackagedUnitModel {
@@ -94,7 +108,7 @@ export function packagedUnitModel(element: UnitShape): PackagedUnitModel {
       casing,
       openings,
       curb,
-      support: supportOf(element, { casing, configuration: spec.configuration, curb, openings }),
+      support: supportOf(element, { casing, configuration: spec.configuration, curb, openings }, spec),
       drain: { ...spec.drain, centre: scale(spec.drain.centre) },
       fans: fanLayout(casing, spec.condenserFans.count, spec.condenserFans.diameterMm, spec.condenserFans.end),
       coilEnd: spec.condenserFans.end,
@@ -117,7 +131,7 @@ export function packagedUnitModel(element: UnitShape): PackagedUnitModel {
     casing,
     openings,
     curb: null,
-    support: supportOf(element, { casing, configuration: 'horizontal', curb: null, openings }),
+    support: supportOf(element, { casing, configuration: 'horizontal', curb: null, openings }, null),
     drain: { connection: '3/4 in. (planning)', diameterMm: 19.05, face: 'right', centre: { x: casing.width / 2, y: casing.depth / 2 - 500, z: 150 }, basis: 'planning' },
     fans: fanLayout(casing, 2, Math.min(762, casing.width / 2.6), 'back'),
     coilEnd: 'back',

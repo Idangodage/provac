@@ -29,9 +29,10 @@ describe('where a packaged unit stands', () => {
 
   it('on a flat roof on its support: a side-discharge unit on plinths and a frame, a down-flow unit on its curb', () => {
     // 2200 mm wide: 1219 mm (48 in.) clear under it (AHRI Guideline B, table 1).
+    // (On restrained spring mounts, 25 mm: outdoors, held against wind; the frame's height takes them in.)
     expect(packagedStandAt(roof, generic(), at({ x: 6000, y: 6000 }, true))).toEqual({
       kind: 'roof', elevationMm: 3200 + 1219, baseTopMm: 3200, roofTopMm: 3200, partId: 'roof-slab',
-      support: 'plinths-frame', supportHeightMm: 1219, invalidReason: null,
+      support: 'plinths-frame', supportHeightMm: 1219, isolation: 'restrained-spring', deflectionMm: 25, invalidReason: null,
     });
     expect(packagedStandAt(roof, packagedUnitModel(element('IntelliPak-20')), at({ x: 10000, y: 6000 }, true))).toMatchObject({ elevationMm: 3557, support: 'maker-curb' });
     // On its full roof curb with the adapter: 356 mm.
@@ -41,15 +42,16 @@ describe('where a packaged unit stands', () => {
   it('not partly off the roof, its frame\'s plinths with it; not on a pitched roof', () => {
     expect(packagedStandAt(roof, generic(), at({ x: 19500, y: 6000 }, false)).invalidReason).toMatch(/Partly off the roof/);
     // The casing is on the roof; the plinths, 455 mm past its side, are not.
-    expect(packagedStandAt(roof, generic(), at({ x: 20000 - 1100 - 200, y: 6000 }, true)).invalidReason).toMatch(/plinths reach off the roof/);
+    expect(packagedStandAt(roof, generic(), at({ x: 20000 - 1100 - 200, y: 6000 }, true)).invalidReason).toMatch(/support \(concrete plinths and steel frame\) reaches off the roof/);
     const pitched = building([pitchedRoof(square(0, 0, 10000, 8000))]);
     expect(packagedStandAt(pitched, generic(), at({ x: 5000, y: 4000 }, true)).invalidReason).toMatch(/flat roof/);
   });
 
   it('on the ground outside the building, on its pad; not in a room; a down-flow unit only on a roof', () => {
     const none = building([]);
+    // (The 150 mm pad and the unit on neoprene pads on it, 32 mm: on grade, type 1.)
     expect(packagedStandAt(none, generic(), at({ x: 0, y: 0 }, false)))
-      .toMatchObject({ kind: 'ground', elevationMm: 150, baseTopMm: 0, support: 'pad', invalidReason: null });
+      .toMatchObject({ kind: 'ground', elevationMm: 182, baseTopMm: 0, support: 'pad', isolation: 'neoprene-pad', invalidReason: null });
     expect(packagedStandAt(none, generic(), at({ x: 0, y: 0 }, true)).invalidReason).toMatch(/outside the building/);
     expect(packagedStandAt(none, packagedUnitModel(element('IntelliPak-20')), at({ x: 0, y: 0 }, false)).invalidReason).toMatch(/roof curb/);
   });
@@ -111,8 +113,13 @@ describe('the library and the 3D body', () => {
     const meshes: THREE.Mesh[] = [];
     mesh.traverse((child) => { if ((child as THREE.Mesh).isMesh) meshes.push(child as THREE.Mesh); });
     expect(meshes.length).toBeGreaterThan(8);
-    // Something below the base (the curb) and something over the top (the fans).
-    expect(meshes.some((child) => child.position.z < 0)).toBe(true);
+    // Something below the base (the curb, drawn as built: one merged mesh a material) and something over the top (the fans).
+    const lowest = (child: THREE.Mesh) => {
+      child.geometry.computeBoundingBox();
+      return child.position.z + child.geometry.boundingBox!.min.z;
+    };
+    expect(meshes.some((child) => lowest(child) < -100)).toBe(true);
+    expect(meshes.some((child) => child.name === 'packaged-support-sheet')).toBe(true);
     expect(meshes.some((child) => child.position.z > rooftop.height)).toBe(true);
   });
 });

@@ -525,6 +525,7 @@ export function useHvacPlacement(options: UseHvacPlacementOptions) {
             const stand = packagedStandAt(building, model, {
                 centre: point, rotationDeg: spec.rotationDeg, insideRoom: Boolean(findRoomAtPoint(point)),
                 support: spec.defaultProperties.packagedSupport, supportHeightMm: spec.defaultProperties.packagedSupportHeightMm,
+                isolation: spec.defaultProperties.packagedIsolation, deflectionMm: spec.defaultProperties.packagedIsolationDeflectionMm,
             });
             return defaultResult(point, {
                 valid: stand.invalidReason === null,
@@ -533,6 +534,7 @@ export function useHvacPlacement(options: UseHvacPlacementOptions) {
                 elevationMm: stand.elevationMm,
                 placementProperties: {
                     packagedStand: stand.kind, packagedBaseTopMm: stand.baseTopMm, packagedSupport: stand.support,
+                    packagedIsolation: stand.isolation, packagedIsolationDeflectionMm: stand.deflectionMm,
                     ...(stand.partId ? { packagedRoofPartId: stand.partId } : {}),
                 },
             });

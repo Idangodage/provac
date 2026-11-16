@@ -3974,25 +3974,34 @@ export class HvacPlanRenderer {
           this.annotate(object, element.id, "hvac-detail");
           objects.push(object);
         };
-        // What it stands on (packaged/packagedSupport.ts), under the casing: a curb's outline dashed, a frame's rails
-        // dashed and its plinths, an adapter's plenums crossed (their air turns down), a pad's outline.
+        // What it stands on (packaged/packagedSupport.ts), under the casing: concrete (plinths, kerbs, upstands,
+        // footings, a pad) outlined on a concrete tint, steel (rails, a skid, a curb) dashed, posts and base plates
+        // outlined, each isolator marked (a spring a ring with its centre, a pad or mount a small square), an adapter's
+        // plenums crossed (their air turns down).
         const support = model.support;
         const dashed = [toPx(120), toPx(80)];
+        const concreteTint = "rgba(150, 144, 136, 0.16)";
         const rect = (centre: { x: number; y: number }, w: number, d: number, extra: Partial<fabric.RectProps>) => new fabric.Rect({
           left: toPx(centre.x), top: toPx(centre.y), width: toPx(w), height: toPx(d), originX: "center", originY: "center",
           fill: "transparent", stroke: palette.detail, strokeWidth: line(16), ...plain, ...extra,
         });
-        if (support.kind === "maker-curb" || support.kind === "curb-adapter" || support.kind === "pad") {
-          const xs = support.footprint.map((corner) => corner.x);
-          const ys = support.footprint.map((corner) => corner.y);
-          const x0 = Math.min(...xs); const x1 = Math.max(...xs); const y0 = Math.min(...ys); const y1 = Math.max(...ys);
-          pushDetail(rect({ x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, x1 - x0, y1 - y0, support.kind === "pad" ? {} : { strokeWidth: line(18), strokeDashArray: dashed }));
-        }
+        const springs = support.isolation.kind === "open-spring" || support.isolation.kind === "restrained-spring";
         for (const part of support.parts) {
-          if (part.part === "rail" || part.part === "cross-member") {
+          if (part.part === "rail" || part.part === "cross-member" || part.part === "skid" || part.part === "curb") {
             pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeDashArray: dashed }));
-          } else if (part.part === "plinth") {
-            pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeWidth: line(18) }));
+          } else if (part.part === "plinth" || part.part === "footing" || part.part === "kerb" || part.part === "upstand" || part.part === "pad") {
+            pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeWidth: line(18), fill: concreteTint }));
+          } else if (part.part === "leg" || part.part === "base-plate") {
+            pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeWidth: line(part.part === "leg" ? 18 : 12) }));
+          } else if (part.part === "mount") {
+            if (springs) {
+              pushDetail(new fabric.Circle({ left: toPx(part.centre.x), top: toPx(part.centre.y), radius: toPx(Math.min(part.size.x, part.size.y) / 2 - 10), originX: "center", originY: "center",
+                fill: "transparent", stroke: palette.detail, strokeWidth: line(14), ...plain }));
+              pushDetail(new fabric.Circle({ left: toPx(part.centre.x), top: toPx(part.centre.y), radius: Math.max(0.8, toPx(14)), originX: "center", originY: "center",
+                fill: palette.detail, strokeWidth: 0, ...plain }));
+            } else {
+              pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeWidth: line(12) }));
+            }
           } else if (part.part === "adapter") {
             pushDetail(rect(part.centre, part.size.x, part.size.y, { stroke: palette.stroke, strokeWidth: line(20) }));
             const hx = part.size.x / 2; const hy = part.size.y / 2;

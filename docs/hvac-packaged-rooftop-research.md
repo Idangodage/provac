@@ -196,6 +196,50 @@ transition along the roof before a short drop. Now every unit stands on a suppor
 - **Bill of materials** (`packagedSupportBill`, listed in Part 4): plinths and their concrete, channel, legs, steel
   weight, mounts; curb length and adapter plenums; the maker's curb; the pad's concrete.
 
+## Concrete, steel or both, and the isolators (16 November)
+
+Every support can now be built all of concrete, all of steel, or of both, chosen on the unit's card, and the unit
+stands on isolators chosen there too (`packaged/packagedSupport.ts`). Its 3D body is drawn as built
+(`packaged/supportDetails.ts`, `three3d/supportDetailMeshes.ts`), down to the studs, nuts, washers and neoprene.
+
+| Unit and place | Concrete | Steel | Concrete + steel |
+|---|---|---|---|
+| Side discharge, roof | reinforced plinths under the base rails, 300 mm by default (150 to 1500), the roofing turned up their sides; the roof between them cannot be maintained, so the card asks the authority's agreement where the AHRI clearance is not met | a galvanised frame on SHS 100 posts, each on a 250 × 250 × 15 base plate on 25 mm non-shrink grout, four M12 chemical anchors, a flashing boot clamped round it; AHRI clearance by width | plinths and frame (the default), each post on a 220 × 220 × 12 plate with four cast-in studs |
+| Down-flow, roof | a cast concrete kerb, 150 mm walls, on the maker's curb outline and its height | the maker's galvanised curb on the slab (the default) | the maker's curb on a 150 mm concrete upstand |
+| Ground | the 150 mm pad (the default) | (none) | a galvanised channel skid on 400 × 400 footings 150 mm above the ground |
+
+The curb with its adapter stays as the side-discharge unit's fourth choice.
+
+**Isolators** (VISCMA types; the University of Houston 23 05 48, Michigan and Northwestern 23 05 50 master
+specifications, whose schedules follow the ASHRAE Handbook's isolation selection guide):
+
+| Isolation | Deflection | Height under the unit | As drawn |
+|---|---|---|---|
+| Neoprene pads (type 1) | 4 mm | 32 mm | two 10 mm ribbed layers on a galvanised separator plate, a 10 mm load plate on top |
+| Neoprene mounts (type 2) | 10 mm | 65 mm | a moulded neoprene body on a base plate fixed by two studs, a cap, the levelling bolt with its washer and nut |
+| Open spring mounts (type 3) | 25 or 50 mm | 140 / 200 mm | a powder-coated base plate on a 6 mm neoprene pad, two studs in neoprene sleeves, the coil spring, its top plate, the levelling bolt |
+| Restrained spring mounts (type 4) | 25 or 50 mm | 180 / 240 mm | as type 3 in a housing: side plates, a floating top plate held by two limit-stop bolts in neoprene bushings, four anchors |
+| Curb neoprene strip | 3 mm | within the curb | a 50 mm neoprene strip round the curb's top |
+| Spring curb rail | 25 or 50 mm | 120 / 170 mm | aluminium rails top and bottom, springs every 450 mm, a weather seal on the outer face |
+
+- **Defaults**: on a roof, restrained springs at 25 mm (outdoor equipment is held against wind, 50 psf in the
+  specifications; their schedules give 25 mm for air-cooled units of 7.5 to 20 tons on a roof); on the ground,
+  neoprene pads; on a curb, the curb's neoprene strip (the schedules: rooftop units on a curb, type 1).
+- **Loads**: each isolator carries the unit's weight shared equally (the maker's published weight, else 20 kg per kW,
+  planning), rated for a quarter more (the compressor end is heavier); the card shows "6 isolators, 147 kg each, rated
+  270 kg". They stand no more than 1200 mm apart along each line (a rail deflects no more than 1/360 of its span),
+  always inside the casing's edge, never under the discharge.
+- **Heights**: a frame's height takes its isolators in (its rails drop); a pad, a skid, a concrete plinth or a spring
+  curb rail has them on top, so the unit stands higher. Units placed before this get their default isolation recorded
+  when the drawing loads (only a ground unit moves: 32 mm up onto its neoprene pads).
+- **Bill of materials**: concrete (m³) and reinforcement (80 kg/m³, planning), the roofing upstand round concrete on a
+  roof (m), channel and posts (m) and their steel (kg, plates included), base plates, chemical anchors or cast-in studs,
+  flashing boots, the isolators (count, deflection, rating) and their fixings, the curb, strip or spring rail (m).
+- **Drawn as built**: chamfered concrete with the dark roofing band, galvanised channel and hollow sections, grout and
+  base plates with gussets, zinc-plated studs, hex nuts and washers, black neoprene, blue powder-coated springs in grey
+  housings; one merged mesh a material per unit. In plan: concrete outlined on a concrete tint, steel dashed, posts and
+  plates outlined, a spring a ring with its centre, a pad or mount a small square.
+
 ## What the proof found (before Part 4, D)
 
 Checking the supports and crossovers in the app on the hall of your screenshots (a Carrier 50TJM-24 on its frame,
