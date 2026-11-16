@@ -1,5 +1,6 @@
 import type { HvacElement, Point2D } from '../../../types';
 
+import { BUILDING_STRUCTURE_MARK } from './buildingRoutingState';
 import { getIndoorUnitDrainPort } from './condensate/condensatePorts';
 import { condensateSocketExitLength } from './condensate/condensateSocketClearance';
 import { isCondensateJunctionFitting, readCondensatePipeSpec, type CondensateConnection } from './condensate/condensateTypes';
@@ -21,6 +22,7 @@ import {
   type RefrigerantPipeConnection,
 } from './refrigerantPipePairModel';
 import { activeRoutingSession, memoTable, type RoutingSession } from './routingSession';
+import { isSplitLineElement } from './split/splitLineMark';
 import { splitUnitPipeSockets } from './split/splitUnitModel';
 
 type Vec3 = PipeRouteNode3D;
@@ -954,12 +956,17 @@ function findNetworkPipeClashes(scene: HvacElement[], proposed: HvacElement[], r
     const equipment = afterElements.filter(element => equipmentIds.has(element.id));
     const ports = equipmentSockets(equipment);
     const elementsById = new Map(afterElements.map(element => [element.id, element]));
+    // A split system's lines go down through the roof at their portal: their risers pass the building's structure
+    // (a level run in it is still a clash, and the building's own check).
+    const penetrating = new Set(afterElements.filter(isSplitLineElement).map(element => element.id));
     const clashWith = (lane: PipeLane, body: DuctBox): number => {
       let nearest = Number.POSITIVE_INFINITY;
       if (!overlaps(lane.bounds, body.bounds)) return nearest;
       const trimStart = equipmentSocketTrim(lane, body, 'start', ports, elementsById);
       const trimEnd = lane.total - equipmentSocketTrim(lane, body, 'end', ports, elementsById);
+      const throughStructure = body.mark === BUILDING_STRUCTURE_MARK && penetrating.has(lane.id);
       for (const raw of lane.segments) {
+        if (throughStructure && Math.abs(raw.b.x - raw.a.x) < TOLERANCE_MM && Math.abs(raw.b.y - raw.a.y) < TOLERANCE_MM) continue;
         const clipped = clipSegment(raw, trimStart, trimEnd, lane.radius);
         if (!clipped || !overlaps(clipped.bounds, body.bounds)) continue;
         const rawHit = segmentBoxDistance(clipped.a, clipped.b, body).distance;

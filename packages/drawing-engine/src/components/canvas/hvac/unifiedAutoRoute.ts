@@ -792,6 +792,26 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
   // The drains follow, but where they end is fixed: the main keeps off their drops, as it can move and they cannot.
   const refrigerantScene = wantsRefrigerant ? [...scene.filter((element) => !replacedDrains.has(element.id)),
     ...(services.condensate ? reservedDrainDrops(scene, { ...options.condensate, topZ: options.refrigerant.settings.ceilingLimitMm }) : [])] : scene;
+  // A split system's lines (each condensing unit to its paired air handler, split/splitRefrigerantPlanner.ts): laid
+  // once, apart from the VRF networks (their own units, over the roof), and part of every candidate's refrigerant
+  // below, so the candidates are compared with them alike. With split systems and no VRF one, the VRF planner's "place
+  // an outdoor unit / indoor units" is not to the point, and the refrigerant is complete when the systems are laid.
+  const splitPlan = services.gas && services.liquid ? planSplitLines(refrigerantScene, {
+    ...(options.building?.outlines ? { roofOutlines: options.building.outlines } : {}),
+    ...(options.refrigerant.selectedIds ? { unitIds: options.refrigerant.selectedIds } : {}),
+  }) : null;
+  const withSplitLines = (network: AutoRouteNetworkResult): AutoRouteNetworkResult => {
+    if (!splitPlan || (!splitPlan.systems.length && !splitPlan.issues.length)) return network;
+    const vrfIdle = !network.connectedIndoorIds.length && !network.unconnectedIndoorIds.length && !network.elementsToAdd.length;
+    return {
+      ...network,
+      elementsToAdd: [...network.elementsToAdd, ...splitPlan.elementsToAdd],
+      removeElementIds: [...network.removeElementIds, ...splitPlan.removeElementIds],
+      issues: [...(splitPlan.systems.length ? network.issues.filter((issue) => !/^Place (an outdoor unit|or select indoor units) with/.test(issue)) : network.issues),
+        ...splitPlan.issues],
+      complete: vrfIdle && splitPlan.systems.length ? splitPlan.systems.every((system) => system.status !== 'failed') : network.complete,
+    };
+  };
   if (wantsRefrigerant) {
     progress({ stage: 'Routing refrigerant', completed: 0, total: 0, step: 'refrigerant' });
     const paired = await remembered('refrigerant', [refrigerantScene, options.refrigerant, options.duct?.settings, options.building?.key ?? null], () => planAutoRouteNetwork(refrigerantScene, {
@@ -820,25 +840,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
         ],
       };
     }
-    // A split system's lines (each condensing unit to its paired air handler): laid with the refrigerant, apart from
-    // the VRF networks (split/splitRefrigerantPlanner.ts). With split systems and no VRF one, the VRF planner's
-    // "place an outdoor unit / indoor units" is not to the point.
-    if (services.gas && services.liquid) {
-      const split = planSplitLines(refrigerantScene, {
-        ...(options.building?.outlines ? { roofOutlines: options.building.outlines } : {}),
-        ...(options.refrigerant.selectedIds ? { unitIds: options.refrigerant.selectedIds } : {}),
-      });
-      if (split.systems.length || split.issues.length) {
-        const vrfIssues = split.systems.length
-          ? refrigerant.issues.filter((issue) => !/^Place (an outdoor unit|or select indoor units) with/.test(issue)) : refrigerant.issues;
-        refrigerant = {
-          ...refrigerant,
-          elementsToAdd: [...refrigerant.elementsToAdd, ...split.elementsToAdd],
-          removeElementIds: [...refrigerant.removeElementIds, ...split.removeElementIds],
-          issues: [...vrfIssues, ...split.issues],
-        };
-      }
-    }
+    refrigerant = withSplitLines(refrigerant);
     issues.push(...refrigerant.issues);
     factWork('refrigerant-left-out', refrigerant.unconnectedIndoorIds.length);
     lap('refrigerant');
@@ -904,7 +906,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
       ...clearOptions,
       onProgress: (step) => progress({ ...step, stage: refrigerantWords('Refrigerant clear of the drains', step), step: 'high-pair' }),
     }), declareWork('refrigerant', 'refrigerant', { alternate: 1, clear: 1 }));
-    const clearRefrigerant = services.gas && services.liquid ? clearPaired : reduceRefrigerantResultToLine(clearPaired, scene, services.gas ? 'gas' : 'liquid');
+    const clearRefrigerant = services.gas && services.liquid ? withSplitLines(clearPaired) : reduceRefrigerantResultToLine(clearPaired, scene, services.gas ? 'gas' : 'liquid');
     if (clearRefrigerant.complete && !incompleteAutoRouteRefusal(clearRefrigerant)) {
       const clearDrainScene = applyRefrigerantProposal(scene, clearRefrigerant);
       const clearDrains = await remembered('clearCondensate', [clearDrainScene, options.condensate, options.refrigerant.settings, options.duct?.settings, options.building?.key ?? null], () => generateCondensateNetwork(clearDrainScene, {
@@ -948,7 +950,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
       ...highOptions,
       onProgress: (step) => progress({ ...step, stage: refrigerantWords('Refrigerant high in the void', step), step: 'high-pair' }),
     }), declareWork('refrigerant', 'refrigerant', { alternate: 1, high: 1 }));
-    const highRefrigerant = services.gas && services.liquid ? highPaired : reduceRefrigerantResultToLine(highPaired, scene, services.gas ? 'gas' : 'liquid');
+    const highRefrigerant = services.gas && services.liquid ? withSplitLines(highPaired) : reduceRefrigerantResultToLine(highPaired, scene, services.gas ? 'gas' : 'liquid');
     if (highRefrigerant.complete && !incompleteAutoRouteRefusal(highRefrigerant)) {
       const highDrainScene = applyRefrigerantProposal(scene, highRefrigerant);
       const highDrains = await remembered('highCondensate', [highDrainScene, options.condensate, highOptions.settings, options.duct?.settings, options.building?.key ?? null], () => generateCondensateNetwork(highDrainScene, {
@@ -1023,7 +1025,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
       ...stackedRefrigerant,
       onProgress: (step) => progress({ ...step, stage: refrigerantWords('Drainage-first refrigerant', step), step: 'drainage-first' }),
     }), declareWork('refrigerant', 'refrigerant', { alternate: 1, stacked: 1 }));
-    const alternateRefrigerant = services.gas && services.liquid ? paired
+    const alternateRefrigerant = services.gas && services.liquid ? withSplitLines(paired)
       : reduceRefrigerantResultToLine(paired, reservedScene, services.gas ? 'gas' : 'liquid');
     // Incomplete destructive rebuilds remain diagnostics; they cannot win or
     // replace the protected baseline network.

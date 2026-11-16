@@ -445,6 +445,24 @@ TTA condensing units) waits: its condensing units' 50 Hz data could not be loade
 - **Not yet**: stands in the plan (they are in the 3D and the bill); stands under ducts on a roof (packaged units'
   ducts go down through their curbs).
 
+### What the proof found (Part D)
+
+- **In the app, the first split lines were refused on Apply**: through both units (the clash search knew no split
+  unit's stubs) and knotted where they met them (the plan pair builder, given stubs one above the other and a guide
+  with risers). Rebuilt as a band of lanes, a line each on its own 3D path, the stubs known to the clash search
+  (Part C3); Auto route's own Apply check now passes them for one and two circuits, upright and hung.
+- **With the drains ticked too, the lines were lost**: a drawing with split systems and no VRF one left the VRF
+  planner idle, its result "incomplete", which sent Auto route to compare a drainage-first layout; that layout (and
+  the clear-of-drains and high-pair ones) planned the refrigerant again without the split lines, and won with less
+  pipe. Now the lines are laid once and are part of every candidate's refrigerant; with no VRF system the refrigerant
+  is complete when they are laid (`unifiedAutoRoute.ts`, `withSplitLines`).
+- **A building's structure kept out round the roof blocked the risers** through it: a split line's vertical legs now
+  pass the building's structure at their portal (a level run in it is still a clash, and the building's own check).
+- **The engine's proof** (`split/splitAutoRoute.test.ts`): a whole Auto route run over a split pair and a rooftop unit
+  on a roof, refrigerant and drains together: both laid, nothing blocking Apply, stands under both runs and a portal;
+  and again with the roof's structure kept out all round it. The in-app pictures (supports close up, the split pair on
+  the hall, a roof drain) wait for the dev server, which stopped answering pages on 16 November.
+
 ## Not in this phase
 
 Gas heat sections, heat recovery, return fans and their controls; floor-standing ducted VRF indoor units (Phase 3,
