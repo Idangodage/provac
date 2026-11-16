@@ -13,7 +13,7 @@ import { useSmartDrawingStore } from '../../../../store';
 import type { HvacElement } from '../../../../types';
 import { useHvacUnits } from '../units/useHvacUnits';
 
-import { packagedSupportChange, type PackagedSupportChange } from './packagedPlacement';
+import { packagedSupportChange, placedUnitSupport, type PackagedSupportChange } from './packagedPlacement';
 import {
   PACKAGED_CONSTRUCTION_LABELS,
   PACKAGED_ISOLATION_LABELS,
@@ -24,23 +24,23 @@ import {
   packagedSupportKinds,
   type PackagedIsolationKind,
 } from './packagedSupport';
-import { packagedStandOf, packagedUnitModel } from './packagedUnitModel';
 
 const BASIS_NOTE: Record<FigureBasis, string> = { published: '', figure: ' (from the drawing)', planning: ' (planning)' };
 
 /**
  * What the unit stands on: its construction (all concrete, all steel, or both: a choice where there is one), its
- * height (typed where it can be built to another), its isolation and deflection, each isolator's load and rating.
+ * height (typed where it can be built to another), its isolation and deflection, each isolator's load and rating. A
+ * packaged unit's, a split system's condensing unit's or upright air handler's (placedUnitSupport).
  */
-function PackagedSupportSection({ element }: { element: HvacElement }) {
+export function PackagedSupportSection({ element }: { element: HvacElement }) {
   const units = useHvacUnits();
   const updateHvacElement = useSmartDrawingStore((state) => state.updateHvacElement);
-  const model = packagedUnitModel(element);
-  const { support } = model;
-  const stand = packagedStandOf(element);
-  const kinds = packagedSupportKinds(model.configuration, stand);
-  const isolations = packagedIsolationKinds(support.kind, stand);
   const [draft, setDraft] = useState<string | null>(null);
+  const placed = placedUnitSupport(element);
+  if (!placed) return null;
+  const { support, stand } = placed;
+  const kinds = packagedSupportKinds(placed.configuration, stand);
+  const isolations = packagedIsolationKinds(support.kind, stand);
   const apply = (change: PackagedSupportChange) => updateHvacElement(element.id, packagedSupportChange(element, change));
   const commit = () => {
     if (draft === null) return;

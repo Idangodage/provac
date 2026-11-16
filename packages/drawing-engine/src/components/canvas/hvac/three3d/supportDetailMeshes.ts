@@ -24,6 +24,17 @@ const LOOKS: Readonly<Record<SupportDetailMaterial, { color: string; roughness: 
   spring: { color: '#2d6a8a', roughness: 0.45, metalness: 0.3 },
   powder: { color: '#3d4753', roughness: 0.5, metalness: 0.25 },
   aluminium: { color: '#c9cdd1', roughness: 0.35, metalness: 0.6 },
+  // A split unit's own (split/splitUnitDetails.ts): the makers' light warm-grey paint, its darker base rails, the
+  // aluminium fins behind the louvres, black guards, copper, black elastomeric insulation, the openings, filter media.
+  casing: { color: '#d6d4cc', roughness: 0.55, metalness: 0.12 },
+  'casing-trim': { color: '#868b90', roughness: 0.5, metalness: 0.35 },
+  coil: { color: '#8f989e', roughness: 0.62, metalness: 0.45 },
+  grille: { color: '#1f2226', roughness: 0.6, metalness: 0.3 },
+  copper: { color: '#b8733a', roughness: 0.32, metalness: 0.85 },
+  insulation: { color: '#151619', roughness: 0.95, metalness: 0 },
+  'supply-mouth': { color: '#1e3a5f', roughness: 0.9, metalness: 0 },
+  'return-mouth': { color: '#3a3b40', roughness: 0.9, metalness: 0 },
+  filter: { color: '#d7d1c0', roughness: 1, metalness: 0 },
 };
 
 const MATERIALS = new Map<SupportDetailMaterial, THREE.MeshStandardMaterial>();
@@ -86,17 +97,31 @@ function channelShape(depth: number, flange: number, web: number, flangeThicknes
   return new THREE.Shape(points.map(([a, b]) => new THREE.Vector2(u(a), v(b))));
 }
 
+/** A geometry made upright (along z) turned to lie along `axis`. */
+function alongAxis(geometry: THREE.BufferGeometry, axis: 'x' | 'y' | 'z' | undefined): THREE.BufferGeometry {
+  if (axis === 'x') return geometry.rotateY(Math.PI / 2);
+  if (axis === 'y') return geometry.rotateX(-Math.PI / 2);
+  return geometry;
+}
+
+const DEG = Math.PI / 180;
+
 function geometryOf(primitive: SupportPrimitive): THREE.BufferGeometry {
   switch (primitive.shape) {
     case 'box': {
       const { x, y, z } = primitive.size;
-      return new THREE.BoxGeometry(x, y, z).translate(primitive.centre.x, primitive.centre.y, primitive.centre.z);
+      const geometry = new THREE.BoxGeometry(x, y, z);
+      if (primitive.turnDeg?.x) geometry.rotateX(primitive.turnDeg.x * DEG);
+      if (primitive.turnDeg?.z) geometry.rotateZ(primitive.turnDeg.z * DEG);
+      return geometry.translate(primitive.centre.x, primitive.centre.y, primitive.centre.z);
     }
+    case 'ring':
+      return alongAxis(new THREE.TorusGeometry(primitive.radiusMm, primitive.tubeMm, 6, Math.max(24, Math.min(72, Math.round(primitive.radiusMm / 8)))), primitive.axis)
+        .translate(primitive.centre.x, primitive.centre.y, primitive.centre.z);
     case 'chamfered-box':
       return chamferedBox(primitive.size, primitive.chamferMm).translate(primitive.centre.x, primitive.centre.y, primitive.centre.z);
     case 'cylinder':
-      return new THREE.CylinderGeometry(primitive.radiusTopMm ?? primitive.radiusMm, primitive.radiusMm, primitive.heightMm, primitive.sides)
-        .rotateX(Math.PI / 2)
+      return alongAxis(new THREE.CylinderGeometry(primitive.radiusTopMm ?? primitive.radiusMm, primitive.radiusMm, primitive.heightMm, primitive.sides).rotateX(Math.PI / 2), primitive.axis)
         .translate(primitive.centre.x, primitive.centre.y, primitive.centre.z);
     case 'coil': {
       const helix = new Helix(primitive.coilRadiusMm, primitive.heightMm, primitive.turns);
@@ -122,8 +147,11 @@ function geometryOf(primitive: SupportPrimitive): THREE.BufferGeometry {
   }
 }
 
-/** One mesh per material: the primitives' geometries merged (positions and normals only; nothing here is textured). */
-export function buildSupportDetailMeshes(primitives: readonly SupportPrimitive[]): THREE.Mesh[] {
+/**
+ * One mesh per material: the primitives' geometries merged (positions and normals only; nothing here is textured),
+ * named `<name>-<material>`.
+ */
+export function buildSupportDetailMeshes(primitives: readonly SupportPrimitive[], name = 'packaged-support'): THREE.Mesh[] {
   const buckets = new Map<SupportDetailMaterial, THREE.BufferGeometry[]>();
   for (const primitive of primitives) {
     const made = geometryOf(primitive);
@@ -141,7 +169,7 @@ export function buildSupportDetailMeshes(primitives: readonly SupportPrimitive[]
     if (parts.length > 1) parts.forEach((part) => part.dispose());
     if (!merged) continue;
     const mesh = new THREE.Mesh(merged, materialOf(kind));
-    mesh.name = `packaged-support-${kind}`;
+    mesh.name = `${name}-${kind}`;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.renderOrder = 18;

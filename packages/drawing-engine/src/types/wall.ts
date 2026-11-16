@@ -55,6 +55,10 @@ export type HvacElementType =
   | 'outdoor-unit'
   /** An air-cooled packaged or rooftop unit: self-contained, ducted supply and return, no refrigerant pipes. */
   | 'packaged-ac'
+  /** A split system's packaged air handler (indoors, ducted; its DX coil fed by a condensing unit). */
+  | 'air-handler'
+  /** A split system's air-cooled condensing unit (outside: compressors, condenser coil and fans). */
+  | 'condensing-unit'
   | 'filter'
   | 'remote-controller'
   | 'control-panel'
@@ -68,6 +72,8 @@ export type HvacElementCategory =
   | 'indoor-unit'
   | 'outdoor-unit'
   | 'packaged-unit'
+  /** A split system's air handler or condensing unit (never a VRF indoor or outdoor unit). */
+  | 'split-system'
   | 'control'
   | 'accessory'
   | 'air-terminal';

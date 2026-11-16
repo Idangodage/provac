@@ -37,6 +37,12 @@ export type PackagedStandKind = 'roof' | 'ground';
 /** What a support is built of: the choice on the unit's card. */
 export type PackagedSupportConstruction = 'concrete' | 'steel' | 'concrete-steel' | 'curb-adapter';
 export type PackagedIsolationKind = 'neoprene-pad' | 'neoprene-mount' | 'open-spring' | 'restrained-spring' | 'neoprene-strip' | 'spring-rail';
+/**
+ * What the support carries: a packaged unit by its configuration (a down-flow unit on a curb; a side-discharge unit
+ * with collars on a face), or a unit with no ducts at its base (a split system's condensing unit; an air handler
+ * standing on a plant-room floor): frames, plinths, a pad or a skid, never a curb.
+ */
+export type PackagedSupportConfiguration = PackagedConfiguration | 'free-standing';
 
 export type PackagedSupportPartKind =
   | 'curb' | 'kerb' | 'upstand' | 'plinth' | 'footing' | 'pad'
@@ -133,7 +139,7 @@ export interface PackagedSupport {
 /** The unit as its support needs it (packagedUnitModel's casing, configuration, maker's curb, openings, weight). */
 export interface PackagedSupportUnit {
   casing: { width: number; depth: number; height: number };
-  configuration: PackagedConfiguration;
+  configuration: PackagedSupportConfiguration;
   curb: { lengthMm: number; widthMm: number; heightMm: number; centreY: number } | null;
   openings: readonly PackagedOpening[];
   weight?: { kg: number; basis: 'published' | 'planning' } | null;
@@ -332,13 +338,14 @@ const PAD_OVERHANG_MM = 150;
 const FOOTING = { sizeMm: 400, heightMm: 150 };
 
 /** The supports a unit may stand on there: the first is the default. */
-export function packagedSupportKinds(configuration: PackagedConfiguration, stand: PackagedStandKind): PackagedSupportKind[] {
+export function packagedSupportKinds(configuration: PackagedSupportConfiguration, stand: PackagedStandKind): PackagedSupportKind[] {
   if (stand === 'ground') return ['pad', 'skid-footings'];
+  if (configuration === 'free-standing') return ['plinths-frame', 'concrete-plinths', 'steel-frame'];
   return configuration === 'downflow' ? ['maker-curb', 'concrete-kerb', 'curb-upstand'] : ['plinths-frame', 'concrete-plinths', 'steel-frame', 'curb-adapter'];
 }
 
 /** The support asked for (a property), where the unit may stand on it; else the default there. */
-export function resolvePackagedSupportKind(requested: unknown, configuration: PackagedConfiguration, stand: PackagedStandKind): PackagedSupportKind {
+export function resolvePackagedSupportKind(requested: unknown, configuration: PackagedSupportConfiguration, stand: PackagedStandKind): PackagedSupportKind {
   const kinds = packagedSupportKinds(configuration, stand);
   return kinds.includes(requested as PackagedSupportKind) ? requested as PackagedSupportKind : kinds[0]!;
 }
@@ -358,10 +365,13 @@ function collarFace(unit: PackagedSupportUnit): 'front' | 'back' | 'left' | 'rig
   return face === 'back' || face === 'left' || face === 'right' ? face : 'front';
 }
 
-/** The support's lines run along the collars' face ("a"), across it is "b"; mapped to the local x/y. */
+/**
+ * The support's lines run along the collars' face ("a"), across it is "b"; mapped to the local x/y. A unit with no
+ * collars at its base stands on lines along its longer side, under its base rails.
+ */
 function linesFrame(unit: PackagedSupportUnit) {
   const face = collarFace(unit);
-  const alongX = face === 'front' || face === 'back';
+  const alongX = unit.configuration === 'free-standing' ? unit.casing.width >= unit.casing.depth : face === 'front' || face === 'back';
   return {
     alongX,
     lengthA: alongX ? unit.casing.width : unit.casing.depth,

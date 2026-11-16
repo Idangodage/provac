@@ -21,7 +21,8 @@ export type DuctSourceId =
   | 'mhi-kx-t-222'
   | 'mhi-kx-t-222-drawing'
   | 'fdum140-glb-measured'
-  | 'packaged-unit-data';
+  | 'packaged-unit-data'
+  | 'split-unit-data';
 
 export interface DuctSource {
   document: string;
@@ -84,6 +85,9 @@ export const DUCT_SOURCES: Record<DuctSourceId, DuctSource> = {
   },
   'packaged-unit-data': {
     document: 'The packaged or rooftop unit\'s maker data: catalogue, dimension drawings and roof curb drawing (each unit\'s document and page on its card; docs/hvac-packaged-rooftop-research.md)',
+  },
+  'split-unit-data': {
+    document: 'The split system\'s air handler data: the maker\'s installation manual or product data, its dimension drawings and fan tables (each unit\'s document and page on its card; docs/hvac-packaged-rooftop-research.md, "Split systems")',
   },
   'armacell-520': {
     document: 'Armacell ArmaFlex 520 adhesive product brochure (coverage 7–9 m²/L, both faces, sheet)',

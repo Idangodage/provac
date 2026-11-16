@@ -139,7 +139,7 @@ function airSideHealth(airSide: UnitAirSide | null): DotKind {
 
 /** The unit's kind in a word (its pressure class is in its ESP tile and its specification). */
 function unitKind(unit: HvacElement): string {
-  return unit.type === 'ducted-ac' ? 'Ducted' : unit.type === 'packaged-ac' ? 'Packaged' : unit.type === 'outdoor-unit' ? 'Outdoor' : unit.type === 'ceiling-cassette-ac' ? 'Cassette' : 'Indoor';
+  return unit.type === 'ducted-ac' ? 'Ducted' : unit.type === 'packaged-ac' ? 'Packaged' : unit.type === 'air-handler' ? 'Air handler' : unit.type === 'outdoor-unit' ? 'Outdoor' : unit.type === 'ceiling-cassette-ac' ? 'Cassette' : 'Indoor';
 }
 
 function numberProperty(unit: HvacElement, key: string): number | null {

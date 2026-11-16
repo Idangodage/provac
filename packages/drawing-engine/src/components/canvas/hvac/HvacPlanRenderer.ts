@@ -40,6 +40,7 @@ import {
 import { resolveFieldPipeBendRadiusMm } from "./fieldPipeBends";
 import { isGiDuctElementType } from "./giDuctModel";
 import { hitTestModelBackedHvacElement } from "./hvacElementHitTesting";
+import type { PackagedSupport } from "./packaged/packagedSupport";
 import { packagedFaceNormal, packagedUnitModel } from "./packaged/packagedUnitModel";
 import { buildPipePlanTubes, type PlanPipeTube } from "./pipePlanPresentation";
 import { liftPipePlanRouteTo3d, readPipeRouteNodes3d } from "./pipeRoute3d";
@@ -75,6 +76,7 @@ import {
   type RefrigerantPipeRenderChainState,
   type VisibleRefrigerantPipeSegmentTarget,
 } from "./refrigerantPipeRenderState";
+import { airHandlerModel, condensingUnitModel } from "./split/splitUnitModel";
 import { layoutConnectionTags, makerConnectionTags } from "./unitConnectionTags";
 import { unitConnectionsFor } from "./unitConnections";
 import {
@@ -99,6 +101,54 @@ type HvacGroup = fabric.Group & {
 
 interface SyncHvacElementsOptions {
   force?: boolean;
+}
+
+/**
+ * What a unit stands on in plan (packaged/packagedSupport.ts), under its casing: concrete (plinths, kerbs, upstands,
+ * footings, a pad) outlined on a concrete tint, steel (rails, a skid, a curb) dashed, posts and base plates outlined,
+ * each isolator marked (a spring a ring with its centre, a pad or mount a small square), an adapter's plenums crossed
+ * (their air turns down). A packaged unit's, a condensing unit's or an upright air handler's.
+ */
+function pushSupportPlan(
+  support: PackagedSupport,
+  palette: Pick<VisualPalette, "stroke" | "detail">,
+  toPx: (mm: number) => number,
+  pushDetail: (object: fabric.FabricObject) => void,
+): void {
+  const plain = { selectable: false, evented: false } as const;
+  const line = (mm: number) => Math.max(toPx(mm), 0.8);
+  const dashed = [toPx(120), toPx(80)];
+  const concreteTint = "rgba(150, 144, 136, 0.16)";
+  const rect = (centre: { x: number; y: number }, w: number, d: number, extra: Partial<fabric.RectProps>) => new fabric.Rect({
+    left: toPx(centre.x), top: toPx(centre.y), width: toPx(w), height: toPx(d), originX: "center", originY: "center",
+    fill: "transparent", stroke: palette.detail, strokeWidth: line(16), ...plain, ...extra,
+  });
+  const springs = support.isolation.kind === "open-spring" || support.isolation.kind === "restrained-spring";
+  for (const part of support.parts) {
+    if (part.part === "rail" || part.part === "cross-member" || part.part === "skid" || part.part === "curb") {
+      pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeDashArray: dashed }));
+    } else if (part.part === "plinth" || part.part === "footing" || part.part === "kerb" || part.part === "upstand" || part.part === "pad") {
+      pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeWidth: line(18), fill: concreteTint }));
+    } else if (part.part === "leg" || part.part === "base-plate") {
+      pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeWidth: line(part.part === "leg" ? 18 : 12) }));
+    } else if (part.part === "mount") {
+      if (springs) {
+        pushDetail(new fabric.Circle({ left: toPx(part.centre.x), top: toPx(part.centre.y), radius: toPx(Math.min(part.size.x, part.size.y) / 2 - 10), originX: "center", originY: "center",
+          fill: "transparent", stroke: palette.detail, strokeWidth: line(14), ...plain }));
+        pushDetail(new fabric.Circle({ left: toPx(part.centre.x), top: toPx(part.centre.y), radius: Math.max(0.8, toPx(14)), originX: "center", originY: "center",
+          fill: palette.detail, strokeWidth: 0, ...plain }));
+      } else {
+        pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeWidth: line(12) }));
+      }
+    } else if (part.part === "adapter") {
+      pushDetail(rect(part.centre, part.size.x, part.size.y, { stroke: palette.stroke, strokeWidth: line(20) }));
+      const hx = part.size.x / 2; const hy = part.size.y / 2;
+      for (const [ax, ay, bx, by] of [[-hx, -hy, hx, hy], [-hx, hy, hx, -hy]] as const) {
+        pushDetail(new fabric.Line([toPx(part.centre.x + ax), toPx(part.centre.y + ay), toPx(part.centre.x + bx), toPx(part.centre.y + by)],
+          { stroke: palette.detail, strokeWidth: line(14), ...plain }));
+      }
+    }
+  }
 }
 
 interface VisualPalette {
@@ -462,6 +512,7 @@ export class HvacPlanRenderer {
 
     switch (element.type) {
       case "packaged-ac":
+      case "air-handler":
         return {
           stroke: "#1D4ED8",
           fill: "rgba(29,78,216,0.08)",
@@ -470,6 +521,7 @@ export class HvacPlanRenderer {
           hover: "#3B82F6",
         };
       case "outdoor-unit":
+      case "condensing-unit":
         return {
           stroke: "#0F766E",
           fill: "rgba(15,118,110,0.10)",
@@ -3974,43 +4026,7 @@ export class HvacPlanRenderer {
           this.annotate(object, element.id, "hvac-detail");
           objects.push(object);
         };
-        // What it stands on (packaged/packagedSupport.ts), under the casing: concrete (plinths, kerbs, upstands,
-        // footings, a pad) outlined on a concrete tint, steel (rails, a skid, a curb) dashed, posts and base plates
-        // outlined, each isolator marked (a spring a ring with its centre, a pad or mount a small square), an adapter's
-        // plenums crossed (their air turns down).
-        const support = model.support;
-        const dashed = [toPx(120), toPx(80)];
-        const concreteTint = "rgba(150, 144, 136, 0.16)";
-        const rect = (centre: { x: number; y: number }, w: number, d: number, extra: Partial<fabric.RectProps>) => new fabric.Rect({
-          left: toPx(centre.x), top: toPx(centre.y), width: toPx(w), height: toPx(d), originX: "center", originY: "center",
-          fill: "transparent", stroke: palette.detail, strokeWidth: line(16), ...plain, ...extra,
-        });
-        const springs = support.isolation.kind === "open-spring" || support.isolation.kind === "restrained-spring";
-        for (const part of support.parts) {
-          if (part.part === "rail" || part.part === "cross-member" || part.part === "skid" || part.part === "curb") {
-            pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeDashArray: dashed }));
-          } else if (part.part === "plinth" || part.part === "footing" || part.part === "kerb" || part.part === "upstand" || part.part === "pad") {
-            pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeWidth: line(18), fill: concreteTint }));
-          } else if (part.part === "leg" || part.part === "base-plate") {
-            pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeWidth: line(part.part === "leg" ? 18 : 12) }));
-          } else if (part.part === "mount") {
-            if (springs) {
-              pushDetail(new fabric.Circle({ left: toPx(part.centre.x), top: toPx(part.centre.y), radius: toPx(Math.min(part.size.x, part.size.y) / 2 - 10), originX: "center", originY: "center",
-                fill: "transparent", stroke: palette.detail, strokeWidth: line(14), ...plain }));
-              pushDetail(new fabric.Circle({ left: toPx(part.centre.x), top: toPx(part.centre.y), radius: Math.max(0.8, toPx(14)), originX: "center", originY: "center",
-                fill: palette.detail, strokeWidth: 0, ...plain }));
-            } else {
-              pushDetail(rect(part.centre, part.size.x, part.size.y, { strokeWidth: line(12) }));
-            }
-          } else if (part.part === "adapter") {
-            pushDetail(rect(part.centre, part.size.x, part.size.y, { stroke: palette.stroke, strokeWidth: line(20) }));
-            const hx = part.size.x / 2; const hy = part.size.y / 2;
-            for (const [ax, ay, bx, by] of [[-hx, -hy, hx, hy], [-hx, hy, hx, -hy]] as const) {
-              pushDetail(new fabric.Line([toPx(part.centre.x + ax), toPx(part.centre.y + ay), toPx(part.centre.x + bx), toPx(part.centre.y + by)],
-                { stroke: palette.detail, strokeWidth: line(14), ...plain }));
-            }
-          }
-        }
+        pushSupportPlan(model.support, palette, toPx, pushDetail);
         pushDetail(new fabric.Rect({ left: 0, top: 0, width: toPx(model.casing.width), height: toPx(model.casing.depth), originX: "center", originY: "center",
           fill: "transparent", stroke: palette.stroke, strokeWidth: line(30), ...plain }));
         for (const fan of model.fans) {
@@ -4044,6 +4060,120 @@ export class HvacPlanRenderer {
             fontSize: Math.max(8, toPx(240)), fontWeight: "600", fontFamily: "Inter, Arial, sans-serif", fill: palette.detail, ...plain,
           }));
         }
+        break;
+      }
+      case "air-handler": {
+        // A split system's air handler (split/splitUnitModel.ts). Upright: its pad and isolators, the casing, its fan
+        // outlets on top crossed (the duct rises from them), the return out of its front, the coil's connections on its
+        // right side and the drain on its left as small rings. On its side: its trapeze channels dashed and the rods
+        // as dots, the supply out of its end.
+        const model = airHandlerModel(element);
+        const plain = { selectable: false, evented: false } as const;
+        const line = (mm: number) => Math.max(toPx(mm), 0.8);
+        const pushDetail = (object: fabric.FabricObject): void => {
+          this.annotate(object, element.id, "hvac-detail");
+          objects.push(object);
+        };
+        if (model.support) pushSupportPlan(model.support, palette, toPx, pushDetail);
+        for (const channel of model.trapeze) {
+          pushDetail(new fabric.Rect({ left: toPx(channel.x), top: 0, width: toPx(41), height: toPx(channel.lengthMm), originX: "center", originY: "center",
+            fill: "transparent", stroke: palette.detail, strokeWidth: line(12), strokeDashArray: [toPx(90), toPx(60)], ...plain }));
+        }
+        for (const rod of model.hangers) {
+          pushDetail(new fabric.Circle({ left: toPx(rod.x), top: toPx(rod.y), radius: Math.max(1, toPx(22)), originX: "center", originY: "center",
+            fill: palette.detail, strokeWidth: 0, ...plain }));
+        }
+        pushDetail(new fabric.Rect({ left: 0, top: 0, width: toPx(model.casing.width), height: toPx(model.casing.depth), originX: "center", originY: "center",
+          fill: "transparent", stroke: palette.stroke, strokeWidth: line(30), ...plain }));
+        const label = (text: string, at: { x: number; y: number }) => pushDetail(new fabric.Text(text, {
+          left: toPx(at.x), top: toPx(at.y), originX: "center", originY: "center", angle: -(options.rotationDeg ?? 0),
+          fontSize: Math.max(8, toPx(200)), fontWeight: "600", fontFamily: "Inter, Arial, sans-serif", fill: palette.detail, ...plain,
+        }));
+        for (const outlet of model.supplyOutlets) {
+          if (outlet.normal.z > 0.5) {
+            const hx = outlet.widthMm / 2; const hy = outlet.heightMm / 2;
+            pushDetail(new fabric.Rect({ left: toPx(outlet.centre.x), top: toPx(outlet.centre.y), width: toPx(outlet.widthMm), height: toPx(outlet.heightMm),
+              originX: "center", originY: "center", fill: palette.fill, stroke: palette.stroke, strokeWidth: line(20), ...plain }));
+            for (const [ax, ay, bx, by] of [[-hx, -hy, hx, hy], [-hx, hy, hx, -hy]] as const) {
+              pushDetail(new fabric.Line([toPx(outlet.centre.x + ax), toPx(outlet.centre.y + ay), toPx(outlet.centre.x + bx), toPx(outlet.centre.y + by)],
+                { stroke: palette.detail, strokeWidth: line(14), ...plain }));
+            }
+          } else {
+            const out = 120;
+            pushDetail(new fabric.Rect({ left: toPx(outlet.centre.x + Math.sign(outlet.normal.x) * out / 2), top: toPx(outlet.centre.y), width: toPx(out), height: toPx(outlet.widthMm),
+              originX: "center", originY: "center", fill: palette.fill, stroke: palette.stroke, strokeWidth: line(20), ...plain }));
+          }
+        }
+        const back = model.returnOpening;
+        const out = 120;
+        pushDetail(new fabric.Rect({ left: toPx(back.centre.x), top: toPx(back.centre.y + out / 2), width: toPx(back.widthMm), height: toPx(out),
+          originX: "center", originY: "center", fill: palette.fill, stroke: palette.stroke, strokeWidth: line(20), ...plain }));
+        for (const circuit of model.connections) {
+          for (const point of [circuit.suction, circuit.liquid]) {
+            pushDetail(new fabric.Circle({ left: toPx(point.x + circuit.normal.x * 40), top: toPx(point.y + circuit.normal.y * 40), radius: Math.max(1, toPx(28)), originX: "center", originY: "center",
+              fill: "transparent", stroke: palette.detail, strokeWidth: line(12), ...plain }));
+          }
+        }
+        pushDetail(new fabric.Circle({ left: toPx(model.drain.centre.x + model.drain.normal.x * 40), top: toPx(model.drain.centre.y + model.drain.normal.y * 40), radius: Math.max(1, toPx(model.drain.diameterMm / 2 + 8)), originX: "center", originY: "center",
+          fill: "transparent", stroke: palette.detail, strokeWidth: line(12), ...plain }));
+        // (Its collars carry the air system's SA / RA tags; its name stands clear of the outlets on top.)
+        const topOutlets = model.supplyOutlets.filter((outlet) => outlet.normal.z > 0.5);
+        const clearOfOutlets = topOutlets.length ? Math.max(...topOutlets.map((outlet) => outlet.centre.x + outlet.widthMm / 2)) : null;
+        label("AHU", clearOfOutlets !== null ? { x: (clearOfOutlets + model.casing.width / 2) / 2, y: -model.casing.depth / 4 } : { x: 0, y: -model.casing.depth / 6 });
+        break;
+      }
+      case "condensing-unit": {
+        // A split system's condensing unit: its support under it, the casing, its fans, the coil's louvres along its
+        // coil faces, the compartment's edge, the service valves on its face as small rings.
+        const model = condensingUnitModel(element);
+        const plain = { selectable: false, evented: false } as const;
+        const line = (mm: number) => Math.max(toPx(mm), 0.8);
+        const pushDetail = (object: fabric.FabricObject): void => {
+          this.annotate(object, element.id, "hvac-detail");
+          objects.push(object);
+        };
+        pushSupportPlan(model.support, palette, toPx, pushDetail);
+        const { width: W, depth: D } = model.casing;
+        pushDetail(new fabric.Rect({ left: 0, top: 0, width: toPx(W), height: toPx(D), originX: "center", originY: "center",
+          fill: "transparent", stroke: palette.stroke, strokeWidth: line(30), ...plain }));
+        for (const fan of model.fans) {
+          pushDetail(new fabric.Circle({ left: toPx(fan.x), top: toPx(fan.y), radius: toPx(fan.diameterMm / 2), originX: "center", originY: "center",
+            fill: "transparent", stroke: palette.detail, strokeWidth: line(22), ...plain }));
+          pushDetail(new fabric.Circle({ left: toPx(fan.x), top: toPx(fan.y), radius: Math.max(1.2, toPx(fan.diameterMm * 0.09)), originX: "center", originY: "center",
+            fill: palette.detail, strokeWidth: 0, ...plain }));
+        }
+        const c = model.compartment;
+        const edge = c.from <= (c.axis === "x" ? -W / 2 : -D / 2) + 1 ? c.to : c.from;
+        pushDetail(new fabric.Line(c.axis === "x" ? [toPx(edge), toPx(-D / 2), toPx(edge), toPx(D / 2)] : [toPx(-W / 2), toPx(edge), toPx(W / 2), toPx(edge)],
+          { stroke: palette.detail, strokeWidth: line(14), strokeDashArray: [toPx(90), toPx(60)], ...plain }));
+        for (const face of model.coilFaces) {
+          const alongX = face === "front" || face === "back";
+          const sign = face === "front" || face === "right" ? 1 : -1;
+          const half = alongX ? D / 2 : W / 2;
+          const runHalf = alongX ? W / 2 : D / 2;
+          let from = -runHalf + 70;
+          let to = runHalf - 70;
+          if (c.axis === (alongX ? "x" : "y")) {
+            if (c.from <= from + 1) from = Math.max(from, c.to); else to = Math.min(to, c.from);
+          }
+          const ticks = Math.max(3, Math.floor((to - from) / 160));
+          for (let index = 0; index <= ticks; index += 1) {
+            const run = from + ((to - from) * index) / ticks;
+            const a = sign * (half - 25); const b = sign * (half - 105);
+            pushDetail(new fabric.Line(alongX ? [toPx(run), toPx(a), toPx(run), toPx(b)] : [toPx(a), toPx(run), toPx(b), toPx(run)],
+              { stroke: palette.detail, strokeWidth: line(14), ...plain }));
+          }
+        }
+        for (const valve of model.valves) {
+          for (const point of [valve.suction, valve.liquid]) {
+            pushDetail(new fabric.Circle({ left: toPx(point.x + valve.normal.x * 50), top: toPx(point.y), radius: Math.max(1, toPx(30)), originX: "center", originY: "center",
+              fill: "transparent", stroke: palette.detail, strokeWidth: line(12), ...plain }));
+          }
+        }
+        pushDetail(new fabric.Text("CU", {
+          left: 0, top: 0, originX: "center", originY: "center", angle: -(options.rotationDeg ?? 0),
+          fontSize: Math.max(8, toPx(200)), fontWeight: "600", fontFamily: "Inter, Arial, sans-serif", fill: palette.detail, ...plain,
+        }));
         break;
       }
       case "outdoor-unit": {

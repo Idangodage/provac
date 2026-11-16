@@ -11,12 +11,16 @@ import type { ResolvedBuilding } from '../../../../building/buildingModel';
 import { pointInPolygon } from '../../../../building/polygon2d';
 import { roofUndersideAt } from '../../../../building/roofGeometry';
 import type { HvacElement, Point2D } from '../../../../types';
+import { airHandlerModel, condensingUnitModel, condensingUnitStand } from '../split/splitUnitModel';
 
 import {
   PACKAGED_SUPPORT_LABELS,
   packagedSupport,
   packagedSupportConstruction,
   type PackagedIsolationKind,
+  type PackagedStandKind,
+  type PackagedSupport,
+  type PackagedSupportConfiguration,
   type PackagedSupportKind,
   type PackagedSupportUnit,
 } from './packagedSupport';
@@ -110,11 +114,35 @@ export function packagedStandAt(building: ResolvedBuilding, unit: PackagedSuppor
 
 type PlacedUnit = Pick<HvacElement, 'type' | 'width' | 'depth' | 'height' | 'elevation' | 'properties'>;
 
+/** What a placed unit stands on: its support, how its casing sits on it, and where (null: it hangs). */
+export interface PlacedUnitSupport {
+  support: PackagedSupport;
+  configuration: PackagedSupportConfiguration;
+  stand: PackagedStandKind;
+}
+
+/**
+ * A placed unit's support: a packaged unit's; a split system's condensing unit's (free-standing, on a roof or the
+ * ground, as a packaged unit stands); an upright air handler's pad and isolators on its floor. A hung air handler has
+ * none (null).
+ */
+export function placedUnitSupport(element: PlacedUnit): PlacedUnitSupport | null {
+  if (element.type === 'condensing-unit') {
+    return { support: condensingUnitModel(element).support, configuration: 'free-standing', stand: condensingUnitStand(element) };
+  }
+  if (element.type === 'air-handler') {
+    const support = airHandlerModel(element).support;
+    return support ? { support, configuration: 'free-standing', stand: 'ground' } : null;
+  }
+  const model = packagedUnitModel(element);
+  return { support: model.support, configuration: model.configuration, stand: packagedStandOf(element) };
+}
+
 /** The top a placed unit stands on (mm): as its placement recorded it, else its base less its support's height. */
 export function packagedBaseTopMm(element: PlacedUnit): number {
   const recorded = element.properties.packagedBaseTopMm;
   if (typeof recorded === 'number' && Number.isFinite(recorded)) return recorded;
-  return element.elevation - packagedUnitModel(element).support.heightMm;
+  return element.elevation - (placedUnitSupport(element)?.support.heightMm ?? 0);
 }
 
 /** A change to a placed unit's support: its kind, its height, its isolation and that isolation's deflection. */
@@ -131,8 +159,10 @@ export interface PackagedSupportChange {
  * (a frame's 1219 mm is no concrete plinth's); isolation the new support cannot have falls back to its default.
  */
 export function packagedSupportChange(element: PlacedUnit, change: PackagedSupportChange): Pick<HvacElement, 'elevation' | 'properties'> {
+  const placed = placedUnitSupport(element);
+  if (!placed) return { elevation: element.elevation, properties: element.properties };
   const baseTopMm = packagedBaseTopMm(element);
-  const before = packagedUnitModel(element).support;
+  const before = placed.support;
   const rebuilt = change.kind !== undefined && packagedSupportConstruction(change.kind) !== before.construction;
   const { packagedSupportHeightMm: _height, ...rest } = element.properties;
   const properties = {
@@ -143,7 +173,7 @@ export function packagedSupportChange(element: PlacedUnit, change: PackagedSuppo
     ...(change.deflectionMm !== undefined ? { packagedIsolationDeflectionMm: change.deflectionMm } : {}),
     packagedBaseTopMm: baseTopMm,
   };
-  const support = packagedUnitModel({ ...element, properties }).support;
+  const support = placedUnitSupport({ ...element, properties })?.support ?? before;
   return {
     elevation: baseTopMm + support.heightMm,
     properties: { ...properties, packagedSupport: support.kind, packagedIsolation: support.isolation.kind, packagedIsolationDeflectionMm: support.isolation.deflectionMm },

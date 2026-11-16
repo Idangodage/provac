@@ -32,6 +32,8 @@ import {
     findNearestVisibleRefrigerantPipeBundleSegmentTarget,
     findNearestVisibleRefrigerantPipeSegmentTarget,
 } from '../hvac/refrigerantPipeRenderState';
+import { isSplitUnitType, splitSystemTagForNew } from '../hvac/split/splitPairing';
+import { condensingUnitSupportUnit } from '../hvac/split/splitUnitModel';
 
 import type { WallPlacementSnap } from './useGeometryHelpers';
 
@@ -296,7 +298,8 @@ function inferPlacementMode(source: PlacementSource): 'room' | 'wall' | 'outdoor
     if (source.type === 'outdoor-unit') {
         return 'outdoor';
     }
-    if (source.type === 'packaged-ac') {
+    // (A split system's condensing unit stands where a packaged unit does: on a flat roof or the ground.)
+    if (source.type === 'packaged-ac' || source.type === 'condensing-unit') {
         return 'packaged';
     }
     if (source.mountType === 'wall') {
@@ -521,7 +524,9 @@ export function useHvacPlacement(options: UseHvacPlacementOptions) {
             // frame, or pad), its base that high above the top it stands on.
             const state = useSmartDrawingStore.getState();
             const building = resolveBuilding(state.buildingParts, state.walls, state.rooms);
-            const model = packagedUnitModel({ width: spec.widthMm, depth: spec.depthMm, height: spec.heightMm, properties: spec.defaultProperties });
+            // (A split system's condensing unit stands as a packaged unit does: free-standing on its support.)
+            const shape = { width: spec.widthMm, depth: spec.depthMm, height: spec.heightMm, properties: spec.defaultProperties };
+            const model = spec.type === 'condensing-unit' ? condensingUnitSupportUnit(shape) : packagedUnitModel(shape);
             const stand = packagedStandAt(building, model, {
                 centre: point, rotationDeg: spec.rotationDeg, insideRoom: Boolean(findRoomAtPoint(point)),
                 support: spec.defaultProperties.packagedSupport, supportHeightMm: spec.defaultProperties.packagedSupportHeightMm,
@@ -662,6 +667,14 @@ export function useHvacPlacement(options: UseHvacPlacementOptions) {
                 ...(targetUnit ? { airSystem: { unitId: targetUnit.id } } : {}),
                 // A ducted unit heads an air system: it takes the next free tag ("DU-3").
                 ...(isAirSystemUnit(pendingPlacementEquipmentDefinition) ? { airSystemTag: nextAirSystemTag(hvacElements) } : {}),
+                // A split system's unit joins the nearest placed match without a partner, else starts a system ("SS-2").
+                ...(isSplitUnitType(pendingPlacementEquipmentDefinition.type) ? {
+                    splitSystemTag: splitSystemTagForNew(hvacElements, {
+                        type: pendingPlacementEquipmentDefinition.type,
+                        properties: pendingPlacementEquipmentDefinition.defaultProperties ?? {},
+                        centre: placement.center,
+                    }),
+                } : {}),
                 // Turned with R while placing: as a person turned it (Auto route keeps it).
                 ...(!isAirTerminal && Math.round(placementRotationDeg) % 360 !== 0 ? { orientationSetBy: 'user' } : {}),
                 // A new air terminal takes the project's collar (on a side, or on top).

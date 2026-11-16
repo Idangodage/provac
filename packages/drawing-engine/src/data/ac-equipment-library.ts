@@ -23,12 +23,14 @@ import type {
 } from "../types";
 
 import { availableStaticPa, PACKAGED_UNIT_SPECIFICATIONS } from "./packagedUnitSpecifications";
+import { SPLIT_AIR_HANDLERS, SPLIT_CONDENSING_UNITS, SPLIT_SYSTEM_PAIRS } from "./splitSystemSpecifications";
 import { UNIT_SPECIFICATIONS } from "./unitSpecifications";
 
 export type AcEquipmentLibraryCategory =
   | "indoor-units"
   | "outdoor-units"
   | "packaged-units"
+  | "split-systems"
   | "controls"
   | "accessories"
   | "drainage"
@@ -73,6 +75,7 @@ export const AC_EQUIPMENT_CATEGORY_LABELS: Record<
   "indoor-units": "Indoor Units",
   "outdoor-units": "Outdoor Units",
   "packaged-units": "Packaged & Rooftop Units",
+  "split-systems": "Split Systems (Air-Cooled)",
   controls: "Controls",
   accessories: "Accessories",
   drainage: "Condensate Drainage",
@@ -159,6 +162,86 @@ function packagedUnit(modelCode: string): AcEquipmentDefinition {
       airflowM3min: { "p-hi": flowM3min, hi: flowM3min, me: flowM3min, lo: flowM3min },
       ...(staticPa !== null ? { maxEspPa: Math.round(staticPa) } : {}),
       airDataSource: spec.sources[0]!.id,
+    },
+  };
+}
+
+/** An air handler standing on a plant-room floor: its 150 mm pad and the neoprene pads on it (packagedSupport.ts). */
+const AIR_HANDLER_ON_PAD_MM = 150 + 32;
+
+/**
+ * A split system's packaged air handler (data/splitSystemSpecifications.ts): placed in a room, upright on a pad and
+ * isolators by default (turned on its side and hung on its card); read by duct design as a ducted unit is, its airflow
+ * at every fan speed (it runs at one) and the most external static its factory drives give there.
+ */
+function splitAirHandler(modelCode: string): AcEquipmentDefinition {
+  const spec = SPLIT_AIR_HANDLERS[modelCode]!;
+  const pair = SPLIT_SYSTEM_PAIRS.find((candidate) => candidate.indoor === modelCode)!;
+  const flowM3min = Math.round(spec.airflow.nominalLs * 0.06 * 10) / 10;
+  return {
+    id: `split-ahu-${modelCode.toLowerCase()}`,
+    name: `${spec.manufacturer} ${modelCode} — ${spec.nominalTons} TR air handler`,
+    category: "split-systems",
+    equipmentCategory: "split-system",
+    type: "air-handler",
+    subtype: "split-procedural",
+    modelLabel: `${spec.manufacturer} ${modelCode}`,
+    placementMode: "room",
+    mountType: "floor",
+    widthMm: spec.casingMm.width,
+    depthMm: spec.casingMm.depth,
+    heightMm: spec.casingMm.height,
+    elevationMm: AIR_HANDLER_ON_PAD_MM,
+    supplyZoneRatio: 0.5,
+    description: `${spec.range}: ${spec.nominalTons} TR, ${spec.airflow.nominalLs} L/s, up to ${spec.maxEspPa.value} Pa, ${spec.circuits === 2 ? "two circuits (face-split coil)" : "one circuit"}. Paired with the ${pair.outdoor} condensing unit (${pair.label}); upright on a pad, or on its side hung.`,
+    tags: ["split", "air-handler", "ducted", "indoor", spec.manufacturer.toLowerCase(), modelCode.toLowerCase(), "high-capacity"],
+    defaultProperties: {
+      source: "split-spec",
+      modelCode,
+      manufacturer: spec.manufacturer,
+      model: modelCode,
+      capacityKw: pair.coolingKw,
+      mountingType: "split-air-handler",
+      splitArrangement: "vertical",
+      splitPairId: pair.id,
+      airflowM3min: { "p-hi": flowM3min, hi: flowM3min, me: flowM3min, lo: flowM3min },
+      maxEspPa: spec.maxEspPa.value,
+      airDataSource: spec.sources[0]!.id,
+      packagedSupport: "pad",
+      packagedIsolation: "neoprene-pad",
+    },
+  };
+}
+
+/** A split system's air-cooled condensing unit: placed as a packaged unit is (on a flat roof or the ground, on its support). */
+function splitCondensingUnit(modelCode: string): AcEquipmentDefinition {
+  const spec = SPLIT_CONDENSING_UNITS[modelCode]!;
+  const pair = SPLIT_SYSTEM_PAIRS.find((candidate) => candidate.outdoor === modelCode)!;
+  return {
+    id: `split-cu-${modelCode.toLowerCase()}`,
+    name: `${spec.manufacturer} ${modelCode} — ${spec.nominalTons} TR condensing unit`,
+    category: "split-systems",
+    equipmentCategory: "split-system",
+    type: "condensing-unit",
+    subtype: "split-procedural",
+    modelLabel: `${spec.manufacturer} ${modelCode}`,
+    placementMode: "packaged",
+    mountType: "floor",
+    widthMm: spec.casingMm.width,
+    depthMm: spec.casingMm.depth,
+    heightMm: spec.casingMm.height,
+    elevationMm: 0,
+    supplyZoneRatio: 0.5,
+    description: `${spec.range}: ${spec.nominalTons} TR, ${spec.circuits === 2 ? "two circuits (two line sets)" : "one circuit"}, ${spec.weightKg.value} kg. Paired with the ${pair.indoor} air handler; on a flat roof or the ground, on its support.`,
+    tags: ["split", "condensing-unit", "outdoor", spec.manufacturer.toLowerCase(), modelCode.toLowerCase(), "high-capacity"],
+    defaultProperties: {
+      source: "split-spec",
+      modelCode,
+      manufacturer: spec.manufacturer,
+      model: modelCode,
+      capacityKw: pair.coolingKw,
+      mountingType: "split-condensing-unit",
+      splitPairId: pair.id,
     },
   };
 }
@@ -592,6 +675,9 @@ export const DEFAULT_AC_EQUIPMENT_LIBRARY: AcEquipmentDefinition[] = [
 
   // --- Air-cooled packaged and rooftop units (data/packagedUnitSpecifications.ts) ---
   ...Object.keys(PACKAGED_UNIT_SPECIFICATIONS).map(packagedUnit),
+
+  // --- Split systems: each pair's air handler and condensing unit (data/splitSystemSpecifications.ts) ---
+  ...SPLIT_SYSTEM_PAIRS.flatMap((pair) => [splitAirHandler(pair.indoor), splitCondensingUnit(pair.outdoor)]),
 ];
 
 
@@ -609,6 +695,7 @@ export function groupAcEquipmentByCategory(
       "indoor-units": [],
       "outdoor-units": [],
       "packaged-units": [],
+      "split-systems": [],
       controls: [],
       accessories: [],
       drainage: [],

@@ -7,7 +7,9 @@
  *  2. MEASURED_UNIT_AIR_PORTS by model code (collars measured on the real model);
  *  3. a packaged unit's openings from its maker's data (packagedUnitModel):
  *     collars on a side face, or openings in its base (a down-flow rooftop
- *     unit's, over its curb: the duct drops straight from them);
+ *     unit's, over its curb: the duct drops straight from them); a split
+ *     system's air handler's (split/splitUnitModel.ts): its fan outlets on top
+ *     (upright) or at its end (on its side), its return in its front;
  *  4. the procedural ducted-unit openings — only a fallback, flagged unverified,
  *     because they do not match any real unit's collars.
  *
@@ -19,6 +21,7 @@ import { packagedSpecificationFor } from '../../../../data/packagedUnitSpecifica
 import type { HvacElement, Point2D } from '../../../../types';
 import { buildDuctedIndoorUnitModel, getDuctedIndoorUnitOpeningPlanProjection } from '../ductedIndoorUnitModel';
 import { packagedFaceNormal, packagedUnitModel } from '../packaged/packagedUnitModel';
+import { airHandlerModel, splitAirHandlerSpecFor } from '../split/splitUnitModel';
 
 import { isAirSystemUnit, isPackagedUnit } from './airSystemUnits';
 import type { DuctRuleProvenance } from './ductSources';
@@ -256,6 +259,63 @@ function packagedProvenance(element: UnitShape): { source: DuctAirPort['source']
   };
 }
 
+/** An air handler's collars (the duct flanges round its fan outlets and its return frame) beyond its casing (mm). */
+export const AIR_HANDLER_SUPPLY_COLLAR_MM = 35;
+export const AIR_HANDLER_RETURN_COLLAR_MM = 20;
+
+/**
+ * A split system's air handler's openings as ports: its fan outlets (two on the larger units, taken together as the
+ * discharge plenum over both that site practice joins them into, so one duct leaves it) on its top when upright, the
+ * duct rising from them; at its end when on its side; its return in its front.
+ */
+function airHandlerAirPorts(element: UnitShape): LocalAirPortSpec[] {
+  const model = airHandlerModel(element);
+  const ports: LocalAirPortSpec[] = [];
+  const outlets = model.supplyOutlets;
+  if (outlets.length) {
+    const first = outlets[0]!;
+    const onTop = first.normal.z > 0.5;
+    // Each outlet's rectangle on its face: across x and y on the top; across y and up z on its end.
+    const spans = outlets.map((outlet) => (onTop
+      ? { a0: outlet.centre.x - outlet.widthMm / 2, a1: outlet.centre.x + outlet.widthMm / 2, b0: outlet.centre.y - outlet.heightMm / 2, b1: outlet.centre.y + outlet.heightMm / 2 }
+      : { a0: outlet.centre.y - outlet.widthMm / 2, a1: outlet.centre.y + outlet.widthMm / 2, b0: outlet.centre.z - outlet.heightMm / 2, b1: outlet.centre.z + outlet.heightMm / 2 }));
+    const a0 = Math.min(...spans.map((span) => span.a0));
+    const a1 = Math.max(...spans.map((span) => span.a1));
+    const b0 = Math.min(...spans.map((span) => span.b0));
+    const b1 = Math.max(...spans.map((span) => span.b1));
+    if (onTop) {
+      ports.push({
+        id: 'supply', kind: 'supply', lip: { x: (a0 + a1) / 2, y: (b0 + b1) / 2, z: first.centre.z + AIR_HANDLER_SUPPLY_COLLAR_MM },
+        normal: { x: 0, y: 1 }, widthMm: a1 - a0, heightMm: b1 - b0, collarDepthMm: AIR_HANDLER_SUPPLY_COLLAR_MM, vertical: true,
+      });
+    } else {
+      const normal = { x: Math.sign(first.normal.x) || -1, y: 0 };
+      ports.push({
+        id: 'supply', kind: 'supply', lip: { x: first.centre.x + normal.x * AIR_HANDLER_SUPPLY_COLLAR_MM, y: (a0 + a1) / 2, z: (b0 + b1) / 2 },
+        normal, widthMm: a1 - a0, heightMm: b1 - b0, collarDepthMm: AIR_HANDLER_SUPPLY_COLLAR_MM,
+      });
+    }
+  }
+  const back = model.returnOpening;
+  const normal = { x: back.normal.x, y: back.normal.y };
+  ports.push({
+    id: 'return', kind: 'return',
+    lip: { x: back.centre.x + normal.x * AIR_HANDLER_RETURN_COLLAR_MM, y: back.centre.y + normal.y * AIR_HANDLER_RETURN_COLLAR_MM, z: back.centre.z },
+    normal, widthMm: back.widthMm, heightMm: back.heightMm, collarDepthMm: AIR_HANDLER_RETURN_COLLAR_MM,
+  });
+  return ports;
+}
+
+/** Where an air handler's openings come from: its maker's dimensioned drawing, else planning openings of its size. */
+function airHandlerProvenance(element: UnitShape): { source: DuctAirPort['source']; provenance: DuctRuleProvenance } {
+  const spec = splitAirHandlerSpecFor(element);
+  const document = spec?.sources[0];
+  if (!spec || !document) {
+    return { source: 'procedural', provenance: { sourceId: 'split-unit-data', verified: false, note: 'An air handler with no maker data: planning openings of its size.' } };
+  }
+  return { source: 'measured', provenance: { sourceId: 'split-unit-data', verified: true, reference: `${document.document}: ${document.reference}` } };
+}
+
 function rotate(point: Point2D, angleDeg: number): Point2D {
   const radians = (angleDeg * Math.PI) / 180;
   const cos = Math.cos(radians);
@@ -307,6 +367,7 @@ export function resolveLocalAirPorts(element: UnitShape): { ports: LocalAirPortS
   const code = modelCodeOf(element);
   if (code) return { ports: [...MEASURED_UNIT_AIR_PORTS[code]!], source: 'measured', provenance: MEASURED_PROVENANCE_BY_MODEL[code] ?? MEASURED_PROVENANCE };
   if (isPackagedUnit(element)) return { ports: packagedAirPorts(element), ...packagedProvenance(element) };
+  if (element.type === 'air-handler') return { ports: airHandlerAirPorts(element), ...airHandlerProvenance(element) };
   return { ports: proceduralAirPorts(element), source: 'procedural', provenance: PROCEDURAL_PROVENANCE };
 }
 

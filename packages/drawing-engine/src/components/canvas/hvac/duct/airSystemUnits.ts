@@ -9,7 +9,7 @@
  */
 import type { HvacElement } from '../../../../types';
 
-export const AIR_SYSTEM_UNIT_TYPES: ReadonlySet<HvacElement['type']> = new Set<HvacElement['type']>(['ducted-ac', 'packaged-ac']);
+export const AIR_SYSTEM_UNIT_TYPES: ReadonlySet<HvacElement['type']> = new Set<HvacElement['type']>(['ducted-ac', 'packaged-ac', 'air-handler']);
 
 /** A unit with supply and return collars that ducts start from. */
 export function isAirSystemUnit(element: Pick<HvacElement, 'type'>): boolean {

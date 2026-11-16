@@ -238,6 +238,8 @@ export function equipmentIconKind(definition: Pick<AcEquipmentDefinition, 'type'
     case 'ducted-ac': return 'ducted';
     case 'outdoor-unit': return 'outdoor';
     case 'packaged-ac': return 'packaged';
+    case 'air-handler': return 'ducted';
+    case 'condensing-unit': return 'outdoor';
     case 'refrigerant-branch-kit': return 'branch-kit';
     case 'condensate-gully':
       return definition.subtype === 'stack-connection' ? 'stack' : definition.subtype === 'external-discharge' ? 'wall-discharge' : 'floor-gully';
@@ -265,6 +267,7 @@ export const EQUIPMENT_CATEGORY_ICONS: Record<AcEquipmentLibraryCategory, Equipm
   'indoor-units': 'cassette',
   'outdoor-units': 'outdoor',
   'packaged-units': 'packaged',
+  'split-systems': 'outdoor',
   controls: 'controller',
   accessories: 'branch-kit',
   drainage: 'drop',

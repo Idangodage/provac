@@ -13,16 +13,25 @@
 import type { PackagedBasePlate, PackagedIsolator, PackagedSupport, PackagedSupportPart } from './packagedSupport';
 
 export type SupportDetailMaterial =
-  | 'concrete' | 'grout' | 'membrane' | 'sheet' | 'galvanised' | 'zinc' | 'neoprene' | 'spring' | 'powder' | 'aluminium';
+  | 'concrete' | 'grout' | 'membrane' | 'sheet' | 'galvanised' | 'zinc' | 'neoprene' | 'spring' | 'powder' | 'aluminium'
+  // A split system's units, drawn the same way (split/splitUnitDetails.ts): the painted casing and its darker trim,
+  // the condenser and evaporator coils' fins, black guards and louvres, copper, insulation, the openings and filters.
+  | 'casing' | 'casing-trim' | 'coil' | 'grille' | 'copper' | 'insulation' | 'supply-mouth' | 'return-mouth' | 'filter';
+
+/** A primitive's axis: x, y, or z (upright, the default). */
+export type DetailAxis = 'x' | 'y' | 'z';
 
 type V3 = { x: number; y: number; z: number };
 
 export type SupportPrimitive =
-  | { shape: 'box'; material: SupportDetailMaterial; centre: V3; size: V3 }
+  /** A box, turned (degrees) about x and then z when given (a fan blade's pitch and its angle round the hub). */
+  | { shape: 'box'; material: SupportDetailMaterial; centre: V3; size: V3; turnDeg?: { x?: number; z?: number } }
   /** A box whose top edges are chamfered (cast concrete). */
   | { shape: 'chamfered-box'; material: SupportDetailMaterial; centre: V3; size: V3; chamferMm: number }
-  /** An upright cylinder (or frustum; `sides` 6: a hex nut). */
-  | { shape: 'cylinder'; material: SupportDetailMaterial; centre: V3; radiusMm: number; radiusTopMm?: number; heightMm: number; sides: number }
+  /** A cylinder (or frustum; `sides` 6: a hex nut), upright unless along another axis. */
+  | { shape: 'cylinder'; material: SupportDetailMaterial; centre: V3; radiusMm: number; radiusTopMm?: number; heightMm: number; sides: number; axis?: DetailAxis }
+  /** A ring (a torus) round an axis, upright unless given (a fan guard's wire, a venturi's lip). */
+  | { shape: 'ring'; material: SupportDetailMaterial; centre: V3; radiusMm: number; tubeMm: number; axis?: DetailAxis }
   /** A coil spring standing on `base`. */
   | { shape: 'coil'; material: SupportDetailMaterial; base: V3; coilRadiusMm: number; wireRadiusMm: number; heightMm: number; turns: number }
   /** A parallel flange channel along x or y, its flanges toward `opensTo` across it. */
@@ -230,6 +239,9 @@ function basePlateParts(out: SupportPrimitive[], plate: PackagedBasePlate, roof:
     out.push(cylinder('zinc', { x, y, z: groutTop + plate.thicknessMm + 150 + 8 }, r + 8, 16, 24));
   }
 }
+
+/** The small builders, for the units drawn the same way (split/splitUnitDetails.ts). */
+export { box as detailBox, cylinder as detailCylinder, coilTurns };
 
 /** The support's 3D parts as built. */
 export function supportDetailPrimitives(support: PackagedSupport): SupportPrimitive[] {

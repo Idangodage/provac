@@ -311,6 +311,43 @@ TTA condensing units) waits: its condensing units' 50 Hz data could not be loade
   valve where the liquid line is longer than 23 m (38AUM). Suction lines insulated (closed-cell) from coil to service
   valve.
 
+### In the drawing (Part B)
+
+- **Toolbox**: the group "Split Systems (Air-Cooled)", each pair's air handler and condensing unit (`split-ahu-*`,
+  `split-cu-*`). Two element types, `air-handler` and `condensing-unit` (category `split-system`), so nothing that reads
+  VRF indoor and outdoor units takes them for one.
+- **Air handler** (`split/splitUnitModel.ts`): placed in a room, upright on a 150 mm pad with neoprene pads (its base
+  182 mm up). Its card switches it **on its side, hung**: lying on its left side (its height along its width), its top
+  300 mm under the structure, on a trapeze (a 41 mm galvanised strut channel under each end, 150 mm in, past its sides by
+  110 mm), four M12 rods beside the casing with a spring hanger high in each, nuts and washers under and over each
+  channel, a plate at the structure (its soffit recorded with it, so the rods reach it at any level after). Set upright
+  again, it stands on the floor it stood on. Turned, everything turns with it: the fan outlets at its -x end, the coil's
+  stubs on top, the drain underneath, the return in its front. On its side it stands as tall as it is wide (the
+  40RUM14/16: 2261 mm), so under a 3.8 m soffit its trapeze is 1.2 m above the floor: the card says when it is under
+  the 2032 mm (80 in.) headroom (IBC 1003.3.1).
+- **Its duct collars** (`duct/ductAirPorts.ts`): upright, the fan outlet on top (the duct rises from it, 35 mm collar);
+  two outlets (40RUM14/16, 40RUA28) as the one discharge plenum over both that site practice joins them into; hung,
+  the outlet at its end; the return out of its front (20 mm frame). It heads an air system as a ducted unit does
+  (`AIR_SYSTEM_UNIT_TYPES`), its airflow and the most external static its factory drives give read by duct design.
+- **Condensing unit**: placed as a packaged unit is, free-standing: on a flat roof on concrete plinths and a steel frame
+  (default), concrete plinths or a steel frame, on restrained springs; on the ground on a pad or a skid on footings. The
+  same support section on its card (the frame's clear height by its width, AHRI Guideline B: 610 mm for the 38AUM07's
+  1161 mm), the isolators loaded with its weight.
+- **Pairing**: a system tag (`SS-1`) on both. A unit placed joins the nearest placed unit of the maker's match with no
+  partner yet, else starts a system of its own. The card shows the partner (or which unit is not placed yet) and
+  re-pairs with any placed match; the partner's old partner then starts a system of its own.
+- **Drawn as built** (`split/splitUnitDetails.ts`, merged per material as the supports are): the air handler's painted
+  casing on its base rail, the band where its fan section sits on its coil section, corner trims, latches, the maker's
+  plate, the supply collars with their flanges, the return's flanged frame round the filters' pleats, copper stubs
+  through rubber grommets with the suction's insulation started, the drain nipple; the condensing unit's base rail with
+  rigging slots, corner posts and deck, the condenser coil behind louvres on three sides, the compressor compartment
+  behind solid panels at the valves' end (its front when deeper than wide), each fan in its venturi with three pitched
+  blades under a black wire guard, the service valves (brass body, stem cap, gauge port, copper stub). Plan symbols:
+  the casing, fans, coil louvres, the compartment's edge, valves and stubs as rings, the outlets crossed, the return,
+  the trapeze dashed and the rods as dots, the support under it.
+- **Limits**: the card's arrangement switch moves the collars; ducts already drawn from it stay where they are (the
+  card says so: design them again). The refrigerant lines, the drain and Auto route for the pair are Part C.
+
 ## Not in this phase
 
 Gas heat sections, heat recovery, return fans and their controls; floor-standing ducted VRF indoor units (Phase 3,

@@ -93,6 +93,7 @@ import {
   type RefrigerantPipeMaterial,
 } from "./canvas/hvac/refrigerantPipePairModel";
 import { SegmentPieceList } from "./canvas/hvac/segments/SegmentPieceList";
+import { SplitUnitCard } from "./canvas/hvac/split/SplitUnitCard";
 import { slopeText, storedFieldText, storedFieldValue, toDisplay, toDisplayText, unitLabel, type HvacQuantity, type HvacUnitSystem } from "./canvas/hvac/units/hvacUnits";
 import { useHvacUnitSystem } from "./canvas/hvac/units/useHvacUnits";
 import { getProtectedPipeNodeIndexes } from "./canvas/hybrid/hybridPipeEditing";
@@ -1958,6 +1959,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
         </span>
       </PropertyRow>
       {selectedEquipment.type === "packaged-ac" ? <PackagedUnitCard element={selectedEquipment} /> : null}
+      {selectedEquipment.type === "air-handler" || selectedEquipment.type === "condensing-unit" ? <SplitUnitCard element={selectedEquipment} /> : null}
       <PropertyRow label="Capacity">
         <SystemNumberInput value={capacityKw} quantity="capacity" system={unitSystem} digits={1} ariaLabel="Capacity"
           onCommit={(next) => { if (next !== null) updateProperties({ capacityKw: next }); }} />

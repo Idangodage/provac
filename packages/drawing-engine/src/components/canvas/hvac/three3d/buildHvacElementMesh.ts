@@ -42,6 +42,8 @@ import type {
   RefrigerantPipeRenderChainState,
   VisibleRefrigerantPipeSegmentTarget,
 } from "../refrigerantPipeRenderState";
+import { airHandlerDetailPrimitives, condensingUnitDetailPrimitives } from "../split/splitUnitDetails";
+import { airHandlerHangSoffitMm } from "../split/splitUnitModel";
 import { getUnitPipePortSpec } from "../unitPipePortModel";
 
 import { addCondensateGullyMeshes, addCondensatePipeMeshes } from "./condensateMeshes";
@@ -124,6 +126,8 @@ export function isProjectionCoreHvacType(type: HvacElement["type"]): boolean {
     type === "split-ac" ||
     type === "outdoor-unit" ||
     type === "packaged-ac" ||
+    type === "air-handler" ||
+    type === "condensing-unit" ||
     type === "filter" ||
     type === "remote-controller" ||
     type === "control-panel" ||
@@ -1011,6 +1015,8 @@ function resolveMinimumProjectionHeight(type: HvacElement["type"]): number {
       return 40;
     case "outdoor-unit":
     case "packaged-ac":
+    case "air-handler":
+    case "condensing-unit":
     case "ducted-ac":
       return 120;
     default:
@@ -2800,6 +2806,18 @@ export function buildHvacElementMesh(
     }
     case "packaged-ac": {
       addPackagedUnitBody(group, effectiveElement, palette);
+      break;
+    }
+    case "air-handler": {
+      // A split system's air handler (split/splitUnitDetails.ts): upright on its pad, or on its side hung from the
+      // structure, its rods up to the soffit it was hung from (else the project's).
+      const soffitMm = airHandlerHangSoffitMm(effectiveElement) ?? buildingSoffitMm(getActivePipeRoutingSettings(), context.ductSettings?.soffitMm);
+      const primitives = airHandlerDetailPrimitives(effectiveElement, { rodTopMm: soffitMm - effectiveElement.elevation });
+      for (const mesh of buildSupportDetailMeshes(primitives, "split-air-handler")) group.add(mesh);
+      break;
+    }
+    case "condensing-unit": {
+      for (const mesh of buildSupportDetailMeshes(condensingUnitDetailPrimitives(effectiveElement), "split-condensing-unit")) group.add(mesh);
       break;
     }
     case "outdoor-unit": {
