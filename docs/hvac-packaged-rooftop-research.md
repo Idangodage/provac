@@ -440,8 +440,10 @@ TTA condensing units) waits: its condensing units' 50 Hz data could not be loade
   handler's maximum).
 - **Bill** (the project's): the stands (H-frames, low stands), their strut (m), a clamp per line per stand by size, the
   portals and their boots; each split circuit's filter drier and sight glass at the coil, a solenoid valve past the
-  maker's length, an oil trap at the foot of a suction riser of 3 m or more; every unit's support added up by item
-  (concrete m³, reinforcement, steel, plates, anchors, isolators and their fixings, curbs).
+  maker's length, an oil trap at the foot of a suction riser of 3 m or more, and UV protection over the lines'
+  insulation outdoors (a jacket, or two coats of the insulation maker's coating: closed-cell insulation breaks down in
+  sunlight), by the lines' length above the roof or ground; every unit's support added up by item (concrete m³,
+  reinforcement, steel, plates, anchors, isolators and their fixings, curbs).
 - **Not yet**: stands in the plan (they are in the 3D and the bill); stands under ducts on a roof (packaged units'
   ducts go down through their curbs).
 
