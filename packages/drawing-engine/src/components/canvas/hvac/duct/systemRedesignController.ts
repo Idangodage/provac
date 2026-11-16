@@ -10,6 +10,7 @@
 import { create } from 'zustand';
 
 import { useSmartDrawingStore } from '../../../../store';
+import { ductDesignInBuilding } from '../drawingBuilding';
 
 import { cancelAutoDuctPreview } from './ductAutoController';
 import type { AutoDuctResult, AutoDuctShape } from './ductAutoLayout';
@@ -46,7 +47,9 @@ export async function redesignSystemAs(unitId: string, shape: AutoDuctShape): Pr
   const state = useSmartDrawingStore.getState();
   const scene = state.hvacElements;
   // By the unit's own design criteria, else the rooms' it serves, else the project's.
-  const settings = designSettingsForUnit(state.ductSettings, scene.find((element) => element.id === unitId), { scene, rooms: state.rooms });
+  // Under the building as Auto route designs (its soffit, its void).
+  const inBuilding = ductDesignInBuilding(state.ductSettings);
+  const settings = designSettingsForUnit(inBuilding.settings, scene.find((element) => element.id === unitId), { scene, rooms: state.rooms });
   const asked = systemRedesignTarget(scene, unitId, shape, settings);
   if ('reason' in asked) {
     state.setProcessingStatus(`${asked.reason}.`, false);
@@ -64,7 +67,7 @@ export async function redesignSystemAs(unitId: string, shape: AutoDuctShape): Pr
     try {
       result = await runAutoDuctInWorker(scene, {
         ...target.request, walls: ductWallInputs(state.walls), rooms: state.rooms.map((room) => ({ id: room.id, vertices: room.vertices })),
-      }, settings);
+      }, settings, inBuilding.building);
     } catch (error) {
       if (token !== generation) return;
       const why = error instanceof Error && error.message === 'cancelled' ? 'another design took the optimiser' : error instanceof Error ? error.message : 'unknown';

@@ -12,6 +12,7 @@ import { create } from 'zustand';
 
 import { useSmartDrawingStore } from '../../../../store';
 import type { HvacElement } from '../../../../types';
+import { ductDesignInBuilding } from '../drawingBuilding';
 import { cancelAutoDuctPreview } from '../duct/ductAutoController';
 import type { AutoDuctResult } from '../duct/ductAutoLayout';
 import { ductWallInputs } from '../duct/ductBuilding';
@@ -98,7 +99,9 @@ export async function redesignAfterTurn(options: {
   const after = state.hvacElements;
   // The turn's own undo step (the design joins it while it is still the latest).
   const turnStep = state.history[state.historyIndex];
-  const settings = state.ductSettings;
+  // Under the building as Auto route designs (its soffit, its void).
+  const inBuilding = ductDesignInBuilding(state.ductSettings);
+  const settings = inBuilding.settings;
   const { targets, skipped } = turnRedesignTargets(options.before, after, new Set(options.turnedIds), options.turnedWhole, settings);
   if (!targets.length) {
     if (skipped.length) state.setProcessingStatus(`${skipped.map((entry) => entry.reason).join('; ')}.`, false);
@@ -125,7 +128,7 @@ export async function redesignAfterTurn(options: {
       for (const attempt of turnRedesignAttempts(target)) {
         let result: AutoDuctResult;
         try {
-          result = await runAutoDuctInWorker(scene, { ...attempt.request, walls, rooms }, unitSettings);
+          result = await runAutoDuctInWorker(scene, { ...attempt.request, walls, rooms }, unitSettings, inBuilding.building);
         } catch (error) {
           if (token !== generation) return;
           if (error instanceof Error && error.message === 'cancelled') {

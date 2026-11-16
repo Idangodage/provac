@@ -196,6 +196,34 @@ transition along the roof before a short drop. Now every unit stands on a suppor
 - **Bill of materials** (`packagedSupportBill`, listed in Part 4): plinths and their concrete, channel, legs, steel
   weight, mounts; curb length and adapter plenums; the maker's curb; the pad's concrete.
 
+## What the proof found (before Part 4, D)
+
+Checking the supports and crossovers in the app on the hall of your screenshots (a Carrier 50TJM-24 on its frame,
+900 L/s, six diffusers west, four grilles east, the roof slab's soffit at 3800, the terminals' plenums up to 2835)
+found three faults, now put right:
+
+- **The Auto duct card designed without the building.** Auto route reads the roof, slab and ceiling (their soffit,
+  the void's floor, the keep-outs); the card, a system re-designed in another shape and a turned unit's re-design read
+  only the project's own soffit, which falls back to the pipes' 2900 mm when none is set. Under a roof slab at 3800,
+  a rooftop unit's ducts then had no room above the terminals: "No buildable layout" on the card where Auto route
+  designed. Now all three design under the building as Auto route does (`drawingBuilding.ts` `ductDesignInBuilding`,
+  the worker sets the run's building), and a preview made for one building goes when the building changes.
+- **A unit's own drop was not solid to its own design.** The other service's connection was an obstacle; the
+  service's own was not, so a branch could be laid along the collar's face through the drop's bottom elbow ("E-06
+  crosses E-02 of its own run"). Now the router and the runouts keep clear of it too; the trunk and stub checks pass
+  over it as they pass over the unit's casing, since both lie behind the collar (`ServiceCtx.behindCollar`).
+- **A large collar came into the void whole, among the terminals' plenums.** The connection's section was the
+  collar's wherever the room down to the spigots held it: the supply's 638 × 898 sat with its insulation 8 mm into the
+  plenums' tops, and the router had to steer the main round every terminal. Now a section whose bottom would come
+  down among the plenums is flattened in the drop's transition to run over them, where that keeps the collar's area
+  (the supply: 700 × 850, its bottom at 2900): mains over the terminals, the runouts dropping to the spigots. Where
+  flattening would cost area (a down-flow opening inside its curb, a collar beside another), the level is as before:
+  raising both services into one band over the plenums left no room for one to cross the other ("the void is 520 mm
+  at the crossing; the two ducts need 921").
+
+Still open: in that hall, Rectangular, the return (850 × 1000, kept whole beside the supply's drop) loops round its
+four grilles, doubling back up to 5 m, so its design is refused (for study only); the supply designs clean.
+
 ## Not in this phase
 
 Gas heat sections, heat recovery, return fans and their controls; floor-standing ducted VRF indoor units (Phase 3,

@@ -242,6 +242,12 @@ export interface ServiceCtx {
   obstacles: Array<OrthogonalRouteObstacle & { zMin: number; zMax: number; crossable?: { bottomZ: number; topZ: number } }>;
   /** Ducts may be crossed (the project's setting): the room a crossover has there, and the ducts (world) a run may cross. */
   crossovers?: { soffitZ: number; floorZ: number | null; insulationMm: number; ducts: CrossedDuct[] };
+  /**
+   * The obstacles behind the collar that feed it: the unit's casing and, for a packaged unit, the service's own
+   * connection to the void (its drop). A straight leaving the lip is not "into" them: the trunk and stub checks pass
+   * them over (the router and the runouts still keep clear of them). Without it, the casing only.
+   */
+  behindCollar?: ReadonlySet<string>;
   /** The drawing's walls (centre lines, world, their height bands) and rooms: the plans find the runs' wall penetrations. */
   walls?: readonly DuctWall[];
   rooms?: readonly DuctRoomOutline[];

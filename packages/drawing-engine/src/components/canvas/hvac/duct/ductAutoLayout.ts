@@ -545,7 +545,7 @@ function plenumCandidate(ctx: ServiceCtx): Candidate | null {
         const front = { x: side.lip.x + side.normal.x * RUNOUT_TARGETS_MM[0]!, y: side.lip.y + side.normal.y * RUNOUT_TARGETS_MM[0]! };
         const wall = { x: stubEnd.x - out.x * stub, y: stubEnd.y - out.y * stub };
         // The collar + damper are not routed: a stub into a pipe or a unit rules the place out.
-        const blocked = stretchBlocked(ctx, wall, stubEnd, side.branch, ctx.bottomZ + height / 2 - side.branch / 2, new Set([side.element.id, ctx.unitId]));
+        const blocked = stretchBlocked(ctx, wall, stubEnd, side.branch, ctx.bottomZ + height / 2 - side.branch / 2, new Set([side.element.id, ...behindCollarOf(ctx)]));
         // Not clean: the nearest to clean first (how far its bend falls short of one diameter, how far it is over
         // the flex length), then the nearest to the terminal's front (where a rigid branch would hand over).
         const shortfall = Math.max(0, side.neck + 2 - fit.radiusMm) + Math.max(0, fit.lengthMm - settings.flexMaxLengthMm);
@@ -821,8 +821,13 @@ function sizeTrunk(
   return { vertices: out, legSizes, taps: newTaps, sections };
 }
 
+/** What feeds the collar from behind (ServiceCtx.behindCollar): the unit's casing at least. */
+function behindCollarOf(ctx: ServiceCtx): ReadonlySet<string> {
+  return ctx.behindCollar ?? new Set([ctx.unitId]);
+}
+
 function trunkObstacleHits(ctx: ServiceCtx, vertices: readonly Point2D[], widthMm: number, heightMm: number): number {
-  return polylineHits(ctx, vertices, widthMm / 2 + 50, ctx.bottomZ, ctx.bottomZ + heightMm, new Set([ctx.unitId]));
+  return polylineHits(ctx, vertices, widthMm / 2 + 50, ctx.bottomZ, ctx.bottomZ + heightMm, behindCollarOf(ctx));
 }
 
 function trunkHeight(ctx: ServiceCtx, terminals: readonly TerminalCtx[]): number {
@@ -857,7 +862,7 @@ function buildTrunkRun(
   const airflow = plan.terminals.reduce((total, terminal) => total + terminal.airflowM3h, 0);
   const bottomZ = origin && origin.kind !== 'port' && origin.kind !== 'free' ? origin.bottomZ : ctx.bottomZ;
   const stubBlocked = (wall: Point2D, stubEnd: Point2D, terminal: TerminalCtx) => {
-    const ignored = new Set([ctx.unitId]);
+    const ignored = behindCollarOf(ctx);
     if (stretchBlocked(ctx, wall, stubEnd, terminal.branch, bottomZ, ignored)) return true;
     const delta = sub(stubEnd, wall);
     const length = Math.hypot(delta.x, delta.y) || 1;
@@ -1014,6 +1019,8 @@ function trunkCandidatesAt(ctx: ServiceCtx, exit: number): Candidate[] {
 const SHORT_FAN_OUTLET_MM = 600;
 /** A packaged unit's ducts in the void keep this far above the terminals' spigots (mm): room for their runouts. */
 const PACKAGED_FLOOR_ABOVE_SPIGOT_MM = 50;
+/** Run over the terminals, a packaged unit's ducts keep this clear of their plenums' tops, insulation apart (mm). */
+const PACKAGED_OVER_PLENUM_MM = 25;
 
 /** The insulation a service's ducts get by default (mm; none on bare galvanised). */
 function serviceInsulationMm(settings: DuctDesignSettings, service: DuctService): number {
@@ -1745,11 +1752,18 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
         const lip = readDuctTerminalSpec(element)?.service === service ? terminalPorts.find((candidate) => candidate.unitId === element.id)?.lip : undefined;
         return lip ? [lip] : [];
       });
+      // Over the terminals: their plenums' tops, under the duct's insulation and a margin.
+      const plenumTops = requested.flatMap((element) => {
+        const top = readDuctTerminalSpec(element)?.service === service ? terminalBoxOf(element)?.bounds.maxZ : undefined;
+        return top === undefined ? [] : [top];
+      });
+      const insulationMm = serviceInsulationMm(settings, service);
       connections.set(service, packagedDuctConnection({
-        unit, port: own, others: ports.filter((candidate) => candidate !== own), insulationMm: serviceInsulationMm(settings, service),
+        unit, port: own, others: ports.filter((candidate) => candidate !== own), insulationMm,
         settings, walls, rooms, soffitZ: resolveSoffitZ(settings),
         towards: lips.length ? { x: lips.reduce((sum, lip) => sum + lip.x, 0) / lips.length, y: lips.reduce((sum, lip) => sum + lip.y, 0) / lips.length } : null,
         floorZ: lips.length ? Math.max(...lips.map((lip) => lip.z)) + PACKAGED_FLOOR_ABOVE_SPIGOT_MM : null,
+        overTerminalsZ: plenumTops.length ? Math.max(...plenumTops) + insulationMm + PACKAGED_OVER_PLENUM_MM : null,
       }));
     }
   }
@@ -1915,6 +1929,18 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
         obstacles.push({ ...boxToLocal(frame, volume.corners, 0, `${unit.id}:${other}-connection-${index}`), zMin: volume.zMin, zMax: volume.zMax });
       });
     }
+    // Its own connection too, behind the collar in the void the service is designed from (the drop and the run to
+    // the collar): no route of its own may pass through it (a branch laid along the collar's face ran through the
+    // drop's bottom elbow). What lies ahead of the collar's lip is the start of the tree itself.
+    const behindCollar = new Set([unit.id]);
+    if (made?.ok) {
+      packagedConnectionVolumes(made.connection, insulation, 0).slice(0, -1).forEach((volume, index) => {
+        const box = boxToLocal(frame, volume.corners, 0, `${unit.id}:${service}-connection-${index}`);
+        if (box.minX >= -1) return;
+        obstacles.push({ ...box, maxX: Math.min(box.maxX, -1), zMin: volume.zMin, zMax: volume.zMax });
+        behindCollar.add(box.id!);
+      });
+    }
     // A system whose unit and terminals are in different rooms may pass through the interior walls between
     // them, each crossing priced (a sleeve; a fire damper where the policy puts one). A one-room system never.
     const unitRoom = roomIdOf(unit, rooms);
@@ -1937,7 +1963,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     const crossovers = settings.autoDuctCrossovers && mergedDucts.length
       ? { soffitZ: resolveSoffitZ(settings), floorZ: voidFloor, insulationMm: insulation, ducts: mergedDucts } : null;
     const ctx: ServiceCtx = {
-      service, unitId: unit.id, frame, port, bottomZ, terminals, airflowM3h: total, baseScene, settings, obstacles, maxHeightMm,
+      service, unitId: unit.id, frame, port, bottomZ, terminals, airflowM3h: total, baseScene, settings, obstacles, maxHeightMm, behindCollar,
       ...(crossovers ? { crossovers } : {}),
       ...(walls.length ? { walls } : {}),
       ...(rooms.length ? { rooms } : {}),

@@ -5,8 +5,11 @@
  * thread instead.
  */
 import type { HvacElement } from '../../../../../types';
-import { generateAutoDuctInShape, type AutoDuctRequest, type AutoDuctResult } from '../ductAutoLayout';
+import type { RoutingBuilding } from '../../buildingRoutingState';
+import type { AutoDuctRequest, AutoDuctResult } from '../ductAutoLayout';
 import type { DuctDesignSettings } from '../ductSettings';
+
+import { generateAutoDuctInBuilding } from './autoDuctInBuilding';
 
 export interface AutoDuctWorkerRequest {
   type: 'generate';
@@ -14,6 +17,8 @@ export interface AutoDuctWorkerRequest {
   scene: HvacElement[];
   request: AutoDuctRequest;
   settings: DuctDesignSettings;
+  /** The building the design keeps to (its keep-outs, its void's floor), as Auto route's run has it; null: none. */
+  building: RoutingBuilding | null;
 }
 
 export type AutoDuctWorkerResponse =
@@ -34,7 +39,7 @@ export function cancelAutoDuctWorker(): void {
   worker = null;
 }
 
-export function runAutoDuctInWorker(scene: readonly HvacElement[], request: AutoDuctRequest, settings: DuctDesignSettings): Promise<AutoDuctResult> {
+export function runAutoDuctInWorker(scene: readonly HvacElement[], request: AutoDuctRequest, settings: DuctDesignSettings, building: RoutingBuilding | null = null): Promise<AutoDuctResult> {
   cancelAutoDuctWorker();
   const id = (counter += 1);
   return new Promise<AutoDuctResult>((resolve, reject) => {
@@ -46,7 +51,7 @@ export function runAutoDuctInWorker(scene: readonly HvacElement[], request: Auto
         fallbackTimer = null;
         if (pending?.id !== id) return;
         try {
-          const result = generateAutoDuctInShape(scene, request, settings);
+          const result = generateAutoDuctInBuilding(scene, request, settings, building);
           pending = null;
           resolve(result);
         } catch (error) {
@@ -90,7 +95,7 @@ export function runAutoDuctInWorker(scene: readonly HvacElement[], request: Auto
       reject(new Error('The duct preview could not be read. Generate it again.'));
     };
     try {
-      current.postMessage({ type: 'generate', id, scene: [...scene], request, settings } satisfies AutoDuctWorkerRequest);
+      current.postMessage({ type: 'generate', id, scene: [...scene], request, settings, building } satisfies AutoDuctWorkerRequest);
     } catch (error) {
       pending = null;
       release();

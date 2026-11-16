@@ -108,6 +108,43 @@ describe('the connection into the void', () => {
     expect(packagedConnectionSection({ widthMm: 600, heightMm: 400 }, 120, 50)).toBeNull();
   });
 
+  it('a collar kept whole would come down among the terminals\' plenums: flattened in the drop to run over them, its area kept', () => {
+    // (Before Part 4, D: the hall's 638 x 898 supply came into the void whole, its insulation into the plenums' tops,
+    // and the router steered the main round every terminal.) Soffit 3600, bare: the duct's top at 3550 (hanger gap).
+    const unit = packaged('50TJM-24', { x: 6000, y: 3000 }, 3800, 'roof');
+    const ports = resolveUnitAirPorts(unit);
+    const port = ports.find((candidate) => candidate.kind === 'supply')!;
+    const input = { unit, port, others: ports.filter((candidate) => candidate !== port), towards: null, soffitZ: 3600, floorZ: 2600, insulationMm: 0, settings: ductSettings, walls: [], rooms: [room('r', 0, 0, 12000, 8000)] };
+    const bottomOf = (made: ReturnType<typeof packagedDuctConnection>) => (made.ok ? made.connection.entry.lip.z - made.connection.section.heightMm / 2 : NaN);
+    // No plenums known: the collar's own section, down to 2652 (as before).
+    const whole = packagedDuctConnection(input);
+    expect(whole.ok && whole.connection.section).toEqual({ widthMm: 638, heightMm: 898 });
+    expect(bottomOf(whole)).toBeCloseTo(2652, 0);
+    // The plenums' tops (with the margin) at 2900: 900 x 650 over them (the return's collar beside it holds the width
+    // to 900), the same area within the size step; the transition in the drop, both ways.
+    const over = packagedDuctConnection({ ...input, overTerminalsZ: 2900 });
+    expect(over.ok && over.connection.section).toEqual({ widthMm: 900, heightMm: 650 });
+    expect(bottomOf(over)).toBeCloseTo(2900, 0);
+    expect(900 * 650).toBeGreaterThanOrEqual(0.98 * 638 * 898);
+    const legs = over.ok ? over.connection.entry.lead!.legs : [];
+    expect(legs[0]).toEqual({ widthMm: 638, heightMm: 898 });
+    expect(legs[legs.length - 1]).toEqual({ widthMm: 900, heightMm: 650 });
+    // Already over them: no change.
+    expect(packagedDuctConnection({ ...input, overTerminalsZ: 2500 })).toEqual(whole);
+  });
+
+  it('a section that would lose area flattened over the plenums keeps the level the spigots give (room for a crossing)', () => {
+    // A base opening cannot widen inside its curb: over plenums at 3150 it would be 1765 x 350, half its area.
+    const unit = packaged('IntelliPak-20', { x: 12000, y: 8000 }, 4157, 'roof');
+    const ports = resolveUnitAirPorts(unit);
+    const port = ports.find((candidate) => candidate.kind === 'supply')!;
+    const input = {
+      unit, port, others: ports.filter((candidate) => candidate !== port), towards: { x: 12000, y: 2000 }, soffitZ: 3600, floorZ: 3000,
+      insulationMm: 0, settings: ductSettings, walls: [], rooms: [room('r', 0, 0, 24000, 16000)],
+    };
+    expect(packagedDuctConnection({ ...input, overTerminalsZ: 3150 })).toEqual(packagedDuctConnection(input));
+  });
+
   it('a down-flow unit: the drop from its base opening through the curb and the roof, turning toward the terminals', () => {
     const unit = packaged('IntelliPak-20', { x: 12000, y: 8000 }, 4157, 'roof');
     const ports = resolveUnitAirPorts(unit);

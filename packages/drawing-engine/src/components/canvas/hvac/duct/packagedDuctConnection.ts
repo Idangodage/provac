@@ -46,6 +46,8 @@ export const SOFFIT_GAP_MM = 50;
 const LEAST_DUCT_HEIGHT_MM = 150;
 /** A side collar's connection widened to keep its area: at most this aspect ratio. */
 const MAX_ASPECT = 4;
+/** A flattened section keeps the collar's area when it has at least this share of it (the size steps round it). */
+const AREA_KEPT = 0.98;
 /** A ground unit's riser beside the outside wall: its insulation's face this far off the wall (mm, practice). */
 const WALL_GAP_MM = 100;
 /** Inside the outside wall, the entry this far past its inner face: the sleeve's straight (mm). */
@@ -78,6 +80,12 @@ export interface PackagedConnectionInput {
   soffitZ: number;
   /** The lowest the duct's bottom may come (mm): above the terminals' spigots. Null: no floor known. */
   floorZ: number | null;
+  /**
+   * The duct's bottom over the terminals (mm): their plenums' tops, its insulation and a margin. A section whose bottom
+   * would come down among the plenums runs at that level instead where it keeps the collar's area there (flattened, at
+   * most 4 : 1), as a main runs above the terminals with their runouts dropping to the spigots. Null: not known.
+   */
+  overTerminalsZ?: number | null;
   insulationMm: number;
   settings: Pick<DuctDesignSettings,
     'flexibleConnectorAtUnit' | 'connectorFabricMm' | 'connectorMetalMm' | 'elbowNeckMm' | 'elbowCentrelineRatio' | 'rectStepMm' | 'sizeSeries'
@@ -282,10 +290,30 @@ export function packagedDuctConnection(input: PackagedConnectionInput): Packaged
   // (The layout's own room under the soffit: soffit - bottom - twice the insulation - the gap; the same here.)
   const top = input.soffitZ - SOFFIT_GAP_MM - 2 * insulationMm;
   const room = top - (input.floorZ ?? -Infinity);
-  const section = packagedConnectionSection(port, Number.isFinite(room) ? room : port.heightMm, step, roomBesideMm(port, input.others, insulationMm));
-  if (!section) {
+  const beside = roomBesideMm(port, input.others, insulationMm);
+  const between = packagedConnectionSection(port, Number.isFinite(room) ? room : port.heightMm, step, beside);
+  if (!between) {
     return { ok: false, message: `The void under the soffit takes no ${port.kind} duct (${Math.max(0, Math.round(room))} mm between the soffit and the terminals): ${name}'s ducts cannot be run.` };
   }
+  // A section so tall that its bottom comes down among the terminals' plenums (a large collar kept whole) is
+  // flattened to run over them where that keeps the collar's area (same velocity, flattened in the drop's transition)
+  // and the connection holds the transition. Otherwise as low as the spigots allow (as before): a flattening that cost
+  // area, or one both services took, can leave no room for one to cross the other.
+  const over = input.overTerminalsZ ?? null;
+  const amongPlenums = over !== null && top - between.heightMm < over - 0.5;
+  const overSection = amongPlenums && top - over >= LEAST_DUCT_HEIGHT_MM ? packagedConnectionSection(port, top - over, step, beside) : null;
+  if (overSection && overSection.widthMm * overSection.heightMm >= AREA_KEPT * port.widthMm * port.heightMm) {
+    const made = connectionWith(input, overSection, top);
+    if (made.ok) return made;
+  }
+  return connectionWith(input, between, top);
+}
+
+/** The connection at `section` in the void, its top under the soffit at `top`; or why it cannot be made. */
+function connectionWith(input: PackagedConnectionInput, section: DuctLeg, top: number): PackagedConnectionResult {
+  const { port, settings, insulationMm } = input;
+  const name = input.unit.label || 'The unit';
+  const step = ductRectStepMm(settings);
   const bottomZ = top - section.heightMm;
   // (A curb adapter's outlet has none: the unit's flexible connector is at its collar, inside the adapter.)
   const connector = settings.flexibleConnectorAtUnit && !port.adapter ? settings.connectorFabricMm + 2 * settings.connectorMetalMm : 0;

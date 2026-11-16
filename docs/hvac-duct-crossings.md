@@ -74,3 +74,27 @@ Setting: "Ducts may cross ducts" (duct settings, on by default; off: only round,
 Known limits: the router prices a crossover on its layer's cheapest section, the realiser makes it for the section
 sized there, which may be flatter; a crossover's stretch keeps its sections through a later resize; a clash drawn by
 hand is flagged with the crossover as its fix, not yet made with one click.
+
+## Part D: proof in the app
+
+- **A crossover, applied** (`duct-crossover.mjs`): two ducted units in one office under a slab (soffit 3800) with a
+  tile ceiling at 2700, a void like the hall of the screenshots. Unit A (FDUM140) has its supply main down the
+  middle; unit B's (FDUM22) diffusers lie beyond it. Auto route designs A first (the larger), then B around A's ducts:
+  B's supply drops from 3200 to 2824, runs 1.3 m under A's main (its top 3174 under the main's bottom at 3200) and
+  rises back, both units designed, every terminal served, nothing blocking Apply (9 s). Applied: no duct through a
+  duct, A's nearest hanger 662 mm from the crossing, none of B's under A. Plan, iso and side pictures.
+- **A design with a clash, refused** (`duct-clash.mjs`): two runs drawn through each other are flagged on both, at
+  the point; the Auto duct card on the hall of the screenshots (Rectangular) lists its four problems, one a clash,
+  "for study only and cannot be applied", Apply off.
+- **The void decides**: a crossing needs the main, 25 mm, the crossing duct (150 at least) and their insulation. In a
+  600 mm void under a tile ceiling (2700 to 3300) that leaves room only past a duct about 160 mm high or less; past a
+  deeper main the design gives the reason ("the void is ... at the crossing; the two ducts need ...") rather than a
+  clash.
+
+Found on the way and put right (`docs/hvac-packaged-rooftop-research.md`, "What the proof found"): the Auto duct card,
+a system re-designed and a turned unit's re-design now design under the building as Auto route does (its soffit, its
+void's floor for crossovers, its keep-outs); a packaged unit's own drop is solid to its own design.
+
+Still open: where the other unit's take-offs crowd the main at the crossing point (a take-off each side within a
+metre or so), the router finds no crossover there and no way round, and the second unit is left undesigned with "No
+buildable layout" and no reason given.

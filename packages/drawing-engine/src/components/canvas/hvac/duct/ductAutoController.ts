@@ -6,6 +6,7 @@
  */
 import { useSmartDrawingStore } from '../../../../store';
 import type { HvacElement, Room } from '../../../../types';
+import { ductDesignInBuilding } from '../drawingBuilding';
 
 import { airSystemMembers, airSystemTags, analyseAirSystems, isAirSystemUnit, readAirSystemAssignment, roomIdOf, withSystemAssignments } from './ductAirSystems';
 import {
@@ -121,11 +122,30 @@ let previewGeneration = 0;
 /**
  * The settings a unit's ducts are designed by: its own criteria, else the
  * strictest of the rooms it serves (`terminalIds`: a design's in hand), else
- * the project's (`unitCriteria.ts`).
+ * the project's (`unitCriteria.ts`); under the building's soffit while the
+ * drawing keeps to the building, as Auto route designs.
  */
 function settingsForUnit(scene: readonly HvacElement[], unitId: string | null | undefined, settings: DuctDesignSettings, terminalIds?: readonly string[]): DuctDesignSettings {
   const { rooms } = useSmartDrawingStore.getState();
-  return designSettingsForUnit(settings, unitId ? scene.find((element) => element.id === unitId) : undefined, { scene, rooms, ...(terminalIds ? { terminalIds } : {}) });
+  return designSettingsForUnit(ductDesignInBuilding(settings).settings, unitId ? scene.find((element) => element.id === unitId) : undefined, { scene, rooms, ...(terminalIds ? { terminalIds } : {}) });
+}
+
+let watchingBuilding = false;
+
+/**
+ * A preview is designed under the building as it was (its roof, slab and ceiling levels): when the building changes,
+ * or Auto route stops keeping to it, the preview (or the design under way) goes, never applied to another building.
+ */
+function watchBuildingForPreview(): void {
+  if (watchingBuilding) return;
+  watchingBuilding = true;
+  useSmartDrawingStore.subscribe((state, previous) => {
+    if (state.buildingParts === previous.buildingParts && state.buildingSettings.routeInsideVoid === previous.buildingSettings.routeInsideVoid) return;
+    const preview = useDuctAutoPreviewStore.getState();
+    if (!preview.result && !preview.running) return;
+    cancelAutoDuctPreview();
+    useDuctAutoPreviewStore.getState().clear('The building changed: generate the design again.');
+  });
 }
 
 /** Routes, sizes and verifies the designs in the worker; the preview shows the best life-cycle one. */
@@ -145,7 +165,11 @@ export async function generateAutoDuctPreview(request: AutoDuctRequest): Promise
     };
     // Designed by the unit's own criteria, else its rooms'; the preview stays keyed to the project's settings and the
     // rooms' criteria (a change of the unit's criteria changes the drawing, which makes the preview stale too).
-    const result = await runAutoDuctInWorker(hvacElements, withWalls, settingsForUnit(hvacElements, request.unitId, ductSettings, request.terminalIds));
+    // Under the building as Auto route designs: its soffit, and the building for the run (a change to it ends the
+    // preview: watchBuildingForPreview).
+    watchBuildingForPreview();
+    const result = await runAutoDuctInWorker(hvacElements, withWalls, settingsForUnit(hvacElements, request.unitId, ductSettings, request.terminalIds),
+      ductDesignInBuilding(ductSettings).building);
     if (generation !== previewGeneration) return;
     const current = useSmartDrawingStore.getState();
     const inputs = { settings: ductSettings, walls, roomCriteria: roomCriteriaKey(rooms) };

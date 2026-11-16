@@ -88,8 +88,13 @@ export function withBuildingLevels(
       ...(soffit !== null ? { soffitMm: building.voidBottomMm !== null ? Math.min(soffit, building.voidBottomMm + DRAIN_VOID_DEPTH_MM) : soffit } : {}),
       ...(building.voidBottomMm !== null ? { ceilingPlaneMm: building.voidBottomMm } : {}),
     },
-    duct: soffit !== null ? { ...settings.duct, soffitMm: soffit } : settings.duct,
+    duct: ductSettingsInBuilding(settings.duct, building),
   };
+}
+
+/** The ducts' settings under the building: its soffit in place of their own while it has one (withBuildingLevels). */
+export function ductSettingsInBuilding(duct: DuctDesignSettings, building: Pick<RoutingBuilding, 'soffitMm'> | null): DuctDesignSettings {
+  return building && building.soffitMm !== null ? { ...duct, soffitMm: building.soffitMm } : duct;
 }
 
 /** Whether a solid body is the building's (a keep-out), not an element's. */
