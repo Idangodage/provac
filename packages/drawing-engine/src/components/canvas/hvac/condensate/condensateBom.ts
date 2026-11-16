@@ -156,7 +156,8 @@ export function buildCondensateBom(
   const terminations = new Map<string, number>();
   for (const gully of gullies) {
     const spec = readCondensateGullySpec(gully);
-    const label = spec.terminationKind === 'floor-gully' ? 'Floor gully' : spec.terminationKind === 'stack-connection' ? 'Stack branch connection' : 'External wall discharge';
+    const label = spec.terminationKind === 'floor-gully' ? 'Floor gully' : spec.terminationKind === 'stack-connection' ? 'Stack branch connection'
+      : spec.terminationKind === 'roof-drain' ? 'Roof drain with dome strainer' : 'External wall discharge';
     terminations.set(label, (terminations.get(label) ?? 0) + 1);
   }
   for (const [label, count] of terminations) rows.push({ category: 'Termination', description: label, size: '-', quantity: count, unit: 'no.' });

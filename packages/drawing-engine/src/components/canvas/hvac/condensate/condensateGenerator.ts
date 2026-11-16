@@ -4,6 +4,7 @@
  */
 import type { HvacElement, Point2D } from '../../../../types';
 import { beginWork, declareWork, endWork, workHeard } from '../autoRouteWork';
+import { getActiveRoutingBuilding } from '../buildingRoutingState';
 import { ductWallsFromWalls } from '../duct/ductBuilding';
 
 import { buildCondensateBom, type CondensateBomRow } from './condensateBom';
@@ -18,6 +19,7 @@ import {
   type RefrigerantHopProposal,
 } from './condensateNetworkPlanner';
 import { isCondensateGully } from './condensateTypes';
+import { planSurfaceDrains } from './surfaceDrainPlanner';
 
 export interface CondensateNetworkSummary {
   networkId: string;
@@ -56,11 +58,34 @@ export interface CondensateGenerationResult {
 }
 
 export function generateCondensateNetwork(scene: HvacElement[], options: CondensatePlanOptions): CondensateGenerationResult {
-  const plan = planCondensateNetwork(scene, options);
+  const voidPlan = planCondensateNetwork(scene, options);
+  // Units that drain on a surface (packaged and rooftop units on a roof or the ground, an air handler upright on its
+  // floor): each its own trap and run to its outlet, or one proposed beside it (surfaceDrainPlanner.ts).
+  const surface = planSurfaceDrains(scene, {
+    settings: options.settings, rooms: options.rooms, roofOutlines: getActiveRoutingBuilding()?.outlines,
+    ...(options.unitIds ? { unitIds: options.unitIds } : {}),
+  });
+  // (Without a unit in the void, its "place a termination" is not to the point: the surface drains have theirs.)
+  const voidIssues = voidPlan.environment.sources.length ? voidPlan.issues
+    : voidPlan.issues.filter((issue) => !/^(Place at least one condensate termination|No indoor units with a drain outlet are in scope)/.test(issue));
+  const plan = {
+    ...voidPlan,
+    networks: [...voidPlan.networks, ...surface.networks],
+    perUnit: [...voidPlan.perUnit, ...surface.perUnit],
+    issues: [...voidIssues, ...surface.issues],
+    environment: {
+      ...voidPlan.environment,
+      sources: [...voidPlan.environment.sources, ...surface.sources],
+      // (An unscoped run already replaces every generated drain: once each.)
+      replaceableElementIds: [...new Set([...voidPlan.environment.replaceableElementIds, ...surface.replaceableIds])],
+    },
+  };
   // The progress bar's last piece of the drains: their elements and bill of materials (autoRouteWork.ts).
   const buildPiece = workHeard() ? declareWork('build', 'cond-build', { units: plan.perUnit.length, networks: plan.networks.length }) : null;
   if (buildPiece) beginWork(buildPiece);
-  const generated = buildGeneratedNetwork(scene, options, plan);
+  const generated = buildGeneratedNetwork([...scene, ...surface.proposed], options, plan);
+  // (Its proposed outlets first: the drains end at them.)
+  generated.elementsToAdd.unshift(...surface.proposed);
   if (buildPiece) endWork(buildPiece);
   return generated;
 }

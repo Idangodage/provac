@@ -14,7 +14,20 @@ export const CONDENSATE_GULLY_TYPE = 'condensate-gully' as const;
 export const CONDENSATE_TUNDISH_HEIGHT_MM = 110;
 export const CONDENSATE_PIPE_TYPE = 'condensate-pipe' as const;
 
-export type CondensateTerminationKind = 'floor-gully' | 'stack-connection' | 'external-discharge';
+/**
+ * Where a drain ends: a floor gully or drain (a tundish air break), a waste stack's branch, an outlet through an outside
+ * wall, or a roof drain (its dome strainer on a flat roof, the drain ending an air break above it: rooftop units).
+ */
+export type CondensateTerminationKind = 'floor-gully' | 'stack-connection' | 'external-discharge' | 'roof-drain';
+
+/** A roof drain's dome strainer stands this high over the roof; a drain ends an air break above it (mm). */
+export const ROOF_DRAIN_STRAINER_MM = 100;
+
+/** A unit's drain on a surface (surfaceDrainPlanner.ts): its network's id starts so. */
+export const SURFACE_DRAIN_NETWORK_PREFIX = 'surface-';
+export function isSurfaceDrainNetworkId(networkId: string): boolean {
+  return networkId.startsWith(SURFACE_DRAIN_NETWORK_PREFIX);
+}
 export type CondensateTerminalTrap = 'tundish' | 'hepvo' | 'p-trap' | 'none';
 export type CondensatePipeSystemId = 'bs-en-1329' | 'jis-vp' | 'astm-sch40';
 export type CondensateSegmentRole = 'unit-branch' | 'main' | 'lift' | 'drop' | 'terminal';
@@ -334,11 +347,13 @@ export function condensateInsulatedRadiusMm(spec: Pick<CondensatePipeSpec, 'oute
   return spec.outerDiameterMm / 2 + spec.insulationThicknessMm;
 }
 
-const TERMINATION_KINDS = new Set<CondensateTerminationKind>(['floor-gully', 'stack-connection', 'external-discharge']);
+const TERMINATION_KINDS = new Set<CondensateTerminationKind>(['floor-gully', 'stack-connection', 'external-discharge', 'roof-drain']);
 const TERMINAL_TRAPS = new Set<CondensateTerminalTrap>(['tundish', 'hepvo', 'p-trap', 'none']);
 
 export function defaultInletElevationMm(kind: CondensateTerminationKind): number {
   if (kind === 'floor-gully') return 50;
+  // (A roof drain's is its roof's top: its placement records it.)
+  if (kind === 'roof-drain') return 0;
   if (kind === 'stack-connection') return 2300;
   return 2350;
 }

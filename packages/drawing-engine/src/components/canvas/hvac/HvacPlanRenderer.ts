@@ -2092,6 +2092,18 @@ export class HvacPlanRenderer {
           }
           pushDetail(new fabric.Circle({ left: 0, top: 0, radius: radius * 0.34, originX: "center", originY: "center",
             fill: "#e0f2fe", stroke: palette.stroke, strokeWidth: 1.1, selectable: false, evented: false }));
+        } else if (gully.terminationKind === "roof-drain") {
+          // A roof drain: its flashing flange (square), the dome strainer's ribs from the outlet.
+          pushDetail(new fabric.Rect({ left: 0, top: 0, width: radius * 2.2, height: radius * 2.2, originX: "center", originY: "center",
+            fill: "rgba(255,255,255,0.85)", stroke: palette.stroke, strokeWidth: 1.3, selectable: false, evented: false }));
+          pushDetail(new fabric.Circle({ left: 0, top: 0, radius: radius * 0.8, originX: "center", originY: "center",
+            fill: "#f1f5f9", stroke: palette.stroke, strokeWidth: 1.2, selectable: false, evented: false }));
+          for (let index = 0; index < 8; index += 1) {
+            const angle = (Math.PI * index) / 4;
+            pushDetail(detailLine(Math.cos(angle) * radius * 0.25, Math.sin(angle) * radius * 0.25, Math.cos(angle) * radius * 0.8, Math.sin(angle) * radius * 0.8, 0.8));
+          }
+          pushDetail(new fabric.Circle({ left: 0, top: 0, radius: radius * 0.22, originX: "center", originY: "center",
+            fill: "#e0f2fe", stroke: palette.stroke, strokeWidth: 1, selectable: false, evented: false }));
         } else if (gully.terminationKind === "stack-connection") {
           // Stack in section with the waterless-valve branch socket.
           pushDetail(new fabric.Circle({ left: 0, top: 0, radius, originX: "center", originY: "center",

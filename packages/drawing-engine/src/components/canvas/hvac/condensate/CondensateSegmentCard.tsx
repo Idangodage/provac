@@ -71,7 +71,7 @@ export interface CondensateCardContext extends CondensateEditContext {
 const ROLE_WORD: Record<CondensateSegmentRole, string> = { 'unit-branch': 'Branch', main: 'Main', lift: 'Lift', drop: 'Drop', terminal: 'Outlet' };
 const KIND_TAG: Record<CondensatePieceKind, string> = { connection: 'H', riser: 'R', leg: 'L', bend: 'B', end: 'J', termination: 'T', eye: 'E', vent: 'V', sleeve: 'S' };
 const TRAP_WORD: Record<CondensateTerminalTrap, string> = { tundish: 'tundish', hepvo: 'waterless valve', 'p-trap': 'P-trap', none: 'open discharge' };
-const TERMINATION_WORD: Record<CondensateTerminationKind, string> = { 'floor-gully': 'Floor gully', 'stack-connection': 'Stack connection', 'external-discharge': 'Wall outlet' };
+const TERMINATION_WORD: Record<CondensateTerminationKind, string> = { 'floor-gully': 'Floor gully', 'stack-connection': 'Stack connection', 'external-discharge': 'Wall outlet', 'roof-drain': 'Roof drain' };
 const TONE = 'bg-cyan-50 text-cyan-700';
 
 const metres = (mm: number, digits = 2) => `${number(mm / 1000, digits)} m`;

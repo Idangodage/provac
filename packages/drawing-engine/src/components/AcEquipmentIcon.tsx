@@ -115,6 +115,16 @@ function EquipmentDrawing({
           </>
         );
       }
+      if (definition.subtype === "roof-drain") {
+        return (
+          <>
+            <path d="M4 36h40M9 36c0-2 2-3 4-3h22c2 0 4 1 4 3" />
+            <path d="M14 33c0-8 4-14 10-14s10 6 10 14" />
+            <path d="M19 33v-9M24 33V20M29 33v-9M15 27h18" strokeWidth={1.1} opacity={0.7} />
+            <path d="M24 40v4" />
+          </>
+        );
+      }
       if (definition.subtype === "external-discharge") {
         return (
           <>

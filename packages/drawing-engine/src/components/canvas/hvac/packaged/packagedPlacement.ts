@@ -66,6 +66,27 @@ const toWorld = (input: Pick<PackagedPlacementInput, 'centre' | 'rotationDeg'>) 
   return (point: Point2D): Point2D => ({ x: input.centre.x + point.x * cos - point.y * sin, y: input.centre.y + point.x * sin + point.y * cos });
 };
 
+/** The flat roofs over the drawing: roof slabs (open to the sky) and flat roofs on their structure, each with its top. */
+function flatTops(building: ResolvedBuilding, at: Point2D): { tops: FlatTop[]; pitched: boolean } {
+  const tops: FlatTop[] = building.slabs
+    .filter((slab) => slab.part.role === 'roof')
+    .map((slab) => ({ topMm: slab.topMm, partId: slab.part.id, covers: (point: Point2D) => slab.polygons.some((polygon) => pointInPolygon(point, polygon)) }));
+  let pitched = false;
+  for (const roof of building.roofs) {
+    const underside = roofUndersideAt(roof.geometry, at);
+    if (underside === null) continue;
+    if (roof.part.form !== 'flat') { pitched = true; continue; }
+    tops.push({ topMm: underside + roof.part.depthMm, partId: roof.part.id, covers: (point) => roofUndersideAt(roof.geometry, point) !== null });
+  }
+  return { tops, pitched };
+}
+
+/** The top of the flat roof over a point (the highest that covers it), or null where none does. */
+export function flatRoofTopAt(building: ResolvedBuilding, point: Point2D): { topMm: number; partId: string } | null {
+  const under = flatTops(building, point).tops.filter((top) => top.covers(point)).sort((a, b) => b.topMm - a.topMm)[0];
+  return under ? { topMm: under.topMm, partId: under.partId } : null;
+}
+
 export function packagedStandAt(building: ResolvedBuilding, unit: PackagedSupportUnit, input: PackagedPlacementInput): PackagedStand {
   const world = toWorld(input);
   const { width, depth } = unit.casing;
@@ -80,16 +101,7 @@ export function packagedStandAt(building: ResolvedBuilding, unit: PackagedSuppor
     };
   };
   // Roof slabs first (open to the sky); a flat roof on its structure next; the highest that covers the centre wins.
-  const tops: FlatTop[] = building.slabs
-    .filter((slab) => slab.part.role === 'roof')
-    .map((slab) => ({ topMm: slab.topMm, partId: slab.part.id, covers: (point: Point2D) => slab.polygons.some((polygon) => pointInPolygon(point, polygon)) }));
-  let pitched = false;
-  for (const roof of building.roofs) {
-    const underside = roofUndersideAt(roof.geometry, centre);
-    if (underside === null) continue;
-    if (roof.part.form !== 'flat') { pitched = true; continue; }
-    tops.push({ topMm: underside + roof.part.depthMm, partId: roof.part.id, covers: (point) => roofUndersideAt(roof.geometry, point) !== null });
-  }
+  const { tops, pitched } = flatTops(building, centre);
   const under = tops.filter((top) => top.covers(centre)).sort((a, b) => b.topMm - a.topMm)[0];
   if (under) {
     const support = packagedSupport(unit, 'roof', request);

@@ -21,14 +21,16 @@ const REMOVED_PLACEHOLDER_IDS = [
 ];
 
 describe("AC equipment library — real MACO VRF models, and units drawn to a maker's dimension drawing", () => {
-  it("contains exactly the 7 GLB units, 2 units drawn to MHI drawings, 2 retained branch kits, 3 condensate terminations, 5 supply and 7 return air terminals, 12 packaged and rooftop units, 6 split systems' air handlers and condensing units", () => {
+  it("contains exactly the 7 GLB units, 2 units drawn to MHI drawings, 2 retained branch kits, 5 condensate terminations, 5 supply and 7 return air terminals, 12 packaged and rooftop units, 6 split systems' air handlers and condensing units", () => {
     const ids = DEFAULT_AC_EQUIPMENT_LIBRARY.map((d) => d.id).sort();
     expect(ids).toEqual([
       "ac-branch-kit-dis-22-1g",
       "ac-branch-kit-dis-22-1g-liquid",
       "condensate-external-discharge",
       "condensate-floor-gully",
+      "condensate-roof-drain",
       "condensate-stack-connection",
+      "condensate-yard-gully",
       "packaged-50tjm-18",
       "packaged-50tjm-24",
       "packaged-50tjm-28",
@@ -150,7 +152,7 @@ describe("AC equipment library — real MACO VRF models, and units drawn to a ma
     expect(g["return-air-terminals"].find((d) => d.subtype === "square-4way")!.modelLabel).toBe("Square return diffuser Ø250");
   });
 
-  it("palette groups: 6 indoor, 3 outdoor, 2 accessories, 0 controls, 3 drainage", () => {
+  it("palette groups: 6 indoor, 3 outdoor, 2 accessories, 0 controls, 5 drainage (with the roof drain and the yard gully)", () => {
     const g = groupAcEquipmentByCategory(DEFAULT_AC_EQUIPMENT_LIBRARY);
     expect(g["indoor-units"].map((d) => d.id).sort()).toEqual([
       "vrf-fdt28kxze1",
@@ -164,6 +166,8 @@ describe("AC equipment library — real MACO VRF models, and units drawn to a ma
     expect(g["accessories"]).toHaveLength(2);
     expect(g["controls"]).toHaveLength(0);
     expect(g["drainage"].map((d) => d.type)).toEqual([
+      "condensate-gully",
+      "condensate-gully",
       "condensate-gully",
       "condensate-gully",
       "condensate-gully",

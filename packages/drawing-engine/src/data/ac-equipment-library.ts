@@ -38,7 +38,8 @@ export type AcEquipmentLibraryCategory =
   | "return-air-terminals";
 
 /** `packaged`: on a flat roof where one covers the point (a down-flow unit on its curb), else on the ground outside. */
-export type AcEquipmentPlacementMode = "room" | "wall" | "outdoor" | "packaged";
+/** Where a definition is placed: in a room, on a wall, outdoors, as a packaged unit stands, or on a flat roof's top. */
+export type AcEquipmentPlacementMode = "room" | "wall" | "outdoor" | "packaged" | "roof";
 
 export interface AcEquipmentDefinition {
   id: string;
@@ -651,6 +652,54 @@ export const DEFAULT_AC_EQUIPMENT_LIBRARY: AcEquipmentDefinition[] = [
     defaultProperties: {
       terminationKind: "external-discharge",
       inletElevationMm: 2350,
+      airBreakMm: 25,
+      terminalTrap: "none",
+    },
+  }),
+  equipment({
+    id: "condensate-roof-drain",
+    name: "Roof Drain",
+    category: "drainage",
+    equipmentCategory: "accessory",
+    type: "condensate-gully",
+    subtype: "roof-drain",
+    modelLabel: "Roof drain + dome strainer",
+    placementMode: "roof",
+    mountType: "floor",
+    widthMm: 300,
+    depthMm: 300,
+    heightMm: 100,
+    elevationMm: 0,
+    description:
+      "A roof drain on a flat roof (its body flashed into the roofing, a dome strainer over its outlet): rooftop units' drains run on stands to it and end an air break above the strainer (IMC 307.2).",
+    tags: ["condensate", "drain", "roof", "rooftop", "strainer"],
+    defaultProperties: {
+      terminationKind: "roof-drain",
+      inletElevationMm: 0,
+      airBreakMm: 25,
+      terminalTrap: "none",
+    },
+  }),
+  equipment({
+    id: "condensate-yard-gully",
+    name: "Yard Gully (Outside)",
+    category: "drainage",
+    equipmentCategory: "accessory",
+    type: "condensate-gully",
+    subtype: "yard-gully",
+    modelLabel: "Trapped yard gully, open grate",
+    placementMode: "outdoor",
+    mountType: "floor",
+    widthMm: 300,
+    depthMm: 300,
+    heightMm: 60,
+    elevationMm: 0,
+    description:
+      "A trapped gully outside the building with an open grate: a unit on the ground drains to it, ending an air break above the grate.",
+    tags: ["condensate", "drain", "gully", "outside", "ground"],
+    defaultProperties: {
+      terminationKind: "floor-gully",
+      inletElevationMm: 50,
       airBreakMm: 25,
       terminalTrap: "none",
     },

@@ -242,6 +242,7 @@ export function equipmentIconKind(definition: Pick<AcEquipmentDefinition, 'type'
     case 'condensing-unit': return 'outdoor';
     case 'refrigerant-branch-kit': return 'branch-kit';
     case 'condensate-gully':
+      // (A roof drain and a yard gully read as a gully.)
       return definition.subtype === 'stack-connection' ? 'stack' : definition.subtype === 'external-discharge' ? 'wall-discharge' : 'floor-gully';
     case 'diffuser':
     case 'return-grille': {

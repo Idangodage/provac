@@ -13,6 +13,7 @@
 import type { HvacElement, Point2D } from '../../../../types';
 import { buildCeilingCassetteModel, getCeilingCassettePipePortEndpointLocal } from '../ceilingCassetteModel';
 import { buildDuctedIndoorUnitModel, getDuctedIndoorUnitPipePortEndpointLocal } from '../ductedIndoorUnitModel';
+import { airHandlerArrangement, airHandlerModel } from '../split/splitUnitModel';
 import { unitBodyBoundsMm } from '../unitConnections';
 import { unitHasDrainPump } from '../unitDrainPump';
 
@@ -24,7 +25,16 @@ export const CONDENSATE_INDOOR_UNIT_TYPES: ReadonlySet<HvacElement['type']> = ne
   'wall-mounted-ac',
   'split-ac',
   'ceiling-suspended-ac',
+  // A split system's air handler hung on its side (its drain underneath); upright on its floor it drains on the
+  // surface (surfaceDrainPlanner.ts).
+  'air-handler',
 ]);
+
+/** A unit the ceiling-void drain network serves: an indoor unit, and an air handler hung (not one standing upright). */
+export function isVoidDrainUnit(element: Pick<HvacElement, 'type' | 'properties'>): boolean {
+  if (!CONDENSATE_INDOOR_UNIT_TYPES.has(element.type)) return false;
+  return element.type !== 'air-handler' || airHandlerArrangement(element) === 'horizontal';
+}
 
 export interface IndoorDrainPort {
   unitId: string;
@@ -145,6 +155,20 @@ function localDrainPort(element: HvacElement): LocalDrainPort | null {
         hoseInModel: port.inModel === true && port.joint === 'hose',
       };
     }
+    case 'air-handler': {
+      // Hung on its side: its drain nipple underneath, near its +x end (split/splitUnitModel.ts); the stub's tip below
+      // it, the run leaving toward that end. Upright it drains on its floor (surfaceDrainPlanner.ts).
+      if (airHandlerArrangement(element) !== 'horizontal') return null;
+      const drain = airHandlerModel(element).drain;
+      return {
+        tip: { x: drain.centre.x + 40, y: drain.centre.y },
+        localZ: drain.centre.z - 80,
+        outletOuterDiameterMm: outletOverride ?? drain.diameterMm,
+        synthesized: false,
+        axis: drain.centre.x >= 0 ? 1 : -1,
+        hoseInModel: false,
+      };
+    }
     case 'wall-mounted-ac':
     case 'split-ac': {
       // Drain hose leaves the rear-bottom on the piping side, below the service valves.
@@ -178,7 +202,7 @@ export function getIndoorUnitDrainPort(
   element: HvacElement,
   settings?: Pick<CondensateDesignSettings, 'defaultPumpMaxLiftMm'>,
 ): IndoorDrainPort | null {
-  if (!CONDENSATE_INDOOR_UNIT_TYPES.has(element.type)) return null;
+  if (!isVoidDrainUnit(element)) return null;
   const local = localDrainPort(element);
   if (!local) return null;
   const properties = element.properties ?? {};
@@ -187,9 +211,11 @@ export function getIndoorUnitDrainPort(
   const tipOffset = rotate(local.tip, rotation);
   const direction = rotate({ x: local.axis, y: 0 }, rotation);
   const hasDrainPump = unitHasDrainPump(element);
-  const esp = readFlexibleNumber(properties, ['externalStaticPressurePa', 'staticPressurePa', 'espPa', 'External Static Pressure (Pa)']);
+  // (An air handler's trap from the most static its drives give: its fan draws through its coil.)
+  const esp = readFlexibleNumber(properties, ['externalStaticPressurePa', 'staticPressurePa', 'espPa', 'External Static Pressure (Pa)'])
+    ?? (element.type === 'air-handler' ? readFlexibleNumber(properties, ['maxEspPa']) : null);
   const negativePressure = readBoolean(properties, 'drainNegativePressure')
-    ?? (element.type === 'ducted-ac' && !hasDrainPump);
+    ?? ((element.type === 'ducted-ac' || element.type === 'air-handler') && !hasDrainPump);
   const elevation = finite(element.elevation) ? element.elevation : 0;
   return {
     unitId: element.id,

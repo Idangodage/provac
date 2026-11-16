@@ -362,6 +362,23 @@ TTA condensing units) waits: its condensing units' 50 Hz data could not be loade
 - **Limit**: hung, the 40RUM's front return is tall (438 wide, 1086 high): its level transition to the void's section
   is about 1.7 m, so return grilles closer than that to it cannot be served from it (a return plenum box, or a free
   return, is the site's answer).
+- **Drains of units on a surface** (`condensate/surfaceDrainPlanner.ts`): packaged and rooftop units on a roof or the
+  ground, and an air handler upright on its floor, each drain on their own (a trap is never shared). The trap at the
+  unit (a draw-through fan: its static in mm of water plus the seal margin deep, the drain builder's unit trap); then
+  down to the surface and on stands (roof, ground) or along the floor, falling at the preferred 2 % (1 % where the
+  trap's outlet stands too low for it) to the outlet, the run turning down over it and ending an air break above it
+  (IMC 307.2): a roof unit's to a roof drain on its roof, a ground unit's to a yard gully outside, an air handler's to a
+  floor gully in its room. Routed round every unit and its support on the roof, never under its own casing, and on a
+  roof never off it. Where there is none on the roof, outside or in the room, one is proposed (on a roof at the roof's
+  edge nearest the unit, 450 mm in; else 700 mm out from its drain side), marked as proposed for the designer to keep,
+  move or replace, and Auto route says so. A floor-standing air handler's trap outlet is only about 200 mm above the
+  floor: its outlet must be close and open (no tundish), or the drain is refused with how much fall it lacks.
+- **Outlets**: the roof drain is a new drain outlet (its dome strainer 100 mm over the roof, the air break above it):
+  in the toolbox (placed on a flat roof's top), on the plan (its flange and the strainer's ribs), in 3D (the flashed
+  clamping ring, the strainer with its slots and cap), in the bill. The yard gully is a trapped gully with an open
+  grate outside. Surface drains have no hangers from the soffit (on a roof they would hang down to it); their stands
+  come with the roof's pipe stands.
+- **A hung air handler** drains through the ceiling-void network, as a suspended unit does: its drain underneath.
 
 ## Not in this phase
 

@@ -28,6 +28,7 @@ import { bendFitting, catalogPart, couplersOnStraights, leastFittingSpacingMm, t
 import { condensatePipeBounds } from './condensateTransforms';
 import {
   CONDENSATE_PIPE_TYPE,
+  isSurfaceDrainNetworkId,
   type CondensateConnection,
   type CondensateFitting,
   type CondensateNetworkOwnership,
@@ -96,7 +97,7 @@ function buildChains(network: SolvedCondensateNetwork): Chain[] {
     }
     const units = network.upstreamUnits.get(start.id) ?? [];
     const role: CondensateSegmentRole = start.kind === 'drop-top'
-      ? (network.sink.kind === 'floor-gully' ? 'drop' : 'terminal')
+      ? (network.sink.kind === 'floor-gully' || network.sink.kind === 'roof-drain' ? 'drop' : 'terminal')
       : units.length <= 1 ? 'unit-branch' : 'main';
     if (chainNodes.length >= 2 || crown) chains.push({ nodes: chainNodes, crown, joinTarget, role });
   }
@@ -726,6 +727,8 @@ export function buildCondensateNetworkElements(
       add({ kind: 'cleanout', point: vec3(first), axis: { x: 0, y: 0, z: 1 }, note: 'access at top of drop' }, 'drop-co');
       if (network.sink.kind === 'floor-gully') {
         add({ kind: 'tundish', point: vec3(root), axis: { x: 0, y: 0, z: -1 }, note: 'air break into tundish' }, 'tundish');
+      } else if (network.sink.kind === 'roof-drain') {
+        add({ kind: 'terminal-outlet', point: vec3(root), axis: { x: 0, y: 0, z: -1 }, note: 'air break over the roof drain' }, 'roof-outlet');
       } else if (network.sink.kind === 'stack-connection') {
         if (network.sink.trap === 'hepvo') add({ kind: 'hepvo', point: { ...vec3(root), z: root.z + network.sink.minimumDropMm / 2 }, axis: { x: 0, y: 0, z: -1 } }, 'hepvo');
         else if (network.sink.trap === 'p-trap') add({ kind: 'p-trap', point: vec3(first), note: '75' }, 'stack-trap');
@@ -833,5 +836,10 @@ export function buildCondensatePlanElements(plan: CondensateNetworkPlan, options
   if (options.settings.fittingSet === 'standard') {
     relieveDrainJogs(prepared, { services: plan.environment.services, solids: plan.environment.solids, gapMm: options.settings.refrigerantClearanceMm });
   }
-  return plan.networks.flatMap((network, index) => buildCondensateNetworkElements(network, { soffitMm: plan.envelope.soffitMm, ...options }, prepared[index]));
+  // (A drain on a roof, the ground or a floor stands on its stands or the floor: no hangers from the soffit.)
+  return plan.networks.flatMap((network, index) => {
+    const { soffitMm: _soffit, ...rest } = options;
+    const own = isSurfaceDrainNetworkId(network.networkId) ? rest : { soffitMm: plan.envelope.soffitMm, ...options };
+    return buildCondensateNetworkElements(network, own, prepared[index]);
+  });
 }

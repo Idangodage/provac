@@ -324,6 +324,7 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
       const spec = readCondensateGullySpec(gully);
       const text = spec.terminationKind === 'floor-gully' ? `${gully.label} · rim ${Math.round(spec.inletElevationMm)}`
         : spec.terminationKind === 'stack-connection' ? `${gully.label} · stack @ ${Math.round(spec.inletElevationMm)}`
+          : spec.terminationKind === 'roof-drain' ? `${gully.label} · roof drain${gully.properties.proposedBy === 'auto-route' ? ' (proposed)' : ''}`
           : `${gully.label} · outlet @ ${Math.round(spec.inletElevationMm)}`;
       return { id: gully.id, text, point: spec.connectionPoint, clearancePx: Math.max((gully.depth / 2) * k, 10) };
     }) : [];

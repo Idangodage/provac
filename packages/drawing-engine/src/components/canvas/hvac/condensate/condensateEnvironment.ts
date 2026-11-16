@@ -21,11 +21,12 @@ import { getRefrigerantPipeBundleSnapTargets } from '../refrigerantPipePairModel
 import { isKitToIndoorUnit } from '../softCopper';
 
 import { closestOnSegment, distance, normalize, sub } from './condensateGeometry';
-import { CONDENSATE_INDOOR_UNIT_TYPES, getIndoorUnitDrainPort, unitFootprintBoundsMm, type IndoorDrainPort } from './condensatePorts';
+import { getIndoorUnitDrainPort, isVoidDrainUnit, unitFootprintBoundsMm, type IndoorDrainPort } from './condensatePorts';
 import type { CondensateDesignSettings } from './condensateSettings';
 import {
   CONDENSATE_TUNDISH_HEIGHT_MM,
   condensateInsulatedRadiusMm,
+  ROOF_DRAIN_STRAINER_MM,
   getCondensateOwnership,
   isCondensateGully,
   isCondensatePipe,
@@ -289,6 +290,9 @@ export function buildCondensateSink(element: HvacElement, settings: CondensateDe
     // The drop discharges an air break above the receptor's flood rim.
     const receptor = spec.terminalTrap === 'tundish' ? CONDENSATE_TUNDISH_HEIGHT_MM : 0;
     terminalZ = spec.inletElevationMm + receptor + Math.max(spec.airBreakMm, settings.airBreakMm);
+  } else if (spec.terminationKind === 'roof-drain') {
+    // The drain ends an air break above the roof drain's dome strainer (indirect, as onto a floor gully).
+    terminalZ = spec.inletElevationMm + ROOF_DRAIN_STRAINER_MM + Math.max(spec.airBreakMm, settings.airBreakMm);
   } else if (spec.terminationKind === 'stack-connection') {
     // A waterless valve sits vertically above the branch socket.
     minimumDropMm = spec.terminalTrap === 'hepvo' ? 200 : spec.terminalTrap === 'p-trap' ? 150 : 0;
@@ -357,7 +361,7 @@ export function replaceableCondensatePipeIds(
   const protectedUnitIds = new Set(scene.filter((element) => isCondensatePipe(element) && isProtectedCondensatePipe(element))
     .flatMap((element) => readCondensatePipeSpec(element).upstreamUnitIds));
   const sourceIds = new Set(scene
-    .filter((element) => CONDENSATE_INDOOR_UNIT_TYPES.has(element.type)
+    .filter((element) => isVoidDrainUnit(element)
       && (!unitScope || unitScope.has(element.id))
       && !protectedUnitIds.has(element.id)
       && getIndoorUnitDrainPort(element, settings) !== null)
@@ -392,7 +396,7 @@ export function buildCondensateEnvironment(
   const skipped: CondensateEnvironment['skipped'] = [];
   const sources: IndoorDrainPort[] = [];
   for (const element of scene) {
-    if (!CONDENSATE_INDOOR_UNIT_TYPES.has(element.type)) continue;
+    if (!isVoidDrainUnit(element)) continue;
     if (unitScope && !unitScope.has(element.id)) continue;
     if (protectedUnitIds.has(element.id)) {
       skipped.push({ unitId: element.id, reason: 'drain belongs to a locked or edited network' });

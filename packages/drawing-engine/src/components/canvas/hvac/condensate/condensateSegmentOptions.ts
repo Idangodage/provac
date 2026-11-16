@@ -380,7 +380,9 @@ export function condensatePieceOptions(
     if (gully) {
       const now = readCondensateGullySpec(gully);
       const gullyEdit = (properties: Record<string, unknown>): CondensatePieceEdit => ({ kind: 'gully', networkId, gullyId, properties });
-      for (const kind of ['floor-gully', 'stack-connection', 'external-discharge'] as const) {
+      // (A roof drain stays one: it is on a roof, where the others are not.)
+      const kinds: readonly CondensateTerminationKind[] = now.terminationKind === 'roof-drain' ? ['roof-drain'] : ['floor-gully', 'stack-connection', 'external-discharge'];
+      for (const kind of kinds) {
         options.push({
           id: `termination:${kind}`, group: 'termination', glyph: 'gully', title: TERMINATION_TITLE[kind], detail: TERMINATION_DETAIL[kind],
           edit: gullyEdit({ terminationKind: kind, inletElevationMm: kind === now.terminationKind ? now.inletElevationMm : DEFAULT_INLET_MM[kind], terminalTrap: kind === now.terminationKind ? now.terminalTrap : DEFAULT_TRAP[kind] }),
@@ -398,14 +400,15 @@ export function condensatePieceOptions(
   return options;
 }
 
-const TERMINATION_TITLE: Record<CondensateTerminationKind, string> = { 'floor-gully': 'Floor gully', 'stack-connection': 'Stack connection', 'external-discharge': 'Wall outlet' };
+const TERMINATION_TITLE: Record<CondensateTerminationKind, string> = { 'floor-gully': 'Floor gully', 'stack-connection': 'Stack connection', 'external-discharge': 'Wall outlet', 'roof-drain': 'Roof drain' };
 const TERMINATION_DETAIL: Record<CondensateTerminationKind, string> = {
   'floor-gully': 'a drop to a gully or floor drain, through an air break',
   'stack-connection': 'into a waste stack, from above',
   'external-discharge': 'out through the wall',
+  'roof-drain': 'to a roof drain on the roof, through an air break',
 };
-const DEFAULT_INLET_MM: Record<CondensateTerminationKind, number> = { 'floor-gully': 50, 'stack-connection': 2300, 'external-discharge': 2350 };
-const DEFAULT_TRAP: Record<CondensateTerminationKind, CondensateTerminalTrap> = { 'floor-gully': 'tundish', 'stack-connection': 'hepvo', 'external-discharge': 'none' };
+const DEFAULT_INLET_MM: Record<CondensateTerminationKind, number> = { 'floor-gully': 50, 'stack-connection': 2300, 'external-discharge': 2350, 'roof-drain': 0 };
+const DEFAULT_TRAP: Record<CondensateTerminationKind, CondensateTerminalTrap> = { 'floor-gully': 'tundish', 'stack-connection': 'hepvo', 'external-discharge': 'none', 'roof-drain': 'none' };
 const TRAP_TITLE: Record<CondensateTerminalTrap, string> = { tundish: 'Tundish', hepvo: 'Waterless valve', 'p-trap': 'P-trap', none: 'No trap' };
 const TRAP_DETAIL: Record<CondensateTerminalTrap, string> = {
   tundish: 'a visible air break above the receptor',

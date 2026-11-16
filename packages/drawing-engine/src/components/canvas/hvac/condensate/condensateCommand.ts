@@ -9,7 +9,7 @@ import { serviceRouteCommitIssues } from '../serviceRouteValidation';
 import { hashCondensateText } from './condensateElements';
 import type { CondensateGenerationResult } from './condensateGenerator';
 import type { CondensateDesignSettings } from './condensateSettings';
-import { getCondensateOwnership, isCondensatePipe } from './condensateTypes';
+import { getCondensateOwnership, isCondensateGully, isCondensatePipe } from './condensateTypes';
 
 export interface CondensateCommandSource {
   scene: readonly HvacElement[];
@@ -57,7 +57,8 @@ export function prepareCondensateCommand(
   if (!result.elementsToAdd.length && !result.removeElementIds.length) {
     return { issue: result.issues[0] ?? 'Nothing to apply.' };
   }
-  if (!result.elementsToAdd.every(isCondensatePipe)) {
+  // (Drain pipes, and the outlets Auto route proposed for units that had none: a roof drain or gully beside them.)
+  if (!result.elementsToAdd.every((element) => isCondensatePipe(element) || (isCondensateGully(element) && element.properties.proposedBy === 'auto-route'))) {
     return { issue: 'The generated network contains an unexpected element type; nothing was applied.' };
   }
   const incomplete = incompleteCondensateRefusal(latest.scene, result);

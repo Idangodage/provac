@@ -143,6 +143,7 @@ export function UnitDrainageRows({ element, settings, onUpdateProperties }: {
 
 const TERMINATION_LABELS: Record<CondensateTerminationKind, string> = {
   'floor-gully': 'Floor gully / drain',
+  'roof-drain': 'Roof drain',
   'stack-connection': 'Waste stack connection',
   'external-discharge': 'External wall discharge',
 };

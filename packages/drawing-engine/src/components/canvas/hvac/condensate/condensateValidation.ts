@@ -40,11 +40,13 @@ import {
   getCondensateOwnership,
   isCondensateGully,
   isCondensatePipe,
+  isSurfaceDrainNetworkId,
   readCondensateGullySpec,
   readCondensatePipeSpec,
   type CondensatePipeSpec,
   type Point3,
 } from './condensateTypes';
+import { surfaceDrainPort } from './surfaceDrainPlanner';
 
 type Level = VrfValidationIssue['level'];
 
@@ -120,7 +122,10 @@ export function validateCondensateNetwork(scene: readonly HvacElement[], options
     list.push({ id, spec });
     byStartNode.set(nodeId, list);
   }
-  const unitsById = new Map(scene.filter((element) => CONDENSATE_INDOOR_UNIT_TYPES.has(element.type)).map((element) => [element.id, element]));
+  // (The void network's units, and those that drain on a surface: packaged and rooftop units, an upright air handler.)
+  const unitsById = new Map(scene.filter((element) => CONDENSATE_INDOOR_UNIT_TYPES.has(element.type) || element.type === 'packaged-ac')
+    .map((element) => [element.id, element]));
+  const drainPortOf = (unit: HvacElement) => getIndoorUnitDrainPort(unit, settings) ?? surfaceDrainPort(unit);
   // (From standard fittings: the pipe cut between each two fittings, its ends in the tee or reducer at its junctions.)
   const cuts = drainCutPiecesByPipe([...specs].map(([id, spec]) => ({ id, spec })));
   const envelope = deriveCondensateEnvelope(scene, settings, options.routingSettings);
@@ -131,6 +136,9 @@ export function validateCondensateNetwork(scene: readonly HvacElement[], options
     const nodes = spec.routeNodes3d;
     const radius = condensateInsulatedRadiusMm(spec);
     const label = `${pipe.label || 'Condensate pipe'}`;
+    // (A drain on a roof, the ground or a floor is not in the ceiling void: the void's levels do not apply to it.)
+    const owner = getCondensateOwnership(pipe);
+    const onSurface = owner !== null && isSurfaceDrainNetworkId(owner.networkId);
     let adverse = false;
     let shallow: number | null = null;
     nodes.forEach((node, index) => {
@@ -153,10 +161,10 @@ export function validateCondensateNetwork(scene: readonly HvacElement[], options
         const slope = ((previous.z - node.z) / run) * 100;
         if (slope < minimumSlope) shallow = Math.min(shallow ?? slope, slope);
       }
-      if (run > 60 && spec.segmentRole === 'main' && node.z - radius < envelope.ceilingPlaneMm - 1) {
+      if (!onSurface && run > 60 && spec.segmentRole === 'main' && node.z - radius < envelope.ceilingPlaneMm - 1) {
         issues.push(issue('CD_ENVELOPE', 'warning', pipe.id, `${label} runs below the ceiling plane (${Math.round(envelope.ceilingPlaneMm)} mm).`, 'Lower the ceiling-void settings or regenerate.'));
       }
-      if (node.z + radius > envelope.soffitMm + 1) {
+      if (!onSurface && node.z + radius > envelope.soffitMm + 1) {
         issues.push(issue('CD_ENVELOPE', 'warning', pipe.id, `${label} rises above the soffit (${Math.round(envelope.soffitMm)} mm).`));
       }
     });
@@ -227,7 +235,7 @@ export function validateCondensateNetwork(scene: readonly HvacElement[], options
     const owner = getCondensateOwnership(members[0]!)!;
     const gully = gullies.find((element) => element.id === owner.gullyId);
     const units = owner.unitIds.map((id) => unitsById.get(id)).filter((unit): unit is HvacElement => Boolean(unit));
-    const ports = units.map((unit) => getIndoorUnitDrainPort(unit, settings)).filter((port): port is NonNullable<typeof port> => port !== null);
+    const ports = units.map((unit) => drainPortOf(unit)).filter((port): port is NonNullable<typeof port> => port !== null);
     const anchor = members[0]!.id;
     if (!gully || ports.length !== owner.unitIds.length) {
       issues.push(issue('CD_STALE', 'warning', anchor, 'A unit or termination of this condensate network was removed.', 'Regenerate the condensate network.', true));

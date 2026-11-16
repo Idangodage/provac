@@ -16,7 +16,7 @@ import { farPlacementNote } from '../hvac/duct/airSystemController';
 import { useAirSystemUiStore } from '../hvac/duct/airSystemUiStore';
 import { airSystemTagOf, isAirSystemUnit, nextAirSystemTag } from '../hvac/duct/ductAirSystems';
 import { nextTerminalTag, readDuctTerminalSpec, terminalCeilingPlane } from '../hvac/duct/ductTerminals';
-import { packagedStandAt } from '../hvac/packaged/packagedPlacement';
+import { flatRoofTopAt, packagedStandAt } from '../hvac/packaged/packagedPlacement';
 import { packagedUnitModel } from '../hvac/packaged/packagedUnitModel';
 import {
     buildRefrigerantBranchKitViewModel,
@@ -86,7 +86,7 @@ interface PlacementSpec {
     depthMm: number;
     heightMm: number;
     elevationMm: number;
-    placementMode: 'room' | 'wall' | 'outdoor' | 'packaged';
+    placementMode: 'room' | 'wall' | 'outdoor' | 'packaged' | 'roof';
     rotationDeg: number;
     defaultProperties: Record<string, unknown>;
 }
@@ -291,7 +291,7 @@ function resolveBranchKitPlacementGeometry(source: PlacementSource): BranchKitPl
     };
 }
 
-function inferPlacementMode(source: PlacementSource): 'room' | 'wall' | 'outdoor' | 'packaged' {
+function inferPlacementMode(source: PlacementSource): 'room' | 'wall' | 'outdoor' | 'packaged' | 'roof' {
     if ('placementMode' in source) {
         return source.placementMode;
     }
@@ -542,6 +542,18 @@ export function useHvacPlacement(options: UseHvacPlacementOptions) {
                     packagedIsolation: stand.isolation, packagedIsolationDeflectionMm: stand.deflectionMm,
                     ...(stand.partId ? { packagedRoofPartId: stand.partId } : {}),
                 },
+            });
+        }
+
+        if (spec.placementMode === 'roof') {
+            // On a flat roof's top (a roof drain): where a roof slab or a flat roof covers the point, at its top.
+            const state = useSmartDrawingStore.getState();
+            const top = flatRoofTopAt(resolveBuilding(state.buildingParts, state.walls, state.rooms), point);
+            return defaultResult(point, {
+                valid: top !== null,
+                roomId: null,
+                invalidReason: top === null ? 'Place it on a flat roof (a roof slab or a flat roof).' : null,
+                ...(top !== null ? { elevationMm: top.topMm, placementProperties: { inletElevationMm: top.topMm, packagedRoofPartId: top.partId } } : {}),
             });
         }
 

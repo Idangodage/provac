@@ -20,6 +20,7 @@ import {
   CONDENSATE_TUNDISH_HEIGHT_MM,
   readCondensateGullySpec,
   readCondensatePipeSpec,
+  ROOF_DRAIN_STRAINER_MM,
   type CondensateFitting,
   type CondensatePipeSpec,
   type Point3,
@@ -461,6 +462,36 @@ export function addCondensateGullyMeshes(group: THREE.Group, element: HvacElemen
       tundish.position.copy(local(0, 0, rim + CONDENSATE_TUNDISH_HEIGHT_MM / 2));
       tundish.name = 'condensate-gully-tundish';
       group.add(tundish);
+    }
+    return;
+  }
+  if (spec.terminationKind === 'roof-drain') {
+    // A roof drain on its roof: the body's clamping ring flashed into the roofing, the dome strainer over its outlet
+    // (its ribs dark between the bars), its cap.
+    const top = spec.inletElevationMm;
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(150, 165, 14, 32), material(CONDENSATE_3D_COLORS.gullyBody));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.copy(local(0, 0, top + 7));
+    ring.name = 'condensate-roof-drain-ring';
+    group.add(ring);
+    const dome = new THREE.Mesh(new THREE.CylinderGeometry(68, 100, ROOF_DRAIN_STRAINER_MM - 20, 24, 1, false), material(CONDENSATE_3D_COLORS.gullyGrate, 0.5, 0.4));
+    dome.rotation.x = Math.PI / 2;
+    dome.position.copy(local(0, 0, top + 14 + (ROOF_DRAIN_STRAINER_MM - 20) / 2));
+    dome.name = 'condensate-roof-drain-strainer';
+    group.add(dome);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(68, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2), material(CONDENSATE_3D_COLORS.gullyGrate, 0.5, 0.4));
+    cap.rotation.x = Math.PI / 2;
+    cap.scale.set(1, 0.35, 1);
+    cap.position.copy(local(0, 0, top + ROOF_DRAIN_STRAINER_MM - 6));
+    cap.name = 'condensate-roof-drain-cap';
+    group.add(cap);
+    for (let index = 0; index < 12; index += 1) {
+      const angle = (Math.PI * 2 * index) / 12;
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(10, 4, ROOF_DRAIN_STRAINER_MM - 34), material(CONDENSATE_3D_COLORS.pvcDark));
+      slot.position.copy(local(Math.cos(angle) * 86, Math.sin(angle) * 86, top + 14 + (ROOF_DRAIN_STRAINER_MM - 20) / 2));
+      slot.rotation.z = rotation + angle + Math.PI / 2;
+      slot.name = 'condensate-roof-drain-slot';
+      group.add(slot);
     }
     return;
   }

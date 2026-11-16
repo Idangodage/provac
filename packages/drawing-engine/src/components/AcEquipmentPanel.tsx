@@ -46,6 +46,7 @@ const PLACEMENT_LABELS: Record<AcEquipmentDefinition['placementMode'], string> =
   room: 'Room',
   outdoor: 'Outdoor',
   packaged: 'Roof or ground',
+  roof: 'Flat roof',
 };
 
 const MOUNT_LABELS: Record<string, string> = {
@@ -99,7 +100,9 @@ export function equipmentTileText(definition: AcEquipmentDefinition, system: Hva
     case 'condensate-gully':
       return definition.subtype === 'stack-connection' ? { title: 'Stack', caption: 'Branch + trap', tone: null }
         : definition.subtype === 'external-discharge' ? { title: 'Wall outlet', caption: 'External', tone: null }
-          : { title: 'Floor gully', caption: 'Tundish', tone: null };
+          : definition.subtype === 'roof-drain' ? { title: 'Roof drain', caption: 'Dome strainer', tone: null }
+            : definition.subtype === 'yard-gully' ? { title: 'Yard gully', caption: 'Outside', tone: null }
+              : { title: 'Floor gully', caption: 'Tundish', tone: null };
     case 'diffuser':
     case 'return-grille': {
       // The section header says supply or return; the tile names the face.

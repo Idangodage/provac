@@ -104,6 +104,14 @@ import {
 import { pickWithModifier } from './segments/piecePicking';
 import { domainOf, focusId, useSegmentUiStore, type SegmentFocus } from './segments/segmentUiStore';
 
+/**
+ * The units Auto route designs services for: with any of them in the drawing its toolbar shows (VRF outdoor units and
+ * gullies; ducted, packaged and rooftop units; a split system's air handler and condensing unit).
+ */
+const AUTO_ROUTE_UNIT_TYPES: ReadonlySet<HvacElement['type']> = new Set<HvacElement['type']>([
+  'outdoor-unit', 'condensate-gully', 'ducted-ac', 'packaged-ac', 'air-handler', 'condensing-unit',
+]);
+
 const PIPE_SELECTION_HIT_PADDING_PX = 12;
 const PIPE_SELECTION_MIN_HIT_WIDTH_PX = 28;
 const BRANCH_KIT_PORT_REVEAL_RADIUS_PX = 30;
@@ -2119,7 +2127,7 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
   const insR = hpx(5);
   const routingToolbar = (showRoutingToolbar || placingKit) && ((enabled && autoRoutePreviewOpen) || (canInteract && (pipeToolActive || placingKit
     || pipes.some((pipe) => selectedSet.has(pipe.id))
-    || (selectionHitTesting && hvacElements.some(element => element.type === 'outdoor-unit' || element.type === 'condensate-gully' || element.type === 'ducted-ac'))))) ? (
+    || (selectionHitTesting && hvacElements.some(element => AUTO_ROUTE_UNIT_TYPES.has(element.type)))))) ? (
     <PipeRoutingToolbar
       ruleProfile={ruleProfile}
       drawing={pipeToolActive}
