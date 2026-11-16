@@ -268,6 +268,49 @@ found three faults, now put right:
 Still open: in that hall, Rectangular, the return (850 × 1000, kept whole beside the supply's drop) loops round its
 four grilles, doubling back up to 5 m, so its design is refused (for study only); the supply designs clean.
 
+## Split systems: high capacity, air-cooled (16 November)
+
+Not in the drawing before 16 November: the library held single-package units only. A split system is a packaged air
+handler indoors (DX coil, supply fan, filters; ducted) and an air-cooled condensing unit outside (compressors,
+condenser coil and fans), joined by a suction and a liquid line per refrigerant circuit. The first library
+(`data/splitSystemSpecifications.ts`), from the makers' 50 Hz documents:
+
+| Pair | Air handler (upright W × D × H, kg) | Condensing unit (W × D × H, kg) | Circuits | Net cooling |
+|---|---|---|---|---|
+| Carrier PowerCOOL 6 TR | 40RUM07, 1254 × 719 × 1424, 181 | 38AUMZ07, 1161 × 1504 × 1165, 176 | 1 | 20.2 kW |
+| Carrier PowerCOOL 7.5 TR | 40RUM08, 1254 × 719 × 1424, 183 | 38AUMZ08, 1161 × 1504 × 1165, 177 | 1 | 27.3 kW |
+| Carrier PowerCOOL 10 TR | 40RUM12, 1254 × 719 × 1424, 193 | 38AUMD12, 1161 × 1504 × 1368, 234 | 2 | 35.2 kW |
+| Carrier PowerCOOL 12.5 TR | 40RUM14, 2261 × 719 × 1424, 315 | 38AUMD14, 1161 × 1504 × 1368, 297 | 2 | 43.4 kW |
+| Carrier PowerCOOL 15 TR | 40RUM16, 2261 × 719 × 1424, 323 | 38AUMD16, 2157 × 1143 × 1339, 332 | 2 | 55.1 kW |
+| Carrier 20 TR | 40RUA28, 2515 × 829 × 1665, 477 | 38AUD25, 2187 × 1704 × 1279, 409 | 2 | 67.9 kW (planning) |
+
+Sources: Carrier 40RUM and 38AUM 50 Hz installation, operation and maintenance manuals (Saudi Airconditioning
+Manufacturing Co., Jeddah: physical data, dimensioned drawings, piping recommendation, fan performance); Carrier
+38AU/40RU ratings (Carrier Middle East, Saudi Arabia); Carrier 40RFA/40RUA product data (50 Hz, form
+40RF-RU-7-30-C01PD); Carrier 38AUD sizes 16-25 installation instructions (50 Hz). Trane's Odyssey (TWE air handlers,
+TTA condensing units) waits: its condensing units' 50 Hz data could not be loaded (the catalogue's link is gone).
+
+- **Air handler**: multi-position. Upright, its fan outlet(s) on top, its return through the filter section low in its
+  front; on its side (hung), the outlet at one end and the return in a long face. Airflow, nominal and range (40RUM07:
+  1133 L/s, 850 to 1416); external static at nominal airflow with the factory motor and drive options, read from the fan
+  tables (400 to 500 Pa; more with a field-supplied drive). Coil connections on its right side, per circuit (40RUM:
+  7/8 in. suction; 3/8 or 1/2 in. liquid; 40RUA28: 1-3/8 and 5/8). Condensate drain 1-5/8 in. OD (40RUM), trapped for
+  its negative static (draw-through fan). Clearances: rear 914, front 762, right 1067 (connections), left 762 mm.
+- **Condensing unit**: air in through the coil at the sides, out through the fans on top; clearances 914 mm on one coil
+  side, 305 on the other, 1524 overhead, 1067 at the control box (NEC). Service valves on one side, per circuit.
+- **Two circuits** (38AUMD, 38AUD): two line sets; never joined to a single-circuit coil. The coil's lower segment on
+  circuit 1 (first on, last off): upright, the 40RUM's segment 2; on its side, segment 1.
+- **Line sizes** (per circuit), from the makers' tables by linear and equivalent length (equivalent: the linear run
+  with the fittings' equivalent lengths added), in five bands up to 38 m linear and 57 m equivalent; longer: the
+  maker's advice. 38AUM: 7/8 in. suction throughout, 3/8 or 1/2 in. liquid. 38AUD25: 7/8 in. suction to 7.5 m, 1-1/8 to
+  30 m, 1-3/8 beyond; 1/2 in. liquid (5/8 allowed in the longest bands for more lift).
+- **Height**: the condensing unit may stand up to 60 m above its air handler (suction riser: no larger than 1-3/8 in.,
+  1-5/8 for the 38AUMZ08 and 38AUD25, so the oil returns); the air handler above the condensing unit lifts the liquid
+  only as far as the table's maximum lift for the band (7.5 to 38 m).
+- **Fittings at the air handler**: a filter drier and sight glass in each liquid line at the coil; a liquid-line solenoid
+  valve where the liquid line is longer than 23 m (38AUM). Suction lines insulated (closed-cell) from coil to service
+  valve.
+
 ## Not in this phase
 
 Gas heat sections, heat recovery, return fans and their controls; floor-standing ducted VRF indoor units (Phase 3,
