@@ -88,6 +88,32 @@ export interface CondensingUnitModel {
   circuits: 1 | 2;
 }
 
+/** A split unit's refrigerant stub where it stands (mm): a service valve's or a coil connection's, its outward normal. */
+export interface SplitPipeSocket {
+  circuit: 1 | 2;
+  /** The line it takes: the suction (a refrigerant pipe's gas line) or the liquid. */
+  line: 'suction' | 'liquid';
+  point: V3;
+  normal: V3;
+}
+
+/** A split unit's stubs in world terms (its valves, or its coil's connections, as it is turned); none for other elements. */
+export function splitUnitPipeSockets(element: Pick<HvacElement, 'type' | 'position' | 'width' | 'depth' | 'height' | 'elevation' | 'rotation' | 'properties'>): SplitPipeSocket[] {
+  const stubs = element.type === 'condensing-unit' ? condensingUnitModel(element).valves
+    : element.type === 'air-handler' ? airHandlerModel(element).connections : null;
+  if (!stubs) return [];
+  const turnDeg = ((element.rotation ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(turnDeg);
+  const sin = Math.sin(turnDeg);
+  const cx = element.position.x + element.width / 2;
+  const cy = element.position.y + element.depth / 2;
+  const turn = (p: V3): V3 => ({ x: p.x * cos - p.y * sin, y: p.x * sin + p.y * cos, z: p.z });
+  return stubs.flatMap((stub) => (['suction', 'liquid'] as const).map((line): SplitPipeSocket => {
+    const local = turn(stub[line]);
+    return { circuit: stub.circuit, line, point: { x: cx + local.x, y: cy + local.y, z: element.elevation + local.z }, normal: turn(stub.normal) };
+  }));
+}
+
 /** The structure a hung air handler hangs from (mm above the floor), as its card recorded it when it was hung. */
 export function airHandlerHangSoffitMm(element: Pick<HvacElement, 'properties'>): number | null {
   const recorded = element.properties?.splitHangSoffitMm;
@@ -187,9 +213,10 @@ function airHandlerModelIn(element: UnitShape, frame: SplitArrangement): AirHand
   const circuits = spec?.circuits ?? 1;
   const suctionOdMm = spec?.connections.suctionOdMm ?? 22.23;
   const liquidOdMm = spec?.connections.liquidOdMm ?? 9.53;
-  // The coil's stubs on the right side, near its front: circuit 1 low (the lower coil segment), circuit 2 above it.
+  // The coil's stubs on the right side, near its front: circuit 1 low (the lower coil segment), circuit 2's a segment
+  // above it (300 mm: an estimate, the IOM gives no positions), its liquid stub clear of circuit 1's insulated suction.
   const connections: SplitCircuitConnection[] = Array.from({ length: circuits }, (_, index): SplitCircuitConnection => {
-    const z0 = index === 0 ? 195 : 408;
+    const z0 = index === 0 ? 195 : 495;
     return {
       circuit: (index + 1) as 1 | 2,
       liquid: lay({ x: W / 2, y: D / 2 - 110, z: z0 }),

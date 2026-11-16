@@ -1974,7 +1974,8 @@ function healPipeConnectionFromScene(
   return resolveUnitPortPipeConnectionForElement(sourceElement, lineKind) ?? connection;
 }
 
-function buildUnitPortBundleConnection(options: {
+/** A unit's gas and liquid stubs as a bundle port: their field points spread to the pair's spacing where they are closer. */
+export function buildUnitPortBundleConnection(options: {
   gasPoint: Point2D;
   liquidPoint: Point2D;
   direction: Point2D;

@@ -21,6 +21,7 @@ import {
   type RefrigerantPipeConnection,
 } from './refrigerantPipePairModel';
 import { activeRoutingSession, memoTable, type RoutingSession } from './routingSession';
+import { splitUnitPipeSockets } from './split/splitUnitModel';
 
 type Vec3 = PipeRouteNode3D;
 type Service = 'gas' | 'liquid' | 'drain';
@@ -522,10 +523,33 @@ function clipSegment(segment: Segment, minimum: number, maximum: number, radius:
   return { ...segment, a, b, from, to, bounds: boundsOf([a, b], radius) };
 }
 
+/** A live refrigerant stub of a piece of equipment: where its line starts and the way out of its casing. */
+interface EquipmentSocket { service: Service; point: Vec3; normal: Vec3 }
+
+/** Each piece of equipment's live refrigerant stubs: a VRF unit's port pair (outward in plan), a split unit's valves or
+ * coil connections (outward in 3D: a hung air handler's connections face up). */
+function equipmentSockets(equipment: HvacElement[]): Map<string, EquipmentSocket[]> {
+  const sockets = new Map<string, EquipmentSocket[]>();
+  const ports = new Map(getRefrigerantPipeBundleSnapTargets(equipment).filter(port => port.connectionKind === 'unit-port' && port.sourceElementId)
+    .map(port => [port.sourceElementId!, port]));
+  const flat = (direction: { x: number; y: number }): Vec3 => ({ x: direction.x, y: direction.y, z: 0 });
+  for (const [id, port] of ports) {
+    sockets.set(id, [
+      { service: 'gas', point: { ...port.gasPoint, z: port.gasElevationMm }, normal: flat(port.gasDirection ?? port.direction) },
+      { service: 'liquid', point: { ...port.liquidPoint, z: port.liquidElevationMm }, normal: flat(port.liquidDirection ?? port.direction) },
+    ]);
+  }
+  for (const element of equipment) {
+    const split = splitUnitPipeSockets(element);
+    if (split.length) sockets.set(element.id, split.map(socket => ({ service: socket.line === 'suction' ? 'gas' : 'liquid', point: socket.point, normal: socket.normal })));
+  }
+  return sockets;
+}
+
 /** Finite socket allowance: only a straight, outward departure from the live
  * equipment port may cross its casing envelope. Later re-entry is checked. */
 function equipmentSocketTrim(lane: PipeLane, body: DuctBox, end: 'start' | 'end',
-  ports: ReadonlyMap<string, RefrigerantPipeBundleConnection>, elements: ReadonlyMap<string, HvacElement>): number {
+  sockets: ReadonlyMap<string, EquipmentSocket[]>, elements: ReadonlyMap<string, HvacElement>): number {
   const connection = lane[end].connection;
   if (body.mark !== 'equipment casing' || connection?.connectionKind !== 'unit-port' || connection.sourceElementId !== body.elementId) return 0;
   const element = elements.get(body.elementId);
@@ -535,18 +559,13 @@ function equipmentSocketTrim(lane: PipeLane, body: DuctBox, end: 'start' | 'end'
     const points = [lane.segments[0]!.a, ...lane.segments.map(segment => segment.b)];
     return condensateSocketExitLength(drainPort, body, lane.radius, end === 'start' ? points : points.reverse());
   }
-  const refrigerantPort = lane.service !== 'drain' ? ports.get(body.elementId) : null;
-  const gas = lane.service === 'gas';
-  const point = refrigerantPort ? {
-    ...(gas ? refrigerantPort.gasPoint : refrigerantPort.liquidPoint),
-    z: gas ? refrigerantPort.gasElevationMm : refrigerantPort.liquidElevationMm,
-  } : null;
-  const direction = refrigerantPort ?
-    (gas ? refrigerantPort.gasDirection : refrigerantPort.liquidDirection) ?? refrigerantPort.direction : null;
-  if (!point || !direction || distance(point, lane[end].point) > 0.5) return 0;
-  const length = Math.hypot(direction.x, direction.y);
+  const socket = lane.service !== 'drain'
+    ? sockets.get(body.elementId)?.find(candidate => candidate.service === lane.service && distance(candidate.point, lane[end].point) <= 0.5) : undefined;
+  if (!socket) return 0;
+  const point = socket.point;
+  const length = Math.hypot(socket.normal.x, socket.normal.y, socket.normal.z);
   if (length < EPS) return 0;
-  const normal = { x: direction.x / length, y: direction.y / length, z: 0 };
+  const normal = { x: socket.normal.x / length, y: socket.normal.y / length, z: socket.normal.z / length };
   const axes = [body.axisT, body.axisN, body.axisU];
   const halves = [body.halfLength, body.halfWidth, body.halfHeight];
   let exit = Number.POSITIVE_INFINITY;
@@ -933,8 +952,7 @@ function findNetworkPipeClashes(scene: HvacElement[], proposed: HvacElement[], r
     const preservedBodies = new Set(solids.filter(body => oldSolids.has(solidGeometryKey(body))));
     const equipmentIds = new Set(solids.filter(body => body.mark === 'equipment casing').map(body => body.elementId));
     const equipment = afterElements.filter(element => equipmentIds.has(element.id));
-    const ports = new Map(getRefrigerantPipeBundleSnapTargets(equipment).filter(port => port.connectionKind === 'unit-port' && port.sourceElementId)
-      .map(port => [port.sourceElementId!, port]));
+    const ports = equipmentSockets(equipment);
     const elementsById = new Map(afterElements.map(element => [element.id, element]));
     const clashWith = (lane: PipeLane, body: DuctBox): number => {
       let nearest = Number.POSITIVE_INFINITY;

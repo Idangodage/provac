@@ -63,6 +63,7 @@ import { getRefrigerantPipeBundleSnapTargets, resolveRefrigerantPipeSpec } from 
 import { inRoutingSession } from './routingSession';
 import { rankServiceRouteCandidates, type ServiceRouteCandidate, type ServiceRouteObjective } from './serviceRouteObjective';
 import { applyServiceRouteCommand, serviceRouteCommitDiagnostics, type ServiceRouteCommand, type ServiceRouteIssue } from './serviceRouteValidation';
+import { planSplitLines } from './split/splitRefrigerantPlanner';
 import { applyUnitTurns, planDuctedUnitTurns, planUnitOrientations, unitRuns, type AutoTurnSettings, type UnitKept, type UnitTurn } from './unitOrientation';
 
 export interface AutoRouteServices {
@@ -818,6 +819,25 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
           ...refrigerant.issues.filter((issue) => !/circuit was rebuilt/i.test(issue)),
         ],
       };
+    }
+    // A split system's lines (each condensing unit to its paired air handler): laid with the refrigerant, apart from
+    // the VRF networks (split/splitRefrigerantPlanner.ts). With split systems and no VRF one, the VRF planner's
+    // "place an outdoor unit / indoor units" is not to the point.
+    if (services.gas && services.liquid) {
+      const split = planSplitLines(refrigerantScene, {
+        ...(options.building?.outlines ? { roofOutlines: options.building.outlines } : {}),
+        ...(options.refrigerant.selectedIds ? { unitIds: options.refrigerant.selectedIds } : {}),
+      });
+      if (split.systems.length || split.issues.length) {
+        const vrfIssues = split.systems.length
+          ? refrigerant.issues.filter((issue) => !/^Place (an outdoor unit|or select indoor units) with/.test(issue)) : refrigerant.issues;
+        refrigerant = {
+          ...refrigerant,
+          elementsToAdd: [...refrigerant.elementsToAdd, ...split.elementsToAdd],
+          removeElementIds: [...refrigerant.removeElementIds, ...split.removeElementIds],
+          issues: [...vrfIssues, ...split.issues],
+        };
+      }
     }
     issues.push(...refrigerant.issues);
     factWork('refrigerant-left-out', refrigerant.unconnectedIndoorIds.length);

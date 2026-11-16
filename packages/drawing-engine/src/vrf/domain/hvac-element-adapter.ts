@@ -16,6 +16,7 @@ import {
   type RefrigerantPipeBundleConnection,
   type RefrigerantPipeConnection,
 } from '../../components/canvas/hvac/refrigerantPipePairModel';
+import { isSplitLineElement } from '../../components/canvas/hvac/split/splitLineMark';
 import type { HvacElement, Point2D } from '../../types';
 
 import {
@@ -955,7 +956,8 @@ export function buildVrfDocumentFromHvacElements(
   elements: readonly HvacElement[],
   options: HvacElementVrfAdapterOptions = {},
 ): VrfPipingDocument {
-  const sourceElements = [...elements];
+  // (A split system's lines, between a condensing unit and its air handler, are not a VRF network's: left out.)
+  const sourceElements = elements.filter((element) => !isSplitLineElement(element));
   const document = createEmptyVrfPipingDocument(options.documentId);
   document.activeRuleProfileId = options.activeRuleProfileId
     ?? options.defaultRuleProfileId

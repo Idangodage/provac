@@ -379,6 +379,30 @@ TTA condensing units) waits: its condensing units' 50 Hz data could not be loade
   grate outside. Surface drains have no hangers from the soffit (on a roof they would hang down to it); their stands
   come with the roof's pipe stands.
 - **A hung air handler** drains through the ceiling-void network, as a suspended unit does: its drain underneath.
+- **Refrigerant lines of a split pair** (`split/splitRefrigerantPlanner.ts`), laid by Auto route with gas and liquid
+  ticked, each circuit a suction and liquid line from the condensing unit's valves to the air handler's connections.
+  The system's lines run as one band on stands 300 mm over the roof (300 mm over the ground for a ground unit), a lane
+  each (a two-circuit system's four), centre to centre the largest insulated pair the maker's table gives plus the
+  drawing's pair gap (80 mm for a 38AUM), along the roof round its units and their supports and never off it. Each line
+  comes off its own lane at either end, so none passes through another: straight out of its valve and down onto its
+  lane (the lower valve's line coming down nearer the unit, the other passing over its riser); at an upright air
+  handler, down through the roof beside it (the nearest 600 mm out) and straight into its connection, the highest
+  connection's line nearest it, so no line coming in passes through another's riser; hung, its lane over its
+  connection and the line straight down onto it. The band leaves the valves' side sideways and reaches the air handler
+  along its connections' face (hung: across their line): of the four ways tried, the shortest that keeps that order at
+  both ends. Each line is its own refrigerant pipe on its exact 3D path; the commit check's clash search allows a line
+  to leave its own unit's casing straight out of a valve or connection (a hung unit's face up), and finds no line
+  through another or through a unit (tested one and two circuits, upright and hung). The 40RUM's second-circuit stubs
+  are drawn a coil segment (300 mm) above the first's (an estimate: the IOM gives no positions), clear of the first's
+  insulated suction. Sizes from the maker's table by the run's length and its equivalent length
+  (each bend a short-radius elbow's equivalent, planning values), checked against the maker's limits: the longest runs,
+  60 m with the condensing unit above (its suction riser no larger than the maker allows, else a speed riser, and an oil
+  trap at the riser's foot), the band's lift with the air handler above (the larger liquid line where the maker allows).
+  Closed-cell insulation 19 mm on both lines. Said with the result: a filter drier and a sight glass in each liquid line
+  at the coil, a liquid-line solenoid valve past the maker's 23 m. The lines are refrigerant pipes marked as the
+  system's (`properties.splitLine`, with its signature as laid): they draw, edit, clash-check and bill as any; the VRF
+  model leaves them out (its checks read VRF networks); a rerun replaces them unless one was edited by hand or locked.
+  With split systems and no VRF one, the VRF planner's "place an outdoor unit" is not said.
 
 ## Not in this phase
 
