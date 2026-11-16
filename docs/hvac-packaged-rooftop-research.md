@@ -404,6 +404,47 @@ TTA condensing units) waits: its condensing units' 50 Hz data could not be loade
   model leaves them out (its checks read VRF networks); a rerun replaces them unless one was edited by hand or locked.
   With split systems and no VRF one, the VRF planner's "place an outdoor unit" is not said.
 
+### Stands, portals, clearances, checks and the bill (Part C4)
+
+- **Stands under the runs on a roof or the ground** (`stands/pipeStandLayout.ts`, drawn by `stands/pipeStandDetails.ts`):
+  a split system's lines over its condensing unit's roof, a rooftop or ground packaged unit's drain over its roof or
+  the ground. As built: an H-frame of galvanised 41 × 41 strut (two posts on recycled-rubber feet, each post on a
+  galvanised base plate, a strut across at the lines' underside, its slot along its top, a bolt head where each post
+  meets it) or, under a low run (a drain 100 mm over the roof), the strut on a rubber block; on the strut a clamp per
+  line, its band round the line (round an insulated refrigerant line's insert) on a foot, its two bolted ears either
+  side. A band of lines side by side shares each stand. Spacing as the soffit clips' (copper 1.5 m to 19.05 mm OD,
+  2 m above; the band's smallest line governing), PVC drains 1.2 m (IPC Table 308.5, 4 ft); the first and last stand
+  of each straight near its bends. Stands keep off the units' supports (300 mm past their casings) and out of the
+  portals, moving along the run to clear them (an end stand inward by up to half its gap, a middle one within the
+  spacing's slack); a drain's stands follow its fall; a run's stub out of or into a unit has none (the unit and the
+  riser beyond it hold it). Derived from the routes, never stored: the 3D (`three3d/pipeStandMeshes.ts`, merged per
+  material) and the bill follow every edit. A level stretch at or above the structure it would hang from gets no
+  soffit clip any more (`refrigerantSupports.ts`): its stands hold it.
+- **Pipe portal** where a split system's lines go down through the roof: an insulated curb of galvanised sheet 200 mm
+  high (8 in.) round them, 75 mm clear of each line's insulation, the roofing turned up its sides 150 mm, an aluminium
+  cap with a drip edge, a rubber boot round each line on the cap, clamped at its top.
+- **Clearances** (`packaged/unitClearances.ts`): round each condensing unit on a roof or the ground, its coil faces'
+  air path (the smaller of the maker's two coil-side clearances, kept on every coil face), its control box's working
+  space and the discharge above it; round a packaged unit, the maker's clearance on each face and above it. Auto route
+  lays a split system's lines round the other units' clearances where it can (else across them, and says so); the
+  checks find any run through another unit's clearance (a unit's own runs reach into its own).
+- **Checks** (`packaged/packagedChecks.ts`, in the Design checks panel): isolators over their rating (each one's share
+  of the unit's weight, a quarter more at the compressor end, over the largest rating its series offers) or not chosen
+  by load (no weight); a split unit without its partner, a paired system without its lines (fix: Auto route them), a
+  line whose units are gone; a system's lines beyond the maker's table, its condensing unit higher above its air
+  handler than the maker allows, its air handler above it by more than its liquid line lifts (fix: the maker's larger
+  liquid line where it lifts enough), a line not the maker's size for its run (fix: the table's size); a trap shallower
+  than its fan's negative static now asks (fix: re-run the drains); a drain ending at an outlet Auto route proposed (to
+  check on the roof: an approved point, IMC 307.2); a run through another unit's clearance. The fan's static against
+  the ducts' is the ducts' own check (DU_AUTO_ESP), from the unit's fan data (a packaged unit's fan tables, an air
+  handler's maximum).
+- **Bill** (the project's): the stands (H-frames, low stands), their strut (m), a clamp per line per stand by size, the
+  portals and their boots; each split circuit's filter drier and sight glass at the coil, a solenoid valve past the
+  maker's length, an oil trap at the foot of a suction riser of 3 m or more; every unit's support added up by item
+  (concrete m³, reinforcement, steel, plates, anchors, isolators and their fixings, curbs).
+- **Not yet**: stands in the plan (they are in the 3D and the bill); stands under ducts on a roof (packaged units'
+  ducts go down through their curbs).
+
 ## Not in this phase
 
 Gas heat sections, heat recovery, return fans and their controls; floor-standing ducted VRF indoor units (Phase 3,

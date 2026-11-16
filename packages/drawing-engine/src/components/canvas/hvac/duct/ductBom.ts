@@ -25,7 +25,7 @@ export interface DuctBomRow {
   description: string;
   size: string;
   quantity: number;
-  unit: 'm²' | 'kg' | 'no.' | 'm' | 'L';
+  unit: 'm²' | 'm³' | 'kg' | 'no.' | 'm' | 'L';
   basis: string;
 }
 

@@ -164,6 +164,7 @@ import { hvacMoveChanges, hvacMoveCommand, isTurnableElement, planHvacMove, reso
 import { HvacMoveSession, latestHost, type HvacMoveBegin, type HvacMoveSessionHost, type HvacResizeBegin, type HvacRotateBegin } from "./canvas/hvac/move/hvacMoveSession";
 import { seatUnitsCommand } from "./canvas/hvac/move/seatUnits";
 import { cancelTurnRedesign, redesignAfterTurn, turnedBy, turnRedesignNote, useTurnRedesignStore } from "./canvas/hvac/move/turnRedesignController";
+import { packagedCheckReport } from "./canvas/hvac/packaged/packagedChecks";
 import { resolvePipeEditFrame } from "./canvas/hvac/pipeEditGeometry";
 import { buildPipeModelEdit, editablePipeNodes, isEditablePipe, pipeDesignSkeleton } from "./canvas/hvac/pipeEditModel";
 import { autoRoutedSystemUnitIds } from "./canvas/hvac/pipeEditRetention";
@@ -918,11 +919,21 @@ export function DrawingCanvas({
     () => (rodBuildingParts.length ? buildingCheckReport(hvacElements, resolveBuilding(rodBuildingParts, walls, rooms)) : null),
     [rodBuildingParts, hvacElements, walls, rooms],
   );
-  // One design-check list: refrigerant (VRF) rules, condensate drainage rules, duct (DU_*) checks and the building's.
+  // Packaged, rooftop and split units' checks (isolators, split pairing and lines, traps, outlets, clearances): with
+  // such units only.
+  const trapSealMarginMm = condensateSettings.trapSealMarginMm;
+  const packagedCheckReportNow = useMemo(
+    () => (hvacElements.some((element) => element.type === "packaged-ac" || element.type === "condensing-unit" || element.type === "air-handler")
+      ? packagedCheckReport(hvacElements, { trapSealMarginMm }) : null),
+    [hvacElements, trapSealMarginMm],
+  );
+  // One design-check list: refrigerant (VRF) rules, condensate drainage rules, duct (DU_*) checks, the building's and
+  // the packaged and split units'.
   const designCheckReport = useMemo(() => {
     const merged = mergeValidationReports(mergeValidationReports(vrfValidationReport, condensateValidationReport), ductValidationReport);
-    return buildingCheckReportNow ? mergeValidationReports(merged, buildingCheckReportNow) : merged;
-  }, [vrfValidationReport, condensateValidationReport, ductValidationReport, buildingCheckReportNow]);
+    const withBuilding = buildingCheckReportNow ? mergeValidationReports(merged, buildingCheckReportNow) : merged;
+    return packagedCheckReportNow ? mergeValidationReports(withBuilding, packagedCheckReportNow) : withBuilding;
+  }, [vrfValidationReport, condensateValidationReport, ductValidationReport, buildingCheckReportNow, packagedCheckReportNow]);
   // Dev-only scripted-verification handle; the literal NODE_ENV test lets
   // bundlers strip the block from production builds.
   useEffect(() => {

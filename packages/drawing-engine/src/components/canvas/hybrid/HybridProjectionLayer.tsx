@@ -103,6 +103,7 @@ import {
   getUniqueHvacModelUrls,
   preloadGlb,
 } from "../hvac/three3d/glbModelCache";
+import { buildPipeStandGroup } from "../hvac/three3d/pipeStandMeshes";
 import { createWallOpenings3D } from "../isometric/Opening3DRenderer";
 import { buildOpeningRenderOptions } from "../isometric/openingRenderOptions";
 import {
@@ -3910,6 +3911,11 @@ export function HybridProjectionLayer({
   useEffect(() => {
     rebuildBuildingCeilings(buildingParts);
   }, [interactionElement, rendererRevision, rebuildBuildingCeilings, buildingParts, buildingHvac, showRoof, showCeiling, walls, rooms, selectedPartKey]);
+  // The stands under the runs on roofs and the ground, and the portals where lines go down through a roof
+  // (stands/pipeStandLayout.ts): derived from the runs, rebuilt with them.
+  useEffect(() => {
+    rebuildBuildingGroup("hybrid-pipe-stands", () => buildPipeStandGroup(hvacElements));
+  }, [interactionElement, rendererRevision, rebuildBuildingGroup, hvacElements]);
   // A new look switches the built roofs and slabs in place.
   useEffect(() => {
     const sceneState = sceneStateRef.current;

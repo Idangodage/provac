@@ -38,15 +38,25 @@ export interface RefrigerantSupport {
   rodLengthMm: number;
 }
 
-/** The supports of one refrigerant line, hung from `soffitMm`. */
+/** A line's support spacing on a level stretch (mm, practice): by its copper size, closer on soft copper. The stands
+ * under a line on a roof (stands/pipeStandLayout.ts) are spaced the same. */
+export function refrigerantClipSpacingMm(element: HvacElement): number {
+  const spec = resolveRefrigerantPipeSpec(element.properties);
+  return isSoftCopper(element) ? SOFT_COPPER_SPACING_MM
+    : spec.pipeDiameterMm > SMALL_PIPE_MAX_MM + 0.01 ? LARGE_PIPE_SPACING_MM : SMALL_PIPE_SPACING_MM;
+}
+
+/**
+ * The supports of one refrigerant line, hung from `soffitMm`. A stretch at or above the structure it would hang from
+ * (a split system's lines over the roof) has none here: it stands on stands (stands/pipeStandLayout.ts).
+ */
 export function layoutRefrigerantSupports(element: HvacElement, soffitMm: number): RefrigerantSupport[] {
   if (element.type !== 'refrigerant-pipe') return [];
   const spec = resolveRefrigerantPipeSpec(element.properties);
   const nodes = normalizePipeRouteNodes3d(element.properties.routeNodes3d);
   if (nodes.length < 2) return [];
   const radius = spec.outerDiameterMm / 2;
-  const spacing = isSoftCopper(element) ? SOFT_COPPER_SPACING_MM
-    : spec.pipeDiameterMm > SMALL_PIPE_MAX_MM + 0.01 ? LARGE_PIPE_SPACING_MM : SMALL_PIPE_SPACING_MM;
+  const spacing = refrigerantClipSpacingMm(element);
   const supports: RefrigerantSupport[] = [];
   // Level stretches: runs of level, collinear segments (a fitted arc's chords end a stretch: they are a bend).
   let index = 1;
@@ -73,10 +83,9 @@ export function layoutRefrigerantSupports(element: HvacElement, soffitMm: number
       for (let k = 0; k < count; k += 1) {
         const at = count === 1 ? span / 2 : CLEAR_OF_BENDS_MM + (usable * k) / (count - 1);
         const point = { x: from.x + axis.x * at, y: from.y + axis.y * at, z: from.z };
-        supports.push({
-          elementId: element.id, lineKind: spec.lineKind, point, axis, insulatedDiameterMm: spec.outerDiameterMm,
-          rodLengthMm: Math.max(0, hangerTopAt(point, soffitMm) - (point.z + radius)),
-        });
+        const rodLengthMm = hangerTopAt(point, soffitMm) - (point.z + radius);
+        if (rodLengthMm <= 0) continue;
+        supports.push({ elementId: element.id, lineKind: spec.lineKind, point, axis, insulatedDiameterMm: spec.outerDiameterMm, rodLengthMm });
       }
     }
     index = end + 1;

@@ -26,6 +26,7 @@ import { splitLineSizes, type SplitCondensingUnitSpecification, type SplitPiping
 import type { HvacElement, Point2D } from '../../../../types';
 import { findObstacleAwareOrthogonalRoute, type OrthogonalRouteObstacle } from '../obstacleAwareOrthogonalRoute';
 import { packagedBaseTopMm } from '../packaged/packagedPlacement';
+import { clearanceObstacles, unitClearanceZones } from '../packaged/unitClearances';
 import { isPipeRouteLocked, ownedElementSignature } from '../pipeEditRetention';
 import { attachPipeRoute3dToElements } from '../pipeRoute3d';
 import { getActivePipeRoutingSettings } from '../pipeRoutingSettings';
@@ -202,6 +203,19 @@ function bandFor(spec: SplitCondensingUnitSpecification, linearM: number, elbows
     band = next;
   }
   return band ? { band, equivalentM: linearM + elbows * elbowEquivalentM(band.suction.odMm) } : null;
+}
+
+/**
+ * A circuit's run as the maker's table reads it, from its suction line's path (the planner's and the checks' one
+ * reading): its length, its equivalent length (its bends added) and the band they fall in (null: beyond the table).
+ */
+export function splitCircuitFigures(spec: SplitCondensingUnitSpecification, suctionPath: readonly V3[]): { linearM: number; equivalentM: number; band: SplitPipingBand | null } {
+  const linearM = pathLength(suctionPath) / 1000;
+  const elbows = elbowCount(suctionPath);
+  const sized = bandFor(spec, linearM, elbows);
+  const largest = spec.piping.bands[spec.piping.bands.length - 1]?.suction.odMm ?? 22.23;
+  const equivalentM = sized?.equivalentM ?? linearM + elbows * elbowEquivalentM(largest);
+  return { linearM: Math.round(linearM * 10) / 10, equivalentM: Math.round(equivalentM * 10) / 10, band: sized?.band ?? null };
 }
 
 /** The turns of a 3D polyline (elbows): each change of direction over 20°. */
@@ -434,24 +448,34 @@ function layLines(scene: readonly HvacElement[], cu: HvacElement, ahu: HvacEleme
     return offsets;
   };
 
-  let best: { route: Point2D[]; offsets: number[]; length: number } | null = null;
   const across = connectionLine ? leftOf(connectionLine) : leftOf(nA!);
-  for (const startDirection of [tCu, reverse(tCu)]) {
-    for (const endDirection of [across, reverse(across)]) {
-      const found = findObstacleAwareOrthogonalRoute({
-        start: eCu, end: eA, startDirection, endDirection, startStraightMm: maxOffset + valveSpread + MIN_LEG_MM,
-        endStraightMm: maxOffset + connectionSpread + MIN_LEG_MM, bendRadiusMm: bend, obstacles: free, clearanceMm: clearance,
-        bendPenaltyMm: 1500, maxCandidateChecks: 24,
-        ...(rings ? { acceptRoute: (points: readonly Point2D[]) => routeOnRoof(points, rings) } : {}),
-      });
-      if (!found || found.points.length < 2) continue;
-      const route = found.points.map((point) => ({ ...point }));
-      const offsets = laneOffsets(route);
-      if (!offsets) continue;
-      const length = planLength(route);
-      if (!best || length < best.length) best = { route, offsets, length };
+  const search = (avoid: readonly OrthogonalRouteObstacle[]) => {
+    let found: { route: Point2D[]; offsets: number[]; length: number } | null = null;
+    for (const startDirection of [tCu, reverse(tCu)]) {
+      for (const endDirection of [across, reverse(across)]) {
+        const corridor = findObstacleAwareOrthogonalRoute({
+          start: eCu, end: eA, startDirection, endDirection, startStraightMm: maxOffset + valveSpread + MIN_LEG_MM,
+          endStraightMm: maxOffset + connectionSpread + MIN_LEG_MM, bendRadiusMm: bend, obstacles: avoid, clearanceMm: clearance,
+          bendPenaltyMm: 1500, maxCandidateChecks: 24,
+          ...(rings ? { acceptRoute: (points: readonly Point2D[]) => routeOnRoof(points, rings) } : {}),
+        });
+        if (!corridor || corridor.points.length < 2) continue;
+        const route = corridor.points.map((point) => ({ ...point }));
+        const offsets = laneOffsets(route);
+        if (!offsets) continue;
+        const length = planLength(route);
+        if (!found || length < found.length) found = { route, offsets, length };
+      }
     }
-  }
+    return found;
+  };
+  // The other units' air paths and service spaces where the lines run (packaged/unitClearances.ts): kept clear where
+  // the lines can go round them; else crossed, and said.
+  const zones = clearanceObstacles(unitClearanceZones(scene).filter((zone) => zone.unit.id !== cu.id && zone.unit.id !== ahu.id
+    && Math.abs(zone.surfaceZ - surfaceZ) < 500)).filter((box) => !inBox(eCu, box, padding) && !inBox(eA, box, padding));
+  let best = search(zones.length ? [...free, ...zones] : free);
+  const crossesClearance = !best && zones.length > 0;
+  if (crossesClearance) best = search(free);
   if (!best) {
     return { elements: [], circuits: [], reason: `no way ${standsOnRoof ? 'over the roof' : 'over the ground'} from its condensing unit to its air handler clear of the units ${standsOnRoof ? 'on the roof' : 'round them'}: move one of them.` };
   }
@@ -478,11 +502,12 @@ function layLines(scene: readonly HvacElement[], cu: HvacElement, ahu: HvacEleme
     const liquidAt = drafts.findIndex((draft) => draft.circuit === circuit && draft.line === 'liquid');
     const suctionPath = paths[suctionAt]!;
     const linearMm = pathLength(suctionPath);
-    const linearM = Math.round(linearMm / 100) / 10;
-    const sized = bandFor(spec, linearMm / 1000, elbowCount(suctionPath));
-    if (!sized) {
+    const figures = splitCircuitFigures(spec, suctionPath);
+    const linearM = figures.linearM;
+    if (!figures.band) {
       return { elements: [], circuits: results, reason: `its lines would run ${linearM} m: beyond the maker's table (${spec.piping.maxLinearM} m, ${spec.piping.maxEquivalentM} m equivalent). Bring the condensing unit nearer its air handler.` };
     }
+    const sized = { band: figures.band, equivalentM: figures.equivalentM };
     const { valve: vS, connection: cS } = drafts[suctionAt]!;
     const { valve: vL, connection: cL } = drafts[liquidAt]!;
     const riseM = Math.round(((vS.point.z + vL.point.z) / 2 - (cS.point.z + cL.point.z) / 2) / 100) / 10;
@@ -511,6 +536,7 @@ function layLines(scene: readonly HvacElement[], cu: HvacElement, ahu: HvacEleme
       notes.push(`a liquid-line solenoid valve at the air handler (its liquid line is over ${spec.piping.solenoidOverM} m).`);
     }
     notes.push('a filter drier and a sight glass in its liquid line at the coil.');
+    if (crossesClearance) notes.push('its lines cross another unit\'s air path or service space on the roof: there was no way round it (the design checks show where).');
     const suction = sized.band.suction;
     results.push({ circuit, linearM, equivalentM: Math.round(sized.equivalentM * 10) / 10, suction: { odIn: suction.odIn, odMm: suction.odMm }, liquid: { odIn: liquid.odIn, odMm: liquid.odMm }, riseM, notes });
 

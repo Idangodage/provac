@@ -17,9 +17,12 @@ import type { HvacElement } from '../../../../types';
 import { buildCondensateBom, condensateBomAsProjectRows } from '../condensate/condensateBom';
 import { isCondensateElement } from '../condensate/condensateTypes';
 import { useBuildingLevels } from '../drawingBuilding';
+import { packagedSupportProjectRows } from '../packaged/packagedProjectBill';
 import { refrigerantCopperBomRows } from '../refrigerant/refrigerantCopperBom';
 import { layoutRefrigerantSupports, refrigerantSupportBomRows } from '../refrigerantSupports';
 import { refrigerantPenetrationBomRows, servicePenetrations, servicePenetrationScheduleRows } from '../servicePenetrations';
+import { splitLineAccessoryRows } from '../split/splitLineBom';
+import { layoutPipeStands, pipeStandBomRows } from '../stands/pipeStandLayout';
 import { pressureClassText, sizesText, type HvacQuantity } from '../units/hvacUnits';
 import { useHvacUnits } from '../units/useHvacUnits';
 
@@ -919,7 +922,8 @@ export function DuctSystemsSection() {
   const buildingLevels = useBuildingLevels();
   const rodsUnderside = useSmartDrawingStore((state) => state.buildingParts);
   const pipePenetrations = useMemo(() => servicePenetrations(hvacElements, building), [hvacElements, building]);
-  // The project's: ducts, the refrigerant's penetrations, supports and copper (refrigerantCopperBom.ts), the drains.
+  // The project's: ducts, the refrigerant's penetrations, supports and copper (refrigerantCopperBom.ts), the split
+  // lines' accessories, the drains, the stands and portals on roofs and the ground, the units' supports.
   const bom = useMemo(() => [...buildDuctBom(
     plans,
     plans.map((plan) => getDuctSupportPlan(plan, hvacElements, ductSettings)),
@@ -927,7 +931,10 @@ export function DuctSystemsSection() {
   ), ...refrigerantPenetrationBomRows(pipePenetrations),
     ...refrigerantSupportBomRows(hvacElements.flatMap((element) => layoutRefrigerantSupports(element, resolveSoffitZ(ductSettings)))),
     ...refrigerantCopperBomRows(hvacElements, { softCoilLengthMm: coilMm, hardStockLengthMm: lengthMm }),
-    ...condensateBomAsProjectRows(buildCondensateBom(hvacElements.filter(isCondensateElement), condensateSettings, building.walls))],
+    ...splitLineAccessoryRows(hvacElements),
+    ...condensateBomAsProjectRows(buildCondensateBom(hvacElements.filter(isCondensateElement), condensateSettings, building.walls)),
+    ...pipeStandBomRows(layoutPipeStands(hvacElements)),
+    ...packagedSupportProjectRows(hvacElements)],
   // (The rods' anchors change with the building's parts: buildingUnderside.ts.)
   [plans, hvacElements, ductSettings, pipePenetrations, rodsUnderside, coilMm, lengthMm, condensateSettings, building]);
   const schedule = useMemo(() => buildDuctFabricationSchedule(plans), [plans]);

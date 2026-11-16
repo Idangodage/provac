@@ -287,14 +287,14 @@ function isolatorStations(lengthMm: number, baseAlongMm: number): number[] {
 
 /** The most a rail between isolators spans (mm): it deflects no more than 1/360 of its span (master specifications). */
 const ISOLATOR_SPACING_MM = 1200;
-/** A quarter more than each isolator's share: the compressor end is heavier (planning). */
-const LOAD_MARGIN = 1.25;
+/** A quarter more than each isolator's share: the compressor end is heavier (planning). The checks read it too. */
+export const ISOLATOR_LOAD_MARGIN = 1.25;
 
 /** Each isolator's share of the unit's weight, and the rating chosen for it. */
 function loadIsolators(isolators: PackagedIsolator[], spec: IsolatorSpec, weight: PackagedSupport['weight']): PackagedIsolator[] {
   if (!weight || !isolators.length) return isolators;
   const loadKg = Math.round(weight.kg / isolators.length);
-  const wanted = loadKg * LOAD_MARGIN;
+  const wanted = loadKg * ISOLATOR_LOAD_MARGIN;
   const ratedKg = spec.ratingsKg.find((rating) => rating >= wanted - 1e-9) ?? (spec.ratingsKg.length ? spec.ratingsKg[spec.ratingsKg.length - 1]! : null);
   return isolators.map((isolator) => ({ ...isolator, loadKg, ratedKg }));
 }

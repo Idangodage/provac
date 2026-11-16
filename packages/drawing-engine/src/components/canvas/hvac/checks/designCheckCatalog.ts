@@ -185,6 +185,20 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   BUILDING_PITCH_LOW: { title: 'Roof pitched under its covering\'s minimum', service: 'building', scope: 'project' },
   BUILDING_CEILING_HIGH: { title: 'Ceiling at or above the slab or roof', service: 'building', scope: 'project' },
   'solid-clash': { title: 'Services clash', service: 'general' },
+
+  // Packaged, rooftop and split units (packaged/packagedChecks.ts).
+  PK_ISOLATOR_LOAD: E('Isolators over their rating'),
+  PK_ISOLATOR_WEIGHT: E('Isolators not chosen by load (no weight)'),
+  PK_CLEARANCE: E('Run through a unit\'s clearance'),
+  PK_TRAP_DEPTH: C('Trap shallower than the fan needs'),
+  PK_DRAIN_OUTLET: C('Drain to a proposed outlet'),
+  SPLIT_UNPAIRED: E('Split unit without its partner'),
+  SPLIT_NO_LINES: R('Split system without its refrigerant lines'),
+  SPLIT_LINE_ENDS: R('Split line without its units'),
+  SPLIT_LINE_LENGTH: R('Split lines beyond the maker\'s table'),
+  SPLIT_LINE_RISE: R('Condensing unit too high above its air handler'),
+  SPLIT_LINE_LIFT: R('Air handler too high above its condensing unit'),
+  SPLIT_LINE_SIZE: R('Split line not the maker\'s size'),
 };
 
 const ACRONYMS = new Set(['VRF', 'ESP', 'BOD', 'IL']);

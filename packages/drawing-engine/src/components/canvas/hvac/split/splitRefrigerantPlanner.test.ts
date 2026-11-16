@@ -7,8 +7,12 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_AC_EQUIPMENT_LIBRARY } from '../../../../data/ac-equipment-library';
 import type { HvacElement, Point2D } from '../../../../types';
 import { buildVrfDocumentFromHvacElements } from '../../../../vrf/domain/hvac-element-adapter';
+import { DEFAULT_CONDENSATE_SETTINGS } from '../condensate/condensateSettings';
 import { findNewNetworkPipeClashes } from '../networkPipeClearance';
+import { inUnitFrame, unitClearanceZones } from '../packaged/unitClearances';
 import { readPipeRouteNodes3d } from '../pipeRoute3d';
+import { DEFAULT_PIPE_ROUTING_SETTINGS } from '../pipeRoutingSettings';
+import { serviceRouteCommitIssues } from '../serviceRouteValidation';
 
 import { isSplitLine, planSplitLines, splitLineOf, SPLIT_ROOF_RUN_MM } from './splitRefrigerantPlanner';
 import { airHandlerModel, condensingUnitModel } from './splitUnitModel';
@@ -154,6 +158,47 @@ describe('a split system\'s lines from the roof', () => {
     expect(third.systems[0]).toMatchObject({ status: 'kept' });
     expect(third.removeElementIds).toEqual([]);
   });
+
+  it('round another unit\'s service space where it can: never through a condensing unit\'s control box working space', () => {
+    const { cu, ahu } = system('38aumz07', '40rum07', { cu: { x: 4000, y: 3000 }, ahu: { x: 12000, y: 8000 } });
+    const first = planSplitLines([cu, ahu], { roofOutlines: [ROOF_RING] });
+    // The pair's run along its long straight, and another condensing unit facing it with its control box (its front)
+    // 700 mm off: clear of its support, inside its 1067 mm working space.
+    const run = readPipeRouteNodes3d(first.elementsToAdd[0]!).filter((node) => Math.abs(node.z - (ROOF + SPLIT_ROOF_RUN_MM)) < 1);
+    const long = run.slice(1).map((node, index) => [run[index]!, node] as const).sort((p, q) => Math.hypot(q[1].x - q[0].x, q[1].y - q[0].y) - Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y))[0]!;
+    expect(Math.abs(long[1].y - long[0].y)).toBeLessThan(1);
+    const other = placed('cu-2', 'split-cu-38aumz07', { x: (long[0].x + long[1].x) / 2, y: long[0].y - 700 - 1504 / 2 },
+      { elevation: ROOF + 610, properties: { packagedStand: 'roof', packagedBaseTopMm: ROOF, packagedSupport: 'plinths-frame', splitSystemTag: 'SS-9' } });
+    const zones = unitClearanceZones([other]).filter((zone) => /control box/.test(zone.why));
+    expect(zones).toHaveLength(1);
+    // Any point along a line (each leg sampled every 50 mm) in that space.
+    const inside = (nodes: ReturnType<typeof readPipeRouteNodes3d>) => nodes.slice(1).some((b, index) => {
+      const a = nodes[index]!;
+      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 50));
+      return Array.from({ length: steps + 1 }, (_, step) => ({ x: a.x + ((b.x - a.x) * step) / steps, y: a.y + ((b.y - a.y) * step) / steps, z: a.z + ((b.z - a.z) * step) / steps }))
+        .some((point) => {
+          const q = inUnitFrame(zones[0]!, point);
+          return q.x > zones[0]!.min.x && q.x < zones[0]!.max.x && q.y > zones[0]!.min.y && q.y < zones[0]!.max.y && q.z < zones[0]!.max.z;
+        });
+    });
+    expect(first.elementsToAdd.some((element) => inside(readPipeRouteNodes3d(element)))).toBe(true);
+    const plan = planSplitLines([cu, ahu, other], { roofOutlines: [ROOF_RING] });
+    expect(plan.systems.find((system) => system.tag === 'SS-1')).toMatchObject({ status: 'routed' });
+    expect(plan.elementsToAdd.some((element) => inside(readPipeRouteNodes3d(element)))).toBe(false);
+    expect(plan.issues.join(' ')).not.toMatch(/no way round it/);
+  });
+
+  for (const [outdoor, indoor, hung] of [['38aumz07', '40rum07', false], ['38aumd12', '40rum12', false], ['38aumz07', '40rum07', true], ['38aumd12', '40rum12', true]] as const) {
+    it(`Auto route's own Apply check passes them (${outdoor}, ${hung ? 'hung' : 'upright'})`, () => {
+      // The check Apply runs (serviceRouteValidation.ts): clashes with every service and solid, the drains' and the
+      // refrigerant's rules; it refused the first lines laid (through both units).
+      const { cu, ahu } = system(outdoor, indoor, { cu: { x: 4000, y: 3000 }, ahu: { x: 12000, y: 8000 } },
+        hung ? { width: 1424, height: 1254, elevation: 2246, properties: { splitArrangement: 'horizontal' } } : {});
+      const plan = planSplitLines([cu, ahu], { roofOutlines: [ROOF_RING] });
+      expect(plan.elementsToAdd.length).toBeGreaterThan(0);
+      expect(serviceRouteCommitIssues([cu, ahu], { add: plan.elementsToAdd }, { condensate: DEFAULT_CONDENSATE_SETTINGS, routing: DEFAULT_PIPE_ROUTING_SETTINGS })).toEqual([]);
+    });
+  }
 
   it('the VRF checks leave the split lines out', () => {
     const { cu, ahu } = system('38aumz07', '40rum07', { cu: { x: 4000, y: 3000 }, ahu: { x: 12000, y: 8000 } });
