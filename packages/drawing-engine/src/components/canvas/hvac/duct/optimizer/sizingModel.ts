@@ -37,6 +37,14 @@ export type ShapeMode = DuctSystemShape;
 const MIN_TRUNK_VELOCITY_MS = 1.8;
 /** Largest rectangular section height tried (mm). */
 export const MAX_RECT_HEIGHT_MM = 600;
+/**
+ * Deepest rectangular section offered where no section up to MAX_RECT_HEIGHT_MM carries the flow within the trunk
+ * velocity (a large unit's main: 34,000 m³/h needs about 2.7 m × 0.7 m at 5 m/s), as deep as the void takes (mm,
+ * practice).
+ */
+export const MAX_DEEP_RECT_HEIGHT_MM = 1000;
+/** Where even those are too small: the slowest sections the void takes, up to this much faster than the slowest (practice). */
+const OVER_CAP_SPREAD = 1.15;
 
 export interface CostLoss {
   cost: number;
@@ -114,13 +122,44 @@ export class SizingModel {
       out.push(...(within.length ? within : smallest ? [smallest] : []));
     }
     if (allowRect) {
-      const rect = this.rectangles(Math.min(MAX_RECT_HEIGHT_MM, this.maxHeightMm), () => true);
-      const within = rect.filter(inWindow);
-      const smallest = rect.filter((leg) => velocityMs(leg, airflowM3h) <= cap * 1.001)
-        .sort((a, b) => a.widthMm * a.heightMm - b.widthMm * b.heightMm)[0];
-      out.push(...(within.length ? within : smallest ? [smallest] : []));
+      const pick = (rect: DuctLeg[]): DuctLeg[] => {
+        const within = rect.filter(inWindow);
+        const smallest = rect.filter((leg) => velocityMs(leg, airflowM3h) <= cap * 1.001)
+          .sort((a, b) => a.widthMm * a.heightMm - b.widthMm * b.heightMm)[0];
+        return within.length ? within : smallest ? [smallest] : [];
+      };
+      let found = pick(this.rectangles(Math.min(MAX_RECT_HEIGHT_MM, this.maxHeightMm), () => true));
+      // A flow no section up to 600 deep carries within the cap (a large unit's main): deeper ones, as the void takes.
+      if (!found.length && this.maxHeightMm > MAX_RECT_HEIGHT_MM) {
+        found = pick(this.rectangles(Math.min(MAX_DEEP_RECT_HEIGHT_MM, this.maxHeightMm), (leg) => leg.heightMm > MAX_RECT_HEIGHT_MM));
+      }
+      // Still none: the slowest the void takes, over the cap (the service says so: trunkOverCap), never no section.
+      if (!found.length) found = this.slowestSections(airflowM3h);
+      out.push(...found);
     }
     return out;
+  }
+
+  /** The rectangles the void takes (up to MAX_DEEP_RECT_HEIGHT_MM deep) that carry the flow slowest: the least over a cap none meets. */
+  private slowestSections(airflowM3h: number): DuctLeg[] {
+    const rect = this.rectangles(Math.min(MAX_DEEP_RECT_HEIGHT_MM, this.maxHeightMm), () => true);
+    if (!rect.length) return [];
+    const slowest = Math.min(...rect.map((leg) => velocityMs(leg, airflowM3h)));
+    return rect.filter((leg) => velocityMs(leg, airflowM3h) <= slowest * OVER_CAP_SPREAD + 1e-9);
+  }
+
+  /**
+   * Where no rectangular trunk the void takes carries the flow within the trunk velocity: the slowest one offered
+   * and its velocity, and the cap (m/s). Null where one does (or the system is round).
+   */
+  trunkOverCap(airflowM3h: number): { section: DuctLeg; velocityMs: number; capMs: number } | null {
+    if (this.shape === 'round' || airflowM3h <= 0) return null;
+    const cap = sizingLimits(this.settings, this.ctx.service, 'trunk').maxVelocityMs;
+    const rect = this.trunkOptions(airflowM3h, true, false);
+    if (!rect.length) return null;
+    const slowest = rect.reduce((best, leg) => (velocityMs(leg, airflowM3h) < velocityMs(best, airflowM3h) ? leg : best));
+    const velocity = velocityMs(slowest, airflowM3h);
+    return velocity > cap * 1.001 ? { section: slowest, velocityMs: velocity, capMs: cap } : null;
   }
 
   /**

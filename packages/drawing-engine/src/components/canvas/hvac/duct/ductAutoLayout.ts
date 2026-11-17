@@ -117,6 +117,7 @@ import { cutsFromErrors, cutsFromFailures } from './optimizer/routerCuts';
 import { buildRoutingGraph, ROUTE_CLEARANCE_MM } from './optimizer/routingGraph';
 import { legLabel, MAX_RECT_HEIGHT_MM, SizingModel, type ShapeMode } from './optimizer/sizingModel';
 import { emptyCuts, GROUPED_MAX_TERMINALS, groupTerminals, layerMemoWorthKeeping, newLayerMemo, routeTrees, type LayerMemo } from './optimizer/steinerArborescence';
+import { isZonedDesign, learnZonedDesigns, zonedDesigns } from './optimizer/zonedDesign';
 import { packagedConnectionVolumes, packagedDuctConnection, type PackagedConnectionResult } from './packagedDuctConnection';
 
 export type { AutoDuctIssue, AutoDuctIssueCode } from './ductAutoContext';
@@ -1200,6 +1201,28 @@ function layoutKindOf(label: string): AutoDuctLayoutKind {
   return found ? found[0] : 'tree';
 }
 
+/**
+ * A large service's zoned options when none is clean (more outlets than the tree router takes): those whose only
+ * errors are terminals reached by doubling back or fed from behind or past their inlet keep them as warnings. Its
+ * zones' own loops have tried every inlet side and route the router has; what is left is buildable (the fitter turns
+ * the plenum's spigot on site, or the runout comes round the box), and said so. A clash, or any other error, keeps
+ * the design from being proposed.
+ */
+export function withZonedTolerances(options: ServiceOption[]): ServiceOption[] {
+  if (!options.length || options.some((option) => option.errors === 0)) return options;
+  const tolerated = (issue: AutoDuctIssue) => issue.severity === 'error' && (issue.code === 'DU_AUTO_DOUBLE_BACK' || issue.code === 'DU_TERMINAL_APPROACH');
+  return options.map((option) => {
+    if (!isZonedDesign(option.design)) return option;
+    const count = option.issues.filter(tolerated).length;
+    if (!count || count < option.errors) return option;
+    return {
+      ...option, errors: option.errors - count, warnings: option.warnings + count,
+      issues: option.issues.map((issue) => (tolerated(issue)
+        ? { ...issue, severity: 'warning' as const, message: `${issue.message} (Kept: no zone of this large system reaches it otherwise.)` } : issue)),
+    };
+  });
+}
+
 /** The options worth combining: clean ones (else the least bad), non-dominated on first cost and pressure, best life-cycle first. */
 /**
  * A service's options when none is clean: those whose only errors are terminals reached by doubling back keep them
@@ -1675,6 +1698,8 @@ let generation = 0;
 const FEASIBILITY_ROUNDS = 10;
 /** Terminals per group when there are more than the exact search takes (a row, or a run of one). */
 const ROUTER_GROUP_SIZE = 4;
+/** Rounds of a zoned design's feasibility loop after its first (each re-routes only the zones something failed in). */
+const ZONED_ROUNDS = 4;
 
 /**
  * Routes, sizes and verifies a unit's ducts. The request's walls and rooms are
@@ -1979,6 +2004,15 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       construction: settings.defaultConstruction, ids,
     };
     contextInspector?.(ctx);
+    // A flow no trunk the void takes carries within the trunk velocity (a large unit): the main off the collar runs
+    // faster until its first take-offs, said once.
+    const overCap = new SizingModel(ctx, shape === 'optimal' ? 'rect' : shape, airflow).trunkOverCap(total);
+    if (overCap) {
+      serviceResult.issues.push({
+        code: 'DU_AUTO_TRUNK_VELOCITY', severity: 'warning', service,
+        message: `No duct the ${Math.round(ctx.maxHeightMm)} mm void takes carries ${Math.round(total)} m³/h within ${overCap.capMs} m/s: the main off the collar runs at up to ${overCap.velocityMs.toFixed(1)} m/s (${legLabel(overCap.section)}) until its first take-offs. A deeper void, or a noise criterion that allows faster mains, keeps it within.`,
+      });
+    }
     // Candidate trees: the v1 layouts (plenum, trunks), then sized exactly and verified.
     const candidates: Candidate[] = [];
     if (request.layout !== 'trunk') {
@@ -2157,6 +2191,44 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     if (routers.length && !firstTrees.length) exact = false;
     if (!routers.length) sizeTrees(seeds, allShapes);
     else if (shape === 'optimal') sizeTrees([...seeds, ...searchedTrees], ['optimal']);
+    // Past the tree router's limit, or where its search found nothing clean: zoned designs (mains with zones off
+    // them, each zone's tree the router's; zonedDesign.ts), sized and verified like any other.
+    let zonedReasons: string[] = [];
+    const large = terminals.length > GROUPED_MAX_TERMINALS;
+    if (request.layout !== 'plenum' && (large || !options.some((option) => option.errors === 0))) {
+      const before = { options: options.length, failures: failures.length };
+      const zoned = zonedDesigns(ctx, {
+        shapes: shape === 'optimal' ? ['rect'] : shape === 'rectangular' ? ['rectangular'] : [shape],
+        unitAirflowM3h: airflow, zoneSize: settings.autoExactTerminals, fanOutletMm: exitLengthMm(port),
+        shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total), espBudgetPa: result.maxEspPa ?? 150, deadline: started + settings.autoTimeBudgetMs,
+      });
+      routerMs += zoned.routerMs;
+      if (large) zonedReasons = zoned.reasons;
+      if (zoned.designs.length) {
+        // Their feasibility loop: each failure traced to its zone, that zone routed again round it (zonedDesign.ts),
+        // until one is clean (a large service's: but for what withZonedTolerances keeps as warnings).
+        let current = zoned.designs;
+        let round = sizeTrees(current, allShapes);
+        for (let pass = 1; pass <= ZONED_ROUNDS; pass += 1) {
+          const settled = round.options.some((option) => option.issues.every((issue) => issue.severity !== 'error'
+            || (large && (issue.code === 'DU_AUTO_DOUBLE_BACK' || issue.code === 'DU_TERMINAL_APPROACH'))));
+          if (settled || Date.now() > started + settings.autoTimeBudgetMs) break;
+          const next = learnZonedDesigns(current, round.failures, round.options);
+          if (!next.length) break;
+          feasibilityRounds += 1;
+          current = next;
+          round = sizeTrees(current, allShapes);
+        }
+        if (!large) {
+          // A small service's fallback: kept only where it is clean as built. Otherwise the service stands as its
+          // search left it (its options, and its reasons why nothing is clean, unchanged).
+          options = [...options.slice(0, before.options), ...options.slice(before.options).filter((option) => option.errors === 0)];
+          failures.length = before.failures;
+        }
+        if (large || options.length > before.options) exact = false;
+      }
+      tickService(service, SERVICE_SEEDS_SHARE + SERVICE_ROUTERS_SHARE, `${service} zones`);
+    }
     if (shape !== 'round' && shape !== 'rectangular' && candidates.length) {
       // The reference: the v1 layout as it sizes it (equal friction, a rectangular main with round branches). A
       // verified option like any other, so the optimiser's choice is never worse than it.
@@ -2181,7 +2253,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     const offered = new Set(shortlist(options, result.pricePerPa, 5));
     options = options.map((option) => (offered.has(option) ? angledOffsetOption(ctx, option, basis, airflows) : option));
     // Doubling back is kept only where no design does without it: then it is buildable, and said as a warning.
-    options = withUnavoidableDoublingBack(options);
+    options = withUnavoidableDoublingBack(large ? withZonedTolerances(options) : options);
     // Nothing clean: why, from what failed most often across the trees tried.
     if (options.length && Math.min(...options.map((option) => option.errors)) > 0) {
       // No tree at all: first, whether something in front of the collar is why.
@@ -2195,7 +2267,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       // why no crossover fits past it ("the void is 450 mm at the crossing; the two ducts need 620").
       const why = explainNoLayout(ctx, routers.map((router) => router.graph), failures);
       const crossingWhy = noCrossoverReason(ctx);
-      serviceResult.issues.push(...why.issues, {
+      serviceResult.issues.push(...why.issues, ...zonedReasons.map((reason): AutoDuctIssue => ({ code: 'DU_AUTO_ZONED', severity: 'info', service, message: `${reason}.` })), {
         code: 'DU_AUTO_NO_LAYOUT', severity: 'error', service,
         message: shape === 'round' && !why.reason
           ? 'No buildable round layout for these terminals: the square-to-round off the collar and the round-main taps need more straight than the room gives. Try Optimal or Rectangular.'

@@ -48,6 +48,27 @@ export interface VerifiedRuns {
  * it; where none does, the service keeps it as a warning (ductAutoLayout).
  */
 export function verifyRuns(ctx: ServiceCtx, runs: readonly HvacElement[], notes: readonly AutoDuctIssue[] = [], terminalUpdates: readonly HvacElement[] = []): VerifiedRuns {
+  const { scene, plans, issues, errors, warnings } = checkRuns(ctx, runs, notes, terminalUpdates);
+  const pressure = systemPressure(plans, new Map(ctx.terminals.map((terminal) => [terminal.element.id, terminal.airflowM3h])), ctx.settings, ctx.service,
+    terminalDropLookup(scene, ctx.settings));
+  let hangers = 0;
+  let straps = 0;
+  for (const plan of plans) {
+    for (const hanger of getDuctSupportPlan(plan, scene, ctx.settings).hangers) {
+      if (hanger.kind === 'strap') straps += 1;
+      else hangers += 1;
+    }
+  }
+  return { plans, issues, errors, warnings, pressure, hangers, straps, filterPanels: filterPanelsServed(plans, scene) };
+}
+
+/**
+ * What verifyRuns judges, without the pressures, supports and filters it then adds: the plans and their issues,
+ * clashes, doubling back and walls passed through (a zoned design's zones are checked this way, many times over).
+ */
+export function checkRuns(ctx: ServiceCtx, runs: readonly HvacElement[], notes: readonly AutoDuctIssue[] = [], terminalUpdates: readonly HvacElement[] = []): {
+  scene: HvacElement[]; plans: DuctFabricationPlan[]; issues: AutoDuctIssue[]; errors: number; warnings: number;
+} {
   // Terminals whose spigot the design turns are checked as they will be.
   const scene = [...withReplaced(ctx.baseScene, terminalUpdates), ...runs];
   const building = { walls: ctx.walls ?? [], rooms: ctx.rooms ?? [] };
@@ -117,17 +138,7 @@ export function verifyRuns(ctx: ServiceCtx, runs: readonly HvacElement[], notes:
       });
     }
   }
-  const pressure = systemPressure(plans, new Map(ctx.terminals.map((terminal) => [terminal.element.id, terminal.airflowM3h])), ctx.settings, ctx.service,
-    terminalDropLookup(scene, ctx.settings));
-  let hangers = 0;
-  let straps = 0;
-  for (const plan of plans) {
-    for (const hanger of getDuctSupportPlan(plan, scene, ctx.settings).hangers) {
-      if (hanger.kind === 'strap') straps += 1;
-      else hangers += 1;
-    }
-  }
-  return { plans, issues, errors, warnings, pressure, hangers, straps, filterPanels: filterPanelsServed(plans, scene) };
+  return { scene, plans, issues, errors, warnings };
 }
 
 export interface ServiceOption {
