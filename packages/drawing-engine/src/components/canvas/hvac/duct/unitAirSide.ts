@@ -19,7 +19,7 @@ import {
   systemTerminalAirflows,
   type DuctSystemSizingReport,
 } from './ductSystemSizing';
-import { DUCT_TERMINAL_NECKS_MM } from './ductTerminalCatalog';
+import { growableNecksMm } from './ductTerminalCatalog';
 import { readDuctTerminalSpec } from './ductTerminals';
 import { readDuctRunSpec, type DuctRunSpec, type DuctService, type DuctSystemSizing } from './ductTypes';
 import { withReplaced } from './optimizer/designTree';
@@ -210,13 +210,15 @@ export function necksToGrow(
   const { shares } = systemTerminalAirflows(unit, basis, effective);
   const neckCap = spec.service === 'return' ? settings.autoMaxNeckVelocityReturnMs : settings.autoMaxNeckVelocitySupplyMs;
   const cap = Math.min(neckCap, basis.maxVelocity.runout);
-  const largest = DUCT_TERMINAL_NECKS_MM[DUCT_TERMINAL_NECKS_MM.length - 1]!;
   return terminals.flatMap((terminal, index) => {
     const terminalSpec = readDuctTerminalSpec(terminal)!;
     const airflow = shares[index]?.airflowM3h ?? 0;
     const velocity = neckVelocityMs(terminalSpec, airflow);
     if (airflow <= 0 || velocity <= cap * 1.001) return [];
-    const fitting = neckForAirflow(airflow, cap);
+    // (Among the necks it may grow to: the usual ones, to Ø300, unless it is a large unit's.)
+    const necks = growableNecksMm(terminalSpec);
+    const largest = necks[necks.length - 1]!;
+    const fitting = neckForAirflow(airflow, cap, necks);
     const toMm = fitting ?? largest;
     if (toMm <= terminalSpec.neckDiameterMm) return [];
     return [{

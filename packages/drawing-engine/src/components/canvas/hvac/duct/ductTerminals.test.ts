@@ -7,11 +7,16 @@ import { buildHvacElementMesh } from '../three3d/buildHvacElementMesh';
 import { airTerminalMarkup } from './ductOverlayMarkup';
 import {
   findTerminalPort,
+  growableNecksMm,
+  isTwoTileTerminal,
+  keptFaceLengthMm,
   listTerminalPorts,
   readDuctTerminalSpec,
   terminalCeilingPlane,
   terminalEnvelope,
+  terminalNecksMm,
   terminalSpigotPort,
+  terminalSpigotSides,
   typicalTerminalSpec,
 } from './ductTerminals';
 
@@ -107,5 +112,39 @@ describe('air terminals (typical sizes, practice)', () => {
     expect(ray.intersectObject(group, true).length).toBeGreaterThan(0);
     const roof = group.getObjectByName('terminal-plenum-roof')!;
     expect(new THREE.Box3().setFromObject(roof).max.z).toBeCloseTo(element.elevation + spec.faceHeightMm + spec.plenumHeightMm, 6);
+  });
+
+  it('a two-tile return grille (1200 x 600) has an oblong box, its Ø500 spigot on a long side, read back as drawn', () => {
+    const spec = typicalTerminalSpec('return-egg-crate', 500, { lengthMm: 1200 });
+    expect(spec).toMatchObject({ faceWidthMm: 1195, faceDepthMm: 595, plenumWidthMm: 1130, plenumDepthMm: 530, plenumHeightMm: 600, spigotSide: 'back' });
+    expect(typicalTerminalSpec('return-egg-crate', 500, { lengthMm: 1200, mount: 'surface' })).toMatchObject({ faceWidthMm: 1200, faceDepthMm: 600 });
+    expect(isTwoTileTerminal(spec)).toBe(true);
+    expect(isTwoTileTerminal(typicalTerminalSpec('return-egg-crate', 300))).toBe(false);
+    // Its spigot on a long side only (a short side of the 530 box has no room for Ø500); a square box any side.
+    expect(terminalSpigotSides(spec)).toEqual(['back', 'front']);
+    expect(terminalSpigotSides(typicalTerminalSpec('square-4way', 400))).toEqual(['back', 'front', 'left', 'right']);
+    // Read back from the drawing as drawn (its length decides its box), the spigot half a long side out.
+    const element = terminal({}, spec);
+    expect(readDuctTerminalSpec(element)).toMatchObject({ faceWidthMm: 1195, plenumWidthMm: 1130, neckDiameterMm: 500 });
+    const port = terminalSpigotPort(element)!;
+    expect(port.lip.y).toBeCloseTo(element.position.y + element.depth / 2 - 530 / 2 - 60, 6);
+    expect(port.lip.x).toBeCloseTo(element.position.x + element.width / 2, 6);
+  });
+
+  it('necks each face takes: a one-tile face to Ø400, a two-tile one to Ø500, round and linear faces to Ø300', () => {
+    expect(terminalNecksMm(typicalTerminalSpec('square-4way', 250))).toEqual([150, 200, 250, 300, 350, 400]);
+    expect(terminalNecksMm(typicalTerminalSpec('return-egg-crate', 500, { lengthMm: 1200 }))).toEqual([150, 200, 250, 300, 350, 400, 450, 500]);
+    expect(terminalNecksMm(typicalTerminalSpec('round', 200))).toEqual([150, 200, 250, 300]);
+    expect(terminalNecksMm(typicalTerminalSpec('linear-slot', 150))).toEqual([150, 200, 250, 300]);
+    // Re-shaped (another neck or face), a two-tile face keeps its length among the faces made that long; a linear its own.
+    const twoTile = typicalTerminalSpec('return-egg-crate', 500, { lengthMm: 1200 });
+    expect(keptFaceLengthMm(twoTile, 'louvred')).toBe(1195);
+    expect(keptFaceLengthMm(twoTile, 'square-4way')).toBeUndefined();
+    expect(keptFaceLengthMm(typicalTerminalSpec('linear-slot', 150, { lengthMm: 1500 }), 'linear-slot')).toBe(1500);
+    expect(keptFaceLengthMm(typicalTerminalSpec('return-egg-crate', 300), 'louvred')).toBeUndefined();
+    // Grown without the designer choosing it: the usual necks (to Ø300), past its own where that is larger already.
+    expect(growableNecksMm(typicalTerminalSpec('square-4way', 250))).toEqual([150, 200, 250, 300]);
+    expect(growableNecksMm(typicalTerminalSpec('square-4way', 350))).toEqual([150, 200, 250, 300, 350]);
+    expect(growableNecksMm(twoTile)).toEqual([150, 200, 250, 300, 350, 400, 450, 500]);
   });
 });

@@ -2027,10 +2027,11 @@ function addAirTerminalMeshes(group: THREE.Group, element: HvacElement): void {
         group.add(createLocalBoxMesh(fw * 0.8, 1, 3, colors.slot, new THREE.Vector3(0, -fd * 0.4 + (fd * 0.8 * index) / 12, -2.5), { renderOrder: 20 }));
       }
     } else {
-      // Egg-crate grid.
-      for (let index = 1; index < 8; index += 1) {
-        group.add(createLocalBoxMesh(2, fd - 20, 6, colors.frame, new THREE.Vector3(-fw / 2 + (fw * index) / 8, 0, -3), { renderOrder: 19 }));
-        group.add(createLocalBoxMesh(fw - 20, 2, 6, colors.frame, new THREE.Vector3(0, -fd / 2 + (fd * index) / 8, -3), { renderOrder: 19 }));
+      // Egg-crate grid, its cells square (a two-tile face has twice as many along its length).
+      const along = Math.max(8, Math.round((8 * fw) / fd));
+      for (let index = 1; index < along; index += 1) {
+        group.add(createLocalBoxMesh(2, fd - 20, 6, colors.frame, new THREE.Vector3(-fw / 2 + (fw * index) / along, 0, -3), { renderOrder: 19 }));
+        if (index < 8) group.add(createLocalBoxMesh(fw - 20, 2, 6, colors.frame, new THREE.Vector3(0, -fd / 2 + (fd * index) / 8, -3), { renderOrder: 19 }));
       }
     }
   }

@@ -31,7 +31,7 @@ import type { DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm, ductRoundSizesMm } from './ductSizeCatalog';
 import { equivalentDiameterMm } from './ductSizing';
 import { teeLeastMm } from './ductTee';
-import { TERMINAL_TAG_PATTERN, terminalLabel, terminalTypeTag, typicalTerminalSpec, type DuctTerminalKind, type DuctTerminalSpigotEntry, type DuctTerminalSpigotSide } from './ductTerminalCatalog';
+import { keptFaceLengthMm, neckForFaceMm, TERMINAL_TAG_PATTERN, terminalLabel, terminalTypeTag, typicalTerminalSpec, type DuctTerminalKind, type DuctTerminalSpigotEntry, type DuctTerminalSpigotSide } from './ductTerminalCatalog';
 import { findTerminalPort, nextTerminalTag, readDuctTerminalSpec, SQUARE_BOX_TERMINAL_KINDS, terminalEnvelope, terminalSpigotPort } from './ductTerminals';
 import {
   DUCT_ATTENUATOR_LENGTHS_MM,
@@ -748,7 +748,8 @@ function editTerminal(scene: readonly HvacElement[], settings: DuctDesignSetting
   const spec = element ? readDuctTerminalSpec(element) : null;
   if (!element || !spec) return refuse('The terminal is no longer in the drawing.');
   const kind = edit.face ?? spec.kind;
-  const neck = edit.neckMm ?? spec.neckDiameterMm;
+  // (Another face: its neck within what that face takes.)
+  const neck = edit.neckMm ?? (kind === spec.kind ? spec.neckDiameterMm : neckForFaceMm(kind, spec.neckDiameterMm, keptFaceLengthMm(spec, kind)));
   const airflow = edit.airflowM3h !== undefined ? (edit.airflowM3h !== null && edit.airflowM3h > 0 ? Math.round(edit.airflowM3h) : null) : spec.designAirflowM3h ?? null;
   const entry = edit.spigotEntry ?? spec.spigotEntry ?? 'side';
   const entryChanged = entry !== (spec.spigotEntry ?? 'side');
@@ -764,7 +765,7 @@ function editTerminal(scene: readonly HvacElement[], settings: DuctDesignSetting
   const shaped = typicalTerminalSpec(kind, neck, {
     service: spec.service, mount: spec.mount, filter: spec.service === 'return' ? spec.filter ?? null : null,
     ...(spec.slots !== undefined ? { slots: spec.slots } : {}),
-    ...(spec.kind === 'linear-slot' && kind === 'linear-slot' ? { lengthMm: spec.faceWidthMm } : {}),
+    ...(keptFaceLengthMm(spec, kind) !== undefined ? { lengthMm: keptFaceLengthMm(spec, kind) } : {}),
   });
   const oldTag = terminalTypeTag(spec);
   const centre = { x: element.position.x + element.width / 2, y: element.position.y + element.depth / 2 };

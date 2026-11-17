@@ -51,10 +51,9 @@ import { neckVelocityMs } from './ductSizing';
 import { DUCT_SOURCES, isPracticeSource } from './ductSources';
 import { getDuctSupportPlan, resolveSoffitZ } from './ductSupports';
 import { ductSystemRootOfRun } from './ductSystemSizing';
-import { TERMINAL_FACES_BY_SERVICE } from './ductTerminalCatalog';
+import { keptFaceLengthMm, TERMINAL_FACES_BY_SERVICE, terminalNecksMm, terminalSpigotSides } from './ductTerminalCatalog';
 import {
   DUCT_TERMINAL_FILTER_CLASSES,
-  DUCT_TERMINAL_NECKS_MM,
   isDuctTerminalElement,
   readDuctTerminalSpec,
   TERMINAL_FACE_LABELS,
@@ -315,7 +314,7 @@ export function DuctTerminalInspector({ element }: { element: HvacElement }) {
   const reshape = (neckDiameterMm: number) => ({
     ...typicalTerminalSpec(spec.kind, neckDiameterMm, {
       service: spec.service, mount: spec.mount, filter: spec.filter ?? null, ...(spec.slots !== undefined ? { slots: spec.slots } : {}),
-      ...(spec.kind === 'linear-slot' ? { lengthMm: spec.faceWidthMm } : {}),
+      ...(keptFaceLengthMm(spec, spec.kind) !== undefined ? { lengthMm: keptFaceLengthMm(spec, spec.kind) } : {}),
     }),
     spigotSide: spec.spigotSide,
     ...(spec.spigotEntry === 'top' ? { spigotEntry: 'top' as const } : {}),
@@ -386,7 +385,7 @@ export function DuctTerminalInspector({ element }: { element: HvacElement }) {
       <Row label="Spigot Ø">
         <select value={spec.neckDiameterMm} aria-label="Terminal spigot diameter" className={select}
           onChange={(event) => commitDuctTerminalEdit(element, { spec: reshape(Number(event.target.value)) }, 'Terminal spigot size')}>
-          {[...new Set([...DUCT_TERMINAL_NECKS_MM, spec.neckDiameterMm])].sort((a, b) => a - b).map((neck) => (
+          {[...new Set([...terminalNecksMm(spec), spec.neckDiameterMm])].sort((a, b) => a - b).map((neck) => (
             <option key={neck} value={neck}>{units.section({ widthMm: neck, heightMm: neck, diameterMm: neck })}{units.system === 'ip' ? ' in' : ''}</option>
           ))}
         </select>
@@ -407,7 +406,7 @@ export function DuctTerminalInspector({ element }: { element: HvacElement }) {
             <select value={spec.spigotSide} aria-label="Terminal spigot side" className={select}
               onChange={(event) => commitDuctTerminalEdit({ ...element, properties: { ...element.properties, spigotSideSetBy: 'user' } },
                 { spec: { ...spec, spigotSide: event.target.value as DuctTerminalSpigotSide } }, 'Terminal spigot side')}>
-              {(['back', 'front', 'left', 'right'] as const).map((side) => <option key={side} value={side}>{side}</option>)}
+              {terminalSpigotSides(spec).map((side) => <option key={side} value={side}>{side}</option>)}
             </select>
           ) : null}
         </div>

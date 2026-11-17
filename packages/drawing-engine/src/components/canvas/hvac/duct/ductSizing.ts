@@ -246,9 +246,12 @@ export function neckVelocityMs(spec: Pick<DuctTerminalSpec, 'neckDiameterMm'>, a
   return velocityMs({ widthMm: spec.neckDiameterMm, heightMm: spec.neckDiameterMm, diameterMm: spec.neckDiameterMm }, airflowM3h);
 }
 
-/** The smallest catalog neck that keeps the velocity within the cap, or null when even the largest does not. */
-export function neckForAirflow(airflowM3h: number, maxVelocityMs: number): number | null {
-  for (const neck of DUCT_TERMINAL_NECKS_MM) {
+/**
+ * The smallest catalog neck that keeps the velocity within the cap, or null when even the largest does not: among
+ * `necks` (a terminal's face's own, terminalNecksMm), else every catalogue neck.
+ */
+export function neckForAirflow(airflowM3h: number, maxVelocityMs: number, necks: readonly number[] = DUCT_TERMINAL_NECKS_MM): number | null {
+  for (const neck of necks) {
     if (neckVelocityMs({ neckDiameterMm: neck }, airflowM3h) <= maxVelocityMs * 1.001) return neck;
   }
   return null;

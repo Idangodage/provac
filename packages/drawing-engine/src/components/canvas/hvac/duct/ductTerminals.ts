@@ -19,6 +19,7 @@ import type { DuctRuleProvenance } from './ductSources';
 import {
   DUCT_TERMINAL_FILTER_CLASSES,
   DUCT_TERMINAL_KINDS,
+  LONG_TILE_TERMINAL_KINDS,
   TERMINAL_TAG_PATTERN,
   terminalTypeTag,
   typicalTerminalSpec,
@@ -71,7 +72,8 @@ export function readDuctTerminalSpec(element: Pick<HvacElement, 'type' | 'proper
     service,
     mount: raw?.mount === 'surface' ? 'surface' : 'lay-in',
     ...(finite(raw?.slots) ? { slots: raw!.slots } : {}),
-    ...(finite(raw?.faceWidthMm) && kind === 'linear-slot' ? { lengthMm: raw!.faceWidthMm } : {}),
+    // (A linear slot's length, or a grille's two tiles: the face's length decides its box.)
+    ...(finite(raw?.faceWidthMm) && (kind === 'linear-slot' || LONG_TILE_TERMINAL_KINDS.has(kind)) ? { lengthMm: raw!.faceWidthMm } : {}),
   });
   const read = (key: keyof DuctTerminalSpec, min: number) => (finite(raw?.[key]) ? Math.max(min, raw![key] as number) : base[key] as number);
   return {

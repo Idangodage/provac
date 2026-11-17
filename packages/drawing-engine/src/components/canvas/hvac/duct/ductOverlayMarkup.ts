@@ -401,10 +401,15 @@ export function airTerminalMarkup(
         }
       }
     } else {
-      for (let index = 1; index < 5; index += 1) {
-        const x = -hw + (2 * hw * index) / 5;
-        const y = -hd + (2 * hd * index) / 5;
-        parts.push(line(at(x, -hd), at(x, hd), 0.6), line(at(-hw, y), at(hw, y), 0.6));
+      // The egg-crate grid, its cells square (a two-tile face has twice as many along its length).
+      const along = Math.max(5, Math.round((5 * hw) / hd));
+      for (let index = 1; index < along; index += 1) {
+        const x = -hw + (2 * hw * index) / along;
+        parts.push(line(at(x, -hd), at(x, hd), 0.6));
+        if (index < 5) {
+          const y = -hd + (2 * hd * index) / 5;
+          parts.push(line(at(-hw, y), at(hw, y), 0.6));
+        }
       }
     }
   }
@@ -446,7 +451,9 @@ export function airTerminalTag(
 ): { point: Point2D; text: string } {
   const length = (mm: number) => (system === 'ip' ? `${inchesText(mm)} in` : `${Math.round(mm)}`);
   const size = spec.kind === 'round' ? `Ø${length(spec.faceWidthMm)}`
-    : spec.kind === 'linear-slot' ? `${length(spec.faceWidthMm)}×${spec.slots ?? 2} slots` : length(spec.faceWidthMm);
+    : spec.kind === 'linear-slot' ? `${length(spec.faceWidthMm)}×${spec.slots ?? 2} slots`
+      // (A two-tile face: both its sides, "1195×595".)
+      : Math.abs(spec.faceWidthMm - spec.faceDepthMm) > 1 ? `${length(spec.faceWidthMm)}×${length(spec.faceDepthMm)}` : length(spec.faceWidthMm);
   const reach = Math.max(spec.faceWidthMm, spec.faceDepthMm) / 2;
   const filter = spec.filter ? ` · ${spec.filter}` : '';
   return {

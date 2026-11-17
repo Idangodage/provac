@@ -10,6 +10,8 @@ import { findReattachTarget, REATTACH_REACH_MM } from './ductBranchTargets';
 import { applyDuctRunEdit, type DuctEditResult } from './ductEdits';
 import { ductRunElementWithSpec, followDuctsForUnitMove, moveDuctRuns, reanchorBranchesKeepingEnds, toElementUpdate } from './ductFollow';
 import {
+  keptFaceLengthMm,
+  neckForFaceMm,
   nextTerminalTag,
   readDuctTerminalSpec,
   TERMINAL_TAG_PATTERN,
@@ -108,10 +110,12 @@ export function commitDuctTerminalRetype(element: HvacElement, change: { service
     state.setProcessingStatus('A duct is connected to this terminal: delete or re-route its runout before changing supply ⇄ return.', false);
     return false;
   }
-  const next = typicalTerminalSpec(kind, spec.neckDiameterMm, {
+  // (Its neck within what the new face takes: a two-tile grille's Ø500 is Ø400 on a one-tile face.)
+  const length = keptFaceLengthMm(spec, kind);
+  const next = typicalTerminalSpec(kind, neckForFaceMm(kind, spec.neckDiameterMm, length), {
     service, mount: spec.mount, filter: service === 'return' ? spec.filter ?? null : null,
     ...(spec.slots !== undefined ? { slots: spec.slots } : {}),
-    ...(spec.kind === 'linear-slot' && kind === 'linear-slot' ? { lengthMm: spec.faceWidthMm } : {}),
+    ...(length !== undefined ? { lengthMm: length } : {}),
   });
   const reshaped: DuctTerminalSpec = {
     ...next, spigotSide: spec.spigotSide, ...(spec.spigotEntry === 'top' ? { spigotEntry: 'top' as const } : {}), designAirflowM3h: spec.designAirflowM3h ?? null,

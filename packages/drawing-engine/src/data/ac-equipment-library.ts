@@ -708,14 +708,20 @@ export const DEFAULT_AC_EQUIPMENT_LIBRARY: AcEquipmentDefinition[] = [
   // --- Supply air terminals (typical sizes, practice-flagged; see duct/ductTerminalCatalog.ts) ---
   airTerminal("terminal-square-595-200", "Square Ceiling Diffuser 595 — Ø200", "square-4way", 200),
   airTerminal("terminal-square-595-250", "Square Ceiling Diffuser 595 — Ø250", "square-4way", 250),
-  // The largest catalogue neck: about 760 m³/h at 3 m/s, so a large unit needs fewer terminals.
   airTerminal("terminal-square-595-300", "Square Ceiling Diffuser 595 — Ø300", "square-4way", 300),
+  // The makers' 24 × 24 range goes to 16 in.: Ø400 passes about 1,360 m³/h at 3 m/s, so a large unit needs fewer.
+  airTerminal("terminal-square-595-350", "Square Ceiling Diffuser 595 — Ø350", "square-4way", 350),
+  airTerminal("terminal-square-595-400", "Square Ceiling Diffuser 595 — Ø400", "square-4way", 400),
   airTerminal("terminal-round-200", "Round Ceiling Diffuser — Ø200", "round", 200),
   airTerminal("terminal-linear-2slot-1200-150", "Linear Slot Diffuser 2-slot 1200 — Ø150", "linear-slot", 150, { slots: 2, lengthMm: 1200 }),
 
   // --- Return air terminals (each ducted back to its unit's return collar) ---
   airTerminal("terminal-return-eggcrate-595-250", "Egg-crate Return Grille 595 — Ø250", "return-egg-crate", 250),
   airTerminal("terminal-return-eggcrate-595-300", "Egg-crate Return Grille 595 — Ø300", "return-egg-crate", 300),
+  airTerminal("terminal-return-eggcrate-595-350", "Egg-crate Return Grille 595 — Ø350", "return-egg-crate", 350),
+  airTerminal("terminal-return-eggcrate-595-400", "Egg-crate Return Grille 595 — Ø400", "return-egg-crate", 400),
+  // Two tiles long, its Ø500 spigot on the box's long side: about 2,470 m³/h at 3.5 m/s (a large unit's few returns).
+  airTerminal("terminal-return-eggcrate-1195-500", "Egg-crate Return Grille 1200 × 600 — Ø500", "return-egg-crate", 500, { lengthMm: 1200 }),
   airTerminal("terminal-return-louvred-595-250", "Louvred Return Grille 595 — Ø250", "louvred", 250, { service: "return" }),
   airTerminal("terminal-return-perforated-595-250", "Perforated Return Diffuser 595 — Ø250", "perforated", 250, { service: "return" }),
   airTerminal("terminal-return-square-595-250", "Square Return Diffuser 595 — Ø250", "square-4way", 250, { service: "return" }),

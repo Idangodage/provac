@@ -48,7 +48,67 @@ export interface DuctTerminalSpec {
   filter?: DuctTerminalFilterClass | null;
 }
 
-export const DUCT_TERMINAL_NECKS_MM = [150, 200, 250, 300] as const;
+export const DUCT_TERMINAL_NECKS_MM = [150, 200, 250, 300, 350, 400, 450, 500] as const;
+
+/**
+ * Faces made two ceiling tiles long (1200 × 600) as well as one: the grille faces and the perforated return. A large
+ * unit's return takes fewer of them (a Ø500 spigot on the box's long side).
+ */
+export const LONG_TILE_TERMINAL_KINDS: ReadonlySet<DuctTerminalKind> = new Set(['return-egg-crate', 'perforated', 'louvred']);
+/** A face this long or longer is two tiles (mm). */
+const TWO_TILE_FACE_MM = 1150;
+
+/** Whether a terminal's face is two ceiling tiles long (its plenum box oblong, its spigot on a long side). */
+export function isTwoTileTerminal(spec: Pick<DuctTerminalSpec, 'kind' | 'faceWidthMm'>): boolean {
+  return LONG_TILE_TERMINAL_KINDS.has(spec.kind) && spec.faceWidthMm >= TWO_TILE_FACE_MM;
+}
+
+/**
+ * The necks a terminal's face takes (mm, practice): a one-tile square or grille face up to Ø400 on its 530 box (the
+ * makers' 24 × 24 range goes to 16 in.), a two-tile face up to Ø500 on its box's long side; round and linear faces up
+ * to Ø300.
+ */
+export function terminalNecksMm(spec: Pick<DuctTerminalSpec, 'kind' | 'faceWidthMm'>): number[] {
+  const largest = isTwoTileTerminal(spec) ? 500 : spec.kind === 'round' || spec.kind === 'linear-slot' ? 300 : 400;
+  return DUCT_TERMINAL_NECKS_MM.filter((neck) => neck <= largest);
+}
+
+/** The largest of the usual necks: a larger one's take-off needs a deeper main than most units have (a large unit's). */
+export const USUAL_LARGEST_NECK_MM = 300;
+
+/**
+ * The necks a terminal's neck may grow to without the designer choosing it (a velocity warning's advice, the unit
+ * panel's sizing): the usual ones, to Ø300; past its own neck where that is already larger, and a two-tile face's,
+ * the face's own (a large unit's terminals, its mains deep enough to take them off).
+ */
+export function growableNecksMm(spec: Pick<DuctTerminalSpec, 'kind' | 'faceWidthMm' | 'neckDiameterMm'>): number[] {
+  const necks = terminalNecksMm(spec);
+  return isTwoTileTerminal(spec) ? necks : necks.filter((neck) => neck <= Math.max(USUAL_LARGEST_NECK_MM, spec.neckDiameterMm));
+}
+
+/** A neck within what a face of `kind` (and length) takes: `neckMm`, or the largest it takes where that is more. */
+export function neckForFaceMm(kind: DuctTerminalKind, neckMm: number, lengthMm?: number): number {
+  const necks = terminalNecksMm({ kind, faceWidthMm: lengthMm ?? 0 });
+  return Math.min(neckMm, necks[necks.length - 1]!);
+}
+
+/** The sides of its plenum box a terminal's spigot may be on: any of a square box's; an oblong box's long sides only. */
+export function terminalSpigotSides(spec: Pick<DuctTerminalSpec, 'plenumWidthMm' | 'plenumDepthMm'>): DuctTerminalSpigotSide[] {
+  const sides: DuctTerminalSpigotSide[] = ['back', 'front', 'left', 'right'];
+  if (Math.abs(spec.plenumWidthMm - spec.plenumDepthMm) < 1) return sides;
+  // (Back and front face ±y: they run along the box's width.)
+  return sides.filter((side) => (spec.plenumWidthMm > spec.plenumDepthMm) === (side === 'back' || side === 'front'));
+}
+
+/**
+ * The face length a terminal keeps when it is re-shaped to `kind` (another neck or face): a linear slot's length to
+ * a linear slot, a two-tile face's to a face also made two tiles long; otherwise none (the kind's usual face).
+ */
+export function keptFaceLengthMm(spec: Pick<DuctTerminalSpec, 'kind' | 'faceWidthMm'>, kind: DuctTerminalKind): number | undefined {
+  if (spec.kind === 'linear-slot' && kind === 'linear-slot') return spec.faceWidthMm;
+  if (isTwoTileTerminal(spec) && LONG_TILE_TERMINAL_KINDS.has(kind)) return spec.faceWidthMm;
+  return undefined;
+}
 
 /** Spigot projection from the plenum box: a collar ≥ 51 mm (SMACNA S3.30) plus the bead. Practice. */
 export const TERMINAL_SPIGOT_LENGTH_MM = 60;
@@ -148,8 +208,10 @@ export interface TypicalTerminalOptions {
 
 /**
  * The typical terminal of a kind and neck (practice table): a 595 lay-in face
- * (600 surface) on a 530 plenum box, the box one neck + 100 mm tall; a round
- * face about twice the neck; a linear diffuser's plenum one neck + 100 wide.
+ * (600 surface) on a 530 plenum box, the box one neck + 100 mm tall; a grille
+ * or perforated face given a length of two tiles (`lengthMm` 1200) 1195 × 595
+ * on a 1130 × 530 box; a round face about twice the neck; a linear diffuser's
+ * plenum one neck + 100 wide.
  */
 export function typicalTerminalSpec(kind: DuctTerminalKind, neckDiameterMm: number, options: TypicalTerminalOptions = {}): DuctTerminalSpec {
   const neck = Math.max(100, neckDiameterMm);
@@ -172,7 +234,9 @@ export function typicalTerminalSpec(kind: DuctTerminalKind, neckDiameterMm: numb
     case 'perforated':
     case 'louvred': {
       const face = mount === 'surface' ? 600 : 595;
-      return { ...common, kind, faceWidthMm: face, faceDepthMm: face, faceHeightMm: kind === 'louvred' ? 35 : 30, plenumWidthMm: 530, plenumDepthMm: 530 };
+      // Two tiles long: the face and its box twice a tile's length less the frame between (its spigot on a long side).
+      const length = (options.lengthMm ?? 0) >= TWO_TILE_FACE_MM ? 2 * face + (mount === 'surface' ? 0 : 5) : face;
+      return { ...common, kind, faceWidthMm: length, faceDepthMm: face, faceHeightMm: kind === 'louvred' ? 35 : 30, plenumWidthMm: length - 65, plenumDepthMm: 530 };
     }
     default: {
       const face = mount === 'surface' ? 600 : 595;

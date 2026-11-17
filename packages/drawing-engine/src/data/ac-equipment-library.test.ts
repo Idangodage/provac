@@ -21,7 +21,7 @@ const REMOVED_PLACEHOLDER_IDS = [
 ];
 
 describe("AC equipment library — real MACO VRF models, and units drawn to a maker's dimension drawing", () => {
-  it("contains exactly the 7 GLB units, 2 units drawn to MHI drawings, 2 retained branch kits, 5 condensate terminations, 5 supply and 7 return air terminals, 12 packaged and rooftop units, 6 split systems' air handlers and condensing units", () => {
+  it("contains exactly the 7 GLB units, 2 units drawn to MHI drawings, 2 retained branch kits, 5 condensate terminations, 7 supply and 10 return air terminals, 12 packaged and rooftop units, 6 split systems' air handlers and condensing units", () => {
     const ids = DEFAULT_AC_EQUIPMENT_LIBRARY.map((d) => d.id).sort();
     expect(ids).toEqual([
       "ac-branch-kit-dis-22-1g",
@@ -56,8 +56,11 @@ describe("AC equipment library — real MACO VRF models, and units drawn to a ma
       "split-cu-38aumz07",
       "split-cu-38aumz08",
       "terminal-linear-2slot-1200-150",
+      "terminal-return-eggcrate-1195-500",
       "terminal-return-eggcrate-595-250",
       "terminal-return-eggcrate-595-300",
+      "terminal-return-eggcrate-595-350",
+      "terminal-return-eggcrate-595-400",
       "terminal-return-filter-595-250",
       "terminal-return-linear-2slot-1200-200",
       "terminal-return-louvred-595-250",
@@ -67,6 +70,8 @@ describe("AC equipment library — real MACO VRF models, and units drawn to a ma
       "terminal-square-595-200",
       "terminal-square-595-250",
       "terminal-square-595-300",
+      "terminal-square-595-350",
+      "terminal-square-595-400",
       "vrf-fdc140kxzes1-w",
       "vrf-fdc280kxze1",
       "vrf-fdc280kxzpe1",
@@ -136,9 +141,12 @@ describe("AC equipment library — real MACO VRF models, and units drawn to a ma
 
   it("air terminals: supply diffusers and return terminals in their own sections, each with its terminal spec", () => {
     const g = groupAcEquipmentByCategory(DEFAULT_AC_EQUIPMENT_LIBRARY);
-    expect(g["air-terminals"].map((d) => d.type)).toEqual(Array(5).fill("diffuser"));
-    expect(g["return-air-terminals"].map((d) => d.type)).toEqual(Array(7).fill("return-grille"));
-    expect(g["return-air-terminals"].map((d) => d.subtype)).toEqual(["return-egg-crate", "return-egg-crate", "louvred", "perforated", "square-4way", "linear-slot", "return-egg-crate"]);
+    expect(g["air-terminals"].map((d) => d.type)).toEqual(Array(7).fill("diffuser"));
+    expect(g["return-air-terminals"].map((d) => d.type)).toEqual(Array(10).fill("return-grille"));
+    expect(g["return-air-terminals"].map((d) => d.subtype)).toEqual([
+      "return-egg-crate", "return-egg-crate", "return-egg-crate", "return-egg-crate", "return-egg-crate",
+      "louvred", "perforated", "square-4way", "linear-slot", "return-egg-crate",
+    ]);
     for (const d of [...g["air-terminals"], ...g["return-air-terminals"]]) {
       const spec = d.defaultProperties?.terminal as { faceWidthMm: number; faceHeightMm: number; plenumHeightMm: number; service: string };
       expect(d.widthMm).toBe(spec.faceWidthMm);
@@ -150,6 +158,14 @@ describe("AC equipment library — real MACO VRF models, and units drawn to a ma
     expect((filterGrille.defaultProperties?.terminal as { filter?: string }).filter).toBe("G4");
     expect(filterGrille.modelLabel).toBe("Egg-crate return grille with G4 filter Ø250");
     expect(g["return-air-terminals"].find((d) => d.subtype === "square-4way")!.modelLabel).toBe("Square return diffuser Ø250");
+    // A large unit's few returns: two tiles long (1195 x 595 lay-in), its Ø500 spigot on the box's long side.
+    const twoTile = g["return-air-terminals"].find((d) => d.id === "terminal-return-eggcrate-1195-500")!;
+    expect(twoTile.defaultProperties?.terminal).toMatchObject({
+      kind: "return-egg-crate", faceWidthMm: 1195, faceDepthMm: 595, plenumWidthMm: 1130, plenumDepthMm: 530, plenumHeightMm: 600, neckDiameterMm: 500, spigotSide: "back",
+    });
+    expect([twoTile.widthMm, twoTile.depthMm]).toEqual([1195, 595]);
+    // The largest square diffuser: Ø400 on the 595 face.
+    expect(g["air-terminals"].find((d) => d.id === "terminal-square-595-400")!.defaultProperties?.terminal).toMatchObject({ faceWidthMm: 595, plenumWidthMm: 530, neckDiameterMm: 400 });
   });
 
   it("palette groups: 6 indoor, 3 outdoor, 2 accessories, 0 controls, 5 drainage (with the roof drain and the yard gully)", () => {

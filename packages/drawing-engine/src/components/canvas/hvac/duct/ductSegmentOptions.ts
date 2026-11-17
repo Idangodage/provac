@@ -36,7 +36,7 @@ import type { DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm, ductRoundSizesMm, onStep } from './ductSizeCatalog';
 import { equivalentDiameterMm, sizeRectangular, sizeRound, velocityMs } from './ductSizing';
 import { resolveSoffitZ } from './ductSupports';
-import { DUCT_TERMINAL_NECKS_MM, TERMINAL_FACE_LABELS, TERMINAL_FACES_BY_SERVICE, terminalLabel } from './ductTerminalCatalog';
+import { TERMINAL_FACE_LABELS, TERMINAL_FACES_BY_SERVICE, terminalLabel, terminalNecksMm } from './ductTerminalCatalog';
 import { readDuctTerminalSpec } from './ductTerminals';
 import { DUCT_ATTENUATOR_LENGTHS_MM, isRoundLeg, readDuctRunSpec, roundLeg, splitAngleOf, withTapStyle, type DuctLeg, type DuctRunSpec, type DuctTapStart, type DuctTapStyle } from './ductTypes';
 
@@ -620,9 +620,10 @@ function runoutOptions(scene: readonly HvacElement[], runId: string, context: Du
     });
   }
   if (terminal && terminalSpec && (kind === 'flex' || (!end.flex && context.segment.legIndex === spec.legs.length - 1))) {
-    const necks = [...DUCT_TERMINAL_NECKS_MM];
-    const at = necks.indexOf(terminalSpec.neckDiameterMm as (typeof necks)[number]);
-    for (const neck of [necks[at - 1], necks[at + 1]].filter((value): value is (typeof necks)[number] => value !== undefined)) {
+    // (The necks its face takes: a one-tile face to Ø400, a two-tile one to Ø500.)
+    const necks = terminalNecksMm(terminalSpec);
+    const at = necks.indexOf(terminalSpec.neckDiameterMm);
+    for (const neck of [necks[at - 1], necks[at + 1]].filter((value): value is number => value !== undefined)) {
       options.push({
         id: `neck:${neck}`, group: 'terminal', glyph: 'terminal', title: `Neck Ø${neck}`,
         detail: `${terminal.label || 'the terminal'} on a Ø${neck} spigot; its runout follows (${neck > terminalSpec.neckDiameterMm ? 'slower and quieter' : 'smaller'})`,

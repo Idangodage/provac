@@ -20,7 +20,7 @@ import { airDistribution, edgeDistanceMm, polygonAreaM2, typicalThrowM, type Air
 import { resolveUnitAirPorts, type DuctAirPort } from './ductAirPorts';
 import type { DuctDesignSettings } from './ductSettings';
 import { neckVelocityMs } from './ductSizing';
-import type { DuctTerminalKind } from './ductTerminalCatalog';
+import { USUAL_LARGEST_NECK_MM, type DuctTerminalKind } from './ductTerminalCatalog';
 import { nextTerminalTag, readDuctTerminalSpec, terminalCeilingPlane } from './ductTerminals';
 import { isDuctElement, type DuctService } from './ductTypes';
 
@@ -84,8 +84,12 @@ export interface TerminalShortfall {
   neckMm: number;
   velocityMs: number;
   capMs: number;
-  /** The fewest terminals that keep every neck within the limit, at each catalogue neck of their face (largest first). */
-  needed: Array<{ neckMm: number; count: number }>;
+  /**
+   * The fewest terminals that keep every neck within the limit, at each usual catalogue neck of their face (to Ø300,
+   * or from theirs where it is larger; largest first); `faceMm` where that neck's face is not one tile (a two-tile
+   * grille, nominally 1200 × 600).
+   */
+  needed: Array<{ neckMm: number; count: number; faceMm?: { widthMm: number; depthMm: number } }>;
 }
 
 /** The catalogue's terminals for a face and service, smallest neck first. */
@@ -116,11 +120,25 @@ export function terminalShortfall(
   const velocityMs = neckVelocityMs({ neckDiameterMm: neckMm }, perTerminalM3h);
   if (velocityMs <= capMs * 1.001) return null;
   const kind = mostCommon(specs.map((spec) => spec.kind));
-  const necks = [...new Set(catalogueTerminals(kind, service).map((definition) => (definition.defaultProperties!.terminal as { neckDiameterMm: number }).neckDiameterMm))]
-    .filter((neck) => neck >= neckMm).sort((a, b) => b - a);
-  const needed = (necks.length ? necks : [neckMm]).map((neck) => ({ neckMm: neck, count: Math.ceil(airflowM3h / neckCapacityM3h(neck, capMs) - 1e-9) }));
-  return { service, airflowM3h, count: specs.length, perTerminalM3h, neckMm, velocityMs, capMs, needed };
+  const definitions = catalogueTerminals(kind, service);
+  const neckOf = (definition: AcEquipmentDefinition) => (definition.defaultProperties!.terminal as { neckDiameterMm: number }).neckDiameterMm;
+  const necks = [...new Set(definitions.map(neckOf))].filter((neck) => neck >= neckMm).sort((a, b) => b - a);
+  const needed = (necks.length ? necks : [neckMm]).map((neck) => {
+    const count = Math.ceil(airflowM3h / neckCapacityM3h(neck, capMs) - 1e-9);
+    // (Nominal: a 1195 × 595 lay-in face is a 1200 × 600 grille.)
+    const definition = definitions.find((entry) => neckOf(entry) === neck);
+    return definition && kind !== 'linear-slot' && Math.abs(definition.widthMm - definition.depthMm) > 1
+      ? { neckMm: neck, count, faceMm: { widthMm: Math.round(definition.widthMm / 50) * 50, depthMm: Math.round(definition.depthMm / 50) * 50 } }
+      : { neckMm: neck, count };
+  });
+  // The usual necks (to Ø300), unless the terminals there are larger already: a larger neck's plenum box is taller,
+  // and its runout and take-off need more room than the void over the terminals usually gives (an FDU224's Ø400
+  // diffusers found no room for their take-offs; in the user's IntelliPak-50 hall Ø400 diffusers and two-tile Ø500
+  // grilles left the ducts a 610 mm void, and neither service a layout). Larger ones are the designer's choice.
+  const usual = needed.filter((entry) => entry.neckMm <= USUAL_LARGEST_NECK_MM);
+  return { service, airflowM3h, count: specs.length, perTerminalM3h, neckMm, velocityMs, capMs, needed: usual.length ? usual : needed };
 }
+
 
 function mostCommon<T>(values: readonly T[]): T {
   const counts = new Map<T, number>();
@@ -163,8 +181,11 @@ const EXTRA_FOR_AIR = 4;
 const ROWS_FOR_AIR = 3;
 
 /**
- * The terminals one service of a unit needs for its airflow, at the largest
- * catalogue neck of their face: the ones there re-necked to it, the rest
+ * The terminals one service of a unit needs for its airflow, at a usual neck
+ * (to Ø300; see terminalShortfall): return grilles the fewest (the largest
+ * neck); supply diffusers at the largest neck whose layout keeps the room's
+ * air even (ASHRAE's ADPI guide), else the one whose diffusers come closest.
+ * The ones there are re-necked to it, the rest
  * added as a designer lays them out: in a row parallel to the collar's face
  * with the service's terminals already there, in its free places (see
  * rowsLayout); supply diffusers with a typical throw in the rows, and the
@@ -187,8 +208,31 @@ export function proposeTerminals(
   const own = scene.filter((element) => ids.has(element.id) && readDuctTerminalSpec(element)?.service === service);
   const shortfall = terminalShortfall(own, service, airflowM3h, settings);
   if (!shortfall) return null;
-  const neckMm = shortfall.needed[0]!.neckMm;
-  const minimum = Math.max(own.length, shortfall.needed[0]!.count);
+  const at = (choice: { neckMm: number; count: number }, makeId: () => string) => proposeAtNeck(scene, rooms, unit, ids, own, service, airflowM3h, settings, makeId, choice);
+  let choice = shortfall.needed[0]!;
+  if (service === 'supply' && shortfall.needed.length > 1) {
+    // Each neck laid out as it would be (ids made up: only the chosen one is proposed), the air each gives judged.
+    const judged = shortfall.needed.flatMap((entry) => {
+      const air = at(entry, () => 'trial')?.air;
+      return air ? [{ entry, air }] : [];
+    });
+    const even = judged.find((trial) => trial.air.verdict === 'even');
+    // None even: the one whose diffusers come closest to the range, on average (fewer of them is no merit), the larger at a tie.
+    const off = (trial: (typeof judged)[number]) => trial.air.badness / Math.max(1, trial.air.total);
+    const closest = judged.reduce<(typeof judged)[number] | null>((best, trial) => (!best || off(trial) < off(best) - 1e-9 ? trial : best), null);
+    choice = (even ?? closest)?.entry ?? choice;
+  }
+  return at(choice, newId);
+}
+
+/** The proposal at one neck and the fewest terminals of it that pass the airflow (see proposeTerminals). */
+function proposeAtNeck(
+  scene: readonly HvacElement[], rooms: readonly Room[], unit: HvacElement, ids: ReadonlySet<string>, own: readonly HvacElement[], service: DuctService,
+  airflowM3h: number, settings: Pick<DuctDesignSettings, 'defaultCollarEntry'>, newId: () => string, choice: { neckMm: number; count: number },
+): TerminalProposal | null {
+  const unitId = unit.id;
+  const neckMm = choice.neckMm;
+  const minimum = Math.max(own.length, choice.count);
   const kind = mostCommon(own.map((element) => readDuctTerminalSpec(element)!.kind));
   const definition = catalogueTerminals(kind, service).find((entry) => (entry.defaultProperties!.terminal as { neckDiameterMm: number }).neckDiameterMm === neckMm);
   if (!definition) return null;

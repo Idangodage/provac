@@ -127,7 +127,7 @@ export function unitAdvice(unit: HvacElement, terminals: readonly HvacElement[],
     const short = terminalShortfall(terminals, service, airflowM3h, settings);
     if (!short) continue;
     const each = `${Math.round(short.perTerminalM3h).toLocaleString('en-US')} m³/h each`;
-    const needed = short.needed.map((entry) => `${entry.count} × Ø${entry.neckMm}`).join(' or ');
+    const needed = short.needed.map((entry) => `${entry.count} × Ø${entry.neckMm}${entry.faceMm ? ` (${entry.faceMm.widthMm} × ${entry.faceMm.depthMm})` : ''}`).join(' or ');
     advice.push({
       kind: 'add-terminals', service, neckMm: short.needed[0]!.neckMm, total: short.needed[0]!.count, current: short.count, airflowM3h,
       message: `${tag} ${service}: ${Math.round(airflowM3h).toLocaleString('en-US')} m³/h through ${short.count} × Ø${short.neckMm} is ${each}, `

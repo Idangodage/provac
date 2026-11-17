@@ -93,7 +93,7 @@ import {
 } from './ductSizing';
 import { getDuctSupportPlan, resolveSoffitZ } from './ductSupports';
 import { linkSizingBasis, sizeDuctSystem, type DuctSystemSizingReport } from './ductSystemSizing';
-import { filterPanelsServed, isDuctTerminalElement, listTerminalPorts, readDuctTerminalSpec, terminalPressureDropPa, type DuctTerminalSpigotEntry } from './ductTerminals';
+import { filterPanelsServed, growableNecksMm, isDuctTerminalElement, listTerminalPorts, readDuctTerminalSpec, terminalPressureDropPa, type DuctTerminalSpigotEntry } from './ductTerminals';
 import {
   isDuctElement,
   isRoundLeg,
@@ -1897,7 +1897,8 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       const neck = spec.neckDiameterMm;
       const velocity = neckVelocityMs(spec, share.airflowM3h);
       if (velocity > neckCap + 1e-6) {
-        const better = neckForAirflow(share.airflowM3h, neckCap);
+        // (Among the necks it may grow to: the usual ones, to Ø300, unless it is a large unit's.)
+        const better = neckForAirflow(share.airflowM3h, neckCap, growableNecksMm(spec));
         serviceResult.issues.push({
           code: 'DU_TERMINAL_VELOCITY', severity: 'warning', service, point: { x: tport.lip.x, y: tport.lip.y },
           message: `${element.label || 'Terminal'}: ${velocity.toFixed(1)} m/s in its Ø${neck} neck at ${Math.round(share.airflowM3h)} m³/h (cap ${neckCap} m/s)${better ? `; a Ø${better} neck keeps it within` : '; use a larger terminal or split the airflow'}.`,

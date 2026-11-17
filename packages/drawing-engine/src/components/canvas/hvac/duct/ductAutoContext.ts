@@ -15,7 +15,7 @@ import { flexCurve, RUNOUT_MAX_TURN_DEG, runoutPlanTurnDeg } from './ductFlex';
 import type { WallCrossingRule } from './ductPenetrations';
 import type { DuctDesignSettings } from './ductSettings';
 import type { DuctTerminalSpigotSide } from './ductTerminalCatalog';
-import { readDuctTerminalSpec, SQUARE_BOX_TERMINAL_KINDS, terminalSpigotPort, type DuctTerminalSpec } from './ductTerminals';
+import { readDuctTerminalSpec, SQUARE_BOX_TERMINAL_KINDS, terminalSpigotPort, terminalSpigotSides, type DuctTerminalSpec } from './ductTerminals';
 import { readDuctRunSpec, type DuctService } from './ductTypes';
 
 export type AutoDuctIssueCode =
@@ -199,6 +199,8 @@ export function spigotVariants(frame: Frame, terminal: TerminalCtx, enabled: boo
   // A side picked by hand stays (the terminal's Spigot side).
   if (terminal.element.properties?.spigotSideSetBy === 'user') return [placed];
   if (!enabled || (!top && !TURNABLE.has(terminal.spec.kind))) return [placed];
+  // An oblong box (a two-tile face): its spigot on either long side only (a short side has no room for its neck).
+  const sides = top ? SIDES : terminalSpigotSides(terminal.spec);
   const centre = toLocal(frame, {
     x: terminal.element.position.x + terminal.element.width / 2,
     y: terminal.element.position.y + terminal.element.depth / 2,
@@ -219,7 +221,7 @@ export function spigotVariants(frame: Frame, terminal: TerminalCtx, enabled: boo
       || Math.max(a.x, b.x) + pad <= box.minX || Math.min(a.x, b.x) - pad >= box.maxX
       || Math.max(a.y, b.y) + pad <= box.minY || Math.min(a.y, b.y) - pad >= box.maxY);
   };
-  const available = SIDES.flatMap((side) => terminalWithSide(frame, terminal, side) ?? [])
+  const available = sides.flatMap((side) => terminalWithSide(frame, terminal, side) ?? [])
     .filter(roomInFront)
     .sort((a, b) => score(b.normal) - score(a.normal));
   return available.length ? available : [placed];
