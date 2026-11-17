@@ -127,6 +127,33 @@ describe('a rooftop unit\'s drain', () => {
     expect(prepared.command!.add!.filter(isCondensatePipe).length).toBeGreaterThan(0);
   });
 
+  it('a ceiling full of terminals under the roof does not block its drain on the roof (17 November)', () => {
+    // As the user's hall: diffusers and grilles every 1.2 m in the ceiling at 2.7 m, under the roof the unit stands on.
+    const drain = gully('rd-1', 'roof-drain', { x: 11000, y: 5000 }, ROOF);
+    const terminals: HvacElement[] = [];
+    for (let x = 600; x < 14000; x += 1200) {
+      for (let y = 600; y < 9000; y += 1200) {
+        terminals.push({ id: `t-${x}-${y}`, type: 'diffuser', category: 'accessory', position: { x: x - 300, y: y - 300 }, rotation: 0, width: 600, depth: 600, height: 250,
+          elevation: 2700, mountType: 'ceiling', label: 'Diffuser', supplyZoneRatio: 0.5, properties: {} } as unknown as HvacElement);
+      }
+    }
+    const result = generateCondensateNetwork([rooftop, drain, ...terminals], { settings });
+    expect(result.perUnit.find((entry) => entry.unitId === 'pk-1')).toMatchObject({ status: 'gravity', gullyId: 'rd-1' });
+    // Something on the roof itself still blocks it: a second unit set between it and a farther roof drain is gone round.
+    const far = gully('rd-2', 'roof-drain', { x: 17000, y: 5000 }, ROOF);
+    const other = placed('pk-2', 'packaged-50tjm-24', { x: 11500, y: 5000 }, {
+      elevation: ROOF + 1219, properties: { packagedStand: 'roof', packagedBaseTopMm: ROOF, packagedSupport: 'plinths-frame' },
+    });
+    const round = generateCondensateNetwork([rooftop, other, far, ...terminals], { settings, unitIds: ['pk-1'] });
+    expect(round.perUnit.find((entry) => entry.unitId === 'pk-1')).toMatchObject({ status: 'gravity', gullyId: 'rd-2' });
+    const pipes = round.elementsToAdd.filter(isCondensatePipe);
+    expect(pipes.length).toBeGreaterThan(0);
+    const box = { x0: other.position.x, x1: other.position.x + other.width, y0: other.position.y, y1: other.position.y + other.depth };
+    for (const node of pipes.flatMap((pipe) => readCondensatePipeSpec(pipe).routeNodes3d)) {
+      expect(node.x > box.x0 && node.x < box.x1 && node.y > box.y0 && node.y < box.y1).toBe(false);
+    }
+  });
+
   it('runs again: its earlier drain replaced, not doubled', () => {
     const drain = gully('rd-1', 'roof-drain', { x: 11000, y: 5000 }, ROOF);
     const first = generateCondensateNetwork([rooftop, drain], { settings });

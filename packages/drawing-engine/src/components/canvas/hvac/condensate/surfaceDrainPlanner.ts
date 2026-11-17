@@ -109,14 +109,30 @@ function footprint(element: Pick<HvacElement, 'position' | 'width' | 'depth' | '
   };
 }
 
+/** A unit's support (packaged unit, condensing unit, upright air handler), else none. */
+function unitSupport(element: HvacElement) {
+  return element.type === 'packaged-ac' ? packagedUnitModel(element).support
+    : element.type === 'condensing-unit' ? condensingUnitModel(element).support
+      : element.type === 'air-handler' ? airHandlerModel(element).support : null;
+}
+
+/**
+ * Whether a piece of equipment stands where a surface drain runs: its body, or its support down to the surface it
+ * stands on, within the height from that surface up past the unit's outlet. Equipment under a roof (a diffuser or a
+ * grille in the ceiling, a unit in the void) is not on the roof, and blocks no drain there.
+ */
+function standsWhereDrainRuns(element: HvacElement, source: SurfaceDrainSource): boolean {
+  const bottom = element.elevation - (unitSupport(element)?.heightMm ?? 0);
+  const top = element.elevation + Math.max(0, element.height);
+  return top > source.surfaceZ - 50 && bottom < Math.max(source.port.z, source.surfaceZ + STAND_RUN_MM) + 300;
+}
+
 /**
  * The parts of a unit's support that stand on the surface (plinths, footings, a pad, a kerb or curb, posts and their
  * base plates), as plan boxes: a drain on the surface goes round them (a frame's rails are above it).
  */
 function supportPartBoxes(element: HvacElement): OrthogonalRouteObstacle[] {
-  const support = element.type === 'packaged-ac' ? packagedUnitModel(element).support
-    : element.type === 'condensing-unit' ? condensingUnitModel(element).support
-      : element.type === 'air-handler' ? airHandlerModel(element).support : null;
+  const support = unitSupport(element);
   if (!support) return [];
   const c = centreOf(element);
   const surfaceZ = -support.heightMm;
@@ -378,16 +394,19 @@ export function planSurfaceDrains(scene: readonly HvacElement[], options: Surfac
     }
   }
   const gullies = scene.filter(isCondensateGully);
-  // Units, the parts of their supports on the surface, and any equipment there: the drains go round them.
+  // Units, the parts of their supports on the surface, and any equipment there: the drains go round them (each drain
+  // round what stands where it runs: not the terminals in a ceiling under its roof).
   const equipment = scene.filter((element) => !isCondensateGully(element) && element.type !== 'condensate-pipe' && element.type !== 'duct'
     && element.type !== 'refrigerant-pipe' && element.type !== 'refrigerant-pipe-pair' && element.width > 0 && element.depth > 0);
-  const blocked = equipment.flatMap((element) => [{ id: element.id, ...footprint(element) }, ...supportPartBoxes(element)]);
+  const blockedFor = (source: SurfaceDrainSource) => equipment
+    .filter((element) => element.id === source.unit.id || standsWhereDrainRuns(element, source))
+    .flatMap((element) => [{ id: element.id, ...footprint(element) }, ...supportPartBoxes(element)]);
   const proposals: HvacElement[] = [];
   let roofDrains = gullies.filter((gully) => readCondensateGullySpec(gully).terminationKind === 'roof-drain').length;
   let yardGullies = gullies.filter((gully) => readCondensateGullySpec(gully).terminationKind === 'floor-gully').length;
   for (const source of sources) {
     const roof = source.stand === 'roof' ? options.roofOutlines?.find((ring) => ring.length >= 3 && pointInRing(centreOf(source.unit), ring)) ?? null : null;
-    const own = blocked.filter((box) => box.id !== source.unit.id && box.id !== `${source.unit.id}:support`);
+    const own = blockedFor(source).filter((box) => box.id !== source.unit.id && box.id !== `${source.unit.id}:support`);
     // Its own casing and support stay clear too (its drain never runs under it, nor through a plinth): the drop past
     // its trap comes down clear of them.
     const obstacles = [...own, { id: source.unit.id, ...footprint(source.unit) }, ...supportPartBoxes(source.unit)];
