@@ -307,9 +307,11 @@ const centreOf = (terminal: TerminalCtx): Point2D => {
 };
 
 /**
- * How a main along `line` from station `from` to `to` fits: whether equipment at the duct's level stands in its
- * way (another duct does not: a crossover takes it), and how many terminals it runs over (their centres within its
- * half, at the flow it carries there, and UNDER_MARGIN_MM of its centreline: their runouts have no room).
+ * How a main along `line` from station `from` to `to` fits: whether it is blocked (equipment at the duct's level
+ * stands in its way, another duct does not: a crossover takes it; or a terminal lies right under it, its centre within
+ * the main's half and UNDER_STRICT_MM, where no branch off it reaches: the layout planned there would be given up),
+ * and how many terminals it runs over (their centres within its half, at the flow it carries there, and
+ * UNDER_MARGIN_MM of its centreline: their runouts have no room).
  */
 function lineFit(ctx: ServiceCtx, model: SizingModel, line: Line, from: number, to: number, members: readonly number[], fixedHalfMm?: number): { blocked: boolean; under: number } {
   const centres = members.map((index) => toLocal(ctx.frame, centreOf(ctx.terminals[index]!)));
@@ -327,11 +329,17 @@ function lineFit(ctx: ServiceCtx, model: SizingModel, line: Line, from: number, 
     return Math.max(...a) > -half && Math.min(...a) < half;
   });
   let under = 0;
+  let right = false;
   centres.forEach((centre, k) => {
-    if (stations[k]! < from - UNDER_MARGIN_MM || stations[k]! > to + UNDER_MARGIN_MM) return;
-    if (Math.abs(across(line, centre)) < halfOf(stations[k]!) + UNDER_MARGIN_MM) under += 1;
+    const station = stations[k]!;
+    const offset = Math.abs(across(line, centre));
+    // (Right under it: as planLayout's last check judges the main as placed, from its start, its half carrying what is
+    // past a metre back.)
+    if (station >= -UNDER_STRICT_MM && station <= to + UNDER_STRICT_MM && offset < halfOf(station - 1000) + UNDER_STRICT_MM) right = true;
+    if (station < from - UNDER_MARGIN_MM || station > to + UNDER_MARGIN_MM) return;
+    if (offset < halfOf(station) + UNDER_MARGIN_MM) under += 1;
   });
-  return { blocked, under };
+  return { blocked: blocked || right, under };
 }
 
 /**
@@ -633,13 +641,15 @@ function planLayout(ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, si
     let best = { street: 0, stepAt: 0, score: straight.blocked ? Number.POSITIVE_INFINITY : straight.under * UNDER_PENALTY_MM };
     // In the way on its axis, or over terminals there: a step across to the street that fits best (two elbows, the
     // first past the connector and the transition, where the step itself crosses no row; the step and the run to it a
-    // little longer for each terminal it avoids).
-    const earliestStep = Math.ceil((connector + transition + elbowMm) / 50) * 50;
+    // little longer for each terminal it avoids). The run to the step and the step itself keep a reducer's room more
+    // than the planned elbows need: the sizing may give the main a wider section there (a constant friction rate's,
+    // slower than the velocity limit allows), its elbows and its transition from the collar the longer for it.
+    const earliestStep = Math.ceil((connector + transition + elbowMm + REDUCER_ROOM_MM) / 50) * 50;
     if (best.score > 0) {
       for (let stepAt = earliestStep; stepAt <= earliestStep + STEP_SEARCH_MM; stepAt += STREET_STEP_MM * 2) {
         const run = lineFit(ctx, model, axis, 0, stepAt, ahead, fullHalf);
         if (run.blocked) continue;
-        for (let street = 2 * elbowMm; street <= STREET_SEARCH_MM; street += STREET_STEP_MM) {
+        for (let street = 2 * elbowMm + REDUCER_ROOM_MM; street <= STREET_SEARCH_MM; street += STREET_STEP_MM) {
           for (const sign of [1, -1]) {
             const line: Line = { origin: { x: stepAt, y: sign * street }, dir: { x: 1, y: 0 } };
             const step: Line = { origin: { x: stepAt, y: 0 }, dir: { x: 0, y: sign } };

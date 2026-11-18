@@ -270,6 +270,37 @@ describe('mains that turn along a long row across their end (18 November 2026, t
   });
 });
 
+describe('a main never runs right over a terminal (18 November 2026, the user\'s second room)', () => {
+  // Two columns of nine diffusers either side of the collar's axis, and one more right on the axis: a main straight on
+  // would run over it (no branch off a main reaches a terminal under it, and the layout was given up). The main steps
+  // across to a street clear of every terminal instead.
+  const settings = resolveDuctSettings({ soffitMm: 3400 });
+  const unit = libraryUnit('FDU280KXZE1', 'fdu', { x: 0, y: 0 }, 2750);
+  const port = resolveUnitAirPorts(unit).find((candidate) => candidate.kind === 'supply')!;
+  const t = legNormal(port.normal);
+  const at = (along: number, side: number): Point2D => ({ x: port.lip.x + port.normal.x * along + t.x * side, y: port.lip.y + port.normal.y * along + t.y * side });
+  const toward = (side: number): Point2D => ({ x: t.x * side, y: t.y * side });
+  const back = { x: -port.normal.x, y: -port.normal.y };
+  const columns = [-1, 1].flatMap((side) => [2000, 4000, 6000, 8000, 10000, 12000, 14000, 16000, 18000]
+    .map((along, index) => terminal(`c${side > 0 ? 'e' : 'w'}${index}`, at(along, side * 3500), toward(-side), 'square-4way', 200)));
+  const onAxis = terminal('axis', at(9000, 0), back, 'square-4way', 200);
+  const diffusers = [...columns, onAxis];
+  const ctx = contextOf([unit, ...diffusers], 'fdu', diffusers.map((element) => element.id), 'supply', settings);
+
+  it('the main steps across to a street beside the terminal on its axis, every diffuser served', () => {
+    expect(ctx.terminals).toHaveLength(19);
+    const result = zonedDesigns(ctx, options(ctx, ['axis']));
+    expect(result.reasons).toEqual([]);
+    const design = result.designs[0]!;
+    expectWellFormed(ctx, design);
+    // A lead off the collar and a step across: the straight it then runs along is off the axis.
+    const [main] = mainsOf(design);
+    expect(main!.vertices.length).toBeGreaterThanOrEqual(4);
+    const along = main!.vertices.at(-1)!;
+    expect(Math.abs(along.y)).toBeGreaterThan(600);
+  });
+});
+
 describe('trunk sections for a large unit (34,000 m³/h, the IntelliPak-50)', () => {
   const settings = resolveDuctSettings({ soffitMm: 3400 });
   const unit = libraryUnit('FDU280KXZE1', 'fdu', { x: 0, y: 0 }, 2750);
