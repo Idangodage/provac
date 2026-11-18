@@ -40,7 +40,9 @@ export function ductClashTitle(message: string): string {
 export function ductUnitReview(unit: AutoRouteDuctUnit) {
   const diagnostics = unit.diagnostics ?? [];
   const errors = diagnostics.filter(issue => issue.severity === 'error');
-  const details: RouteReviewIssue[] = errors.map((issue, index) => ({
+  // Why a unit got no layout, said on its card itself (its first "no buildable layout"), not folded among the details.
+  const noLayout = unit.status === 'designed' ? undefined : errors.find(issue => issue.code === 'DU_AUTO_NO_LAYOUT');
+  const details: RouteReviewIssue[] = errors.filter(issue => issue !== noLayout).map((issue, index) => ({
     key: `${unit.unitId}:${issue.code}:${index}`, title: issue.code === 'DU_CLASH' ? ductClashTitle(issue.message) : DUCT_TITLES[issue.code] ?? 'Duct layout constraint',
     message: issue.message, elementIds: [unit.unitId],
   }));
@@ -49,7 +51,7 @@ export function ductUnitReview(unit: AutoRouteDuctUnit) {
   const messages = uniqueMessages(unit.notes.filter(note => !/^Its best design still has /i.test(note)
     && !(unit.status !== 'designed' && /^Spigot turned:/i.test(note))));
   const errorMessages = new Set(errors.map(issue => canonical(issue.message)));
-  return { details, notes: messages.filter(message => !errorMessages.has(canonical(message))) };
+  return { reason: noLayout?.message ?? null, details, notes: messages.filter(message => !errorMessages.has(canonical(message))) };
 }
 
 /** Presentation derives from final checks, not just connected-unit counts. */

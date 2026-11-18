@@ -96,6 +96,19 @@ describe('coordinated route review', () => {
     expect(ductUnitReview(unit({ status: 'designed', notes: ['Spigot turned: back to left.'] })).notes).toHaveLength(1);
   });
 
+  it('a unit with no layout says why on its card itself, not folded among the details', () => {
+    const why = "No buildable layout for these terminals. One main along the collar's axis: SAD-12 lies under its main, where no branch off it reaches.";
+    const feedback = ductUnitReview(unit({
+      notes: [why, 'Allow room at the take-off.'],
+      diagnostics: [{ code: 'DU_AUTO_NO_LAYOUT', severity: 'error', message: why }, { code: 'DU_FLEX_BEND', severity: 'error', message: 'The bend radius is 82 mm.' }],
+    }));
+    expect(feedback.reason).toBe(why);
+    expect(feedback.details.map((issue) => issue.title)).toEqual(['Bend radius below limit']);
+    expect(feedback.notes).toEqual(['Allow room at the take-off.']);
+    // A designed unit has no such reason.
+    expect(ductUnitReview(unit({ status: 'designed' })).reason).toBeNull();
+  });
+
   it('requires hop approval and never treats pending physical changes as already resolved', () => {
     const condensate = drain({ hopProposals: [{ key: 'hop', withinSoffit: true } as CondensateGenerationResult['hopProposals'][number]] });
     expect(buildAutoRouteReview(result({ condensate }), []).applyReason).toMatch(/Approve 1 required pipe hop/);

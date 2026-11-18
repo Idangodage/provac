@@ -334,7 +334,8 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
                 background: HVAC_SERVICE_COLORS[service.service === 'supply' ? 'supply' : 'return'].fill }} aria-hidden="true" />
               <span><span className="font-medium capitalize">{service.service}</span> · {sizesText(service.trunk, units.system)} · {service.terminals} terminals<br /><span className="text-slate-500">{service.layout}</span></span>
             </div>)}
-            {!isDesigned && <p className="text-[11px] text-amber-900">No valid layout found for {unit.terminalIds?.length ?? 'the selected'} terminals. Existing ducts are retained.</p>}
+            {!isDesigned && <p className="break-words text-[11px] text-amber-900" data-testid="auto-route-unit-reason">
+              {details.reason ? units.text(details.reason) : `No valid layout found for ${unit.terminalIds?.length ?? 'the selected'} terminals.`} Existing ducts are retained.</p>}
             {details.details.map(issue => <details key={issue.key} className="rounded-md bg-amber-50 p-2">
               <summary className="cursor-pointer font-medium text-amber-900">{issue.title}</summary><p className="mt-1.5 break-words">{units.text(issue.message)}</p>
             </details>)}
