@@ -96,6 +96,42 @@ built from the screenshot): Auto route lays the unit in 35 s ("Ready to apply", 
 branches, turning at the ends (12 zones)"); applied, 28 runs serve all 24 diffusers and the design check has no errors;
 the U in plan, its radius elbow at each corner, the drop through the roof in 3D; the project restored exactly.
 
+## A unit facing away from its diffusers (18 November): the user's second room
+
+**Request:** "where is the duct after doing auto routing ... solve this issue". The user's next drawing of the same
+room: a Daikin UATQ180 (11,892 m³/h) on the roof in the middle, its supply and return openings side by side on its
+front, 20 square diffusers in rows across the room behind it and 18 egg-crate return grilles in front of it; the
+project's criteria an open-plan office (RC 40: necks 2.8 and 3.4 m/s). Auto route laid nothing ("No viable duct
+layout").
+
+**What was wrong.**
+- **The supply went the wrong way.** A horizontal unit's duct drops through the roof in front of the unit, and its elbow
+  in the void carried on out in front (or turned aside). All 20 diffusers lay behind the unit: the supply came back
+  round it to every one of them, across the return's ducts going the other way (a clash), and nothing was laid.
+- **A main over a diffuser.** With the supply turned round, its main straight on ran right over a diffuser (no branch off
+  a main reaches a terminal under it, and the layout is given up), and the split layout's street did the same. The
+  search for a main's street weighed a terminal right under it as one more nearby, while the last check gives the layout
+  up for it.
+- **The step too short.** The main straight on stepped across to a street in 750 mm: its two elbows planned for the
+  section the velocity limit allows, while the project's constant friction rate gives a wider, slower one.
+
+**What it is now.**
+- **The drop turns back under the unit** where its terminals lie beyond the face it leaves (more than a metre: a base
+  opening's drop turns toward its terminals the same way). The return, its grilles in front, goes on.
+- **A main never takes a street with a terminal right under it**: the search treats it as blocked, as the last check
+  judges it (its half carrying what is past a metre back, along its whole length).
+- **The step and the run to it keep a reducer's room** more than the planned elbows need.
+
+**The room now**: laid, both services (the supply a split main in 11 zones off the drop turned back under the unit, the
+return zoned in front), 44 runs, every diffuser and grille served once, nothing through anything, within the fan.
+Tests: `packagedDucts.test.ts` (the drop turning back), `optimizer/zonedDesign.test.ts` (a main stepping round a
+terminal on its axis), `rowsRoom.test.ts` (the user's room).
+
+**Seen in the app** (localhost:3000, 18 November; driver `room2.mjs`, scene `D:/claude-perf/scenes/room2-1118.json`
+built from the screenshot): Auto route lays both services in 91 s; applied, 44 runs serve all 38 terminals and the
+design check has no errors; in plan the supply turns back north under the unit to a split main along the diffuser
+rows, the return runs south with its branches out to both rows of grilles; the project restored exactly.
+
 ## Open
 
 - **Zone trees for pairs along a main** sometimes reach a diffuser from behind its spigot or double back a little
