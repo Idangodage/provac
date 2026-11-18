@@ -8,8 +8,8 @@
  *  - a horizontal unit on a flat roof, on its plinths and frame: out of its side collar at the collar's own size,
  *    down in front of the unit, the transition to the void's section made in the drop (concentric, at the collar
  *    taper), then down through a duct curb of its own (flashed, its upstand above the roofing) and the roof into the
- *    void; on a full roof curb with its adapter, its ducts drop from the adapter's plenums inside the curb, as a
- *    down-flow unit's do;
+ *    void, its elbow there turning back under the unit where its terminals lie beyond it; on a full roof curb with its
+ *    adapter, its ducts drop from the adapter's plenums inside the curb, as a down-flow unit's do;
  *  - a horizontal unit on the ground beside the building: out of its side collar toward the building, up beside the
  *    outside wall, and through it into the void (a weatherproof sleeve).
  *
@@ -129,6 +129,8 @@ const SIDE_BY_SIDE_GAP_MM = 100;
 const SIDE_BY_SIDE_REACH_MM = 3000;
 /** A connection turns inside toward its terminals only when they lie at least this far to one side (mm). */
 const TURN_MIN_LATERAL_MM = 1000;
+/** A roof drop's elbow turns back under the unit only when its terminals lie at least this far behind the face it leaves (mm). */
+const TURN_BACK_MIN_MM = 1000;
 
 /**
  * Side by side, the way a connection turns once inside: toward its own terminals where they lie on the side away from
@@ -385,11 +387,17 @@ function connectionWith(input: PackagedConnectionInput, section: DuctLeg, top: n
     const taper: Record<string, DuctNodeOverride> = transitionInDrop
       ? { 2: { taperDeg: Math.max(settings.transitionTaperDeg, PACKAGED_COLLAR_TAPER_DEG) } } : {};
     const through = { kind: 'roof' as const, point: { x: dropAt.x, y: dropAt.y } };
-    if (!turn) {
+    // Its terminals behind the face it leaves (beyond the unit): the drop's elbow in the void turns back, under the unit,
+    // toward them, as a base opening's turns toward its terminals. Out in front, it would come back round the unit to
+    // every one of them, across the other service's ducts. (+ 0: no negative zero in a heading.)
+    const ahead = input.towards ? (input.towards.x - port.lip.x) * n.x + (input.towards.y - port.lip.y) * n.y : 0;
+    const back = ahead < -TURN_BACK_MIN_MM;
+    if (!turn || back) {
       const lead = { path: head, legs: headLegs, ...(transitionInDrop ? { nodeOverrides: taper } : {}) };
+      const heading = back ? { x: -n.x + 0, y: -n.y + 0 } : { ...n };
       return {
         ok: true,
-        connection: { kind: 'roof-drop', section, entry: entryPort(port, { ...at(out, bottomZ + section.heightMm / 2) }, { ...n }, section, lead), through },
+        connection: { kind: 'roof-drop', section, entry: entryPort(port, { ...at(out, bottomZ + section.heightMm / 2) }, heading, section, lead), through },
       };
     }
     const cornerAt = at(out + section.heightMm / 2 + section.widthMm / 2 + 2 * settings.elbowNeckMm + PENETRATION_JOINT_MARGIN_MM, bottomZ);

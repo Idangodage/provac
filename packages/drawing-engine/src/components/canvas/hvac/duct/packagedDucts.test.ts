@@ -265,6 +265,31 @@ describe('the connection into the void', () => {
     expect(low.ok && low.connection.entry.lead!.legs).toEqual([{ widthMm: 900, heightMm: 550 }, { widthMm: 900, heightMm: 550 }]);
   });
 
+  it('a horizontal unit on its frame whose terminals lie beyond it: the drop\'s elbow in the void turns back under the unit', () => {
+    // (The user's room of 18 November: a UATQ180's openings faced away from all 20 of its diffusers; out in front, the
+    // supply came back round the unit to every one of them, across the return's ducts, and nothing was laid.)
+    const rooms = [room('r', 0, 0, 12000, 8000)];
+    const unit = packaged('50TJM-24', { x: 6000, y: 3000 }, 3800, 'roof');
+    const ports = resolveUnitAirPorts(unit);
+    const port = ports.find((candidate) => candidate.kind === 'supply')!;
+    const connect = (towards: Point2D | null) => packagedDuctConnection({ unit, port, others: ports.filter((candidate) => candidate !== port), towards, soffitZ: 3600, floorZ: 3000, insulationMm: 0, settings: ductSettings, walls: [], rooms });
+    // Its collar faces +y. Terminals well behind its face (beyond the unit): the entry faces back, under the unit, from
+    // the same drop through the roof.
+    const ahead = connect(null);
+    const behind = connect({ x: 6000, y: port.lip.y - 3000 });
+    expect(ahead.ok && behind.ok).toBe(true);
+    if (!ahead.ok || !behind.ok) return;
+    expect(behind.connection.kind).toBe('roof-drop');
+    expect(behind.connection.entry.normal).toEqual({ x: 0, y: -1 });
+    expect(behind.connection.entry.lip).toEqual(ahead.connection.entry.lip);
+    expect(behind.connection.through).toEqual(ahead.connection.through);
+    // Ahead of it, or barely behind its face: on as before.
+    const front = connect({ x: 6000, y: port.lip.y + 3000 });
+    expect(front.ok && front.connection.entry.normal).toEqual({ x: 0, y: 1 });
+    const barely = connect({ x: 6000, y: port.lip.y - 500 });
+    expect(barely.ok && barely.connection.entry.normal).toEqual({ x: 0, y: 1 });
+  });
+
   it('sized at constant friction (twice over): the connection keeps its nodes and its own sections, the sizes start past it', () => {
     // (The resize drops straight-through vertices; the drop's transition node is one, and losing it re-sized the
     // collar's duct on the roof down to the main, its transition crammed at 59 degrees: 15 November.)
