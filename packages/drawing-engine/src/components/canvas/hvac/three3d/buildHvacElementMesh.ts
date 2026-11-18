@@ -2042,6 +2042,8 @@ function addAirTerminalMeshes(group: THREE.Group, element: HvacElement): void {
     filter.name = "terminal-filter";
     group.add(filter);
   }
+  // A grille open to the ceiling void (its unit's return through the ceiling): the face alone, no box or spigot.
+  if (spec.openToVoid) return;
   // Closed plenum roof and sheet walls; the spigot opens into the box. A solid
   // BoxGeometry here used to leave a plate blocking the air connection.
   const spigot = localTerminalSpigot(spec);

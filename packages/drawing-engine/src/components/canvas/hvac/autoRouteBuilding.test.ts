@@ -63,7 +63,7 @@ describe.runIf(ENABLED)("the user's building through Auto route", () => {
     const unit = (id: string) => result.ducts!.units.find((entry) => entry.unitId === id)!;
     // The FDU224: turned away from its terminals and short of them; the bottom-left FDUM140: one diffuser for 1,920 m³/h.
     expect(unit(USERS_BUILDING_IDS.fdu224).status).toBe('kept');
-    expect(unit(USERS_BUILDING_IDS.fdu224).advice?.map((advice) => advice.kind === 'turn-unit' ? `turn ${advice.angleDeg}` : `${advice.service} ${advice.total} × Ø${advice.neckMm}`))
+    expect(unit(USERS_BUILDING_IDS.fdu224).advice?.map((advice) => advice.kind === 'turn-unit' ? `turn ${advice.angleDeg}` : advice.kind === 'add-terminals' ? `${advice.service} ${advice.total} × Ø${advice.neckMm}` : advice.kind))
       .toEqual(['turn 180', 'supply 6 × Ø300', 'return 5 × Ø300']);
     // (Designed since the router reaches a diffuser from the side its inlet faces, 3 November 2026: its neck far over
     // the limit, advised, not refused, as the middle one.)

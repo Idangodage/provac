@@ -96,6 +96,7 @@ function ServiceGroup({ system, group, far }: { system: AirSystem; group: AirSys
         ) : null}
       </div>
       {!group.collar && group.members.length ? <p className="text-[10px] text-red-600">The unit has no {group.service} collar.</p> : null}
+      {group.throughCeiling ? <p className="text-[10px] text-slate-500" data-testid="air-system-through-ceiling">Through the ceiling void: its grilles open into it, no return ducts.</p> : null}
       {group.members.length ? (
         <ul className="mt-0.5 space-y-0.5">
           {group.members.map((member) => (
@@ -106,7 +107,9 @@ function ServiceGroup({ system, group, far }: { system: AirSystem; group: AirSys
                 <span className="block text-slate-500">
                   {units.fmt('airflow', member.airflowM3h)}{member.fixed ? '' : ' (share)'} · {units.fmt('velocity', member.neckVelocityMs)} ·{' '}
                   {member.mismatch ? <span className="text-red-600">ducted from another unit</span>
-                    : member.connection ? <span className="text-emerald-700">● ducted</span> : <span className="text-slate-400">○ not ducted yet</span>}
+                    : member.connection ? <span className="text-emerald-700">● ducted</span>
+                      : member.spec.openToVoid || group.throughCeiling ? <span className="text-slate-500">◌ open to the ceiling</span>
+                        : <span className="text-slate-400">○ not ducted yet</span>}
                 </span>
                 <FarNote far={far.get(member.terminal.id)} />
               </span>

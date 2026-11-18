@@ -197,6 +197,8 @@ export interface AirSystemService {
   fixedM3h: number;
   totalM3h: number;
   connected: number;
+  /** The return through the ceiling void (the unit's choice, ceilingReturn.ts): its grilles open to it, no ducts. */
+  throughCeiling?: boolean;
 }
 
 export interface AirSystem {
@@ -275,6 +277,8 @@ export function analyseAirSystems(scene: readonly HvacElement[], rooms: Readonly
         fixedM3h: members.filter((member) => member.fixed).reduce((sum, member) => sum + member.airflowM3h, 0),
         totalM3h: members.reduce((sum, member) => sum + member.airflowM3h, 0),
         connected: members.filter((member) => member.connection && !member.mismatch).length,
+        // (The unit's choice, read as ceilingReturn.ts reads it.)
+        ...(service === 'return' && unit.properties?.returnAir === 'ceiling' ? { throughCeiling: true } : {}),
       };
     };
     const supply = serviceOf('supply');
@@ -316,7 +320,7 @@ export interface AirTerminalScheduleRow {
   pressureDropPa: number;
   filter: string;
   room: string;
-  status: 'ducted' | 'not ducted' | 'ducted from another unit' | 'unassigned';
+  status: 'ducted' | 'not ducted' | 'ducted from another unit' | 'unassigned' | 'open to the ceiling';
 }
 
 /** The air terminal schedule: every terminal, by system and service (supply first), then by tag. */
@@ -335,7 +339,8 @@ export function airTerminalSchedule(
         neckVelocityMs: Math.round(member.neckVelocityMs * 10) / 10,
         pressureDropPa: Math.round(terminalPressureDropPa(member.spec, member.airflowM3h, settings) * 10) / 10,
         filter: member.spec.filter ?? '', room: member.roomId ? roomNames.get(member.roomId) ?? '' : '',
-        status: member.mismatch ? 'ducted from another unit' : member.connection ? 'ducted' : 'not ducted',
+        status: member.mismatch ? 'ducted from another unit' : member.connection ? 'ducted'
+          : member.spec.openToVoid || system[member.spec.service].throughCeiling ? 'open to the ceiling' : 'not ducted',
       });
     }
   }

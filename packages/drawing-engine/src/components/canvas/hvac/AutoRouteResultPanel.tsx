@@ -5,7 +5,7 @@
  * tiles, the totals, then what needs the user first (each with its one-click action), then folded sections. A unit's
  * row lights the unit up on the drawing while hovered, and a click takes the plan to it.
  */
-import { AlertTriangle, Check, CheckCircle2, ChevronRight, Circle, Droplets, Focus, Info, LayoutGrid, Network, RotateCw, Shuffle, Wind, X } from 'lucide-react';
+import { AlertTriangle, ArrowUpToLine, Check, CheckCircle2, ChevronRight, Circle, Droplets, Focus, Info, LayoutGrid, Network, RotateCw, Shuffle, Wind, X } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
 import { shallow } from 'zustand/shallow';
 
@@ -19,6 +19,7 @@ import { goToElement } from './checks/designCheckUiStore';
 import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
 import { farAssignments } from './duct/airSystemAssignment';
 import { assignmentWallsOf, reassignToNearestUnits } from './duct/airSystemController';
+import { ceilingReturnChange } from './duct/ceilingReturn';
 import { airDistributionText } from './duct/ductAirDistribution';
 import type { AutoRouteDuctAdvice, AutoRouteDuctUnit } from './duct/ductAutoRoute';
 import { formatCost } from './duct/ductEconomics';
@@ -142,6 +143,20 @@ function fitPump(unitId: string, onRouteAgain?: () => void): void {
 }
 
 /** Turns the unit as advised (ducts, pipes and drains follow; one undo), then routes again. */
+/** The unit's return air through the ceiling void (its grilles open to it, no return ducts; one undo), then route again. */
+function returnThroughCeiling(unitId: string, onRouteAgain?: () => void): void {
+  const state = useSmartDrawingStore.getState();
+  const change = ceilingReturnChange(state.hvacElements, state.rooms, unitId, true);
+  if (change.refused) {
+    useCondensatePreviewStore.getState().setMessage(change.refused);
+    return;
+  }
+  state.commitHvacElementCommand('Return through the ceiling', {
+    updates: change.updates.map((element) => ({ id: element.id, updates: { properties: element.properties, height: element.height } })),
+  });
+  onRouteAgain?.();
+}
+
 function turnUnit(unitId: string, angleDeg: number, onRouteAgain?: () => void): void {
   useSmartDrawingStore.getState().setSelectedIds([unitId]);
   if (requestHvacRotate({ angleDeg, pivot: 'group' })) onRouteAgain?.();
@@ -179,6 +194,14 @@ function UnitAdvice({ unit, onRouteAgain }: { unit: AutoRouteDuctUnit; onRouteAg
   };
   return <div className="space-y-1.5" data-testid="auto-route-unit-advice">
     {unit.advice.map(advice => {
+      if (advice.kind === 'ceiling-return') {
+        return <div key="ceiling" className="rounded-lg border border-amber-200 bg-amber-50/70 p-2 text-[11px] text-amber-950">
+          <p className="break-words">{units.text(advice.message)}</p>
+          <button type="button" onClick={() => returnThroughCeiling(unit.unitId, onRouteAgain)} data-testid="auto-route-ceiling-return"
+            title="The unit's return grilles open into the ceiling void, which carries the air back to it: no return ducts (one undo step), then Auto route runs again"
+            className={`${adviceButton} bg-amber-600 text-white hover:bg-amber-700`}><ArrowUpToLine size={12} aria-hidden="true" /> Return through the ceiling and route again</button>
+        </div>;
+      }
       const open = advice.kind === 'add-terminals' && proposal?.unitId === unit.unitId && proposal.service === advice.service ? proposal : null;
       return <div key={advice.kind === 'turn-unit' ? 'turn' : advice.service} className="rounded-lg border border-amber-200 bg-amber-50/70 p-2 text-[11px] text-amber-950">
         <p className="break-words">{units.text(advice.message)}</p>

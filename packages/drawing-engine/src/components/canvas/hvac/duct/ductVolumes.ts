@@ -279,10 +279,10 @@ export function ductRouteVolumes(element: HvacElement, scene: readonly HvacEleme
   });
 }
 
-/** An air terminal's plenum box, above its face (the face sits in the ceiling). */
+/** An air terminal's plenum box, above its face (the face sits in the ceiling); a grille open to the void has none. */
 export function terminalBoxOf(element: HvacElement): DuctBox | null {
   const spec = readDuctTerminalSpec(element);
-  if (!spec) return null;
+  if (!spec || spec.openToVoid) return null;
   const radians = ((element.rotation ?? 0) * Math.PI) / 180;
   const axisX = { x: Math.cos(radians), y: Math.sin(radians) };
   const axisY = { x: -Math.sin(radians), y: Math.cos(radians) };

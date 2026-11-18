@@ -97,7 +97,8 @@ export interface SmartDrawingEditorProps {
 type ToolboxMode = 'building' | 'ac-equipment';
 type LeftPanelMode = ToolboxMode | 'unit';
 
-const AC_UNIT_TYPES: ReadonlySet<string> = new Set(['ducted-ac', 'ceiling-cassette-ac', 'wall-mounted-ac', 'ceiling-suspended-ac', 'split-ac', 'outdoor-unit']);
+// (A packaged or rooftop unit and a split system's air handler too: their ducts are sized here as a ducted unit's are.)
+const AC_UNIT_TYPES: ReadonlySet<string> = new Set(['ducted-ac', 'ceiling-cassette-ac', 'wall-mounted-ac', 'ceiling-suspended-ac', 'split-ac', 'outdoor-unit', 'packaged-ac', 'air-handler']);
 
 /** An AC unit (indoor or outdoor), as the unit panel takes it. */
 function isAcUnit(element: { type: string; category?: string }): boolean {

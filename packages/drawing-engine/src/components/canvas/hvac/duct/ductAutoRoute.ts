@@ -29,6 +29,7 @@ import { beginWork, declareWork, endWork, skipWork, workHeard } from '../autoRou
 import type { UnitKept, UnitTurn } from '../unitOrientation';
 
 import { assignmentOptions, assignmentProblemFromScene, solveAirSystemAssignment } from './airSystemAssignment';
+import { ceilingReturnNote, ceilingReturnPa, returnsThroughCeiling, withOpenToVoid } from './ceilingReturn';
 import { listAirPorts } from './ductAirPorts';
 import { airSystemTags, analyseAirSystems, isAirSystemUnit, readAirSystemAssignment, servingUnits, withSystemAssignments } from './ductAirSystems';
 import type { AutoDuctIssue } from './ductAutoContext';
@@ -38,7 +39,7 @@ import { ductDesignSettingsKey, type DuctDesignSettings } from './ductSettings';
 import type { FanSpeed } from './ductSizing';
 import { withInitialSizingRecords } from './ductSizingRecord';
 import { basisAirflowM3h, initialSizingBasis } from './ductSystemSizing';
-import { isDuctTerminalElement, listTerminalPorts } from './ductTerminals';
+import { isDuctTerminalElement, listTerminalPorts, readDuctTerminalSpec } from './ductTerminals';
 import { isDuctElement, readDuctRunSpec, type DuctService } from './ductTypes';
 import { terminalShortfall, unitTurnToFaceTerminals } from './ductUnitAdvice';
 import { withReplaced } from './optimizer/designTree';
@@ -108,7 +109,9 @@ export interface AutoRouteDuctUnit {
  */
 export type AutoRouteDuctAdvice =
   | { kind: 'turn-unit'; angleDeg: 90 | 180 | 270; ahead: number; aheadNow: number; total: number; message: string }
-  | { kind: 'add-terminals'; service: DuctService; neckMm: number; total: number; current: number; airflowM3h: number; message: string };
+  | { kind: 'add-terminals'; service: DuctService; neckMm: number; total: number; current: number; airflowM3h: number; message: string }
+  /** No ducted return reaches its grilles: its return air through the ceiling void instead (ceilingReturn.ts). */
+  | { kind: 'ceiling-return'; message: string };
 
 /** The advice for one unit, from its terminals, its airflow and what the design found. */
 export function unitAdvice(unit: HvacElement, terminals: readonly HvacElement[], airflowM3h: number, diagnostics: readonly AutoDuctIssue[],
@@ -132,6 +135,17 @@ export function unitAdvice(unit: HvacElement, terminals: readonly HvacElement[],
       kind: 'add-terminals', service, neckMm: short.needed[0]!.neckMm, total: short.needed[0]!.count, current: short.count, airflowM3h,
       message: `${tag} ${service}: ${Math.round(airflowM3h).toLocaleString('en-US')} m³/h through ${short.count} × Ø${short.neckMm} is ${each}, `
         + `${short.velocityMs.toFixed(1)} m/s in the neck (limit ${short.capMs} m/s). It needs at least ${needed} ${service === 'supply' ? 'diffusers' : 'return grilles'}.`,
+    });
+  }
+  // A return no clean ducted layout reaches (none, or only with errors) while the supply's is clean, and nothing above
+  // puts it right: its air through the ceiling void instead (the unit is then laid with its supply).
+  const fails = (service: DuctService) => diagnostics.some((issue) => issue.service === service && (issue.code === 'DU_AUTO_NO_LAYOUT' || issue.severity === 'error'));
+  if (fails('return') && !fails('supply') && !returnsThroughCeiling(unit)
+    && !advice.some((entry) => entry.kind === 'turn-unit' || (entry.kind === 'add-terminals' && entry.service === 'return'))) {
+    advice.push({
+      kind: 'ceiling-return',
+      message: `${tag} return: no ducted layout reaches its grilles. Its return air can come back through the ceiling void instead: `
+        + 'the grilles open into it, no return ducts (the void must suit a return-air plenum).',
     });
   }
   return advice;
@@ -326,6 +340,20 @@ export function planAutoRouteDucts(
   if (orphans && pickedTerminals) {
     result.issues.push(`Ducts: ${orphans} selected terminal${orphans === 1 ? ' has' : 's have'} no ducted unit with a free collar of its service to serve it.`);
   }
+  // A unit whose return air comes back through the ceiling void: its return grilles get no ducts (they open into the
+  // void, ceilingReturn.ts), with those of its air system open already; its supply is designed as any other's.
+  const ceiling = new Map<string, HvacElement[]>();
+  for (const unit of units) {
+    if (!returnsThroughCeiling(unit)) continue;
+    const group = assigned.get(unit.id) ?? [];
+    const returns = group.filter((terminal) => terminalPorts.get(terminal.id)!.kind === 'return');
+    const open = (systemsBefore.systems.find((system) => system.unit.id === unit.id)?.return.members ?? []).map((member) => member.terminal)
+      .filter((terminal) => !returns.some((other) => other.id === terminal.id));
+    ceiling.set(unit.id, [...returns, ...open]);
+    const rest = group.filter((terminal) => !returns.includes(terminal));
+    if (rest.length) assigned.set(unit.id, rest);
+    else assigned.delete(unit.id);
+  }
 
   const airflowOf = (unit: HvacElement) => basisAirflowM3h(unit, { airflowM3h: null, fanSpeed: options.fanSpeed }).airflowM3h ?? 0;
   const queue = units.filter((unit) => assigned.has(unit.id))
@@ -357,9 +385,16 @@ export function planAutoRouteDucts(
       const settings = designSettingsForUnit(options.settings, unit, { scene: working, rooms: options.rooms ?? [], terminalIds: group.map((terminal) => terminal.id) });
       // The project's sizing method: constant friction at its friction rates and velocity limits, or the life-cycle optimum.
       const constantFriction = settings.autoSizingMethod === 'constant-friction';
+      // Its return through the ceiling void: no return ducts; its grilles (an equal share each) and the void on its fan.
+      const throughCeiling = returnsThroughCeiling(unit);
+      const ceilingGrilles = ceiling.get(unit.id) ?? [];
+      const ceilingPa = throughCeiling
+        ? ceilingReturnPa(ceilingGrilles.map((grille) => ({ spec: readDuctTerminalSpec(grille)!, airflowM3h: airflowOf(unit) / Math.max(1, ceilingGrilles.length) })), settings)
+        : 0;
       const auto = generateAutoDuctInShape(working, {
         unitId: unit.id, terminalIds: group.map((terminal) => terminal.id), fanSpeed: options.fanSpeed, layout: 'auto',
         services: { supply: kinds.has('supply'), return: kinds.has('return') }, rebuildExisting: options.rebuildExisting, shape: options.shape,
+        ...(ceilingPa ? { outsideEspPa: ceilingPa } : {}),
         ...(options.walls ? { walls: options.walls } : {}),
         ...(options.rooms ? { rooms: options.rooms } : {}),
         ...(constantFriction ? {
@@ -388,7 +423,7 @@ export function planAutoRouteDucts(
         exact: auto.certificate?.exact ?? null, notes: messages, diagnostics, terminalIds: group.map(terminal => terminal.id),
         tag: tags.get(unit.id) ?? label,
         supplyTerminals: group.filter((terminal) => terminalPorts.get(terminal.id)!.kind === 'supply').length,
-        returnTerminals: group.filter((terminal) => terminalPorts.get(terminal.id)!.kind === 'return').length,
+        returnTerminals: throughCeiling ? ceilingGrilles.length : group.filter((terminal) => terminalPorts.get(terminal.id)!.kind === 'return').length,
       };
       unitResult.services = auto.services.filter((service) => service.runs.length).map((service) => ({
         service: service.service,
@@ -415,8 +450,14 @@ export function planAutoRouteDucts(
           unitResult.notes.unshift(`The ${service.service} duct passes through ${penetrations.length === 1 ? 'a wall' : `${penetrations.length} walls`}: `
             + `${penetrations.length === 1 ? 'a sleeve' : `${penetrations.length} sleeves`}${dampers ? `, ${dampers === 1 ? 'a fire damper' : `${dampers} fire dampers`}` : ', no fire dampers'} (see the penetration schedule).`);
         }
-        // The terminals its ducts serve that no system held join its air system, with the runs (one undo).
-        const terminalUpdates = withSystemAssignments(auto.terminalUpdates, auto.runs, working, unit.id);
+        // The terminals its ducts serve that no system held join its air system, with the runs (one undo); its return
+        // grilles through the ceiling join it too, open to the void (no box, no spigot).
+        const opened = ceilingGrilles.flatMap((grille) => {
+          const joined = readAirSystemAssignment(grille) === unit.id ? grille : { ...grille, properties: { ...grille.properties, airSystem: { unitId: unit.id } } };
+          const open = withOpenToVoid(joined, true);
+          return open === grille ? [] : [open];
+        });
+        const terminalUpdates = [...withSystemAssignments(auto.terminalUpdates, auto.runs, working, unit.id), ...opened];
         // Each system keeps how it was first sized (dated when the preview is applied).
         const runs = withInitialSizingRecords({
           fanSpeed: auto.fanSpeed, airflowM3h: auto.airflowM3h, airflowSource: auto.airflowSource,
@@ -428,6 +469,8 @@ export function planAutoRouteDucts(
         const removed = new Set(auto.removeIds);
         working = [...withReplaced(working.filter((element) => !removed.has(element.id)), terminalUpdates), ...runs];
       }
+      // (First of its notes: it says how the unit's return works at all.)
+      if (throughCeiling) unitResult.notes.unshift(ceilingReturnNote(ceilingGrilles.length, ceilingPa));
       // What puts the unit right, ahead of the notes: it is what to do.
       const advice = unitAdvice(unit, group, auto.airflowM3h ?? airflowOf(unit), diagnostics, unitResult.tag ?? label, settings);
       if (advice.length) {

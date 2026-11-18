@@ -421,10 +421,12 @@ export function airTerminalMarkup(
     const zig = Array.from({ length: teeth * 2 + 1 }, (_, index) => at(-reach + (2 * reach * index) / (teeth * 2), index % 2 ? -amplitude : amplitude));
     parts.push(`<path d="${pathData(zig)}" fill="none" stroke="${color.stroke}" stroke-width="1.3" vector-effect="non-scaling-stroke" stroke-linejoin="round" data-terminal-filter="${spec.filter}"/>`);
   }
-  // The spigot, above the ceiling: dashed from the plenum box to its lip.
+  // The spigot, above the ceiling: dashed from the plenum box to its lip (a grille open to the void has none).
   const spigot = localTerminalSpigot(spec);
   const r = spec.neckDiameterMm / 2;
-  if (spigot.vertical) {
+  if (spec.openToVoid) {
+    // (Nothing above the face: its air goes back through the ceiling void.)
+  } else if (spigot.vertical) {
     // A top collar: dashed above the box's centre, its axis marked.
     parts.push(`<circle cx="${f(centre.x)}" cy="${f(centre.y)}" r="${f(r)}" fill="none" stroke="${color.stroke}" stroke-width="0.9" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" data-terminal-collar="top"/>`);
     parts.push(line(at(-r * 0.35, 0), at(r * 0.35, 0), 0.7), line(at(0, -r * 0.35), at(0, r * 0.35), 0.7));
@@ -458,7 +460,8 @@ export function airTerminalTag(
   const filter = spec.filter ? ` · ${spec.filter}` : '';
   return {
     point: { x: element.position.x + element.width / 2, y: element.position.y + element.depth / 2 + reach + 12 / Math.max(k, 1e-6) },
-    text: `${terminalDisplayTag(element, spec)} · ${size} · Ø${length(spec.neckDiameterMm)}${filter}`,
+    // (A grille open to the ceiling void: "open" where a ducted one gives its neck.)
+    text: `${terminalDisplayTag(element, spec)} · ${size} · ${spec.openToVoid ? 'open' : `Ø${length(spec.neckDiameterMm)}`}${filter}`,
   };
 }
 

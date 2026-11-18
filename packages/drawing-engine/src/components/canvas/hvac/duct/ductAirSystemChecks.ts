@@ -74,7 +74,8 @@ function systemIssues(system: AirSystem, tagsByUnit: ReadonlyMap<string, string>
   const out: VrfValidationIssue[] = [];
   const leftOut = readDuctLeftOutReason(system.unit);
   for (const member of airSystemMembers(system)) {
-    if (!member.connection) {
+    // (A return grille open to the ceiling void takes no duct: its air comes back through the void.)
+    if (!member.connection && !member.spec.openToVoid && !system[member.spec.service].throughCeiling) {
       out.push(issue('warning', 'DU_TERMINAL_NOT_DUCTED', member.terminal.id,
         `${member.tag} has no duct: no air from ${system.tag} reaches it.${leftOut ? ` Auto route left ${system.tag} out: ${leftOut}` : ''}`,
         leftOut ? `Put that right and run Auto route again, or draw its duct.` : `Run Auto route for ${system.tag}, or draw its duct.`));

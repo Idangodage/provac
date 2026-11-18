@@ -46,6 +46,11 @@ export interface DuctTerminalSpec {
   designAirflowM3h?: number | null;
   /** Filter media behind the face (a hinged filter grille); absent or null = none. */
   filter?: DuctTerminalFilterClass | null;
+  /**
+   * A return grille open to the ceiling void: its unit's return air comes back through the void (a plenum return,
+   * ceilingReturn.ts), so it has no plenum box or spigot and no duct reaches it. Absent: a ducted terminal.
+   */
+  openToVoid?: boolean;
 }
 
 export const DUCT_TERMINAL_NECKS_MM = [150, 200, 250, 300, 350, 400, 450, 500] as const;

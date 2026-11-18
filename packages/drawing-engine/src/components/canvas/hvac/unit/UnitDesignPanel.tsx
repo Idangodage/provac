@@ -34,6 +34,7 @@ import { isCondensatePipe } from '../condensate/condensateTypes';
 import { DesignCriteriaPicker } from '../duct/DuctDesignCriteriaPicker';
 import { FanSpeedAirflow, FrictionSlider, MethodStrip, TerminalGroupList, VelocityLimits, type TerminalRow } from '../duct/DuctSizingBasis';
 import { ServiceSwitch, SizingMethodSwitch, type ServiceChoice } from '../duct/DuctSizingSection';
+import { ceilingReturnChange, returnsThroughCeiling } from '../duct/ceilingReturn';
 import { resolveUnitAirPorts } from '../duct/ductAirPorts';
 import { airSystemTags, isAirSystemUnit } from '../duct/ductAirSystems';
 import {
@@ -1003,6 +1004,50 @@ function DrainSeriesOffer() {
   );
 }
 
+/**
+ * The unit's return air: ducted to each grille, or through the ceiling void (its grilles open into it, no return
+ * ducts; ceilingReturn.ts). One undo; refused while its return collar has a duct on it.
+ */
+function ReturnAirSwitch({ unit, scene, rooms, grilles }: {
+  unit: HvacElement; scene: readonly HvacElement[]; rooms: ReadonlyArray<Pick<Room, 'id' | 'vertices'>>; grilles: number;
+}) {
+  const ceiling = returnsThroughCeiling(unit);
+  const [refused, setRefused] = useState<string | null>(null);
+  const choose = (on: boolean) => {
+    if (on === ceiling) return;
+    const change = ceilingReturnChange(scene, rooms, unit.id, on);
+    setRefused(change.refused);
+    if (change.refused) return;
+    useSmartDrawingStore.getState().commitHvacElementCommand(on ? 'Return through the ceiling' : 'Return ducted', {
+      updates: change.updates.map((element) => ({ id: element.id, updates: { properties: element.properties, height: element.height } })),
+    });
+  };
+  return (
+    <div className="space-y-1 px-2 pb-2" data-testid="unit-return-air">
+      <div className="flex items-center gap-1.5 text-[11px]">
+        <span className="text-slate-500">Return air</span>
+        <div role="radiogroup" aria-label="Return air" className="inline-flex rounded border border-slate-200 bg-white p-0.5">
+          {([false, true] as const).map((on) => (
+            <button key={String(on)} type="button" role="radio" aria-checked={ceiling === on} onClick={() => choose(on)}
+              data-testid={on ? 'unit-return-ceiling' : 'unit-return-ducted'}
+              title={on ? 'Its return grilles open into the ceiling void, which carries the air back to the unit: no return ducts' : 'A return duct to each grille'}
+              className={`rounded px-1.5 py-[1px] ${ceiling === on ? 'bg-sky-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+              {on ? 'Through the ceiling' : 'Ducted'}
+            </button>
+          ))}
+        </div>
+      </div>
+      {ceiling ? (
+        <p className="text-[10px] text-slate-500">
+          {grilles ? `${grilles} return grille${grilles === 1 ? '' : 's'} open to the ceiling void` : 'No return grilles drawn yet'}: no return ducts.
+          The void carries return air, so its materials must suit a return-air plenum (check the local code).
+        </p>
+      ) : null}
+      {refused ? <p className="text-[10px] text-amber-700">{refused}</p> : null}
+    </div>
+  );
+}
+
 function DuctSizingTab({ unit, unitTag, settings, scene, rooms, airSide, airflowM3h }: {
   unit: HvacElement; unitTag: string; settings: DuctDesignSettings; scene: readonly HvacElement[]; rooms: ReadonlyArray<Pick<Room, 'id' | 'vertices'>>;
   airSide: UnitAirSide; airflowM3h: Readonly<Record<FanSpeed, number>> | null;
@@ -1034,8 +1079,9 @@ function DuctSizingTab({ unit, unitTag, settings, scene, rooms, airSide, airflow
       {available.length ? (
         <>
           <div className="px-2 pb-2 pt-2"><ServiceSwitch choices={choices} active={active} onChange={setTab} /></div>
+          {active === 'return' ? <ReturnAirSwitch unit={unit} scene={scene} rooms={rooms} grilles={counts.return} /> : null}
           <SizeSeriesOffer unitId={unit.id} unitTag={unitTag} hasDucts={systems.length > 0} />
-          {system ? (
+          {active === 'return' && returnsThroughCeiling(unit) ? null : system ? (
             <AppliedSizing key={`${unit.id}:${active}`} unit={unit} unitTag={unitTag} service={active} root={system.root} rootSpec={system.spec} report={measured[active] ?? null}
               settings={settings} scene={scene} esp={esp} airflowM3h={airflowM3h} />
           ) : <DraftSizing key={`${unit.id}:${active}:draft`} unit={unit} unitTag={unitTag} service={active} terminals={terminals} settings={settings} />}

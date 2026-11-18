@@ -162,6 +162,8 @@ export interface AutoDuctRequest {
   terminalAirflows?: Readonly<Record<string, number | null>>;
   /** The terminals' collars: each as it is set (absent), or all on their sides, or all on top (written with the runs). */
   collarEntry?: 'as-set' | DuctTerminalSpigotEntry;
+  /** The pressure the fan meets outside these ducts (Pa): a return through the ceiling void (ceilingReturn.ts). */
+  outsideEspPa?: number;
 }
 
 /** A terminal's collar as the card sets it (null: as it is). */
@@ -294,8 +296,10 @@ export interface AutoDuctResult {
   /** Where the airflow came from: typed in, the unit's own Airflow field, or its manufacturer data. */
   airflowSource: 'entered' | 'unit' | 'manufacturer' | null;
   maxEspPa: number | null;
-  /** Supply + return index paths (Pa). */
+  /** Supply + return index paths (Pa), and what the fan meets outside the ducts (`outsideEspPa`). */
   requiredEspPa: number | null;
+  /** The request's pressure outside the ducts (Pa; a return through the ceiling void): in every design's requiredEspPa. */
+  outsideEspPa?: number;
   services: AutoDuctServiceResult[];
   runs: HvacElement[];
   removeIds: string[];
@@ -1578,7 +1582,7 @@ export function resizeAutoDuctDesign(
     };
   });
   const cost = addCosts(services.flatMap((service) => (service.cost ? [service.cost] : [])));
-  const requiredEspPa = services.reduce((sum, service) => sum + (service.pressure?.indexPa ?? 0), 0);
+  const requiredEspPa = services.reduce((sum, service) => sum + (service.pressure?.indexPa ?? 0), 0) + (result.outsideEspPa ?? 0);
   const energyCost = result.pricePerPa * requiredEspPa;
   return {
     ...design,
@@ -1724,7 +1728,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     unitId: request.unitId, unitLabel: unit?.label || unit?.modelLabel || 'Unit', fanSpeed: request.fanSpeed,
     airflowM3h: null, airflowSource: null, maxEspPa: null, requiredEspPa: null, services: [], runs: [], removeIds: [], terminalUpdates: [], issues: [],
     designs: [], picks: null, selected: 0, pricePerPa: 0, currency: settings.econCurrency, certificate: null, baseIssues: [], staticServices: [],
-    sizing: null, terminalAirflowUpdates: [], shape,
+    sizing: null, terminalAirflowUpdates: [], shape, ...(request.outsideEspPa ? { outsideEspPa: request.outsideEspPa } : {}),
   };
   if (!unit) {
     result.issues.push({ code: 'DU_AUTO_NO_PORT', severity: 'error', message: 'The unit is not in the drawing.' });
@@ -2319,7 +2323,8 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       }
     }
     const cost = addCosts(parts.map((option) => option.cost));
-    const requiredEspPa = parts.reduce((sum, option) => sum + option.espPa, 0);
+    // (A return through the ceiling void: its grilles and the void, on the same fan.)
+    const requiredEspPa = parts.reduce((sum, option) => sum + option.espPa, 0) + (result.outsideEspPa ?? 0);
     const energyCost = result.pricePerPa * requiredEspPa;
     const modelLifeCycleCost = parts.reduce((sum, option) => sum + option.modelCost + result.pricePerPa * option.modelPressurePa, 0);
     return {

@@ -282,7 +282,9 @@ function ServedByRow({ element }: { element: HvacElement }) {
   const entry = analysis.byTerminal.get(element.id);
   const system = entry?.unitId ? analysis.byUnit.get(entry.unitId) : undefined;
   const state = entry?.member?.mismatch ? 'ducted from another unit'
-    : entry?.member?.connection ? 'ducted' : system ? 'not ducted yet' : 'in no system';
+    : entry?.member?.connection ? 'ducted'
+      : system && (entry?.member?.spec.openToVoid || system.return.throughCeiling && entry?.member?.spec.service === 'return') ? 'open to the ceiling'
+        : system ? 'not ducted yet' : 'in no system';
   return (
     <Row label="Served by" title="The ducted unit this terminal is dedicated to: Auto duct and Auto route connect it to that unit only.">
       <span className="flex items-center gap-1">

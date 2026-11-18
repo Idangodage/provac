@@ -90,6 +90,7 @@ export function readDuctTerminalSpec(element: Pick<HvacElement, 'type' | 'proper
     service,
     designAirflowM3h: finite(raw?.designAirflowM3h) && (raw!.designAirflowM3h as number) > 0 ? raw!.designAirflowM3h as number : null,
     ...(filter ? { filter } : {}),
+    ...(raw?.openToVoid === true && service === 'return' ? { openToVoid: true } : {}),
   };
 }
 
@@ -156,7 +157,8 @@ export function terminalDropLookup(scene: readonly HvacElement[], settings: Term
 
 /** The element's plan footprint and height for a spec (the face; the plenum sits above it). */
 export function terminalEnvelope(spec: DuctTerminalSpec): { widthMm: number; depthMm: number; heightMm: number } {
-  return { widthMm: spec.faceWidthMm, depthMm: spec.faceDepthMm, heightMm: spec.faceHeightMm + spec.plenumHeightMm };
+  // (A grille open to the ceiling void is its face alone.)
+  return { widthMm: spec.faceWidthMm, depthMm: spec.faceDepthMm, heightMm: spec.faceHeightMm + (spec.openToVoid ? 0 : spec.plenumHeightMm) };
 }
 
 const SIDE_NORMAL: Record<DuctTerminalSpigotSide, Point2D> = {
@@ -196,9 +198,10 @@ export function terminalSpigotPort(element: HvacElement): DuctAirPort | null {
   return { ...toWorldAirPort(element, localTerminalSpigot(spec), 'element'), diameterMm: spec.neckDiameterMm, provenance: TERMINAL_PROVENANCE };
 }
 
+/** The spigots ducts may take: every terminal's but a grille open to the ceiling void's (it has none). */
 export function listTerminalPorts(elements: readonly HvacElement[]): DuctAirPort[] {
   return elements.flatMap((element) => {
-    const port = isDuctTerminalElement(element) ? terminalSpigotPort(element) : null;
+    const port = isDuctTerminalElement(element) && !readDuctTerminalSpec(element)?.openToVoid ? terminalSpigotPort(element) : null;
     return port ? [port] : [];
   });
 }

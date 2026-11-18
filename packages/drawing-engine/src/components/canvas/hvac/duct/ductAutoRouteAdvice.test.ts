@@ -45,7 +45,7 @@ describe('Auto route: a ducted unit it cannot serve says why, and what puts it r
       'No buildable layout for these terminals: SAD-2 and SAD-3 are behind the supply collar; too much air through each terminal for their necks.',
       'No buildable layout for these terminals: RAG-4 and RAG-5 are behind the return collar; too much air through each terminal for their necks.',
     ]);
-    expect(unit.advice?.map((advice) => advice.kind === 'turn-unit' ? `turn ${advice.angleDeg}` : `${advice.service} ${advice.total} × Ø${advice.neckMm}`))
+    expect(unit.advice?.map((advice) => advice.kind === 'turn-unit' ? `turn ${advice.angleDeg}` : advice.kind === 'add-terminals' ? `${advice.service} ${advice.total} × Ø${advice.neckMm}` : advice.kind))
       .toEqual(['turn 180', 'supply 6 × Ø300', 'return 5 × Ø300']);
     expect(unit.notes.slice(0, 3)).toEqual([
       'Turn DU-1 180°: all 4 of its terminals are then ahead of their collars (none are now).',
