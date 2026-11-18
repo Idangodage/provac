@@ -33,7 +33,7 @@ import { ceilingReturnNote, ceilingReturnPa, returnsThroughCeiling, withOpenToVo
 import { listAirPorts } from './ductAirPorts';
 import { airSystemTags, analyseAirSystems, isAirSystemUnit, readAirSystemAssignment, servingUnits, withSystemAssignments } from './ductAirSystems';
 import type { AutoDuctIssue } from './ductAutoContext';
-import { AUTO_DUCT_LAYOUT_LABELS, generateAutoDuctInShape, removalTree, type AutoDuctShape } from './ductAutoLayout';
+import { AUTO_DUCT_LAYOUT_LABELS, generateAutoDuctInShape, removalTree, type AutoDuctLayoutKind, type AutoDuctShape } from './ductAutoLayout';
 import type { DuctWallInput } from './ductBuilding';
 import { ductDesignSettingsKey, type DuctDesignSettings } from './ductSettings';
 import type { FanSpeed } from './ductSizing';
@@ -416,7 +416,8 @@ export function planAutoRouteDucts(
         .filter((issue) => canPropose || issue.code !== 'DU_AUTO_SPIGOT')
         .map((issue) => [`${issue.code}|${issue.severity}|${issue.message}`, issue])).values()];
       const messages = [...new Set(diagnostics
-        .filter((issue) => issue.severity !== 'info' || issue.code === 'DU_AUTO_SPIGOT').map((issue) => issue.message))];
+        // (And a zoned design's zones: how many, off which mains.)
+        .filter((issue) => issue.severity !== 'info' || issue.code === 'DU_AUTO_SPIGOT' || issue.code === 'DU_AUTO_ZONED').map((issue) => issue.message))];
       const unitResult: AutoRouteDuctUnit = {
         unitId: unit.id, unitLabel: label, status: 'kept', services: [], requiredEspPa: auto.requiredEspPa, maxEspPa: auto.maxEspPa,
         firstCost: design?.firstCost ?? null, lifeCycleCost: design?.lifeCycleCost ?? null, currency: auto.currency, runIds: [],
@@ -427,7 +428,7 @@ export function planAutoRouteDucts(
       };
       unitResult.services = auto.services.filter((service) => service.runs.length).map((service) => ({
         service: service.service,
-        layout: `${service.layout ? AUTO_DUCT_LAYOUT_LABELS[service.layout] : '—'}${auto.sizing?.[service.service] ? ` · constant friction ${auto.sizing[service.service]!.frictionPaPerM.toFixed(2)} Pa/m` : ''}`,
+        layout: `${layoutText(service)}${auto.sizing?.[service.service] ? ` · constant friction ${auto.sizing[service.service]!.frictionPaPerM.toFixed(2)} Pa/m` : ''}`,
         trunk: sectionText(service.trunkSections[0]),
         terminals: service.terminals.length,
         indexPa: service.pressure?.indexPa ?? null,
@@ -507,6 +508,13 @@ export function planAutoRouteDucts(
   result.terminalUpdates.push(...chosen.terminalUpdates);
   for (const unit of chosen.units) for (const note of unit.notes) result.issues.push(`${unit.unitLabel}: ${note}`);
   return result;
+}
+
+/** A service's layout as the result names it: a zoned design by its mains and zones ("Zoned split main + branches (17 zones)"). */
+function layoutText(service: { layout: AutoDuctLayoutKind | null; label?: string }): string {
+  const zoned = /^(Zoned [^(]+?)\s*\((\d+) zones?/.exec(service.label ?? '');
+  if (zoned) return `${zoned[1]} (${zoned[2]} zone${zoned[2] === '1' ? '' : 's'})`;
+  return service.layout ? AUTO_DUCT_LAYOUT_LABELS[service.layout] : '—';
 }
 
 /** One pass of the duct step: every unit in an order, each designed around the ducts proposed before it. */

@@ -1246,6 +1246,23 @@ export function withUnavoidableDoublingBack(options: ServiceOption[]): ServiceOp
   });
 }
 
+/**
+ * Why a service has no layout, never bare: the most actionable cause the trees found; for a service the tree router does
+ * not search (more terminals than it takes), why each zoned layout found nothing; and where a duct is in the way at this
+ * level, why no crossover fits past it.
+ */
+export function noLayoutMessage(shape: AutoDuctShape, reason: string | null | undefined, zonedReasons: readonly string[], crossingWhy: string | null): string {
+  if (shape === 'round' && !reason && !zonedReasons.length) {
+    return 'No buildable round layout for these terminals: the square-to-round off the collar and the round-main taps need more straight than the room gives. Try Optimal or Rectangular.';
+  }
+  const crossing = crossingWhy ? `${crossingWhy.charAt(0).toUpperCase()}${crossingWhy.slice(1)}.` : '';
+  if (!reason && zonedReasons.length) {
+    // ("No buildable layout for these terminals. One main along the collar's axis: SAD-15 lies under its main, ...")
+    return ['No buildable layout for these terminals.', ...zonedReasons.map((entry) => `${entry}.`), crossing].filter(Boolean).join(' ');
+  }
+  return `No buildable layout for these terminals${reason ? `: ${reason}` : ''}${crossingWhy ? `; ${crossingWhy}` : ''}.`;
+}
+
 /** Whether the design a result shows reaches a terminal by doubling back. */
 function doublesBack(result: AutoDuctResult): boolean {
   return (result.designs[result.selected]?.services ?? result.services ?? []).some((service) => (service.issues ?? []).some((issue) => issue.code === 'DU_AUTO_DOUBLE_BACK'));
@@ -2272,11 +2289,8 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       // why no crossover fits past it ("the void is 450 mm at the crossing; the two ducts need 620").
       const why = explainNoLayout(ctx, routers.map((router) => router.graph), failures);
       const crossingWhy = noCrossoverReason(ctx);
-      serviceResult.issues.push(...why.issues, ...zonedReasons.map((reason): AutoDuctIssue => ({ code: 'DU_AUTO_ZONED', severity: 'info', service, message: `${reason}.` })), {
-        code: 'DU_AUTO_NO_LAYOUT', severity: 'error', service,
-        message: shape === 'round' && !why.reason
-          ? 'No buildable round layout for these terminals: the square-to-round off the collar and the round-main taps need more straight than the room gives. Try Optimal or Rectangular.'
-          : `No buildable layout for these terminals${why.reason ? `: ${why.reason}` : ''}${crossingWhy ? `; ${crossingWhy}` : ''}.`,
+      serviceResult.issues.push(...why.issues, {
+        code: 'DU_AUTO_NO_LAYOUT', severity: 'error', service, message: noLayoutMessage(shape, why.reason, zonedReasons, crossingWhy),
       });
       result.staticServices.push(serviceResult);
       continue;

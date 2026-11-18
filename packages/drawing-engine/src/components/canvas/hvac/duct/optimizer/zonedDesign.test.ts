@@ -7,11 +7,13 @@ import { DEFAULT_AC_EQUIPMENT_LIBRARY } from '../../../../../data/ac-equipment-l
 import type { HvacElement, Point2D } from '../../../../../types';
 import { resolveUnitAirPorts } from '../ductAirPorts';
 import type { ServiceCtx } from '../ductAutoContext';
-import { generateAutoDuct, inspectAutoDuctContexts, inspectAutoDuctOptions, type AutoDuctRequest } from '../ductAutoLayout';
+import { generateAutoDuct, inspectAutoDuctContexts, inspectAutoDuctOptions, noLayoutMessage, type AutoDuctRequest } from '../ductAutoLayout';
+import { planAutoRouteDucts } from '../ductAutoRoute';
 import { legNormal } from '../ductBranches';
 import { resolveDuctSettings, type DuctDesignSettings } from '../ductSettings';
 import { velocityMs } from '../ductSizing';
 import { terminalEnvelope, typicalTerminalSpec, type DuctTerminalKind } from '../ductTerminals';
+import { readDuctRunSpec } from '../ductTypes';
 
 import { allRuns, runLengthMm, servedTerminals, type RunDesign, type ServiceDesign } from './designTree';
 import { MAX_RECT_HEIGHT_MM, SizingModel } from './sizingModel';
@@ -125,27 +127,39 @@ describe('zoned designs', () => {
     expect(design.notes.map((note) => note.code)).toContain('DU_AUTO_ZONED');
   });
 
-  it('more terminals than the tree router takes: the auto layout designs them zoned, sized, built and verified clean', { timeout: 600_000 }, () => {
+  it('more terminals than the tree router takes: Auto route designs them zoned, sized, built, verified clean, and says so', { timeout: 600_000 }, () => {
     const zonedClean: string[] = [];
     inspectAutoDuctOptions((_ctx, found) => {
       for (const option of found) if (option.label.startsWith('Zoned') && option.errors === 0) zonedClean.push(option.label);
     });
-    let result: ReturnType<typeof generateAutoDuct>;
+    let result: ReturnType<typeof planAutoRouteDucts>;
     try {
-      result = generateAutoDuct([unit, ...grid], {
-        unitId: 'fdu', terminalIds: grid.map((element) => element.id), fanSpeed: 'hi', layout: 'auto', shape: 'rectangular',
-        services: { supply: true, return: false }, rebuildExisting: false,
-      }, settings);
+      const assigned = grid.map((element) => ({ ...element, properties: { ...element.properties, airSystem: { unitId: 'fdu' } } }));
+      result = planAutoRouteDucts([unit, ...assigned], { supply: true, return: false }, { settings, shape: 'rectangular', fanSpeed: 'hi', rebuildExisting: false, scope: 'drawing' });
     } finally {
       inspectAutoDuctOptions(null);
     }
     // A zoned design among the verified options with no error at all (its sizes, fittings, clashes, approaches).
     expect(zonedClean.length).toBeGreaterThan(0);
-    // The design offered is clean and serves every diffuser.
-    const design = result.designs[result.selected]!;
-    expect(design.errors).toBe(0);
-    const served = new Set(design.services.flatMap((service) => service.terminals.map((entry) => entry.terminalId)));
+    // The unit is laid, every diffuser served.
+    const entry = result.units[0]!;
+    expect(entry.status, entry.notes.join(' | ')).toBe('designed');
+    const served = new Set(result.elementsToAdd.flatMap((run) => { const end = readDuctRunSpec(run)?.end; return end?.kind === 'terminal' ? [end.terminalId] : []; }));
     expect(grid.every((element) => served.has(element.id))).toBe(true);
+    // Its card names the zoned layout and its zones; its notes say how many zones, off which mains.
+    expect(entry.services[0]!.layout).toMatch(/^Zoned (split )?main \+ branches \(\d+ zones\)/);
+    expect(entry.notes.some((note) => /^24 terminals in \d+ zones off (one main|2 mains split at the collar), each zone's branch designed by the tree router/.test(note))).toBe(true);
+  });
+
+  it('a large service with no layout says why each zoned layout found none, never a bare "no layout"', () => {
+    const reasons = ["One main along the collar's axis: SAD-15 lies under its main, where no branch off it reaches", 'Two mains split at the collar: no branch from the main reaches SAD-3 clear of what is round it'];
+    expect(noLayoutMessage('rectangular', null, reasons, null))
+      .toBe("No buildable layout for these terminals. One main along the collar's axis: SAD-15 lies under its main, where no branch off it reaches. Two mains split at the collar: no branch from the main reaches SAD-3 clear of what is round it.");
+    expect(noLayoutMessage('rectangular', null, reasons, 'no crossover fits past the duct in the way: void 920 mm, the two ducts need 987'))
+      .toMatch(/ No crossover fits past the duct in the way: void 920 mm, the two ducts need 987\.$/);
+    // The tree router's own reason first, where it searched; as before.
+    expect(noLayoutMessage('rectangular', 'SAD-4 is behind the supply collar', [], null)).toBe('No buildable layout for these terminals: SAD-4 is behind the supply collar.');
+    expect(noLayoutMessage('round', null, [], null)).toMatch(/^No buildable round layout for these terminals/);
   });
 
   it('split at the collar: two mains across its axis, each with zones both sides', () => {

@@ -139,6 +139,20 @@ export const ZONED_LAYOUT_LABELS: Record<ZonedLayout, string> = {
   split: 'Zoned split main + branches',
 };
 
+/** Each layout as a reason why it found nothing names it ("One main along the collar's axis: ..."). */
+const ZONED_REASON_PREFIX: Record<ZonedLayout, string> = {
+  axis: "One main along the collar's axis",
+  split: 'Two mains split at the collar',
+};
+
+/** Terminals by their tags, as a sentence names them: "SAD-3", "SAD-3 and SAD-4", "SAD-3, SAD-4 and 5 more". */
+function tagList(labels: readonly string[]): string {
+  const named = labels.map((label) => label || 'a terminal');
+  if (named.length <= 2) return named.join(' and ');
+  if (named.length <= 4) return `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`;
+  return `${named.slice(0, 2).join(', ')} and ${named.length - 2} more`;
+}
+
 export interface ZonedOptions {
   /** The routers the zones are designed with (one design per layout and router). */
   shapes: ReadonlyArray<'rect' | 'round' | 'rectangular'>;
@@ -1074,7 +1088,8 @@ function routeZone(
   });
   if (!root) {
     const label = stranded >= 0 ? (ctx.terminals[zone.terminals[stranded]!]!.element.label || 'a terminal') : null;
-    return { reason: label ? `${label} has no runout position a branch off the main can reach` : `a zone of ${zone.terminals.length} terminals has no tree from the main`, ms };
+    const tags = tagList(zone.terminals.map((index) => ctx.terminals[index]!.element.label ?? ''));
+    return { reason: label ? `${label} has no runout position a branch off the main can reach` : `no branch from the main reaches ${tags} clear of what is round ${zone.terminals.length === 1 ? 'it' : 'them'}`, ms };
   }
   return { root, ms, record: { prepared, cuts, others }, errors: solved!.errors };
 }
@@ -1250,7 +1265,7 @@ function assemble(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan
   const zoneCount = plan.zones.length;
   const notes: AutoDuctIssue[] = [{
     code: 'DU_AUTO_ZONED', severity: 'info', service: ctx.service,
-    message: `${ctx.terminals.length} terminals in ${zoneCount} zones off ${plan.mains.length === 1 ? 'one main' : `${plan.mains.length} mains split at the collar`}, each zone's branch designed by the tree router (not the optimum over every tree).`,
+    message: `${ctx.terminals.length} terminals in ${zoneCount} zone${zoneCount === 1 ? '' : 's'} off ${plan.mains.length === 1 ? 'one main' : `${plan.mains.length} mains split at the collar`}, each zone's branch designed by the tree router (not the optimum over every tree).`,
   }];
   return {
     label: `${ZONED_LAYOUT_LABELS[plan.layout]} (${zoneCount} zones, not exact)`, source: 'seed', root, fanOutletMm, penalty: 0,
@@ -1492,7 +1507,9 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
         if (made) reason = made.reason;
         if (reason && !made) break;
       }
-      if (reason) reasons.push(`${ZONED_LAYOUT_LABELS[layout]}: ${reason}`);
+      // (Once a layout: its second shape fails for the same reason.)
+      const said = reason ? `${ZONED_REASON_PREFIX[layout]}: ${reason}` : null;
+      if (said && !reasons.includes(said)) reasons.push(said);
     }
   }
   return { designs, reasons, routerMs };
