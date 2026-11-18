@@ -63,6 +63,12 @@ export function verifyRuns(ctx: ServiceCtx, runs: readonly HvacElement[], notes:
 }
 
 /**
+ * The terminal each doubling-back issue is about (checkRuns), beside the issue rather than on it: the issue stays as
+ * results record it. A zoned design whose main turns along a row of terminals reaches them so by design (ductAutoLayout).
+ */
+export const DOUBLE_BACK_TERMINAL = new WeakMap<AutoDuctIssue, string>();
+
+/**
  * What verifyRuns judges, without the pressures, supports and filters it then adds: the plans and their issues,
  * clashes, doubling back and walls passed through (a zoned design's zones are checked this way, many times over).
  */
@@ -115,13 +121,15 @@ export function checkRuns(ctx: ServiceCtx, runs: readonly HvacElement[], notes: 
     const label = labels.get(found.terminalId);
     if (!label) continue;
     errors += 1;
-    issues.push({
+    const issue: AutoDuctIssue = {
       code: 'DU_AUTO_DOUBLE_BACK', severity: 'error', service: ctx.service, runId: found.atRunId, point: { x: found.at.x, y: found.at.y },
       ...(behind.has(found.terminalId) ? { behindCollar: true } : {}),
       message: behind.has(found.terminalId)
         ? `${label} is behind the ${ctx.service} collar: its duct goes round the unit to reach it (it doubles back ${found.awayMm} mm).`
         : `${label}'s duct goes ${found.awayMm} mm further from it and comes back to reach it (it doubles back)${oneSided.has(found.terminalId) ? ': its inlet does not turn to face the duct.' : '.'}`,
-    });
+    };
+    DOUBLE_BACK_TERMINAL.set(issue, found.terminalId);
+    issues.push(issue);
   }
   // A run through a wall it may not pass (the walls are obstacles to the router, not to the layout seeds).
   for (const plan of plans) {

@@ -111,13 +111,13 @@ import {
 import { unitTurnToFaceTerminals } from './ductUnitAdvice';
 import { boxesOverlap, clashMessage, ductBoxesOf, ductRouteVolumes, findDuctClashes, terminalBoxOf } from './ductVolumes';
 import { allRuns, designFromRuns, withReplaced, type ServiceDesign } from './optimizer/designTree';
-import { optimiseService, verifyRuns, type ServiceOption, type TreeFailure } from './optimizer/ductOptimizer';
+import { DOUBLE_BACK_TERMINAL, optimiseService, verifyRuns, type ServiceOption, type TreeFailure } from './optimizer/ductOptimizer';
 import { explainBlockedCollar, explainNoCleanDesign, explainNoLayout } from './optimizer/failureMessages';
 import { cutsFromErrors, cutsFromFailures } from './optimizer/routerCuts';
 import { buildRoutingGraph, ROUTE_CLEARANCE_MM } from './optimizer/routingGraph';
 import { legLabel, MAX_RECT_HEIGHT_MM, SizingModel, type ShapeMode } from './optimizer/sizingModel';
 import { emptyCuts, GROUPED_MAX_TERMINALS, groupTerminals, layerMemoWorthKeeping, newLayerMemo, routeTrees, type LayerMemo } from './optimizer/steinerArborescence';
-import { isZonedDesign, learnZonedDesigns, zonedDesigns } from './optimizer/zonedDesign';
+import { designedDoublingBack, isZonedDesign, learnZonedDesigns, zonedDesigns } from './optimizer/zonedDesign';
 import { packagedConnectionVolumes, packagedDuctConnection, type PackagedConnectionResult } from './packagedDuctConnection';
 
 export type { AutoDuctIssue, AutoDuctIssueCode } from './ductAutoContext';
@@ -1206,6 +1206,19 @@ function layoutKindOf(label: string): AutoDuctLayoutKind {
 }
 
 /**
+ * A zoned design whose main turns along a long row of terminals across its end reaches them back past the unit by
+ * design (the main runs round the room's walls): doubling back on a main for a terminal on a leg is no fault, and is
+ * not counted. A zone's own doubling back is, as is a terminal's off a main that runs straight.
+ */
+export function withDesignedTurns(option: ServiceOption): ServiceOption {
+  if (!option.errors || !option.runKeys || !isZonedDesign(option.design)) return option;
+  const designed = new Set(option.issues.filter((issue) => issue.code === 'DU_AUTO_DOUBLE_BACK' && issue.severity === 'error'
+    && designedDoublingBack(option.design, option.runKeys!.get(issue.runId ?? ''), DOUBLE_BACK_TERMINAL.get(issue))));
+  if (!designed.size) return option;
+  return { ...option, errors: option.errors - designed.size, issues: option.issues.filter((issue) => !designed.has(issue)) };
+}
+
+/**
  * A large service's zoned options when none is clean (more outlets than the tree router takes): those whose only
  * errors are terminals reached by doubling back or fed from behind or past their inlet keep them as warnings. Its
  * zones' own loops have tried every inlet side and route the router has; what is left is buildable (the fitter turns
@@ -1503,6 +1516,8 @@ function angledOffsetOption(ctx: ServiceCtx, option: ServiceOption, basis: DuctS
     cost.total += option.design?.penalty ?? 0;
     next = { ...varied, plans: verified.plans, pressure: verified.pressure, espPa: verified.pressure.indexPa, cost, errors: verified.errors, warnings: verified.warnings, issues: verified.issues };
   }
+  // (Verified again: a turning main's doubling back by design not counted, as it was not in the option it replaces.)
+  next = withDesignedTurns(next);
   return next.errors <= option.errors ? { ...next, key: `${option.key}|offsets` } : option;
 }
 
@@ -2037,6 +2052,8 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     }
     // Candidate trees: the v1 layouts (plenum, trunks), then sized exactly and verified.
     const candidates: Candidate[] = [];
+    // More terminals than the tree router takes: a large service, laid by its zoned designs (below).
+    const large = terminals.length > GROUPED_MAX_TERMINALS;
     if (request.layout !== 'trunk') {
       const plenum = plenumCandidate(ctx);
       if (plenum) candidates.push(plenum);
@@ -2048,14 +2065,22 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       // (Ticked between the four sets: the progress bar's points in what can be the longest part of a design.)
       const trunks = trunkCandidates(ctx);
       tickService(service, SERVICE_CANDIDATES_SHARE * 0.25, `${service} trunks`);
-      const moved = [...trunks, ...facingTrunkCandidates(ctx)];
-      tickService(service, SERVICE_CANDIDATES_SHARE * 0.5, `${service} facing trunks`);
-      const atTerminalsCtx: ServiceCtx = { ...ctx, tapStations: 'at-terminals' };
-      const trunksAtTerminals = trunkCandidates(atTerminalsCtx);
-      tickService(service, SERVICE_CANDIDATES_SHARE * 0.75, `${service} trunks at terminals`);
-      const atTerminals = [...trunksAtTerminals, ...facingTrunkCandidates(atTerminalsCtx)];
-      const keys = new Set(moved.map(candidateGeometryKey));
-      candidates.push(...moved, ...atTerminals.filter((candidate) => !keys.has(candidateGeometryKey(candidate))));
+      // A large service: its plain trunks only. Each of the other three sets costs seconds for dozens of terminals
+      // (twice over, a rectangular design being made beside one with round branches), and their trunks' take-offs,
+      // moved or turned, are what its zones lay out better (the user's room of 18 November 2026: 22 of them, 31 s,
+      // none sized).
+      if (large) {
+        candidates.push(...trunks);
+      } else {
+        const moved = [...trunks, ...facingTrunkCandidates(ctx)];
+        tickService(service, SERVICE_CANDIDATES_SHARE * 0.5, `${service} facing trunks`);
+        const atTerminalsCtx: ServiceCtx = { ...ctx, tapStations: 'at-terminals' };
+        const trunksAtTerminals = trunkCandidates(atTerminalsCtx);
+        tickService(service, SERVICE_CANDIDATES_SHARE * 0.75, `${service} trunks at terminals`);
+        const atTerminals = [...trunksAtTerminals, ...facingTrunkCandidates(atTerminalsCtx)];
+        const keys = new Set(moved.map(candidateGeometryKey));
+        candidates.push(...moved, ...atTerminals.filter((candidate) => !keys.has(candidateGeometryKey(candidate))));
+      }
     }
     tickService(service, SERVICE_CANDIDATES_SHARE, `${service} candidates`);
     // The obstacle-aware router can find routes that the legacy rectangular
@@ -2152,7 +2177,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
         const optimised = optimiseService(ctx, pool, sizeShape, airflow, result.maxEspPa ?? 150);
         trees += optimised.frontiers;
         realised += optimised.realised;
-        round.options.push(...optimised.options);
+        round.options.push(...optimised.options.map(withDesignedTurns));
         round.failures.push(...optimised.failures);
         round.failuresByShape.set(sizeShape, optimised.failures);
       }
@@ -2216,7 +2241,6 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     // Past the tree router's limit, or where its search found nothing clean: zoned designs (mains with zones off
     // them, each zone's tree the router's; zonedDesign.ts), sized and verified like any other.
     let zonedReasons: string[] = [];
-    const large = terminals.length > GROUPED_MAX_TERMINALS;
     if (request.layout !== 'plenum' && (large || !options.some((option) => option.errors === 0))) {
       const before = { options: options.length, failures: failures.length };
       const zoned = zonedDesigns(ctx, {
@@ -2269,7 +2293,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     const basis = bases[service];
     if (basis) {
       const cheapest = new Set([...options].sort((a, b) => a.errors - b.errors || a.cost.total - b.cost.total).slice(0, TRUNK_HEIGHT_OPTIONS));
-      options = options.map((option) => constantFrictionOption(ctx, option, basis, airflows, cheapest.has(option)));
+      options = options.map((option) => withDesignedTurns(constantFrictionOption(ctx, option, basis, airflows, cheapest.has(option))));
     }
     // The designs to be offered with their sideways steps made at an angle (45°, else 60° or 30°), sized again.
     const offered = new Set(shortlist(options, result.pricePerPa, 5));

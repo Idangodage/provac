@@ -52,7 +52,7 @@ import type { ServicePressure } from '../ductPressure';
 import { approachBehindLimitMm, approachPassLimitMm, terminalApproach } from '../ductTerminalApproach';
 import { isRoundLeg, type DuctLeg, type DuctSide } from '../ductTypes';
 
-import { allRuns, computeFlows, servedTerminals, type RunDesign, type ServiceDesign } from './designTree';
+import { allRuns, computeFlows, servedTerminals, type DesignEnd, type DesignTap, type RunDesign, type ServiceDesign } from './designTree';
 import { checkRuns, frontierGrid, frontierPicks, type ServiceOption, type TreeFailure } from './ductOptimizer';
 import { realiseDesign } from './realiseDesign';
 import { cutsFromErrors, cutsFromFailures } from './routerCuts';
@@ -131,6 +131,18 @@ const STEP_SEARCH_MM = 6000;
 /** How far across its axis a main may step to a street between the rows (mm), and how far along a split may move to one. */
 const STREET_SEARCH_MM = 8000;
 const STREET_STEP_MM = 100;
+/**
+ * A row of terminals across a main's end (its last row on one side) with more terminals than this, reaching further
+ * from the main than ZONE_SPAN_MM, has the main turn along it: one zone would not serve it (its branch would be a main
+ * of its own, too long for the router to design as a zone). As a fitter runs a main round the walls of a room with
+ * diffusers along them. (A short row, or one close to the main, stays a zone as before.)
+ */
+const LONG_ROW_TERMINALS = 4;
+/** How far before and past a long row's nearest station a turn's corner is looked for (mm): the leg's street beside it. */
+const TURN_SEARCH_BEFORE_MM = 4000;
+const TURN_SEARCH_PAST_MM = 1000;
+/** A layout whose plan leaves its terminals this many times further from their mains than another's is not routed. */
+const HOPELESS_RATIO = 1.5;
 
 export type ZonedLayout = 'axis' | 'split';
 
@@ -196,6 +208,15 @@ interface Main {
   /** Along the straight, the main's half there (filled once the stations are set): it narrows past each take-off. */
   stretches: Array<{ from: number; to: number; halfMm: number }>;
   lengthMm: number;
+  /** Kept clear at its end past its last take-off's window (mm): its cap's tail, or the bend where it turns. */
+  endRoomMm: number;
+  /**
+   * A main that turns at its end (its straight then ends at the corner, `lengthMm`): its legs, the mains that carry on
+   * from there along a long row of terminals across it, one (an elbow) or both ways (a bullhead).
+   */
+  legs?: number[];
+  /** A leg: the main it carries on from, at that main's end. */
+  parent?: number;
 }
 
 interface Zone {
@@ -313,9 +334,12 @@ function lineFit(ctx: ServiceCtx, model: SizingModel, line: Line, from: number, 
   return { blocked, under };
 }
 
-/** A main's half at a station along `line` (the flow of its members at and past it), its insulation included (mm). */
-function mainHalfAt(ctx: ServiceCtx, model: SizingModel, line: Line, members: readonly number[], station: number): number {
-  const flow = members.reduce((sum, index) => sum + (along(line, toLocal(ctx.frame, centreOf(ctx.terminals[index]!))) >= station - 1000 ? ctx.terminals[index]!.airflowM3h : 0), 0);
+/**
+ * A main's half at a station along `line` (the flow of its members at and past it, and `beyondM3h` carried on past its
+ * end: a turning main's legs'), its insulation included (mm).
+ */
+function mainHalfAt(ctx: ServiceCtx, model: SizingModel, line: Line, members: readonly number[], station: number, beyondM3h = 0): number {
+  const flow = members.reduce((sum, index) => sum + (along(line, toLocal(ctx.frame, centreOf(ctx.terminals[index]!))) >= station - 1000 ? ctx.terminals[index]!.airflowM3h : 0), beyondM3h);
   return halfAt(model, Math.max(flow, 1));
 }
 
@@ -439,14 +463,18 @@ function alongBox(ctx: ServiceCtx, main: Line, from: number, to: number, halfMm:
 /**
  * Zones, and their stations along a main's straight: in order, each window clear of the one before (the realiser
  * spreads them the same way) and where the branch's first straight is clear (a terminal's box beside the main there
- * would leave it no start), the clear station nearest the one the zone wants. The main narrows past each.
+ * would leave it no start), the clear station nearest the one the zone wants. The main narrows past each. False where
+ * a main that turns has no room for them all before its bend.
  */
-function placeZones(ctx: ServiceCtx, model: SizingModel, main: Main, own: Zone[]): void {
+function placeZones(ctx: ServiceCtx, model: SizingModel, main: Main, own: Zone[]): boolean {
   const insulation = model.costContext.insulationMm;
   own.sort((a, b) => a.desired - b.desired);
   let reach = main.firstMm;
   let flow = main.flowM3h;
   let previous: Zone | null = null;
+  // (A main that turns: every window before its bend, a zone wanting its take-off past the corner given the last
+  // station before it.)
+  const turned = Boolean(main.legs?.length);
   for (const zone of own) {
     zone.leg = trunkEstimate(model, zone.flowM3h)?.narrowest ?? { widthMm: 300, heightMm: 300 };
     // (Its window for the widest first section its branch is allowed (held to it): a wider one would push the
@@ -458,14 +486,16 @@ function placeZones(ctx: ServiceCtx, model: SizingModel, main: Main, own: Zone[]
     // leaves the main with no section at all.)
     zone.offsetMm = main.offsetMm;
     const lowest = Math.ceil((reach + zone.halfWindowMm) / STATION_STEP_MM) * STATION_STEP_MM;
+    const highest = turned ? Math.floor((main.lengthMm - main.endRoomMm - zone.halfWindowMm) / STATION_STEP_MM) * STATION_STEP_MM : lowest + STATION_SEARCH_MM;
+    if (highest < lowest) return false;
     const candidates: number[] = [];
-    for (let station = lowest; station <= lowest + STATION_SEARCH_MM; station += STATION_STEP_MM) candidates.push(station);
+    for (let station = lowest; station <= Math.min(highest, lowest + STATION_SEARCH_MM); station += STATION_STEP_MM) candidates.push(station);
     candidates.sort((a, b) => Math.abs(a - zone.desired) - Math.abs(b - zone.desired) || a - b);
     const clear = (station: number) => {
       const strip = rootStrip(ctx, main, zone, station, insulation);
       return ctx.obstacles.every((box) => !boxesOverlap(box, strip));
     };
-    zone.station = candidates.find(clear) ?? Math.max(lowest, Math.ceil(zone.desired / STATION_STEP_MM) * STATION_STEP_MM);
+    zone.station = candidates.find(clear) ?? Math.min(highest, Math.max(lowest, Math.ceil(zone.desired / STATION_STEP_MM) * STATION_STEP_MM));
     // The main narrows before this take-off only where its reducer fits between the two windows (the sizing's rule);
     // else it carries on at the section before.
     if (previous && zone.offsetMm < previous.offsetMm) {
@@ -478,23 +508,108 @@ function placeZones(ctx: ServiceCtx, model: SizingModel, main: Main, own: Zone[]
     flow = Math.max(0, flow - zone.flowM3h);
     previous = zone;
   }
-  main.lengthMm = Math.ceil((reach + MAIN_TAIL_MM + 100) / 50) * 50;
+  // (A main that turns ends at its corner, its last window clear of the bend; a capped one past its last window.)
+  if (!turned) main.lengthMm = Math.ceil((reach + main.endRoomMm) / 50) * 50;
   restretch(main, own, insulation);
+  return !turned || reach + main.endRoomMm <= main.lengthMm;
 }
 
 /**
  * The main's stretches from its zones' stations (in order along it): each carries what is past its take-off's
  * window start (the reducer before it is never in the take-off's footprint and the clearance round it), the full
- * flow up to the first window.
+ * flow up to the first window. A main with no take-offs of its own (it turns before any) is one stretch at full width.
  */
 function restretch(main: Main, own: readonly Zone[], insulationMm: number): void {
   const ordered = [...own].sort((a, b) => a.station - b.station);
   const starts = ordered.map((zone) => zone.station - Math.max(zone.halfWindowMm, zone.leg.widthMm / 2 + insulationMm + ROUTE_CLEARANCE_MM + 10));
-  main.stretches = ordered.map((zone, index) => ({ from: index ? starts[index]! : 0, to: starts[index + 1] ?? main.lengthMm, halfMm: zone.offsetMm }));
+  main.stretches = ordered.length
+    ? ordered.map((zone, index) => ({ from: index ? starts[index]! : 0, to: starts[index + 1] ?? main.lengthMm, halfMm: zone.offsetMm }))
+    : [{ from: 0, to: main.lengthMm, halfMm: main.offsetMm }];
 }
 
-/** The mains of a layout, each in the street that runs over the fewest terminals, and their zones. */
-function planLayout(ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, size: ZoneSize, singles: ReadonlySet<number> = new Set()): Plan | string {
+/** A main's turn at its end: its corner (mm along it), the room its bend keeps, and its legs with their terminals. */
+interface Turn {
+  atMm: number;
+  endRoomMm: number;
+  legs: Array<{ dir: Point2D; firstMm: number; members: number[] }>;
+}
+
+/** How far a terminal's branch runs to a main's straight between two stations (rectilinear, from where it wants its branch, mm). */
+function branchReachMm(line: Line, from: number, to: number, point: Point2D): number {
+  const station = along(line, point);
+  return Math.abs(across(line, point)) + (station < from ? from - station : station > to ? station - to : 0);
+}
+
+/**
+ * Where a main turns, if it does: the last row of its terminals on a side (by the station each wants along it, rows
+ * as zonesOfSide makes them) is a long one across its end (more than LONG_ROW_TERMINALS, reaching further from the
+ * main than ZONE_SPAN_MM), and the main turns along it, one way (an elbow) or both (a bullhead, a long row each side).
+ * Its corner is at the street beside the row that serves best: the main's length to it and the legs', every
+ * terminal's branch to the main or leg it is then beside, and UNDER_PENALTY_MM for each terminal the main runs over or
+ * a leg passes nearer than its zones' branches need, nothing at the duct's level in their way. A terminal on a leg's
+ * side wanting its branch near the corner or past it goes to the leg. Null where the main runs straight on.
+ */
+function turnOf(ctx: ServiceCtx, model: SizingModel, main: Main, own: readonly number[]): Turn | null {
+  const { settings } = ctx;
+  const station = (index: number) => along(main, preferredPoint(ctx.terminals[index]!));
+  const centre = (index: number) => toLocal(ctx.frame, centreOf(ctx.terminals[index]!));
+  const sideOf = (index: number): DuctSide => (across(main, centre(index)) >= 0 ? 1 : -1);
+  const long = ([1, -1] as const).flatMap((side) => {
+    const members = own.filter((index) => sideOf(index) === side).sort((a, b) => station(a) - station(b));
+    if (!members.length) return [];
+    const row = [members[members.length - 1]!];
+    for (let k = members.length - 2; k >= 0 && station(row[0]!) - station(members[k]!) <= ROW_GAP_MM; k -= 1) row.unshift(members[k]!);
+    const reach = Math.max(...row.map((index) => Math.abs(across(main, centre(index)))));
+    return row.length > LONG_ROW_TERMINALS && reach > ZONE_SPAN_MM ? [{ side, row }] : [];
+  });
+  if (!long.length) return null;
+  const w = legNormal(main.dir);
+  const flowOf = (members: readonly number[]) => members.reduce((sum, index) => sum + ctx.terminals[index]!.airflowM3h, 0);
+  // The bend at the main's end: an elbow's setback, neck and margin on the main's section; a bullhead's own length.
+  const endRoomMm = long.length === 1
+    ? model.elbowSetbackMm(main.leg) + settings.elbowNeckMm + 25
+    : settings.elbowNeckMm + Math.max(main.leg.widthMm, 250) + 150;
+  const nearest = Math.min(...long.flatMap((entry) => entry.row.map(station)));
+  const lowest = Math.ceil((main.firstMm + endRoomMm) / STREET_STEP_MM) * STREET_STEP_MM;
+  let best: { score: number; turn: Turn } | null = null;
+  for (let at = Math.max(lowest, Math.floor((nearest - TURN_SEARCH_BEFORE_MM) / STREET_STEP_MM) * STREET_STEP_MM); at <= nearest + TURN_SEARCH_PAST_MM; at += STREET_STEP_MM) {
+    const corner = pointOn(main, at);
+    const legs = long.map((entry) => {
+      const dir = { x: w.x * entry.side, y: w.y * entry.side };
+      const members = own.filter((index) => sideOf(index) === entry.side && (entry.row.includes(index) || station(index) >= at - ROW_GAP_MM));
+      const flow = flowOf(members);
+      const estimate = trunkEstimate(model, flow);
+      // (Past an elbow, its bend on the main's section (the leg is planned at that width); past a bullhead, its outlet.)
+      const firstMm = !estimate ? 0 : long.length === 1 ? endRoomMm
+        : halfAt(model, main.flowM3h) + model.splitLeadMm('bullhead', main.leg, estimate.widest, flow / Math.max(main.flowM3h, 1)) + settings.tapCollarMm + 100;
+      return { line: { origin: corner, dir }, dir, firstMm, members, estimate, halfMm: long.length === 1 ? main.offsetMm : halfAt(model, flow) };
+    });
+    if (legs.some((leg) => !leg.estimate || !leg.members.length)) continue;
+    const onLegs = new Set(legs.flatMap((leg) => leg.members));
+    const straight = own.filter((index) => !onLegs.has(index));
+    const fit = lineFit(ctx, model, main, main.firstMm, at, straight);
+    if (fit.blocked) continue;
+    let score = at + fit.under * UNDER_PENALTY_MM + straight.reduce((sum, index) => sum + branchReachMm(main, main.firstMm, at, preferredPoint(ctx.terminals[index]!)), 0);
+    for (const leg of legs) {
+      const reach = reachOf(ctx, leg.line, leg.members);
+      if (lineFit(ctx, model, leg.line, leg.firstMm, reach, leg.members).blocked) { score = Number.POSITIVE_INFINITY; break; }
+      // The row beside a leg kept clear of it by the room each zone's branch needs (it runs ROOT_CLEAR_MM straight off
+      // the leg before it may turn, then its runout's leaf room, past the box's half): nearer, it counts as run over.
+      const near = leg.members.filter((index) => {
+        const { element } = ctx.terminals[index]!;
+        return Math.abs(across(leg.line, centre(index))) < leg.halfMm + ROOT_CLEAR_MM + LEAF_ROOM_MM + Math.max(element.width, element.depth) / 2;
+      }).length;
+      score += reach + near * UNDER_PENALTY_MM
+        + leg.members.reduce((sum, index) => sum + branchReachMm(leg.line, leg.firstMm, reach, preferredPoint(ctx.terminals[index]!)), 0);
+    }
+    if (!Number.isFinite(score) || (best && score >= best.score)) continue;
+    best = { score, turn: { atMm: at, endRoomMm, legs: legs.map((leg) => ({ dir: leg.dir, firstMm: leg.firstMm, members: leg.members })) } };
+  }
+  return best?.turn ?? null;
+}
+
+/** The mains of a layout, each in the street that runs over the fewest terminals, and their zones (mains turning where a long row lies across one's end, unless `turns` is off). */
+function planLayout(ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, size: ZoneSize, singles: ReadonlySet<number> = new Set(), turns = true): Plan | string {
   const { settings } = ctx;
   const insulation = model.costContext.insulationMm;
   const total = ctx.terminals.reduce((sum, terminal) => sum + terminal.airflowM3h, 0);
@@ -509,7 +624,7 @@ function planLayout(ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, si
   const all = ctx.terminals.map((_, index) => index);
   const mains: Main[] = [];
   let splitAtMm: number | null = null;
-  const blank = { stretches: [], lengthMm: 0 };
+  const blank = { stretches: [], lengthMm: 0, endRoomMm: MAIN_TAIL_MM + 100 };
   if (layout === 'axis') {
     const firstMm = connector + transition + 50;
     const axis: Line = { origin: { x: 0, y: 0 }, dir: { x: 1, y: 0 } };
@@ -583,10 +698,38 @@ function planLayout(ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, si
       });
     });
   }
-  // Every terminal to the main it is beside, and the side where its runout has room: the side most of its spigot's
-  // runout positions (any side it may turn to) lie clear of the main, the side its spigot faces as placed at a tie.
+  // Every terminal to the main it is beside: the split's to the main on its side of the collar's axis.
+  const owners: number[] = ctx.terminals.map((terminal) => (layout === 'axis' ? 0 : terminal.lip.y >= 0 ? 0 : 1));
+  // A long row of terminals across a main's end: the main turns along it, its legs taking the terminals beside them.
+  if (turns) {
+    for (let index = 0, tops = mains.length; index < tops; index += 1) {
+      const main = mains[index]!;
+      const turn = turnOf(ctx, model, main, all.filter((other) => owners[other] === index));
+      if (!turn) continue;
+      main.lengthMm = turn.atMm;
+      main.endRoomMm = turn.endRoomMm;
+      main.legs = [];
+      const corner = pointOn(main, turn.atMm);
+      for (const leg of turn.legs) {
+        const flowM3h = leg.members.reduce((sum, member) => sum + ctx.terminals[member]!.airflowM3h, 0);
+        main.legs.push(mains.length);
+        for (const member of leg.members) owners[member] = mains.length;
+        // Round an elbow, the leg planned at the width of the main arriving there (the sizing narrows it where it finds
+        // room for a reducer, as along any main: planned narrower, a corner packed with take-offs and the bend leaves it
+        // none). Off a bullhead, at its own: the split's outlets size it.
+        const elbow = turn.legs.length === 1;
+        mains.push({
+          lead: [], origin: corner, dir: leg.dir, firstMm: leg.firstMm, flowM3h,
+          offsetMm: elbow ? main.offsetMm : halfAt(model, flowM3h), leg: elbow ? main.leg : trunkEstimate(model, flowM3h)!.widest, ...blank, parent: index,
+        });
+      }
+    }
+  }
+  // (A main that turns carries its legs' air past every station: its half there is that much wider.)
+  const legFlow = (main: Main) => (main.legs ?? []).reduce((sum, leg) => sum + mains[leg]!.flowM3h, 0);
+  // Each terminal's side of its main: where its runout has room, the side most of its spigot's runout positions (any
+  // side it may turn to) lie clear of the main, the side its spigot faces as placed at a tie.
   const members = mains.map(() => new Map<DuctSide, number[]>([[1, []], [-1, []]]));
-  const owners = ctx.terminals.map((terminal) => (layout === 'axis' ? 0 : terminal.lip.y >= 0 ? 0 : 1));
   ctx.terminals.forEach((terminal, index) => {
     const main = mains[owners[index]!]!;
     const own = all.filter((other) => owners[other] === owners[index]);
@@ -595,7 +738,7 @@ function planLayout(ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, si
       for (const reach of RUNOUT_REACH_MM) {
         const leaf = { x: spigot.lip.x + spigot.normal.x * reach, y: spigot.lip.y + spigot.normal.y * reach };
         const offset = across(main, leaf);
-        const half = mainHalfAt(ctx, model, main, own, along(main, leaf));
+        const half = mainHalfAt(ctx, model, main, own, along(main, leaf), legFlow(main));
         if (Math.abs(offset) >= half + LEAF_ROOM_MM) clear.set(offset >= 0 ? 1 : -1, clear.get(offset >= 0 ? 1 : -1)! + 1);
       }
     }
@@ -604,11 +747,12 @@ function planLayout(ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, si
     members[owners[index]!]!.get(side)!.push(index);
   });
   const zones: Zone[] = [];
-  mains.forEach((main, index) => {
+  for (const [index, main] of mains.entries()) {
     const own = [1, -1].flatMap((side) => zonesOfSide(ctx, main, index, side as DuctSide, members[index]!.get(side as DuctSide)!, size, singles));
-    if (own.length) placeZones(ctx, model, main, own);
+    // (A main that turns with no room before its bend for the take-offs it keeps: the layout planned with straight mains.)
+    if ((own.length || main.legs?.length) && !placeZones(ctx, model, main, own)) return planLayout(ctx, model, layout, size, singles, false);
     zones.push(...own);
-  });
+  }
   // A terminal right under a main (its centre within the main's half and a little): no branch off the main reaches it,
   // so the layout is given up before its zones are routed.
   const under = ctx.terminals.findIndex((terminal, index) => {
@@ -617,7 +761,7 @@ function planLayout(ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, si
     const station = along(main, centre);
     if (station < -UNDER_STRICT_MM || station > main.lengthMm + UNDER_STRICT_MM) return false;
     const own = all.filter((other) => owners[other] === owners[index]);
-    return Math.abs(across(main, centre)) < mainHalfAt(ctx, model, main, own, station) + UNDER_STRICT_MM;
+    return Math.abs(across(main, centre)) < mainHalfAt(ctx, model, main, own, station, legFlow(main)) + UNDER_STRICT_MM;
   });
   if (under >= 0) return `${ctx.terminals[under]!.element.label || 'a terminal'} lies under its main, where no branch off it reaches`;
   return { layout, mains, splitAtMm, rootLeg: root.widest, zones, size, singles };
@@ -1050,7 +1194,7 @@ function stationBounds(plan: Plan, zone: Zone): [number, number] {
   const after = siblings[at + 1];
   return [
     before ? before.station + before.halfWindowMm + zone.halfWindowMm : main.firstMm + zone.halfWindowMm,
-    after ? after.station - after.halfWindowMm - zone.halfWindowMm : main.lengthMm - MAIN_TAIL_MM - 100 - zone.halfWindowMm,
+    after ? after.station - after.halfWindowMm - zone.halfWindowMm : main.lengthMm - main.endRoomMm - zone.halfWindowMm,
   ];
 }
 
@@ -1231,27 +1375,42 @@ function stitch(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan: 
 /** The mains with their zones' trees as take-offs, ending in caps: one design tree (null: a side of a split serves nothing). */
 function assemble(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan: Plan, routed: ReadonlyMap<Zone, RunDesign>, options: ZonedOptions): ServiceDesign | null {
   const model = new SizingModel(ctx, shape, options.unitAirflowM3h);
-  // The mains with their zones as take-offs, ending in caps; each section no wider than its zones were placed for.
+  // The mains with their zones as take-offs, ending in caps; each section no wider than its zones were placed for. A
+  // main that turns carries on round its elbow in the same run (its leg's take-offs at their stations past the corner),
+  // or ends in a bullhead, each leg a run of its own.
   const mainRun = (index: number, start: RunDesign['start']): RunDesign => {
     const main = plan.mains[index]!;
     const lead = leadMm(main);
-    const own = plan.zones.filter((zone) => zone.main === index).sort((a, b) => a.station - b.station);
-    return {
-      key: `zm${index}`, start, vertices: [...main.lead, main.origin, pointOn(main, main.lengthMm)],
-      taps: own.map((zone) => ({ station: lead + zone.station, side: zone.side, child: routed.get(zone)! })),
-      end: { kind: 'cap' }, airflowM3h: 0, allFlex: false,
-      corridors: [
-        ...(lead > 0 ? [{ fromMm: 0, toMm: lead, halfWidthMm: main.offsetMm + ROUTE_CLEARANCE_MM }] : []),
-        ...own.map((zone) => ({ fromMm: lead + zone.station, toMm: lead + zone.station, halfWidthMm: zone.offsetMm + ROUTE_CLEARANCE_MM })),
-      ],
+    const vertices = [...main.lead, main.origin, pointOn(main, main.lengthMm)];
+    const taps: DesignTap[] = [];
+    const corridors: NonNullable<RunDesign['corridors']> = lead > 0 ? [{ fromMm: 0, toMm: lead, halfWidthMm: main.offsetMm + ROUTE_CLEARANCE_MM }] : [];
+    const takeOffs = (of: number, fromMm: number) => {
+      for (const zone of plan.zones.filter((candidate) => candidate.main === of).sort((a, b) => a.station - b.station)) {
+        taps.push({ station: fromMm + zone.station, side: zone.side, child: routed.get(zone)! });
+        corridors.push({ fromMm: fromMm + zone.station, toMm: fromMm + zone.station, halfWidthMm: zone.offsetMm + ROUTE_CLEARANCE_MM });
+      }
     };
+    takeOffs(index, lead);
+    const legs = main.legs ?? [];
+    let end: DesignEnd = { kind: 'cap' };
+    if (legs.length === 1) {
+      const leg = plan.mains[legs[0]!]!;
+      vertices.push(pointOn(leg, leg.lengthMm));
+      takeOffs(legs[0]!, lead + main.lengthMm);
+    } else if (legs.length) {
+      const sideOf = (legIndex: number): DuctSide => (across(main, { x: main.origin.x + plan.mains[legIndex]!.dir.x, y: main.origin.y + plan.mains[legIndex]!.dir.y }) > 0 ? 1 : -1);
+      const ordered = [...legs].sort((a, b) => sideOf(b) - sideOf(a));
+      end = { kind: 'split', children: ordered.map((legIndex) => mainRun(legIndex, { kind: 'split', side: sideOf(legIndex) })) };
+    }
+    return { key: `zm${index}`, start, vertices, taps, end, airflowM3h: 0, allFlex: false, corridors };
   };
+  const serves = (run: RunDesign): boolean => run.taps.length > 0 || (run.end.kind === 'split' && run.end.children.every(serves));
   let root: RunDesign;
   if (plan.splitAtMm === null) {
     root = mainRun(0, { kind: 'unit' });
   } else {
-    const children = plan.mains.map((_, index) => mainRun(index, { kind: 'split', side: index === 0 ? 1 : -1 }));
-    if (children.some((child) => !child.taps.length)) return null;
+    const children = [0, 1].map((index) => mainRun(index, { kind: 'split', side: index === 0 ? 1 : -1 }));
+    if (!children.every(serves)) return null;
     root = {
       key: 'zr', start: { kind: 'unit' }, vertices: [{ x: 0, y: 0 }, { x: plan.splitAtMm, y: 0 }], taps: [], end: { kind: 'split', children },
       airflowM3h: 0, allFlex: false, corridors: [{ fromMm: 0, toMm: plan.splitAtMm, halfWidthMm: plan.rootLeg.widthMm / 2 + model.costContext.insulationMm + 1 + ROUTE_CLEARANCE_MM }],
@@ -1259,16 +1418,21 @@ function assemble(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan
   }
   computeFlows(root);
   const first = plan.mains[0]!;
+  // (The straight off the collar: to the bullhead, the step, the first take-off, or the bend where the main turns first.)
+  const firstTakeOffs = plan.zones.filter((zone) => zone.main === 0).map((zone) => zone.station - zone.halfWindowMm);
   const fanOutletMm = Math.round(plan.splitAtMm ?? (first.lead.length ? polylineMm(first.lead)
-    : Math.min(...plan.zones.map((zone) => zone.station - zone.halfWindowMm))));
+    : Math.min(...firstTakeOffs, first.legs?.length ? first.lengthMm - first.endRoomMm : Number.POSITIVE_INFINITY)));
   const shortened = fanOutletMm < options.fanOutletMm;
   const zoneCount = plan.zones.length;
+  const tops = plan.mains.filter((main) => main.parent === undefined).length;
+  const turning = plan.mains.filter((main) => main.legs?.length).length;
   const notes: AutoDuctIssue[] = [{
     code: 'DU_AUTO_ZONED', severity: 'info', service: ctx.service,
-    message: `${ctx.terminals.length} terminals in ${zoneCount} zone${zoneCount === 1 ? '' : 's'} off ${plan.mains.length === 1 ? 'one main' : `${plan.mains.length} mains split at the collar`}, each zone's branch designed by the tree router (not the optimum over every tree).`,
+    message: `${ctx.terminals.length} terminals in ${zoneCount} zone${zoneCount === 1 ? '' : 's'} off ${tops === 1 ? 'one main' : `${tops} mains split at the collar`}${turning
+      ? `, ${turning === 1 && tops > 1 ? 'one of them turning at its end' : tops === 1 ? 'turning at its end' : 'each turning at its end'} along a long row of terminals across it` : ''}, each zone's branch designed by the tree router (not the optimum over every tree).`,
   }];
   return {
-    label: `${ZONED_LAYOUT_LABELS[plan.layout]} (${zoneCount} zones, not exact)`, source: 'seed', root, fanOutletMm, penalty: 0,
+    label: `${ZONED_LAYOUT_LABELS[plan.layout]}${turning ? (turning === 1 ? ', turning at the end' : ', turning at the ends') : ''} (${zoneCount} zones, not exact)`, source: 'seed', root, fanOutletMm, penalty: 0,
     pressurePenaltyPa: shortened ? options.shortOutletPenaltyPa : 0, kind: 'tree', notes, router: shape, exact: false,
   };
 }
@@ -1290,6 +1454,22 @@ export function isZonedDesign(design: ServiceDesign | undefined): boolean {
 }
 
 /**
+ * Whether a terminal reached by doubling back (DU_AUTO_DOUBLE_BACK) is so by its zoned design: its zone on a leg of a
+ * main that turns along a long row of terminals across its end, the duct turning away on a main (the run to the
+ * bullhead, or a main and its legs, keys `zr` and `zm…`). The main then runs along its row back past the unit, as a
+ * main round a room's walls does. A zone's own doubling back is never by design, nor a terminal's off a main that runs
+ * straight.
+ */
+export function designedDoublingBack(design: ServiceDesign | undefined, runKey: string | undefined, terminalId: string | undefined): boolean {
+  const state = design ? ZONED.get(design) : undefined;
+  if (!state || !runKey || !terminalId || !/^z(r|m\d+)$/.test(runKey)) return false;
+  const { ctx, plan } = state;
+  const index = ctx.terminals.findIndex((terminal) => terminal.element.id === terminalId);
+  const zone = plan.zones.find((candidate) => candidate.terminals.includes(index));
+  return Boolean(zone && plan.mains[zone.main]!.parent !== undefined);
+}
+
+/**
  * The zoned designs' feasibility loop, as the tree router's (routerCuts.ts): each failure the sizing, the realiser
  * or the planner found on a zoned design is traced to the zone it is in, and to the routing decision on that zone's
  * grid that caused it, which is forbidden; those zones are routed again (the others kept) and the design stitched
@@ -1307,20 +1487,25 @@ export function learnZonedDesigns(designs: readonly ServiceDesign[], failures: r
       const match = /^z(\d+)\.(\d+)\./.exec(key);
       return match ? plan.zones[Number(match[2])] ?? null : null;
     };
-    // A main's take-off k is its zone; an error on a main, the zone whose take-off is nearest it.
+    // A main's take-off k is its zone (in run order: its own, then its leg's past an elbow); an error on a main, the
+    // zone whose take-off is nearest it.
     const mainKey = /^zm(\d+)$/;
+    const alongRun = (index: number): Zone[] => {
+      const legs = plan.mains[index]!.legs ?? [];
+      return [index, ...(legs.length === 1 ? legs : [])]
+        .flatMap((of) => plan.zones.filter((zone) => zone.main === of).sort((a, b) => a.station - b.station));
+    };
     const zoneOfTap = (key: string, tap: number | undefined): Zone | null => {
       const match = mainKey.exec(key);
       if (!match || tap === undefined) return null;
-      return plan.zones.filter((zone) => zone.main === Number(match[1])).sort((a, b) => a.station - b.station)[tap] ?? null;
+      return alongRun(Number(match[1]))[tap] ?? null;
     };
     const nearestTakeOff = (key: string, point: Point2D | undefined): Zone | null => {
       const match = mainKey.exec(key);
       if (!match || !point) return null;
-      const main = plan.mains[Number(match[1])]!;
       const at = toLocal(ctx.frame, point);
-      return plan.zones.filter((zone) => zone.main === Number(match[1]))
-        .sort((a, b) => Math.hypot(at.x - pointOn(main, a.station).x, at.y - pointOn(main, a.station).y) - Math.hypot(at.x - pointOn(main, b.station).x, at.y - pointOn(main, b.station).y))[0] ?? null;
+      const away = (zone: Zone) => { const p = pointOn(plan.mains[zone.main]!, zone.station); return Math.hypot(at.x - p.x, at.y - p.y); };
+      return alongRun(Number(match[1])).sort((a, b) => away(a) - away(b))[0] ?? null;
     };
     const touched = new Set<Zone>();
     /** The terminals something failed on: the one a run ends at, else every one it serves. */
@@ -1441,6 +1626,19 @@ export function learnZonedDesigns(designs: readonly ServiceDesign[], failures: r
   return out;
 }
 
+/**
+ * How far a plan leaves its terminals from their mains, and how long its mains are (mm): every main's length (its lead
+ * too, and the run to a bullhead), and each terminal's branch from where it wants it to its main's straight
+ * (rectilinear; a terminal behind a main's start or past its end reaches along it too).
+ */
+function planMeasureMm(ctx: ServiceCtx, plan: Plan): number {
+  const mains = plan.mains.reduce((sum, main) => sum + leadMm(main) + main.lengthMm, plan.splitAtMm ?? 0);
+  return plan.zones.reduce((sum, zone) => {
+    const main = plan.mains[zone.main]!;
+    return sum + zone.terminals.reduce((reach, index) => reach + branchReachMm(main, main.firstMm, main.lengthMm, preferredPoint(ctx.terminals[index]!)), 0);
+  }, mains);
+}
+
 /** Zoned designs of the last few services: a rectangular design asks for each service twice (zonedDesigns). */
 const RECENT: Array<{ key: string; result: ZonedResult }> = [];
 const RECENT_KEPT = 4;
@@ -1483,12 +1681,27 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
   const designs: ServiceDesign[] = [];
   const reasons: string[] = [];
   let routerMs = 0;
-  for (const layout of options.layouts ?? (['axis', 'split'] as const)) {
+  // Rows whole up to the router's exact count, rows packed in fours; halved where a zone cannot be designed.
+  const exact = Math.max(2, options.zoneSize);
+  const sizes: ZoneSize[] = [{ pack: Math.min(4, exact), row: exact }, { pack: 2, row: Math.max(2, Math.floor(exact / 2)) }];
+  // Each layout measured as planned first: one that leaves its terminals far further from their mains than another
+  // does is not routed (its zones would take long, to lose: terminals behind a main's start reached by doubling back).
+  const layouts = options.layouts ?? (['axis', 'split'] as const);
+  const measured = layouts.map((layout) => {
+    const plan = planLayout(ctx, new SizingModel(ctx, options.shapes[0] ?? 'rect', options.unitAirflowM3h), layout, sizes[0]!);
+    return typeof plan === 'string' ? Number.POSITIVE_INFINITY : planMeasureMm(ctx, plan);
+  });
+  const shortest = Math.min(...measured);
+  for (const [layoutIndex, layout] of layouts.entries()) {
+    const measure = measured[layoutIndex]!;
+    if (Number.isFinite(measure) && measure > shortest * HOPELESS_RATIO) {
+      const said = `${ZONED_REASON_PREFIX[layout]}: ${layout === 'axis' ? 'its main leaves the terminals much further from it' : 'its mains leave the terminals much further from them'} than the other layout does`;
+      if (!reasons.includes(said)) reasons.push(said);
+      continue;
+    }
     for (const shape of options.shapes) {
       let reason: string | null = null;
-      // Rows whole up to the router's exact count, rows packed in fours; halved where a zone cannot be designed.
-      const exact = Math.max(2, options.zoneSize);
-      for (const size of [{ pack: Math.min(4, exact), row: exact }, { pack: 2, row: Math.max(2, Math.floor(exact / 2)) }]) {
+      for (const size of sizes) {
         if (Date.now() > options.deadline) { reason = TIME_RAN_OUT; break; }
         const model = new SizingModel(ctx, shape, options.unitAirflowM3h);
         // A zone of several terminals that has no clean tree from anywhere near its take-off: planned again with its

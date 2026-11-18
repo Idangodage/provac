@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_AC_EQUIPMENT_LIBRARY } from '../../../../../data/ac-equipment-library';
 import type { HvacElement, Point2D } from '../../../../../types';
 import { resolveUnitAirPorts } from '../ductAirPorts';
-import type { ServiceCtx } from '../ductAutoContext';
+import { toLocal, type ServiceCtx } from '../ductAutoContext';
 import { generateAutoDuct, inspectAutoDuctContexts, inspectAutoDuctOptions, noLayoutMessage, type AutoDuctRequest } from '../ductAutoLayout';
 import { planAutoRouteDucts } from '../ductAutoRoute';
 import { legNormal } from '../ductBranches';
@@ -176,6 +176,97 @@ describe('zoned designs', () => {
       // Across the collar's axis, from the split point.
       expect(main.vertices[1]!.x).toBeCloseTo(main.vertices[0]!.x, 6);
     }
+  });
+});
+
+/** Each straight of a run's centreline as a unit direction. */
+function legDirections(run: RunDesign): Point2D[] {
+  return run.vertices.slice(1).map((vertex, index) => {
+    const from = run.vertices[index]!;
+    const length = Math.hypot(vertex.x - from.x, vertex.y - from.y);
+    return { x: (vertex.x - from.x) / length, y: (vertex.y - from.y) / length };
+  });
+}
+
+describe('mains that turn along a long row across their end (18 November 2026, the user\'s room)', () => {
+  // As the user's 29.8 x 20.4 m room: a unit in the middle, diffusers along three walls and none along the fourth (a
+  // row of ten across the room ahead of the supply collar, and a column of six down each side wall reaching back past
+  // the unit). Straight mains cannot serve it: a side wall's column would be one zone hanging 13 m off a main's end.
+  const settings = resolveDuctSettings({ soffitMm: 3400 });
+  const unit = libraryUnit('FDU280KXZE1', 'fdu', { x: 0, y: 0 }, 2750);
+  const port = resolveUnitAirPorts(unit).find((candidate) => candidate.kind === 'supply')!;
+  const t = legNormal(port.normal);
+  const at = (along: number, side: number): Point2D => ({ x: port.lip.x + port.normal.x * along + t.x * side, y: port.lip.y + port.normal.y * along + t.y * side });
+  const toward = (side: number): Point2D => ({ x: t.x * side, y: t.y * side });
+  const back = { x: -port.normal.x, y: -port.normal.y };
+  const row = [-12000, -9500, -7000, -4500, -2000, 2000, 4500, 7000, 9500, 12000].map((side, index) => terminal(`r${index}`, at(7000, side), back, 'square-4way', 200));
+  const columns = [-1, 1].flatMap((wall) => [-8000, -5500, -3000, -500, 2000, 4500]
+    .map((along, index) => terminal(`c${wall > 0 ? 'e' : 'w'}${index}`, at(along, wall * 13500), toward(-wall), 'square-4way', 200)));
+  const diffusers = [...row, ...columns];
+  const ctx = contextOf([unit, ...diffusers], 'fdu', diffusers.map((element) => element.id), 'supply', settings);
+
+  it('a U: split ahead of the collar, each main turning back along its side wall\'s column, every diffuser served once', () => {
+    expect(ctx.terminals).toHaveLength(22);
+    const result = zonedDesigns(ctx, options(ctx, ['split']));
+    expect(result.reasons).toEqual([]);
+    const design = result.designs[0]!;
+    expectWellFormed(ctx, design);
+    expect(design.root.end.kind).toBe('split');
+    const mains = mainsOf(design);
+    expect(mains).toHaveLength(2);
+    for (const main of mains) {
+      // Across the collar's axis from the bullhead, then an elbow and back along the wall (towards the unit's side).
+      expect(main.vertices).toHaveLength(3);
+      const [across, along] = legDirections(main) as [Point2D, Point2D];
+      expect(Math.abs(across.x)).toBeLessThan(1e-9);
+      expect(along.x).toBeCloseTo(-1, 9);
+      // Every column diffuser behind the mains (nearer the unit than the bullhead) comes off the leg past the corner;
+      // one ahead of them is served off the main before it, with the row.
+      const corner = Math.abs(main.vertices[1]!.y - main.vertices[0]!.y);
+      const bullhead = main.vertices[0]!.x;
+      const behind = (terminal: { element: HvacElement }) => toLocal(ctx.frame, { x: terminal.element.position.x + terminal.element.width / 2, y: terminal.element.position.y + terminal.element.depth / 2 }).x < bullhead;
+      let offLeg = 0;
+      for (const tap of main.taps) {
+        const column = servedTerminals(tap.child).filter((terminal) => terminal.element.id.startsWith('c') && behind(terminal));
+        if (column.length) expect(tap.station).toBeGreaterThan(corner);
+        offLeg += column.length;
+      }
+      expect(offLeg).toBeGreaterThanOrEqual(4);
+      // No zone takes more than four of a column.
+      for (const tap of main.taps) expect(servedTerminals(tap.child).length).toBeLessThanOrEqual(4);
+    }
+    expect(design.label).toMatch(/^Zoned split main \+ branches, turning at the ends \(\d+ zones, not exact\)$/);
+    expect(design.notes[0]!.message).toMatch(/^22 terminals in \d+ zones off 2 mains split at the collar, each turning at its end along a long row of terminals across it/);
+  });
+
+  it('measured first: the main straight on from the collar, leaving the walls\' columns behind it, is not routed', () => {
+    const result = zonedDesigns(ctx, options(ctx));
+    expect(result.designs).toHaveLength(1);
+    expect(result.designs[0]!.label).toMatch(/^Zoned split main/);
+    expect(result.reasons).toEqual(["One main along the collar's axis: its main leaves the terminals much further from it than the other layout does"]);
+  });
+
+  it('an L: a unit in a corner, its main along one wall turning down the far wall\'s column', () => {
+    // Nine diffusers beside the collar's axis, along the near wall, and eight down the far wall across its end.
+    const near = [1800, 3900, 6000, 8100, 10200, 12300, 14400, 16500, 18600].map((along, index) => terminal(`n${index}`, at(along, -2500), toward(1), 'square-4way', 200));
+    const far = [3000, 5000, 7000, 9000, 11000, 13000, 15000, 17000].map((side, index) => terminal(`f${index}`, at(21000, side), back, 'square-4way', 200));
+    const corner = contextOf([unit, ...near, ...far], 'fdu', [...near, ...far].map((element) => element.id), 'supply', settings);
+    expect(corner.terminals).toHaveLength(17);
+    const result = zonedDesigns(corner, options(corner, ['axis']));
+    expect(result.reasons).toEqual([]);
+    const design = result.designs[0]!;
+    expectWellFormed(corner, design);
+    const [main] = mainsOf(design);
+    expect(main!.vertices).toHaveLength(3);
+    const [first, second] = legDirections(main!) as [Point2D, Point2D];
+    expect(first.x).toBeCloseTo(1, 9);
+    expect(second.y).toBeCloseTo(1, 9);
+    const bend = main!.vertices[1]!.x - main!.vertices[0]!.x;
+    for (const tap of main!.taps) {
+      const served = servedTerminals(tap.child).map((terminal) => terminal.element.id);
+      expect(served.every((id) => id.startsWith('f')) ? tap.station > bend : served.every((id) => id.startsWith('n'))).toBe(true);
+    }
+    expect(design.label).toMatch(/^Zoned main \+ branches, turning at the end \(\d+ zones, not exact\)$/);
   });
 });
 
