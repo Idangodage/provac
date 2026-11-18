@@ -676,14 +676,28 @@ function planLayout(ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, si
     // The bullhead past the connector and the collar transition, with its own room (the realiser's end clear), moved
     // on along the axis to the street across it that fits best: nothing in the way of the run to it or of either
     // main, the fewest terminals under them (each worth UNDER_PENALTY_MM of a longer run to the bullhead).
-    const earliest = Math.ceil((connector + transition + settings.elbowNeckMm + Math.max(root.widest.widthMm, 250) + 150) / 50) * 50;
+    // (The bullhead as wide as the run into it may be: the main's widest section, or, off a packaged unit's connection
+    // (its section kept to the bullhead, 1765 mm across), the connection's where that is wider: its outlets that much
+    // further out. A unit's own collar narrows to the main before it.)
+    const wideCollar = Boolean(ctx.port.lead) && collar.widthMm > root.widest.widthMm;
+    const box: DuctLeg = wideCollar ? { widthMm: collar.widthMm, heightMm: root.widest.heightMm } : root.widest;
+    const earliest = Math.ceil((connector + transition + settings.elbowNeckMm + Math.max(box.widthMm, 250) + 150) / 50) * 50;
     const sides = [1, -1].map((sign) => all.filter((index) => (ctx.terminals[index]!.lip.y >= 0 ? 1 : -1) === sign));
     if (sides.some((members) => !members.length)) return 'every terminal is on one side of the collar\'s axis';
     const flows = sides.map((members) => members.reduce((sum, index) => sum + ctx.terminals[index]!.airflowM3h, 0));
     const estimates = flows.map((flow) => trunkEstimate(model, flow));
     if (estimates.some((estimate) => !estimate)) return `no duct section carries ${Math.round(Math.max(...flows))} m³/h in the ${Math.round(ctx.maxHeightMm)} mm void`;
-    const leads = estimates.map((estimate) => model.splitLeadMm('bullhead', root.widest, estimate!.widest, 0.5));
-    const firsts = leads.map((lead) => fullHalf + lead + settings.tapCollarMm + 100);
+    // Each main's first take-off past its outlet. Off a collar wider than the main, the sizing may build the split as a
+    // bullhead, a divided-flow Y or a wye: the outlet as far out as the longest of them puts it, and a reducer's margin
+    // (a Y's leg off a 1765 mm drop reaches 2.45 m out, where the bullhead's planned outlet left the first take-offs
+    // overlapping it, 18 November).
+    const leads = estimates.map((estimate, index) => (wideCollar
+      ? Math.max(...(['bullhead', 'y', 'wye'] as const).map((style) => {
+        const lead = model.splitLeadMm(style, box, estimate!.widest, flows[index]! / Math.max(total, 1));
+        return Number.isFinite(lead) ? lead : 0;
+      }))
+      : model.splitLeadMm('bullhead', root.widest, estimate!.widest, 0.5)));
+    const firsts = leads.map((lead) => box.widthMm / 2 + insulation + 1 + lead + settings.tapCollarMm + 100 + (wideCollar ? REDUCER_MARGIN_MM : 0));
     const axis: Line = { origin: { x: 0, y: 0 }, dir: { x: 1, y: 0 } };
     let best = { at: earliest, score: Number.POSITIVE_INFINITY };
     for (let at = earliest; at <= earliest + STREET_SEARCH_MM; at += STREET_STEP_MM) {
@@ -898,8 +912,21 @@ function prepareZone(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', p
   // The root is a take-off's branch: its collar, damper and lead, then (turning first) an elbow's setback.
   // (A 45° shoe's collar on a wide branch is longer than the standard collar: its first elbow stays past the damper.)
   const stub = branchStubMm(ctx.settings) + BRANCH_LEAD_MM + Math.max(0, zoneModel.collarLengthMm('shoe-45', zone.rootLeg) - ctx.settings.tapCollarMm) + ROOT_MARGIN_MM;
+  // Its first elbow's room: for its narrowest section; for the widest it may have (its root section) where its
+  // terminals stand clear of that longer straight. The sizing may give its first section the wider (a constant friction
+  // rate's, the main's take-off), whose elbow then needs the longer straight: the narrowest's left branches' first legs
+  // 40-150 mm short (18 November). Terminals close beside the main leave no room for it, and keep the narrowest's.
   const trunks = zoneModel.trunkOptions(zone.flowM3h);
-  const turnOutletMm = stub + (trunks.length ? Math.min(...trunks.map((section) => zoneModel.elbowSetbackMm(section) + ctx.settings.elbowNeckMm)) : 0);
+  const elbowRoom = (section: DuctLeg) => zoneModel.elbowSetbackMm(section) + ctx.settings.elbowNeckMm;
+  const least = trunks.length ? Math.min(...trunks.map(elbowRoom)) : 0;
+  const widest = Math.max(least, elbowRoom(zone.rootLeg));
+  // (How far out its nearest terminal's box begins, from the zone's start at the main's side.)
+  const nearestMm = Math.min(...terminals.map((terminal) => {
+    const { element } = terminal;
+    const centre = toLocal(frame, { x: element.position.x + element.width / 2, y: element.position.y + element.depth / 2 });
+    return centre.x - Math.max(element.width, element.depth) / 2;
+  }));
+  const turnOutletMm = stub + (nearestMm >= stub + widest + LEAF_ROOM_MM ? widest : least);
   const graph = buildRoutingGraph(zoneCtx, zoneModel, stub, stub, turnOutletMm);
   const groups = terminals.length > ctx.settings.autoExactTerminals ? groupTerminals(terminals, GROUP_SIZE) : undefined;
   return {
@@ -1695,16 +1722,19 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
   const exact = Math.max(2, options.zoneSize);
   const sizes: ZoneSize[] = [{ pack: Math.min(4, exact), row: exact }, { pack: 2, row: Math.max(2, Math.floor(exact / 2)) }];
   // Each layout measured as planned first: one that leaves its terminals far further from their mains than another
-  // does is not routed (its zones would take long, to lose: terminals behind a main's start reached by doubling back).
+  // does is routed last, and only where the others gave no design (its zones would take long, to lose: terminals
+  // behind a main's start reached by doubling back; yet its zones may find what theirs did not).
   const layouts = options.layouts ?? (['axis', 'split'] as const);
   const measured = layouts.map((layout) => {
     const plan = planLayout(ctx, new SizingModel(ctx, options.shapes[0] ?? 'rect', options.unitAirflowM3h), layout, sizes[0]!);
     return typeof plan === 'string' ? Number.POSITIVE_INFINITY : planMeasureMm(ctx, plan);
   });
   const shortest = Math.min(...measured);
-  for (const [layoutIndex, layout] of layouts.entries()) {
-    const measure = measured[layoutIndex]!;
-    if (Number.isFinite(measure) && measure > shortest * HOPELESS_RATIO) {
+  const hopeless = (index: number) => Number.isFinite(measured[index]!) && measured[index]! > shortest * HOPELESS_RATIO;
+  const order = [...layouts.keys()].filter((index) => !hopeless(index)).concat([...layouts.keys()].filter(hopeless));
+  for (const layoutIndex of order) {
+    const layout = layouts[layoutIndex]!;
+    if (hopeless(layoutIndex) && designs.length) {
       const said = `${ZONED_REASON_PREFIX[layout]}: ${layout === 'axis' ? 'its main leaves the terminals much further from it' : 'its mains leave the terminals much further from them'} than the other layout does`;
       if (!reasons.includes(said)) reasons.push(said);
       continue;

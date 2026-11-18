@@ -132,6 +132,34 @@ built from the screenshot): Auto route lays both services in 91 s; applied, 44 r
 design check has no errors; in plan the supply turns back north under the unit to a split main along the diffuser
 rows, the return runs south with its branches out to both rows of grilles; the project restored exactly.
 
+## 60 diffusers in front of a rooftop unit (18 November): the user's Open Space 1
+
+**Request:** "why this". The user's "Open Space 1": 62.3 x 39.8 m (2481.5 m²), the IntelliPak-50 on its curb on the
+roof, 60 square diffusers placed in front of it and no return grilles; the project's criteria an open-plan office
+(RC 40). Auto route said "No valid layout found for 60 terminals".
+
+**What was wrong.** Auto route had a whole design (a split main, 23 zones) and gave it up over its fittings.
+- **Branches' first legs short.** A zone's root (a take-off's branch) was routed with room for the elbow of its
+  narrowest section. The constant friction sizing gives its first section a wider one, whose elbow needs more
+  straight: two branches' first legs came out 39-150 mm short.
+- **The first take-offs over the split.** Off a packaged unit's connection (its section kept to the split, 1765 mm
+  across) the sizing built the split as a divided-flow Y, whose outlets reach 2.45 m out. The mains' first take-offs
+  had been placed for a bullhead's outlet, closer in, and overlapped it.
+
+**What it is now.**
+- **A zone's root keeps room for the elbow of its widest section** (its root section) where its nearest terminal stands
+  clear of that longer straight. Terminals close beside the main keep the narrowest's.
+- **The split off a connection wider than the main is planned for the longest split it may be built as** (bullhead,
+  divided-flow Y or wye) plus a reducer's margin, and its earliest street is reckoned from the connection's width.
+- **A layout measured as hopeless is routed last, not skipped**, where the others gave no design.
+
+**The hall now**: laid, the supply a zoned split main off the drop (1000 x 600 east, 800 x 600 west), 69 runs, every
+diffuser served once, nothing through anything, no error, within the fan. Test: `openSpaceHall.test.ts`.
+
+**Seen in the app** (localhost:3000, 18 November; driver `open-space.mjs`, scene
+`D:/claude-perf/scenes/open-space-1118.json` built from the screenshot): Auto route lays it in 43 s; applied, 69 runs
+serve all 60 diffusers and the design check has no errors (53 warnings); the project restored exactly.
+
 ## Open
 
 - **Zone trees for pairs along a main** sometimes reach a diffuser from behind its spigot or double back a little
@@ -144,3 +172,5 @@ rows, the return runs south with its branches out to both rows of grilles; the p
   other ducts as crossable without checking a crossover fits there).
 - **Propose terminals for a down-flow unit** fills the room point by point (no collar to lay rows from); the air it
   gives is uneven in a hall (T/L 0.6 to 2.0 at Ø400).
+- **Smaller halls with Propose terminals' crowded layouts** (40 x 30 m) still get no layout. The 52 x 36 m test hall
+  failed on short branches before the Open Space fixes and is to be checked again.
