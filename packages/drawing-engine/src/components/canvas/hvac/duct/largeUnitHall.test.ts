@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_AC_EQUIPMENT_LIBRARY } from '../../../../data/ac-equipment-library';
-import type { HvacElement, Point2D } from '../../../../types';
+import type { HvacElement, Point2D, Room } from '../../../../types';
 import { upgradePackagedSupport } from '../packaged/packagedPlacement';
 
 import { planAutoRouteDucts } from './ductAutoRoute';
@@ -48,7 +48,8 @@ function theHall(returnAir: 'ducted' | 'ceiling'): HvacElement[] {
   let counter = 0;
   for (const service of ['supply', 'return'] as const) {
     const ids = scene.filter((element) => element.type === 'diffuser' || element.type === 'return-grille').map((element) => element.id);
-    const proposal = proposeTerminals(scene, [hall], 'pk', ids, service, 33978, settings, () => `${service}-${(counter += 1)}`)!;
+    // (The room's outline is all Propose terminals reads of it.)
+    const proposal = proposeTerminals(scene, [hall as unknown as Room], 'pk', ids, service, 33978, settings, () => `${service}-${(counter += 1)}`)!;
     const updates = new Map(proposal.updates.map((update) => [update.id, update]));
     scene = [...scene.map((element) => updates.get(element.id) ?? element), ...proposal.add];
   }

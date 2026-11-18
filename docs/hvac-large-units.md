@@ -53,8 +53,54 @@ D:/claude-perf/scenes/hall-intellipak50.json): Auto route keeps the unit and off
 button routes again and lays it (52 runs, 22 s); applied, all 39 grilles are open; the unit panel's switch works both
 ways; the project is restored exactly, with no page errors.
 
+## Mains that turn (18 November): the user's room with diffusers along three walls
+
+**Request:** the user's screenshot: a Carrier 50TJM-34 (15,294 m³/h) on the roof in the middle of a 29.8 x 20.4 m room,
+and 24 diffusers placed for it along the left, bottom and right walls (none along the top). Auto route searched for
+minutes and said "No valid layout found for 24 terminals". Plan approved the same day.
+
+**What was wrong.** Both zoned layouts had straight mains only.
+- One main straight on from the unit: the groups of diffusers behind the unit (the side walls' upper ones) were put at
+  the start of the main, their ducts going back north 10 m and more; the bottom row then had no room. No layout.
+- One main split both ways: each side wall's column (six or seven diffusers) became one zone hanging 13 m off a main's
+  end, which the zone router could not design before the time allowed ran out (300 s).
+
+**What it is now.**
+- **A main turns** at its end where a long row of terminals lies across it (its last row on a side: more than four
+  terminals, reaching further than a zone does, ZONE_SPAN_MM). One way it turns with an elbow; a long row each side,
+  with a bullhead. The corner goes where the main's length, the legs' and every terminal's branch are shortest, each leg
+  clear of its row by the room a zone's branch needs (its straight off the main before it may turn, its runout's room,
+  the box). Zones come off every stretch, before and after the turn; a terminal wanting its take-off past the corner is
+  given the last station before the bend. The room gets a U: down from the unit's drop to a street before the bottom
+  row, split both ways along it, each main turning up its side wall. A unit in a corner with diffusers along two walls
+  gets an L.
+- **A leg after an elbow is planned at the width of the main arriving there** (the sizing narrows it where it finds a
+  reducer's room, as along any main). Planned at its own narrower width, the corner (the last take-off, the bend, the
+  leg's first take-off) left the sizing no room for the reducer: "no section can follow".
+- **Measured before routed**: each layout's mains' length and every terminal's branch to its main; a layout three
+  halves as long as another's is not routed (here: the main straight on, which had cost 2½ minutes to lose).
+- **The old trunk templates** of a large service: the plain trunks only (their three other sets cost 25 s here, twice
+  over, and gave nothing that sized).
+- **Doubling back by design**: where a main turns back along its wall, the terminals off its leg are not said to double
+  back (the duct turning away on the main, a zone's own doubling back still is).
+- **The unit's card** says why it got no layout (the reason itself, not "No valid layout found").
+
+**The room now**: laid, the supply a U in 12 zones, 28 runs, every diffuser served once, nothing through anything:
+about 56 s in the engine's tests (635 s and no layout before), 35 s in the app. What is left are warnings a large
+service keeps (a zone's branch approaching a diffuser from behind its spigot, or doubling back a little): the fitter
+turns those spigots. Tests: `optimizer/zonedDesign.test.ts` (the U, the L, the measure) and `perimeterRoom.test.ts`
+(the user's room).
+
+**Seen in the app** (localhost:3000, 18 November; driver `tjm-room.mjs`, scene `D:/claude-perf/scenes/tjm-room-1118.json`
+built from the screenshot): Auto route lays the unit in 35 s ("Ready to apply", the card naming "Zoned split main +
+branches, turning at the ends (12 zones)"); applied, 28 runs serve all 24 diffusers and the design check has no errors;
+the U in plan, its radius elbow at each corner, the drop through the roof in 3D; the project restored exactly.
+
 ## Open
 
+- **Zone trees for pairs along a main** sometimes reach a diffuser from behind its spigot or double back a little
+  (warnings, kept for a large service). Separate take-offs for terminals spread along a main, rather than pairs, would
+  be cleaner.
 - **Trapeze loads on the big main**: two design-check errors after Apply. On the 2550 x 750 main, a 2653 mm trapeze
   carries 224 and 299 kg, beyond SMACNA Table 4-3M (special analysis). Heavier supports, or two mains, are for later.
 - **A long run**: one diffuser (SAD-10) is reached by 61.5 m of duct, 4.8 times its straight distance (a warning).
