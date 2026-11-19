@@ -65,6 +65,11 @@ import { emptyCuts, groupTerminals, routeTrees, type RouterCuts, type SteinerOpt
 const ROW_GAP_MM = 900;
 /** Rows packed into one zone span at most this along the main (mm). */
 const ZONE_SPAN_MM = 4500;
+/**
+ * A terminal side by side with others along a main, its box nearer the main's side than this, its spigot facing away
+ * from the main where it may face it instead: a take-off of its own (mm; zonesOfSide).
+ */
+const NEAR_SINGLE_MM = 3000;
 /** A branch passing a spigot runs about this far in front of it (the router's middle runout reach, mm). */
 const LEAF_AHEAD_MM = 800;
 /** The main runs on past its last take-off's window before its cap (mm; the realiser keeps 100). */
@@ -109,6 +114,15 @@ const END_CARRY_MM = 1000;
 const RUNOUT_UPPER_SHARE = 0.6;
 /** A zone's loop takes no tree dearer on the router's model than this times its first (practice). */
 const ZONE_COST_LIMIT = 2.5;
+/**
+ * A zone's tree winds round to reach a terminal where its duct there (from the take-off, through the tree, then the
+ * runout) runs over this many times the straight from the take-off to the spigot, and ZONE_WIND_EXTRA_MM more: a
+ * branch out and along is at most about 1.4 times.
+ */
+const ZONE_WIND_RATIO = 2;
+const ZONE_WIND_EXTRA_MM = 1000;
+/** A zone's take-off is tried further along or back for a tree winding past that by this much at least (mm). */
+const ZONE_WIND_RETRY_MM = 500;
 /** Rounds of a zone's own feasibility loop after its first (its trees verified as a design of their own). */
 const ZONE_ROUNDS = 5;
 /**
@@ -270,6 +284,8 @@ interface Zone {
   offsetMm: number;
   /** The widest first section its branch is allowed (its window is made for it). */
   rootLeg: DuctLeg;
+  /** A take-off of its own for a terminal of a row by the main (zonesOfSide): the zone it was taken from. */
+  near?: number[];
 }
 
 interface Plan {
@@ -282,6 +298,8 @@ interface Plan {
   /** How its zones were made: the zone size, and the terminals given a take-off of their own. */
   size: ZoneSize;
   singles: ReadonlySet<number>;
+  /** Terminals kept in the zones they were made in, where a take-off of their own by the main found no tree. */
+  paired: ReadonlySet<number>;
 }
 
 /** A rigid change of frame between the service's local frame and a zone's (a turn by a multiple of 90° and a shift). */
@@ -404,7 +422,10 @@ interface ZoneSize { pack: number; row: number }
  * into zones within ZONE_SPAN_MM; a long row a zone of its own, cut into balanced parts past `size.row`, the
  * nearest the main first.
  */
-function zonesOfSide(ctx: ServiceCtx, main: Main, mainIndex: number, side: DuctSide, members: number[], size: ZoneSize, singles: ReadonlySet<number> = new Set()): Zone[] {
+function zonesOfSide(
+  ctx: ServiceCtx, main: Main, mainIndex: number, side: DuctSide, members: number[], size: ZoneSize, singles: ReadonlySet<number> = new Set(),
+  paired: ReadonlySet<number> = new Set(),
+): Zone[] {
   const station = (index: number) => along(main, preferredPoint(ctx.terminals[index]!));
   const sorted = [...members].filter((index) => !singles.has(index)).sort((a, b) => station(a) - station(b));
   const rows: number[][] = [];
@@ -432,11 +453,31 @@ function zonesOfSide(ctx: ServiceCtx, main: Main, mainIndex: number, side: DuctS
     current.push(...row);
   }
   flush();
+  // A row along the main and near it (each terminal alone across the main, its box within NEAR_SINGLE_MM of the main's
+  // side), its spigots facing away from the main where they may face it: a take-off each, its spigot turned to it. A
+  // branch they shared has no room to turn along them between the main and the row, and reached one of them by
+  // looping round to its far side (the user's front row of 19 November: 14 to 20 m of duct for diffusers 3 to 6 m from
+  // the unit). Where a take-off of its own finds no tree (a terminal right by the main, or by the split), the zone
+  // they were in (`paired`).
+  const alone = new Set(rows.filter((row) => row.length === 1).map((row) => row[0]!));
+  const w = legNormal(main.dir);
+  const out = { x: w.x * side, y: w.y * side };
+  const facing = (normal: Point2D) => normal.x * out.x + normal.y * out.y;
+  const byTheMain = (index: number) => {
+    const terminal = ctx.terminals[index]!;
+    if (paired.has(index) || !alone.has(index) || facing(terminal.normal) < 0.5) return false;
+    if (!(terminal.variants ?? []).some((variant) => facing(variant.normal) < -0.5)) return false;
+    const centre = toLocal(ctx.frame, centreOf(terminal));
+    return Math.abs(across(main, centre)) - Math.max(terminal.element.width, terminal.element.depth) / 2 - main.offsetMm <= NEAR_SINGLE_MM;
+  };
+  const zoned = groups.flatMap((group): Array<{ terminals: number[]; near?: number[] }> => (group.length > 1 && group.every(byTheMain)
+    ? group.map((index) => ({ terminals: [index], near: group })) : [{ terminals: group }]));
   // (Terminals a zone of several could not serve cleanly: each its own take-off.)
-  groups.push(...members.filter((index) => singles.has(index)).map((index) => [index]));
-  return groups.map((terminals) => {
+  zoned.push(...members.filter((index) => singles.has(index)).map((index) => ({ terminals: [index] })));
+  return zoned.map(({ terminals, near }) => {
     const stations = terminals.map(station).sort((a, b) => a - b);
     return {
+      ...(near ? { near } : {}),
       main: mainIndex, side, terminals,
       flowM3h: terminals.reduce((sum, index) => sum + ctx.terminals[index]!.airflowM3h, 0),
       desired: stations[Math.floor((stations.length - 1) / 2)]!,
@@ -653,7 +694,10 @@ function turnOf(ctx: ServiceCtx, model: SizingModel, main: Main, own: readonly n
 }
 
 /** The mains of a layout, each in the street that runs over the fewest terminals, and their zones (mains turning where a long row lies across one's end, unless `turns` is off). */
-function planLayout(ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, size: ZoneSize, singles: ReadonlySet<number> = new Set(), turns = true): Plan | string {
+function planLayout(
+  ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, size: ZoneSize, singles: ReadonlySet<number> = new Set(), turns = true,
+  paired: ReadonlySet<number> = new Set(),
+): Plan | string {
   const { settings } = ctx;
   const insulation = model.costContext.insulationMm;
   const total = ctx.terminals.reduce((sum, terminal) => sum + terminal.airflowM3h, 0);
@@ -808,9 +852,9 @@ function planLayout(ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, si
   });
   const zones: Zone[] = [];
   for (const [index, main] of mains.entries()) {
-    const own = [1, -1].flatMap((side) => zonesOfSide(ctx, main, index, side as DuctSide, members[index]!.get(side as DuctSide)!, size, singles));
+    const own = [1, -1].flatMap((side) => zonesOfSide(ctx, main, index, side as DuctSide, members[index]!.get(side as DuctSide)!, size, singles, paired));
     // (A main that turns with no room before its bend for the take-offs it keeps: the layout planned with straight mains.)
-    if ((own.length || main.legs?.length) && !placeZones(ctx, model, main, own)) return planLayout(ctx, model, layout, size, singles, false);
+    if ((own.length || main.legs?.length) && !placeZones(ctx, model, main, own)) return planLayout(ctx, model, layout, size, singles, false, paired);
     zones.push(...own);
   }
   // A terminal right under a main (its centre within the main's half and a little): no branch off the main reaches it,
@@ -824,7 +868,7 @@ function planLayout(ctx: ServiceCtx, model: SizingModel, layout: ZonedLayout, si
     return Math.abs(across(main, centre)) < mainHalfAt(ctx, model, main, own, station, legFlow(main)) + UNDER_STRICT_MM;
   });
   if (under >= 0) return `${ctx.terminals[under]!.element.label || 'a terminal'} lies under its main, where no branch off it reaches`;
-  return { layout, mains, splitAtMm, rootLeg: root.widest, zones, size, singles };
+  return { layout, mains, splitAtMm, rootLeg: root.widest, zones, size, singles, paired };
 }
 
 /** The run's legs as boxes (service frame), each half the widest trunk the run's flow may have and its insulation. */
@@ -846,6 +890,28 @@ function runBoxes(ctx: ServiceCtx, model: SizingModel, run: RunDesign, id: strin
   };
   visit(run);
   return out;
+}
+
+/**
+ * How far a zone's tree (service frame, from its take-off on the main) runs past ZONE_WIND_RATIO times the straight
+ * to each terminal it serves, and ZONE_WIND_EXTRA_MM (mm, summed over its terminals; 0: it reaches each one sensibly).
+ */
+function windingMm(root: RunDesign): number {
+  const start = root.vertices[0]!;
+  let excess = 0;
+  const visit = (run: RunDesign, before: number) => {
+    const length = polylineMm(run.vertices);
+    for (const tap of run.taps) visit(tap.child, before + tap.station);
+    if (run.end.kind === 'split') for (const child of run.end.children) visit(child, before + length);
+    if (run.end.kind === 'plenum') for (const spigot of run.end.spigots) visit(spigot.child, before + length);
+    if (run.end.kind !== 'terminal') return;
+    const end = run.vertices[run.vertices.length - 1]!;
+    const lip = run.end.terminal.lip;
+    const duct = before + length + Math.hypot(lip.x - end.x, lip.y - end.y);
+    excess += Math.max(0, duct - ZONE_WIND_RATIO * Math.hypot(lip.x - start.x, lip.y - start.y) - ZONE_WIND_EXTRA_MM);
+  };
+  visit(root, 0);
+  return excess;
 }
 
 /** The terminal as the zone's frame has it (its spigot sides too), and a map back to the service's. */
@@ -963,7 +1029,8 @@ function prepareZone(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', p
     return centre.x - Math.max(element.width, element.depth) / 2;
   }));
   const turnOutletMm = stub + (nearestMm >= stub + widest + LEAF_ROOM_MM ? widest : least);
-  const graph = buildRoutingGraph(zoneCtx, zoneModel, stub, stub, turnOutletMm);
+  // (A zone of one terminal: its runout positions where the grid's merge moved them, its straight branch kept.)
+  const graph = buildRoutingGraph(zoneCtx, zoneModel, stub, stub, turnOutletMm, terminals.length === 1);
   const groups = terminals.length > ctx.settings.autoExactTerminals ? groupTerminals(terminals, GROUP_SIZE) : undefined;
   return {
     zoneCtx, zoneModel, graph, reframe, back, stranded: graph.leaves.findIndex((leaves) => !leaves.length),
@@ -1004,8 +1071,11 @@ function solveZone(
       return true;
     });
     // What it has forbidden can leave the router only trees far dearer than its first (a branch looping round to
-    // reach a terminal from its far side): no better a fix than the errors they avoid, so the loop stops there.
-    if (first && solution.modelCost > ZONE_COST_LIMIT * (first.modelCost ?? solution.modelCost)) break;
+    // reach a terminal from its far side): no better a fix than the errors they avoid, so the loop stops there. (A
+    // take-off of its own for a terminal of a row by the main, with nothing buildable yet, goes on: its straight branch
+    // may be a little short, and a branch turning in from beside it is the fix; one that winds is tried from a step
+    // along the main, and with no tree at all it goes back to the zone it was taken from.)
+    if (first && solution.modelCost > ZONE_COST_LIMIT * (first.modelCost ?? solution.modelCost) && (best || !zone.near)) break;
     // A tree whose runs cross one another (a branch looping back across the zone's first run, a run across itself, a
     // runout across a duct of its own tree) is not built: the branch that crosses is forbidden there. The zone's first
     // run is a branch off the main: where it ends at a terminal, the approach rule judges it from where it leaves the
@@ -1233,7 +1303,10 @@ function checkZoneTrees(prepared: ZoneSolve, designs: readonly ServiceDesign[], 
     // (Its first section held to its window's width, as the stitched design holds it.)
     const hold = { fromMm: 0, toMm: 100, halfWidthMm: zone.rootLeg.widthMm / 2 + model.costContext.insulationMm + 1 + ROUTE_CLEARANCE_MM };
     const design: ServiceDesign = {
-      ...routed, fanOutletMm: Math.max(routed.fanOutletMm, startClearMm),
+      // (Clear of fittings only for its take-off's straight, as the stitched design builds it: the router's own
+      // straight off the zone's collar may be the whole run, a straight branch into a spigot, whose fitting down to the
+      // neck then had nowhere to go.)
+      ...routed, fanOutletMm: startClearMm,
       root: { ...routed.root, start: { kind: 'tap' }, corridors: [...(routed.root.corridors ?? []), hold] },
     };
     const frontier = sizeDesign(design, model, grid, (failure) => failures.push({ design: routed, stage: 'sizing', failure }));
@@ -1423,22 +1496,33 @@ function stitch(
       }
     }
     if ('reason' in result) return { design: null, reason: result.reason, ms, failed: zone };
-    // A tree with errors of its own (checked on its own): the take-off a little further along or back may give a
-    // clean one (a terminal awkward from one place is easy from another); the cleanest kept.
-    if (result.errors > 0) {
+    // A tree with errors of its own (checked on its own), or one that winds round to reach a terminal (a branch
+    // looping round to a spigot it cannot reach straight from where it leaves the main): the take-off a little further
+    // along or back may give a clean one, or one turning in from beside it (a terminal awkward from one place is easy
+    // from another); the cleanest kept, then the least winding. (The user's room of 19 November: two groups of
+    // diffusers past the main, reached by branches 1.9 and 3.8 m longer than that allows, are reached straight from
+    // 0.6 m along or back.)
+    const wound = windingMm(result.root);
+    if (result.errors > 0 || wound >= ZONE_WIND_RETRY_MM) {
       const original = zone.station;
       const siblings = plan.zones.filter((other) => other.main === zone.main);
       const [lowest, highest] = stationBounds(plan, zone);
-      let kept = { result, station: original };
-      for (const shift of STATION_SHIFTS_MM.slice(0, 4)) {
+      let kept = { result, station: original, wound };
+      // (A clean tree that only winds: the take-off a step either way, each a short search, as a zone with none tried
+      // again gets: on the user's room the cleaner trees were a step away, and further steps cost more than they gave.)
+      const winding = result.errors === 0;
+      for (const shift of STATION_SHIFTS_MM.slice(0, winding ? 2 : 4)) {
         const station = original + shift;
-        if (station < lowest || station > highest || kept.result.errors === 0) continue;
+        if (station < lowest || station > highest || (kept.result.errors === 0 && kept.wound < ZONE_WIND_RETRY_MM)) continue;
         zone.station = station;
         restretch(main, siblings, insulation);
         ductsOf[zone.main] = mainBoxes(ctx, main, `${ctx.unitId}:zoned-main-${zone.main}`);
-        const moved = routeZone(ctx, shape, plan, zone, id, [...fixedFor(), ...[...boxesOf.values()].flat()], options);
+        const moved = routeZone(ctx, shape, plan, zone, id, [...fixedFor(), ...[...boxesOf.values()].flat()], options, false, winding ? ZONE_RETRY_ROUNDS : ZONE_ROUNDS);
         ms += moved.ms;
-        if (!('reason' in moved) && moved.errors >= 0 && moved.errors < kept.result.errors) kept = { result: moved, station };
+        if ('reason' in moved || moved.errors < 0) continue;
+        const winds = windingMm(moved.root);
+        // (A direct stub may have moved the take-off again: kept where it ended.)
+        if (moved.errors < kept.result.errors || (moved.errors === kept.result.errors && winds < kept.wound)) kept = { result: moved, station: zone.station, wound: winds };
       }
       zone.station = kept.station;
       restretch(main, siblings, insulation);
@@ -1662,7 +1746,7 @@ export function learnZonedDesigns(designs: readonly ServiceDesign[], failures: r
       const model = new SizingModel(ctx, state.shape, state.options.unitAirflowM3h);
       // (A zone the new plan leaves without a tree has its terminals made singles too, a few times over.)
       for (let attempt = 0; attempt < REPLAN_ATTEMPTS; attempt += 1) {
-        const again = planLayout(ctx, model, plan.layout, plan.size, singles);
+        const again = planLayout(ctx, model, plan.layout, plan.size, singles, true, plan.paired);
         if (typeof again === 'string') break;
         const made = stitch(ctx, state.shape, again, state.options);
         if (made.design) { out.push(made.design); break; }
@@ -1811,6 +1895,8 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
         laid += zoneWeight(zone);
         say((finished + Math.min(laid, layoutWeight)) / expected);
       };
+      // (Kept from one zone size to the next: a take-off of its own by the main that found no tree finds none there.)
+      const paired = new Set<number>();
       for (const size of sizes) {
         if (Date.now() > options.deadline) { reason = TIME_RAN_OUT; break; }
         const model = new SizingModel(ctx, shape, options.unitAirflowM3h);
@@ -1819,12 +1905,15 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
         const singles = new Set<number>();
         let made: ReturnType<typeof stitch> | null = null;
         for (let attempt = 0; attempt <= REPLAN_ATTEMPTS && !made?.design; attempt += 1) {
-          const plan = planLayout(ctx, model, layout, size, singles);
+          const plan = planLayout(ctx, model, layout, size, singles, true, paired);
           if (typeof plan === 'string') { reason = plan; break; }
           laid = 0;
           made = stitch(ctx, shape, plan, options, onLaid);
           routerMs += made.ms;
-          if (made.design || !made.failed || made.failed.terminals.length < 2 || Date.now() > options.deadline) break;
+          if (made.design || !made.failed || Date.now() > options.deadline) break;
+          // (A take-off of its own by the main with no tree: the zone it was taken from, planned again.)
+          if (made.failed.near) { for (const index of made.failed.near) paired.add(index); continue; }
+          if (made.failed.terminals.length < 2) break;
           for (const index of made.failed.terminals) singles.add(index);
         }
         if (made?.design) { designs.push(made.design); reason = null; break; }

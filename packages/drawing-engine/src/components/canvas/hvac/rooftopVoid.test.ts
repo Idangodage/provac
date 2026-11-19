@@ -88,5 +88,10 @@ describe("the user's rooftop unit over a 150 mm void", () => {
     const diffusers = after.hvacElements.filter(isDuctTerminalElement).map((element) => element.id);
     expect([...new Set(ends)].sort()).toEqual([...diffusers].sort());
     expect(ends).toHaveLength(36);
+    // Tidy: the front row by the main (its spigots facing the unit) on short branches straight off it, at most one
+    // diffuser reached the long way round. Its pairs along the main used to loop round to three of them: 14 to 20 m
+    // of duct for diffusers 3 to 6 m from the unit.
+    const winding = raised.unit.notes.filter((note) => /winds round/.test(note));
+    expect(winding.length, winding.join(' | ')).toBeLessThanOrEqual(1);
   });
 });

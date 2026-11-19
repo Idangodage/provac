@@ -161,13 +161,17 @@ function levelObstacles(ctx: ServiceCtx, bandMm: number): Box[] {
  * verification says, and keeps as a warning where no design reaches it
  * straight. Every other graph is the one ahead of the collar, unchanged.
  */
-export function buildRoutingGraph(ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, minOutletMm = 0, turnOutletMm = 0): RoutingGraph {
-  const graph = buildGraph(ctx, model, fanOutletMm, minOutletMm, turnOutletMm, false);
+export function buildRoutingGraph(
+  ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, minOutletMm = 0, turnOutletMm = 0, leavesAsMerged = false,
+): RoutingGraph {
+  const graph = buildGraph(ctx, model, fanOutletMm, minOutletMm, turnOutletMm, false, leavesAsMerged);
   const stranded = graph.leaves.some((leaves, index) => !leaves.length && (graph.leafReport?.[index]?.behind ?? 0) > 0);
-  return ctx.reachBehind && stranded ? buildGraph(ctx, model, fanOutletMm, minOutletMm, turnOutletMm, true) : graph;
+  return ctx.reachBehind && stranded ? buildGraph(ctx, model, fanOutletMm, minOutletMm, turnOutletMm, true, leavesAsMerged) : graph;
 }
 
-function buildGraph(ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, minOutletMm: number, turnOutletMm: number, behind: boolean): RoutingGraph {
+function buildGraph(
+  ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, minOutletMm: number, turnOutletMm: number, behind: boolean, leavesAsMerged: boolean,
+): RoutingGraph {
   const terminals = ctx.terminals;
   const boxes = levelObstacles(ctx, Math.min(model.maxHeightMm, 350));
   const inside = (x: number, y: number, pad: number) => boxes.some((box) => x > box.minX - pad && x < box.maxX + pad && y > box.minY - pad && y < box.maxY + pad);
@@ -381,9 +385,22 @@ function buildGraph(ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, mi
       }
     }
   }
+  // A point's node: on a line within half the merge distance of it; `leavesAsMerged`, on the nearest line within the
+  // merge distance, as the merge moved it (a leaf's line merged into a root's 50 to 99 mm away was lost, and with it,
+  // for a zone of one terminal, the straight branch a few millimetres longer than its fittings that it gave: the
+  // user's front row of 19 November).
+  const reach = leavesAsMerged ? MERGE_MM : MERGE_MM / 2;
+  const nearestLine = (lines: readonly number[], value: number) => {
+    let best = -1;
+    for (let k = 0; k < lines.length; k += 1) {
+      const off = Math.abs(lines[k]! - value);
+      if (off < reach && (best < 0 || off < Math.abs(lines[best]! - value))) best = k;
+    }
+    return best;
+  };
   const nodeOf = (point: Point2D) => {
-    const i = xs.findIndex((x) => Math.abs(x - point.x) < MERGE_MM / 2);
-    const j = ys.findIndex((y) => Math.abs(y - point.y) < MERGE_MM / 2);
+    const i = nearestLine(xs, point.x);
+    const j = nearestLine(ys, point.y);
     return i < 0 || j < 0 ? -1 : nodeAt[i * ys.length + j]!;
   };
   // The side approaches on the grid's own lines: beside each spigot, at each depth a line parallel to its face is
