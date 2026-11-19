@@ -1407,14 +1407,10 @@ function constantFrictionOption(
   const root = option.runs.find((run) => readDuctRunSpec(run)?.start.kind === 'unit-port');
   if (!root) return option;
   const scene = [...withReplaced(ctx.baseScene, option.terminalUpdates), ...option.runs];
-  // (A zoned design was laid out for its own sizes, its zones' take-offs, elbows and clearances placed for them: the rate
-  // may narrow a section, never widen it past what was laid out (the user's room of 19 November, its slab raised,
-  // rectangular throughout: 300 x 300 branches and a wider main where narrower were laid out broke the elbows on
-  // branches' first straights, a take-off between two fittings and the main's clearance, so nothing was laid).)
-  const noWiderThanDrawn = isZonedDesign(option.design);
-  const size = (trunkHeightMm?: number, firstSectionMinWidthMm?: number) => sizeDuctSystem(scene, root.id, {
+  // (`held`: the rate may narrow a section, never widen it past what was laid out; see below.)
+  const size = (trunkHeightMm?: number, firstSectionMinWidthMm?: number, held = false) => sizeDuctSystem(scene, root.id, {
     basis, ...(terminalAirflows ? { terminalAirflows } : {}), verify: false, ...(trunkHeightMm !== undefined ? { trunkHeightMm } : {}),
-    ...(firstSectionMinWidthMm !== undefined ? { firstSectionMinWidthMm } : {}), ...(noWiderThanDrawn ? { noWiderThanDrawn } : {}),
+    ...(firstSectionMinWidthMm !== undefined ? { firstSectionMinWidthMm } : {}), ...(held ? { noWiderThanDrawn: true } : {}),
   }, ctx.settings);
   const sizesOf = (sized: ReturnType<typeof size>) => sized.report.sections.map((section) => `${section.runId}:${section.fromMm}:${legLabel(section.section)}`).join('|');
   const verify = (sized: ReturnType<typeof size>) => {
@@ -1427,14 +1423,27 @@ function constantFrictionOption(
     cost.total += option.design?.penalty ?? 0;
     return { sized, runs, verified, cost, pieces: verified.plans.reduce((sum, plan) => sum + plan.pieces.length, 0) };
   };
-  const verifyFitted = (sized: ReturnType<typeof size>, trunkHeightMm?: number) => {
+  const verifyFitted = (sized: ReturnType<typeof size>, trunkHeightMm?: number, held = false) => {
     const trial = verify(sized);
     const width = firstSectionWidthToFit(trial.verified.plans.find((plan) => plan.elementId === root.id), ctx.settings);
     if (width === null) return trial;
-    const wider = verify(size(trunkHeightMm, width));
+    const wider = verify(size(trunkHeightMm, width, held));
     return wider.verified.errors < trial.verified.errors ? wider : trial;
   };
   let chosen = verifyFitted(size());
+  // A zoned design was laid out for its own sizes, its zones' take-offs, elbows and clearances placed for them: where the
+  // rate's sizes break that, its sizes held to what was laid out (narrowed, never widened) are kept instead, if they
+  // have fewer errors. (The user's room of 19 November, its slab raised: 300 x 300 branches and a wider main where
+  // narrower were laid out broke the elbows on branches' first straights and a take-off between two fittings, so
+  // nothing was laid; held always, the user's second room of 18 November lost its design.)
+  let held = false;
+  if (isZonedDesign(option.design) && chosen.verified.errors > 0) {
+    const trial = verifyFitted(size(undefined, undefined, true), undefined, true);
+    if (trial.verified.errors < chosen.verified.errors) {
+      chosen = trial;
+      held = true;
+    }
+  }
   if (trunkHeights) {
     // The economical trunk height: the standard heights that fit the void, each priced (sheet, fabrication,
     // insulation, reducers and fittings); the cheapest is kept.
@@ -1452,11 +1461,11 @@ function constantFrictionOption(
       const priced = new Set([sizesOf(chosen.sized)]);
       for (const height of heights) {
         if (priced.size > TRUNK_HEIGHTS_PRICED) break;
-        const sized = size(height);
+        const sized = size(height, undefined, held);
         const sizes = sizesOf(sized);
         if (priced.has(sizes)) continue;
         priced.add(sizes);
-        const trial = verifyFitted(sized, height);
+        const trial = verifyFitted(sized, height, held);
         const leavesRoom = (entry: typeof chosen) => (entry.sized.report.sections.find((section) => section.runId === root.id && section.part === 'trunk' && !isRoundLeg(section.section))?.section.heightMm ?? 0)
           <= ctx.maxHeightMm - ctx.settings.autoCrossingRoomMm + 0.5;
         const roomy = leavesRoom(trial);
