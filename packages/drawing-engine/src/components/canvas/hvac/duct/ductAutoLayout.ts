@@ -1760,6 +1760,11 @@ const DESIGNS_SHARE = 0.05;
 const SERVICE_CANDIDATES_SHARE = 0.08;
 const SERVICE_SEEDS_SHARE = 0.15;
 const SERVICE_ROUTERS_SHARE = 0.75;
+/**
+ * A large service (laid by its zoned designs, no routers): the part of its routers' share its zones take, as they are
+ * laid (zonedDesign's onProgress); the rest its zoned designs' sizing and feasibility rounds.
+ */
+const ZONES_OF_ROUTERS_SHARE = 0.8;
 
 /** The result with some designs replaced (by index), its picks found again and the shown one kept. */
 export function withAutoDuctDesigns(result: AutoDuctResult, replaced: ReadonlyMap<number, AutoDuctDesign>, sizing: AutoDuctSizingBases, terminalAirflowUpdates: HvacElement[]): AutoDuctResult {
@@ -2247,10 +2252,11 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     // Size, build and verify: Optimal with the mixed catalogue and each shape's own, keeping every verified option.
     let options: ServiceOption[] = [];
     const failures: TreeFailure[] = [];
-    const sizeTrees = (designs: readonly ServiceDesign[], shapes: readonly ShapeMode[]): { options: ServiceOption[]; failures: TreeFailure[]; failuresByShape: Map<ShapeMode, TreeFailure[]> } => {
+    // (`onShape`: the progress bar, told the share of the catalogues sized as each is done.)
+    const sizeTrees = (designs: readonly ServiceDesign[], shapes: readonly ShapeMode[], onShape?: (done: number) => void): { options: ServiceOption[]; failures: TreeFailure[]; failuresByShape: Map<ShapeMode, TreeFailure[]> } => {
       const sizingStarted = Date.now();
       const round = { options: [] as ServiceOption[], failures: [] as TreeFailure[], failuresByShape: new Map<ShapeMode, TreeFailure[]>() };
-      for (const sizeShape of shapes) {
+      for (const [shapeIndex, sizeShape] of shapes.entries()) {
         // Each pure-shape pass must keep the pool that its standalone mode
         // searches. The verifier intentionally stops after a few clean trees;
         // trees from the other router must not crowd those options out.
@@ -2268,6 +2274,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
         round.options.push(...optimised.options.map(withDesignedTurns));
         round.failures.push(...optimised.failures);
         round.failuresByShape.set(sizeShape, optimised.failures);
+        onShape?.((shapeIndex + 1) / shapes.length);
       }
       sizingMs += Date.now() - sizingStarted;
       options.push(...round.options);
@@ -2331,18 +2338,26 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     let zonedReasons: string[] = [];
     if (request.layout !== 'plenum' && (large || !options.some((option) => option.errors === 0))) {
       const before = { options: options.length, failures: failures.length };
+      // (A large service's zones are most of its time: the bar hears each as it is laid, then each feasibility round.)
+      const zonesTo = SERVICE_SEEDS_SHARE + SERVICE_ROUTERS_SHARE * ZONES_OF_ROUTERS_SHARE;
+      const roundsTo = SERVICE_SEEDS_SHARE + SERVICE_ROUTERS_SHARE;
       const zoned = zonedDesigns(ctx, {
         shapes: shape === 'optimal' ? ['rect'] : shape === 'rectangular' ? ['rectangular'] : [shape],
         unitAirflowM3h: airflow, zoneSize: settings.autoExactTerminals, fanOutletMm: exitLengthMm(port),
         shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total), espBudgetPa: result.maxEspPa ?? 150, deadline: started + settings.autoTimeBudgetMs,
+        ...(large ? { onProgress: (done: number) => tickService(service, SERVICE_SEEDS_SHARE + (zonesTo - SERVICE_SEEDS_SHARE) * done, `${service} zones`) } : {}),
       });
       routerMs += zoned.routerMs;
       if (large) zonedReasons = zoned.reasons;
       if (zoned.designs.length) {
         // Their feasibility loop: each failure traced to its zone, that zone routed again round it (zonedDesign.ts),
         // until one is clean (a large service's: but for what withZonedTolerances keeps as warnings).
+        // (In the rest of its routers' share: its first sizing (each catalogue as it is done) half, its feasibility
+        // rounds the other half.)
+        const sized = (from: number, to: number) => (large
+          ? (done: number) => tickService(service, zonesTo + (roundsTo - zonesTo) * (from + (to - from) * done), `${service} zones sized`) : undefined);
         let current = zoned.designs;
-        let round = sizeTrees(current, allShapes);
+        let round = sizeTrees(current, allShapes, sized(0, 0.5));
         for (let pass = 1; pass <= ZONED_ROUNDS; pass += 1) {
           const settled = round.options.some((option) => option.issues.every((issue) => issue.severity !== 'error'
             || (large && (issue.code === 'DU_AUTO_DOUBLE_BACK' || issue.code === 'DU_TERMINAL_APPROACH'))));
@@ -2351,7 +2366,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
           if (!next.length) break;
           feasibilityRounds += 1;
           current = next;
-          round = sizeTrees(current, allShapes);
+          round = sizeTrees(current, allShapes, sized(0.5 + (0.5 * (pass - 1)) / ZONED_ROUNDS, 0.5 + (0.5 * pass) / ZONED_ROUNDS));
         }
         if (!large) {
           // A small service's fallback: kept only where it is clean as built. Otherwise the service stands as its

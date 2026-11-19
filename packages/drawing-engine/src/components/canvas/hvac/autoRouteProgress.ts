@@ -14,7 +14,7 @@
  * Pure: its clock is passed in, so a recorded run can be replayed through it (docs/hvac-auto-route-progress.md).
  */
 import type { WorkEvent, WorkFeatures } from './autoRouteWork';
-import { counterpartOf, expectedOwnMs, likelihoodOf, overheadMs, tickTime, WORK_MODEL, type ModelContext, type ModelPiece } from './autoRouteWorkModel';
+import { counterpartOf, expectedOwnMs, likelihoodOf, modelKindOf, overheadMs, tickTime, WORK_MODEL, type ModelContext, type ModelPiece } from './autoRouteWorkModel';
 import type { RunWorkStep } from './unifiedAutoRoute';
 
 export interface AutoRouteProgressOptions {
@@ -255,7 +255,7 @@ export function createAutoRouteProgress(options: AutoRouteProgressOptions = {}):
           const piece = pieces.get(event.id);
           if (!piece) break;
           // What the piece says, as the share of its time that has gone (tickCurves).
-          const done = tickTime(piece.kind, event.done);
+          const done = tickTime(piece.kind, event.done, piece.f);
           if (done >= piece.done) {
             piece.done = done;
             piece.doneAt = toPage(event.at);
@@ -355,7 +355,7 @@ export function createAutoRouteProgress(options: AutoRouteProgressOptions = {}):
   function leftOfLeaf(piece: Piece, t: number): number {
     const expectedHere = expected(piece) * pace(paceGroupOf(piece.kind));
     if (piece.tasks.size || piece.kind === 'ref-round') return leftOfRound(piece, t, expectedHere);
-    return leftOfSpan(piece.kind, piece.beganAt ?? t, Math.min(0.999, piece.done), piece.doneAt, expectedHere, t);
+    return leftOfSpan(modelKindOf(piece.kind, piece.f), piece.beganAt ?? t, Math.min(0.999, piece.done), piece.doneAt, expectedHere, t);
   }
 
   function left(piece: Piece, t: number): number {

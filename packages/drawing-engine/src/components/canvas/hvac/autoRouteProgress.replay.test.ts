@@ -34,6 +34,9 @@ const LIMITS: Record<string, { worst: number; mean: number }> = {
   'ducted-1x5.base': { worst: 23, mean: 13 },
   // Ducts, then a refrigerant search that fails at once: nothing foretells it.
   'real-user-repro.base': { worst: 52, mean: 28 },
+  // A zoned unit: the user's rooftop unit and 36 diffusers (19 November), its zones ticking as they are laid. It was
+  // 71 points off at its worst (35 on average) before its own time model and tick curve.
+  'users-rooftop-room.zoned': { worst: 18, mean: 12.5 },
 };
 
 function replay(run: RecordedRun) {

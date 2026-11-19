@@ -1,5 +1,45 @@
 # Auto route progress bar
 
+## 19 November 2026: big units (zoned duct designs)
+
+**Request:** "time progress line should accurate as far as possible", with the big rooms' Auto route.
+
+**What was wrong.** A unit with more than 16 terminals in a service is laid by zoned designs (`zonedDesign.ts`).
+- **No word between 15 % and 90 %.** Its duct design said nothing from its candidate layouts to the end of its zones:
+  the most of its time.
+- **The wrong time expected.** The time model, fitted on units of a dozen terminals at most (base + 286.5 x
+  terminals^1.8), expected about three minutes for 36 diffusers on the reference laptop, where they take 6 to 43 s.
+- **So the bar crawled, then jumped.** On the user's room it stood at 13 % with 83 % of the time gone, then jumped:
+  71 points off at its worst, 35 on average.
+
+**What it is now.**
+- **The zoned designs say their work** (`ZonedOptions.onProgress`): each layout to route weighed by its zones as first
+  planned (a zone of n terminals about n^1.5; a single terminal's direct stub all but free), each zone as it is laid,
+  up to 0.75 of the service. Then the zoned designs' sizing, each catalogue as it is done, and each feasibility round,
+  up to 0.9 (`ductAutoLayout.ts`).
+- **Its own time model and curve** (`autoRouteWorkModel.ts`, `ductUnitZoned`, `tickCurves['duct-unit-zoned']`,
+  `modelKindOf`): base 2000 + 450 ms a terminal per zoned service; its ticks read on the median curve of the five big
+  rooms, and trusted twice as much as a small unit's (its expected length is the roughest).
+- **The user's room as it was first recorded** (the old ticks): 70.8 points off at its worst and 35.5 on average with
+  the old model, 18.8 / 6.6 with the new one.
+- **The big rooms, recorded again with the new ticks** (under Vitest on the development laptop), replayed (worst / mean
+  points):
+
+  | Run | New ticks, model not yet fitted | Fitted |
+  |---|---|---|
+  | The user's room, 36 diffusers, slab raised | 24.2 / 11.2 | 15.9 / 11.1 |
+  | Open Space 1, 60 diffusers | 43.4 / 18.3 | 15.4 / 5.1 |
+  | The TJM room, 24 diffusers along three walls | 33.6 / 13.0 | 25.6 / 13.6 |
+  | The UATQ180 room, 20 diffusers and 18 grilles | 40.6 / 21.6 | 43.4 / 23.0 |
+  | The IntelliPak-50 hall | 53.8 / 19.2 | 26.2 / 13.9 |
+
+- **What is not met, and why.** The targets of 10 points at the worst and 5 on average are not met. Given every duct
+  unit's true time beforehand (`knownMs`), the bar is still 24 / 11 points off on these runs: what is left is not the
+  model's. It is a zone that takes a third of a run with nothing to foretell it (the UATQ180 room's return), and the
+  bar's own smoothing. More ticks inside a zone's retries would show the bar is alive; they would not foretell those.
+- **Held by** `autoRouteProgress.replay.test.ts` (the user's room, `users-rooftop-room.zoned`) and
+  `autoRouteProgress.test.ts` (a zoned unit's model and curve).
+
 ## November 2026: a bar that tells the truth about the time
 
 **Request (6–7 November 2026):** "this progress bar is not accurate. need the accuracy atleast 90percent", then

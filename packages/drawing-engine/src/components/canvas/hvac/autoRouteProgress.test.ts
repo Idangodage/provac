@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { createAutoRouteProgress, formatAutoRouteTimeLeft } from './autoRouteProgress';
 import type { WorkEvent } from './autoRouteWork';
-import { WORK_MODEL } from './autoRouteWorkModel';
+import { expectedOwnMs, modelKindOf, tickTime, WORK_MODEL, ZONED_ABOVE_TERMINALS, type ModelContext } from './autoRouteWorkModel';
+import { GROUPED_MAX_TERMINALS } from './duct/optimizer/steinerArborescence';
 import type { RunWorkStep } from './unifiedAutoRoute';
 
 /** A work event as a script says it: its time is the moment it is said, unless given. */
@@ -158,6 +159,22 @@ describe('The Auto route progress bar', () => {
     expect(pace).not.toBeNull();
     expect(pace!.speed).toBeGreaterThan(1.2);
     expect(pace!.speed).toBeLessThan(1.6);
+  });
+
+  it('expects a zoned unit from its terminals, and reads its ticks on its own curve', () => {
+    // (The duct design lays a service of more terminals than its tree router takes by zoned designs.)
+    expect(ZONED_ABOVE_TERMINALS).toBe(GROUPED_MAX_TERMINALS);
+    expect(modelKindOf('duct-unit', { supply: 17, return: 0 })).toBe('duct-unit-zoned');
+    expect(modelKindOf('duct-unit', { supply: 16, return: 16 })).toBe('duct-unit');
+    // 36 diffusers: about 19 s on the reference laptop, not the small units' curve's three minutes and more.
+    const unit = (supply: number) => expectedOwnMs({ id: 'ducts/as-placed/u:1', kind: 'duct-unit', f: { supply, return: 0, shape: 4, index: 0 }, maybe: false, parent: null, children: [] }, {} as ModelContext);
+    const zoned = WORK_MODEL.ductUnitZoned;
+    expect(unit(36)).toBeCloseTo((zoned.base + zoned.perTerminal * 36) * WORK_MODEL.ductUnit.shape[4]!, 6);
+    expect(unit(36)).toBeLessThan(30_000);
+    expect(unit(8)).toBeCloseTo((WORK_MODEL.ductUnit.base + WORK_MODEL.ductUnit.perTerminal * 8 ** WORK_MODEL.ductUnit.power) * WORK_MODEL.ductUnit.shape[4]!, 6);
+    // Its ticks on its own curve (its zones say each as it is laid), a small unit's on theirs.
+    expect(tickTime('duct-unit', 0.55, { supply: 36 })).toBeCloseTo(0.642, 6);
+    expect(tickTime('duct-unit', 0.55, { supply: 8 })).toBeCloseTo(0.557, 6);
   });
 
   it('says the time left plainly', () => {

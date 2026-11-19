@@ -43,6 +43,13 @@ export const WORK_MODEL = {
   turns: { base: 2.4, perUnit: 20 },
   /** One unit's duct design: base + perTerminal × terminals^power for each service, times the shape's factor. */
   ductUnit: { base: 20, perTerminal: 286.5, power: 1.8, laterUnit: 0, shape: { 1: 1.58, 2: 0.39, 3: 0.32, 4: 1.05 } as Record<number, number> },
+  /**
+   * ... a service of more terminals than the tree router takes (ZONED_ABOVE_TERMINALS), laid by its zoned designs:
+   * base + perTerminal × terminals, times the shape's. Fitted on five big rooms (19 November: 24 to 60 terminals, the
+   * reference laptop's 6 to 43 s); their times vary three times over for the same count (a zone that fails and is
+   * tried again, a hall's long mains), so the bar leans on the zones' own ticks (tickCurves, trust) as they come.
+   */
+  ductUnitZoned: { base: 2000, perTerminal: 450 },
   /** One round of refrigerant starts: base + perUnit × units^power; with fewer workers than starts, a little more. */
   refRound: { base: 20, perUnit: 446, power: 1.4, perExtraWave: 0.3 },
   refFinish: { base: 28, perUnit: 9 },
@@ -71,6 +78,10 @@ export const WORK_MODEL = {
     'cond-pass': [[0, 0], [0.05, 0.154], [0.15, 0.309], [0.25, 0.309], [0.35, 0.309], [0.55, 0.531], [0.75, 0.682], [1, 1]],
     // The slowest start of a round (the round ends with it): its units connected against its time; its seed takes long.
     'ref-start': [[0, 0], [0.2, 0.43], [0.4, 0.5], [0.6, 0.56], [0.8, 0.75], [1, 0.87]],
+    // A zoned unit's duct design (zonedUnit): its zones say each as it is laid (to 0.75), then its zoned designs'
+    // sizing and feasibility rounds (to 0.9); the five big rooms' median.
+    'duct-unit-zoned': [[0, 0], [0.05, 0.038], [0.15, 0.114], [0.25, 0.196], [0.35, 0.3], [0.45, 0.403], [0.55, 0.642], [0.65, 0.754],
+      [0.75, 0.863], [0.8, 0.901], [0.85, 0.957], [0.9, 0.978], [0.95, 1], [1, 1]],
   } as Record<string, ReadonlyArray<readonly [number, number]>>,
   /** Of a refrigerant start: the share of its time refining what it attached (the rest attaching units). */
   refRefineShare: 0.01,
@@ -89,9 +100,10 @@ export const WORK_MODEL = {
   /**
    * How far a piece's own word on how far it has got is trusted against its expected length, by kind (0: not at all;
    * it counts more as the piece nears its end). A refrigerant start says its units, but its last unit and its
-   * refining can take longer than all the others.
+   * refining can take longer than all the others. A zoned unit's zones say each as it is laid, where its expected
+   * length is the roughest of all: its word counts twice (tuned on the five big rooms).
    */
-  trust: { 'duct-unit': 1, 'cond-pass': 0.5, 'ref-round': 0.5, other: 1 } as Record<string, number>,
+  trust: { 'duct-unit': 1, 'duct-unit-zoned': 2, 'cond-pass': 0.5, 'ref-round': 0.5, other: 1 } as Record<string, number>,
   /**
    * The bar toward the estimate: how soon it catches up when behind (ms, its time constant), and its pace when ahead,
    * against its own (it goes on, slower, until the run catches up).
@@ -131,8 +143,25 @@ const M = WORK_MODEL;
 const n = (f: WorkFeatures, key: string, fallback = 0) => (Number.isFinite(f[key]) ? f[key]! : fallback);
 export const localOf = (id: string) => id.slice(id.lastIndexOf('/') + 1);
 
+/**
+ * A service with more terminals than this is laid by zoned designs (the duct design's GROUPED_MAX_TERMINALS, in
+ * optimizer/steinerArborescence.ts): its time, and how its ticks follow it, are its own (ductUnitZoned, tickCurves).
+ */
+export const ZONED_ABOVE_TERMINALS = 16;
+
+/** Whether a duct design's pieces (its features) are a zoned unit's. */
+function zonedUnit(f: WorkFeatures): boolean {
+  return n(f, 'supply') > ZONED_ABOVE_TERMINALS || n(f, 'return') > ZONED_ABOVE_TERMINALS;
+}
+
+/** The kind a piece's ticks are read as (tickCurves, trust): a zoned unit's duct design is its own. */
+export function modelKindOf(kind: string, f?: WorkFeatures): string {
+  return kind === 'duct-unit' && f && zonedUnit(f) ? 'duct-unit-zoned' : kind;
+}
+
 function ductUnitMs(supply: number, ret: number, shape: number, index: number): number {
-  const service = (terminals: number) => (terminals > 0 ? M.ductUnit.base + M.ductUnit.perTerminal * terminals ** M.ductUnit.power : 0);
+  const service = (terminals: number) => (terminals > ZONED_ABOVE_TERMINALS ? M.ductUnitZoned.base + M.ductUnitZoned.perTerminal * terminals
+    : terminals > 0 ? M.ductUnit.base + M.ductUnit.perTerminal * terminals ** M.ductUnit.power : 0);
   return (service(supply) + service(ret)) * (M.ductUnit.shape[shape] ?? 1) * (1 + M.ductUnit.laterUnit * index);
 }
 
@@ -234,9 +263,12 @@ export function expectedOwnMs(piece: ModelPiece, context: ModelContext): number 
   }
 }
 
-/** The share of a piece's time gone when its ticks say `said` of it is done (tickCurves; as said for other kinds). */
-export function tickTime(kind: string, said: number): number {
-  const curve = M.tickCurves[kind];
+/**
+ * The share of a piece's time gone when its ticks say `said` of it is done (tickCurves; as said for other kinds). A
+ * zoned unit's duct design (its features) follows its own curve.
+ */
+export function tickTime(kind: string, said: number, f?: WorkFeatures): number {
+  const curve = M.tickCurves[modelKindOf(kind, f)];
   if (!curve) return said;
   for (let index = 1; index < curve.length; index += 1) {
     const [x1, y1] = curve[index]!;

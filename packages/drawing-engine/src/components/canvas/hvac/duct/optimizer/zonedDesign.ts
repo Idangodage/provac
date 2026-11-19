@@ -189,6 +189,11 @@ export interface ZonedOptions {
   layouts?: readonly ZonedLayout[];
   /** Tests and the debug handle: each zone as it is routed (its terminals, grid nodes, time, whether it got a tree). */
   onZone?: (entry: ZoneEntry) => void;
+  /**
+   * The progress bar: the share of the zones' work done, 0 to 1 (never less than before; 1 at the end). Each layout
+   * to route is weighed by its zones as first planned (zoneWeight), a zone counted as it is laid.
+   */
+  onProgress?: (done: number) => void;
 }
 
 /** One zone as it was routed (ZonedOptions.onZone, inspectZones). */
@@ -197,6 +202,15 @@ export interface ZoneEntry {
   at: Point2D; solved: string;
   /** The rounds of the zone's own feasibility loop it took (1: its first tree, or none at all). */
   rounds?: number;
+}
+
+/**
+ * A zone's share of its layout's work, for the progress bar: its time grows with its terminals about as n^1.5 (the
+ * user's rooms of 18 and 19 November: two terminals 0.4 s, three 0.6, four 0.9 to 3.5); a single terminal's direct
+ * stub is all but free.
+ */
+function zoneWeight(zone: Pick<Zone, 'terminals'>): number {
+  return zone.terminals.length <= 1 ? 0.3 : zone.terminals.length ** 1.5;
 }
 
 /** Tests and probes: every zone routed in any run, as it is routed (beside a call's own onZone). */
@@ -1324,7 +1338,9 @@ function planBoxesFor(ctx: ServiceCtx, plan: Plan, zone: Zone, insulationMm: num
 }
 
 /** The layout's design with every zone routed by one router, stitched into one tree (or why not). */
-function stitch(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan: Plan, options: ZonedOptions): { design: ServiceDesign | null; reason: string | null; ms: number; failed?: Zone } {
+function stitch(
+  ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan: Plan, options: ZonedOptions, onLaid?: (zone: Zone) => void,
+): { design: ServiceDesign | null; reason: string | null; ms: number; failed?: Zone } {
   const model = new SizingModel(ctx, shape, options.unitAirflowM3h);
   const insulation = model.costContext.insulationMm;
   let ms = 0;
@@ -1433,6 +1449,7 @@ function stitch(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan: 
     routed.set(zone, result.root);
     records.set(zone, result.record);
     boxesOf.set(zone, runBoxes(ctx, model, result.root, `${ctx.unitId}:zone-${id}`));
+    onLaid?.(zone);
   }
   const design = assemble(ctx, shape, plan, routed, options);
   if (!design) return { design: null, reason: 'a side of the split serves nothing', ms };
@@ -1756,13 +1773,28 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
   // does is routed last, and only where the others gave no design (its zones would take long, to lose: terminals
   // behind a main's start reached by doubling back; yet its zones may find what theirs did not).
   const layouts = options.layouts ?? (['axis', 'split'] as const);
-  const measured = layouts.map((layout) => {
-    const plan = planLayout(ctx, new SizingModel(ctx, options.shapes[0] ?? 'rect', options.unitAirflowM3h), layout, sizes[0]!);
-    return typeof plan === 'string' ? Number.POSITIVE_INFINITY : planMeasureMm(ctx, plan);
-  });
+  const firstPlans = layouts.map((layout) => planLayout(ctx, new SizingModel(ctx, options.shapes[0] ?? 'rect', options.unitAirflowM3h), layout, sizes[0]!));
+  const measured = firstPlans.map((plan) => (typeof plan === 'string' ? Number.POSITIVE_INFINITY : planMeasureMm(ctx, plan)));
   const shortest = Math.min(...measured);
   const hopeless = (index: number) => Number.isFinite(measured[index]!) && measured[index]! > shortest * HOPELESS_RATIO;
   const order = [...layouts.keys()].filter((index) => !hopeless(index)).concat([...layouts.keys()].filter(hopeless));
+  // The progress bar: each layout to route weighed by its zones as first planned, for each router; one routed only
+  // where the others gave nothing counted once it starts. A zone counts as it is laid; a layout planned again (its
+  // zones laid anew) or its next zone size says nothing more until it passes where it had got to.
+  const weightOf = (index: number) => {
+    const plan = firstPlans[index]!;
+    return (typeof plan === 'string' ? 0 : plan.zones.reduce((sum, zone) => sum + zoneWeight(zone), 0)) * options.shapes.length;
+  };
+  let expected = order.filter((index) => !hopeless(index)).reduce((sum, index) => sum + weightOf(index), 0);
+  let finished = 0;
+  let told = 0;
+  const say = (share: number) => {
+    if (!options.onProgress || expected <= 0) return;
+    const next = Math.min(1, Math.max(told, share));
+    if (next < 1 && next - told < 0.005) return;
+    told = next;
+    options.onProgress(next);
+  };
   for (const layoutIndex of order) {
     const layout = layouts[layoutIndex]!;
     if (hopeless(layoutIndex) && designs.length) {
@@ -1770,8 +1802,15 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
       if (!reasons.includes(said)) reasons.push(said);
       continue;
     }
+    if (hopeless(layoutIndex)) expected += weightOf(layoutIndex);
+    const layoutWeight = weightOf(layoutIndex) / Math.max(1, options.shapes.length);
     for (const shape of options.shapes) {
       let reason: string | null = null;
+      let laid = 0;
+      const onLaid = (zone: Zone) => {
+        laid += zoneWeight(zone);
+        say((finished + Math.min(laid, layoutWeight)) / expected);
+      };
       for (const size of sizes) {
         if (Date.now() > options.deadline) { reason = TIME_RAN_OUT; break; }
         const model = new SizingModel(ctx, shape, options.unitAirflowM3h);
@@ -1782,7 +1821,8 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
         for (let attempt = 0; attempt <= REPLAN_ATTEMPTS && !made?.design; attempt += 1) {
           const plan = planLayout(ctx, model, layout, size, singles);
           if (typeof plan === 'string') { reason = plan; break; }
-          made = stitch(ctx, shape, plan, options);
+          laid = 0;
+          made = stitch(ctx, shape, plan, options, onLaid);
           routerMs += made.ms;
           if (made.design || !made.failed || made.failed.terminals.length < 2 || Date.now() > options.deadline) break;
           for (const index of made.failed.terminals) singles.add(index);
@@ -1794,7 +1834,10 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
       // (Once a layout: its second shape fails for the same reason.)
       const said = reason ? `${ZONED_REASON_PREFIX[layout]}: ${reason}` : null;
       if (said && !reasons.includes(said)) reasons.push(said);
+      finished += layoutWeight;
+      say(finished / expected);
     }
   }
+  say(1);
   return { designs, reasons, routerMs };
 }
