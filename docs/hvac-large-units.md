@@ -199,11 +199,63 @@ Test: `rooftopVoid.test.ts` (the user's export, trimmed: `__fixtures__/users-roo
   raised 33 -> 13 s; a rebuild of the room from its screenshot (a deep void) 68 -> 39 s; Open Space 1 64 -> 51 s.
 - `inspectZones` (zonedDesign.ts) shows every zone routed in any run, with the rounds it took: how these were measured.
 
+## Rectangular throughout, and a tidier front row (19 November)
+
+**Rectangular throughout (the app's default) on the user's room, slab raised: laid.** Its constant friction sizing
+widened the zones' ducts past what they were laid out for (a take-off then overlapped the main's reducer, a branch's
+first leg ran 102 mm short). A zoned design's sizing may now narrow a duct, never widen it past the layout ("fittings as
+laid out" on the sizing card).
+
+**Request:** "Tidier ducts: four diffusers, mostly in the front row closest to the unit, get long winding ducts."
+
+**What was wrong.**
+- **Pairs along the main.** The front row stands between the drop and the mains, 0.9 to 1.9 m from the mains' side, its
+  spigots facing the unit. Its diffusers were zoned in pairs side by side along the main: a branch they shared had no
+  room to turn along them, so the router reached one of each pair by looping round to its far side. Rectangular
+  throughout: SAD-34 20.6 m, SAD-36 17.7 m, SAD-35 14.3 m of duct, for diffusers 3 to 6 m from the unit.
+- **A false check on straight branches.** A zone's tree was checked as if its whole first run were a fan's outlet
+  straight, where no fitting may go. A straight branch into a spigot facing the main then had nowhere for its fitting
+  down to the neck: only the loop passed.
+- **Runout positions lost on the router's grid.** Lines closer than 100 mm are merged, but a position was matched to a
+  line only within 50 mm: one the merge moved 50 to 99 mm was dropped. SAD-34's straight branch then ended 800 mm out,
+  2 mm short of its fittings (collar 150, damper 152, 100, and 400 before the runout).
+- **Branches winding past the main.** Two groups of diffusers on the far side of the main were reached by branches 1.9
+  and 3.8 m longer than sensible; with their take-offs 0.6 m along or back they come straight.
+- **The card counted the drop.** It measured a rooftop unit's runs from the roof, down its drop: every diffuser near
+  the unit looked as if it were reached by winding round.
+
+**What it is now.**
+- **A take-off each for a row by the main.** A row along a main and near it (each terminal alone across the main, its
+  box within 3 m of the main's side) whose spigots face away from the main, where they may be turned to face it, gets
+  a take-off each. Where one of those finds no tree (a terminal right by the main, or beside the split), the layout is
+  planned again with that row's zone as it was. While nothing is buildable, such a take-off's search goes on past the
+  zone's cost limit: a branch turning in from beside the terminal is often the fix (SAD-36: an L from 1.6 m along).
+- A zone's tree is checked clear only for its take-off's own straight (collar, damper, lead), as the stitched design is.
+- In a zone of one terminal, a runout position goes to the nearest grid line within the merge distance. (Everywhere,
+  it gave the router more trees, but a zone's search stops at 2.5 times its first tree's cost even where that tree
+  cannot be built: a zone of several in a test room then found none.)
+- A clean zone tree that runs over twice the straight distance to a terminal (and 1 m more) is tried with its take-off
+  a step (600 mm) either way along the main, each a short search, and the least winding one is kept. (Further steps
+  cost more than they gave: 5 to 38 s on a test room of 17 diffusers.)
+- The card measures a packaged unit's runs from its collar in the void.
+
+**On the user's room, raised by the card's button (slab, walls and unit), the same laptop, before and after:**
+
+| | Rectangular throughout (the app's default) | Optimal |
+|---|---|---|
+| Time | 38 -> 21 s | 17 -> 16 s |
+| Rigid duct | 230 -> 178 m | 188 -> 172 m |
+| Diffusers flagged as winding | 3 -> 1 | 2 -> 1 |
+
+Every front-row diffuser is reached by a short branch off the main, straight but for SAD-36's. SAD-36 stands 2.1 m
+from the split, inside the room the split's large fittings need (the main's first take-off is 3.4 m along): an L from
+1.6 m along reaches it. The card still flags it: its duct, 10.4 m from the collar (rectangular), runs to the split and
+back along the main, 3.5 times its straight distance.
+
+Tests: `rooftopVoid.test.ts` (at most one winding note), `duct/ductAutoWinding.test.ts` (the drop not counted).
+
 ## Open
 
-- **Zone trees for pairs along a main** sometimes reach a diffuser from behind its spigot or double back a little
-  (warnings, kept for a large service). Separate take-offs for terminals spread along a main, rather than pairs, would
-  be cleaner.
 - **Trapeze loads on the big main**: two design-check errors after Apply. On the 2550 x 750 main, a 2653 mm trapeze
   carries 224 and 299 kg, beyond SMACNA Table 4-3M (special analysis). Heavier supports, or two mains, are for later.
 - **A long run**: one diffuser (SAD-10) is reached by 61.5 m of duct, 4.8 times its straight distance (a warning).
@@ -213,13 +265,9 @@ Test: `rooftopVoid.test.ts` (the user's export, trimmed: `__fixtures__/users-roo
   gives is uneven in a hall (T/L 0.6 to 2.0 at Ø400).
 - **Smaller halls with Propose terminals' crowded layouts** (40 x 30 m) still get no layout. The 52 x 36 m test hall
   failed on short branches before the Open Space fixes and is to be checked again.
-- **Rectangular throughout (the app's default) on the user's room, slab raised 300 mm: no layout.** Its zoned design
-  ends with a take-off on a main overlapping the main's reducer and a branch's first leg 102 mm short: the rectangular
-  catalogue's fittings are longer than the plan allowed for (as the Open Space's were). It was so before 19 November.
-  Optimal ducts lay the room in 13 s; rectangular lays it with the slab top at 3550 mm but not at 3350 or 3750. The
-  zoned planner needs the rectangular fittings' lengths (reducers, take-off windows) as it places the take-offs.
-- **The two front-row diffusers beside the drop** (the user's room) are reached by 12 and 13.7 m of duct, 3.4 times
-  their straight distance: the front row stands within the drop's elbow and transition, so the mains run behind it.
-  Take-offs off the run from the drop to the split were tried twice: chosen by their runout points, and by their boxes'
-  centres, they clashed with the transition (not laid); kept clear of it, none qualify. A branch off the vertical drop,
-  along the back of the front row (its spigots face the unit), is the fit for it.
+- **SAD-36, beside the drop** (the user's room): its duct runs to the split and back, 3.5 times its straight distance
+  from the collar. A take-off off the run from the drop to the split would be the fit: tried twice (chosen by runout
+  points, then by boxes' centres), those take-offs clashed with the drop's transition, and kept clear of it none
+  qualified. With the spigot turned to face the run, one may qualify now.
+- **Runout positions lost on the router's grid** for zones of several terminals and for small units (above): matching
+  them within the merge distance everywhere needs the zone's cost limit taken from its first buildable tree first.
