@@ -192,7 +192,9 @@ export function systemTerminalAirflows(
 /** What fixed a section's size. */
 export type DuctSectionSetBy =
   | 'friction' | 'velocity' | 'capped' | 'neck' | 'minimum' | 'aspect'
-  | 'take-off' | 'split' | 'transition' | 'downstream' | 'carried' | 'no-flow' | 'locked' | 'runout' | 'drawn';
+  | 'take-off' | 'split' | 'transition' | 'downstream' | 'carried' | 'no-flow' | 'locked' | 'runout' | 'drawn'
+  /** Kept at the size its zone was laid out for: the rate's wider section would not fit the zone's fittings. */
+  | 'layout';
 
 export const DUCT_SECTION_SET_BY_LABELS: Record<DuctSectionSetBy, string> = {
   friction: 'friction rate',
@@ -210,6 +212,7 @@ export const DUCT_SECTION_SET_BY_LABELS: Record<DuctSectionSetBy, string> = {
   locked: 'locked',
   runout: 'runout stub',
   drawn: 'as drawn',
+  layout: 'fittings as laid out',
 };
 
 export interface DuctSizedSection {
@@ -311,6 +314,11 @@ export interface DuctSystemSizingInput {
   trunkHeightMm?: number;
   /** The first section off the collar at least this wide (a wider main, for its transition to fit the leg it has). */
   firstSectionMinWidthMm?: number;
+  /**
+   * No section wider than the run as drawn (a layout laid out for those sizes: its take-offs, elbows and clearances
+   * fit them, a wider one may not): the rate may narrow a section, not widen it ('layout' where it would have).
+   */
+  noWiderThanDrawn?: boolean;
   /** Check the fan's ESP here (default true); a caller that checks a whole design (both services) passes false. */
   espCheck?: boolean;
 }
@@ -669,6 +677,11 @@ export function sizeDuctSystem(
       else if (sized.heightMm > height + 0.5) segment.setBy = 'aspect';
       else if (sized.widthMm - STEP_MM < Math.max(STEP_MM, minWidth) - 0.5) segment.setBy = 'minimum';
       else segment.setBy = frictionPaPerM({ widthMm: sized.widthMm - STEP_MM, heightMm: sized.heightMm }, segment.airflow) > limits.frictionPaPerM * 1.001 ? 'friction' : 'velocity';
+      // (A layout's own sizes where the rate would widen past them: its fittings were placed for those.)
+      if (input.noWiderThanDrawn && !isRoundLeg(sample) && (segment.section.widthMm > sample.widthMm + 0.5 || segment.section.heightMm > sample.heightMm + 0.5)) {
+        segment.section = { widthMm: sample.widthMm, heightMm: sample.heightMm };
+        segment.setBy = 'layout';
+      }
     });
 
     /** Raise segment k to at least the size a fitting needs (a rectangle's width re-sized at a raised height). */

@@ -1407,9 +1407,14 @@ function constantFrictionOption(
   const root = option.runs.find((run) => readDuctRunSpec(run)?.start.kind === 'unit-port');
   if (!root) return option;
   const scene = [...withReplaced(ctx.baseScene, option.terminalUpdates), ...option.runs];
+  // (A zoned design was laid out for its own sizes, its zones' take-offs, elbows and clearances placed for them: the rate
+  // may narrow a section, never widen it past what was laid out (the user's room of 19 November, its slab raised,
+  // rectangular throughout: 300 x 300 branches and a wider main where narrower were laid out broke the elbows on
+  // branches' first straights, a take-off between two fittings and the main's clearance, so nothing was laid).)
+  const noWiderThanDrawn = isZonedDesign(option.design);
   const size = (trunkHeightMm?: number, firstSectionMinWidthMm?: number) => sizeDuctSystem(scene, root.id, {
     basis, ...(terminalAirflows ? { terminalAirflows } : {}), verify: false, ...(trunkHeightMm !== undefined ? { trunkHeightMm } : {}),
-    ...(firstSectionMinWidthMm !== undefined ? { firstSectionMinWidthMm } : {}),
+    ...(firstSectionMinWidthMm !== undefined ? { firstSectionMinWidthMm } : {}), ...(noWiderThanDrawn ? { noWiderThanDrawn } : {}),
   }, ctx.settings);
   const sizesOf = (sized: ReturnType<typeof size>) => sized.report.sections.map((section) => `${section.runId}:${section.fromMm}:${legLabel(section.section)}`).join('|');
   const verify = (sized: ReturnType<typeof size>) => {

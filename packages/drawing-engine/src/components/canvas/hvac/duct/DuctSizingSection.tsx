@@ -86,6 +86,7 @@ const SET_BY_GROUP: Record<DuctSectionSetBy, { swatch: string; legend: string }>
   transition: { swatch: 'bg-teal-500', legend: 'fitting' },
   downstream: { swatch: 'bg-teal-500', legend: 'fitting' },
   carried: { swatch: 'bg-teal-500', legend: 'fitting' },
+  layout: { swatch: 'bg-teal-500', legend: 'fitting' },
   neck: { swatch: 'bg-violet-400', legend: 'terminal' },
   runout: { swatch: 'bg-violet-400', legend: 'terminal' },
   'no-flow': { swatch: 'bg-slate-500', legend: 'as it is' },

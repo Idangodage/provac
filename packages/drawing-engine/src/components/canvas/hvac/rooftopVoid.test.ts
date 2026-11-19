@@ -5,7 +5,8 @@
  * height, where the deepest duct that fits would carry the air at 36.7 m/s. Auto route searched for 87 s (5 minutes on
  * a busy computer) and said "no branch reaches SAD-7". Now it says at once that the void is too shallow and what it
  * needs, and its one-click advice (the roof slab raised, the walls following, the unit riding with it) gets the room
- * laid.
+ * laid, in the toolbar's own shape (rectangular throughout: its constant friction sizing first widened the zones' ducts
+ * past what they were laid out for, and nothing was laid).
  */
 import { describe, expect, it } from 'vitest';
 
@@ -16,6 +17,7 @@ import type { BuildingPart, HvacElement, SlabPart, Wall } from '../../../types';
 import scene from './__fixtures__/users-rooftop-room.json';
 import { discardAutoRoutePreview, runAutoRoute } from './autoRouteController';
 import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
+import { DEFAULT_AUTO_DUCT_SHAPE } from './duct/ductAutoLayout';
 import type { AutoRouteDuctUnit } from './duct/ductAutoRoute';
 import { isDuctTerminalElement } from './duct/ductTerminals';
 import { readDuctRunSpec } from './duct/ductTypes';
@@ -33,7 +35,8 @@ async function autoRoute(): Promise<{ result: UnifiedAutoRouteResult; unit: Auto
   const started = Date.now();
   const result = await withTaskRunner(inlineTaskRunner, async () => {
     runAutoRoute({ services: { gas: false, liquid: false, condensate: false, supplyDuct: true, returnDuct: false }, scope: 'drawing', profile: undefined,
-      duct: { shape: 'optimal', fanSpeed: 'hi', rebuildExisting: false } });
+      // (The toolbar's own shape: rectangular throughout.)
+      duct: { shape: DEFAULT_AUTO_DUCT_SHAPE, fanSpeed: 'hi', rebuildExisting: false } });
     for (;;) {
       const preview = useCondensatePreviewStore.getState();
       if (preview.unified) return preview.unified;
