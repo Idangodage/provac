@@ -2432,6 +2432,10 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       serviceResult.issues.push(...why.issues, {
         code: 'DU_AUTO_NO_LAYOUT', severity: 'error', service, message: noLayoutMessage(shape, why.reason, zonedReasons, crossingWhy),
       });
+      // Its main over the trunk velocity in this void (if under half as fast again: searched, and nothing found): the
+      // card offers the soffit the main needs, as it does where the void stops the search at once (a raise that left
+      // the void short again, its terminals seated higher once it was up, had no button left: the user's room).
+      if (overCap) serviceResult.voidShortfall = voidShortfallOf(ctx, total, overCap, { bottomZ, insulationMm: insulation, atTerminals: Boolean(made) });
       result.staticServices.push(serviceResult);
       continue;
     }

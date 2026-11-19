@@ -9,7 +9,7 @@ import { AlertTriangle, ArrowUpToLine, Check, CheckCircle2, ChevronRight, Circle
 import { useMemo, type ReactNode } from 'react';
 import { shallow } from 'zustand/shallow';
 
-import { raiseSoffitCommand } from '../../../building/buildingCommands';
+import { raiseSoffitCommand, soffitWithSeatedTerminals } from '../../../building/buildingCommands';
 import { useSmartDrawingStore } from '../../../store';
 import { generateId } from '../../../utils/geometry';
 
@@ -180,6 +180,19 @@ function raiseSoffit(unitId: string, fromMm: number, toMm: number, onRouteAgain?
   onRouteAgain?.();
 }
 
+/**
+ * The soffit a "raise the soffit" advice's button goes to: the level the ducts need, and as much again as the unit's
+ * terminals will rise where Auto route seats them flush in the ceiling once the void takes them (the drawing seats
+ * units first).
+ */
+function raiseTarget(unit: AutoRouteDuctUnit, fromMm: number, toMm: number): { soffitMm: number; riseMm: number } {
+  const state = useSmartDrawingStore.getState();
+  if (!state.buildingSettings.routeInsideVoid || !state.buildingSettings.seatUnitsFirst) return { soffitMm: toMm, riseMm: 0 };
+  const ids = new Set(unit.terminalIds ?? []);
+  const terminals = state.hvacElements.filter((element) => ids.has(element.id));
+  return soffitWithSeatedTerminals(fromMm, toMm, state.buildingParts, state.walls, state.rooms, terminals, standsOnPartId(unit.unitId));
+}
+
 /** The part a "raise the soffit" advice moves, as the button names it, and the level it goes to (null: no part gives it). */
 function soffitTarget(unitId: string, fromMm: number, toMm: number): { name: string; topMm: number } | null {
   const state = useSmartDrawingStore.getState();
@@ -227,13 +240,17 @@ function UnitAdvice({ unit, onRouteAgain }: { unit: AutoRouteDuctUnit; onRouteAg
   return <div className="space-y-1.5" data-testid="auto-route-unit-advice">
     {unit.advice.map(advice => {
       if (advice.kind === 'raise-soffit') {
-        const target = soffitTarget(unit.unitId, advice.soffitMm, advice.neededSoffitMm);
+        const raise = raiseTarget(unit, advice.soffitMm, advice.neededSoffitMm);
+        const target = soffitTarget(unit.unitId, advice.soffitMm, raise.soffitMm);
         return <div key="soffit" className="rounded-lg border border-amber-200 bg-amber-50/70 p-2 text-[11px] text-amber-950">
           <p className="break-words">{units.text(advice.message)}</p>
-          {target ? <button type="button" onClick={() => raiseSoffit(unit.unitId, advice.soffitMm, advice.neededSoffitMm, onRouteAgain)} data-testid="auto-route-raise-soffit"
+          {target ? <button type="button" onClick={() => raiseSoffit(unit.unitId, advice.soffitMm, raise.soffitMm, onRouteAgain)} data-testid="auto-route-raise-soffit"
             title={`The ${target.name} goes up until its underside is at the level the ducts need: the walls under it follow, the units on it ride with it (one undo step), then Auto route runs again`}
             className={`${adviceButton} bg-amber-600 text-white hover:bg-amber-700`}><ArrowUpToLine size={12} aria-hidden="true" /> {units.text(`Raise the ${target.name} to ${target.topMm} mm and route again`)}</button>
             : <p className="mt-1 text-amber-800">Raise the soffit in the Building panel, then route again.</p>}
+          {target && raise.riseMm > 0
+            ? <p className="mt-1 text-amber-800" data-testid="auto-route-raise-seated">{units.text(`${raise.riseMm} mm of it for the terminals: once it is up they are seated flush in the ceiling, ${raise.riseMm} mm higher, and the ducts rise with them.`)}</p>
+            : null}
         </div>;
       }
       if (advice.kind === 'ceiling-return') {

@@ -36,6 +36,7 @@ import {
 import { resolveBuilding } from './buildingModel';
 import { buildingOutline, outerRings, roomRef } from './buildingOutline';
 import { pointInPolygon, polygonsArea, rectilinearAngle, type Polygon } from './polygon2d';
+import { FLUSH_TYPES, unitFits } from './unitFit';
 
 export interface BuildingCommand {
   add?: BuildingPart[];
@@ -275,6 +276,44 @@ export function raiseSoffitCommand(
     part, topMm: part.kind === 'slab' ? part.topMm + shift : part.wallPlateMm + shift,
     command: updatePartCommand(part.id, updates, existing, walls, rooms, hvacElements),
   };
+}
+
+/**
+ * The soffit a raise must reach for the ducts to have `toMm` once the unit's terminals sit where Auto route then puts
+ * them. A flush terminal (a diffuser, a grille) the void could not take hangs under its ceiling as drawn; once the
+ * soffit is up it fits, and Auto route seats it flush with the ceiling first (the drawing's "seat units first"), its
+ * spigot and the ducts' floor rising with it (the user's room of 19 November: diffusers at 2400 under a 2600 mm
+ * ceiling, seated once the slab went up to 3350, left the ducts 200 mm short again). `toMm` where nothing rises.
+ */
+export function soffitWithSeatedTerminals(
+  fromMm: number,
+  toMm: number,
+  existing: readonly BuildingPart[],
+  walls: readonly Wall[],
+  rooms: readonly RoomLike[],
+  terminals: readonly HvacElement[],
+  standsOnPartId?: string,
+): { soffitMm: number; riseMm: number } {
+  const flush = terminals.filter((element) => FLUSH_TYPES.has(element.type));
+  if (!flush.length) return { soffitMm: toMm, riseMm: 0 };
+  const highest = Math.max(...flush.map((element) => element.elevation));
+  let target = toMm;
+  // (Raised further, more terminals may fit: a few passes until the level stands.)
+  for (let pass = 0; pass < 3; pass += 1) {
+    const made = raiseSoffitCommand(fromMm, target, existing, walls, rooms, [], standsOnPartId);
+    if (!made) break;
+    const raised = existing.map((part): BuildingPart => (part.id !== made.part.id ? part
+      : part.kind === 'slab' ? { ...part, topMm: made.topMm } : part.kind === 'roof' ? { ...part, wallPlateMm: made.topMm } : part));
+    const fits = unitFits(flush, resolveBuilding(raised, walls, rooms));
+    const seated = flush.map((element) => {
+      const fit = fits.find((entry) => entry.unitId === element.id);
+      return fit?.status === 'off' && fit.seatElevationMm !== null ? fit.seatElevationMm : element.elevation;
+    });
+    const next = toMm + Math.max(0, Math.max(...seated) - highest);
+    if (Math.abs(next - target) < 1) break;
+    target = next;
+  }
+  return { soffitMm: target, riseMm: target - toMm };
 }
 
 /** A new part from a drawn polygon or chosen rooms, with the drawing's levels. */
