@@ -49,6 +49,21 @@ describe('a design that winds round to reach a terminal', () => {
     expect(WINDING_EXTRA_MM).toBe(1500);
   });
 
+  it("a packaged unit's run is measured from its collar in the void, not from the roof down its drop", () => {
+    const d1 = diffuser('d1', 1200, -700);
+    const direct = runTo('drop', d1, [[600, 0], [600, -700]]);
+    const spec = direct.properties.ductRun as { path: Array<{ x: number; y: number; z: number }>; legs: unknown[] };
+    const collar = spec.path[0]!;
+    // Its connection: down 3 m from the unit's own port on the roof to the collar in the void.
+    const withDrop = (leadLegs: number): HvacElement => ({ ...direct, properties: { ...direct.properties, ductRun: {
+      ...spec, path: [{ ...collar, z: collar.z + 3000 }, ...spec.path], legs: [spec.legs[0], ...spec.legs], leadLegs,
+    } } });
+    // Counted from the roof, the drop alone makes the direct run look as if it wound round…
+    expect(windingIssues([withDrop(0)], labels)).toHaveLength(1);
+    // …from its collar in the void, it is the direct run it is.
+    expect(windingIssues([withDrop(1)], labels)).toEqual([]);
+  });
+
   it('a direct run, and a terminal right by the unit on its runout, are not', () => {
     const d1 = diffuser('d1', 2600, -1500);
     expect(windingIssues([runTo('direct', d1, [[1800, 0], [1800, -1500]])], labels)).toEqual([]);

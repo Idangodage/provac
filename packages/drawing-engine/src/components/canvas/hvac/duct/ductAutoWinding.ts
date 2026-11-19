@@ -5,7 +5,9 @@
  * straight distance from the collar's lip to the terminal's spigot. Past
  * WINDING_RATIO times — and longer by WINDING_EXTRA_MM or more, so a
  * terminal right by the unit is not flagged for its runout — the design is
- * clean but not sensible, and the card says so.
+ * clean but not sensible, and the card says so. A packaged unit's run starts
+ * with its connection to the void (its drop from the roof): measured from its
+ * collar there, as every terminal shares the drop.
  */
 import type { HvacElement } from '../../../../types';
 
@@ -34,7 +36,10 @@ export function windingIssues(runs: readonly HvacElement[], labels: ReadonlyMap<
   const fromCollar = (id: string, depth = 0): { mm: number; lip: DuctPoint3 } | null => {
     const spec = specs.get(id);
     if (!spec || depth > 32) return null;
-    if (spec.start.kind === 'unit-port') return { mm: 0, lip: spec.path[0]! };
+    if (spec.start.kind === 'unit-port') {
+      const lead = Math.min(spec.leadLegs ?? 0, spec.path.length - 1);
+      return { mm: -spec.path.slice(1, lead + 1).reduce((total, point, index) => total + length3(spec.path[index]!, point), 0), lip: spec.path[lead]! };
+    }
     const parentId = ductParentRunId(spec);
     const parent = parentId ? specs.get(parentId) : undefined;
     const above = parent ? fromCollar(parentId!, depth + 1) : null;
