@@ -111,6 +111,14 @@ const RUNOUT_UPPER_SHARE = 0.6;
 const ZONE_COST_LIMIT = 2.5;
 /** Rounds of a zone's own feasibility loop after its first (its trees verified as a design of their own). */
 const ZONE_ROUNDS = 5;
+/**
+ * Rounds after its first for a zone with no tree tried again (round its neighbours, or with its take-off moved): a
+ * zone its full loop left with no tree seldom gets one in later rounds elsewhere either, and a failed loop is its
+ * dearest search (17 s a try for four diffusers in a rebuild of the user's open space of 19 November); where another
+ * try suits it, its first rounds find it (the same four: a tree in 2.3 s). A zone with a tree that has errors keeps
+ * its full loop at each other take-off it tries: there the later rounds are what make it clean.
+ */
+const ZONE_RETRY_ROUNDS = 1;
 /** Rip-ups allowed per zone of a layout (a zone's tree that meets an earlier zone's sends that one round again). */
 const MAX_RIP_UPS = 2;
 /**
@@ -180,7 +188,21 @@ export interface ZonedOptions {
   deadline: number;
   layouts?: readonly ZonedLayout[];
   /** Tests and the debug handle: each zone as it is routed (its terminals, grid nodes, time, whether it got a tree). */
-  onZone?: (entry: { layout: ZonedLayout; shape: string; terminals: number; labels: string[]; nodes: number; roots: number; stranded: string[]; ms: number; ok: boolean; at: Point2D; solved: string }) => void;
+  onZone?: (entry: ZoneEntry) => void;
+}
+
+/** One zone as it was routed (ZonedOptions.onZone, inspectZones). */
+export interface ZoneEntry {
+  layout: ZonedLayout; shape: string; terminals: number; labels: string[]; nodes: number; roots: number; stranded: string[]; ms: number; ok: boolean;
+  at: Point2D; solved: string;
+  /** The rounds of the zone's own feasibility loop it took (1: its first tree, or none at all). */
+  rounds?: number;
+}
+
+/** Tests and probes: every zone routed in any run, as it is routed (beside a call's own onZone). */
+let zoneInspector: ((entry: ZoneEntry) => void) | null = null;
+export function inspectZones(inspector: ((entry: ZoneEntry) => void) | null): void {
+  zoneInspector = inspector;
 }
 
 export interface ZonedResult {
@@ -944,11 +966,15 @@ function prepareZone(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', p
  * verified as a design of their own from the zone's take-off, what fails forbidden and routed again, until one is
  * clean (else the one with the fewest errors; the stitched design's loop goes on from there).
  */
-function solveZone(ctx: ServiceCtx, plan: Plan, zone: Zone, id: number, prepared: ZoneSolve, cuts: RouterCuts, options: ZonedOptions): { root: RunDesign; errors: number } | null {
+function solveZone(
+  ctx: ServiceCtx, plan: Plan, zone: Zone, id: number, prepared: ZoneSolve, cuts: RouterCuts, options: ZonedOptions,
+  maxRounds = ZONE_ROUNDS, stats?: { rounds: number },
+): { root: RunDesign; errors: number } | null {
   let best: { design: ServiceDesign; errors: number } | null = null;
   let first: ServiceDesign | null = null;
-  for (let round = 0; round <= ZONE_ROUNDS; round += 1) {
+  for (let round = 0; round <= maxRounds; round += 1) {
     if (round > 0 && Date.now() > options.deadline) break;
+    if (stats) stats.rounds = round + 1;
     // The router at three prices of fan pressure, as a service's search (each tree is then sized exactly).
     // (The first round at the life-cycle price alone: most zones are clean there; the others get all three.)
     const solutions = (round ? ZONE_PRICE_FACTORS : [1]).map((factor) => routeTrees(prepared.zoneCtx, prepared.zoneModel, prepared.graph, {
@@ -1238,7 +1264,7 @@ function stationBounds(plan: Plan, zone: Zone): [number, number] {
 /** The router's tree of one zone, from its take-off on the main, in the service's frame (or why there is none). */
 function routeZone(
   ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan: Plan, zone: Zone, id: number,
-  others: readonly Box[], options: ZonedOptions, viaRouter = false,
+  others: readonly Box[], options: ZonedOptions, viaRouter = false, maxRounds = ZONE_ROUNDS,
 ): { root: RunDesign; ms: number; record: ZoneRecord; errors: number } | { reason: string; ms: number } {
   // (A direct stub may move the zone's take-off along the main, between its neighbours' windows: the caller sees it.)
   const started = Date.now();
@@ -1253,20 +1279,25 @@ function routeZone(
   }
   const prepared = prepareZone(ctx, shape, plan, zone, id, others, options);
   const cuts = emptyCuts();
-  const solved = solveZone(ctx, plan, zone, id, prepared, cuts, options);
+  const stats = { rounds: 0 };
+  const solved = solveZone(ctx, plan, zone, id, prepared, cuts, options, maxRounds, stats);
   const root = solved?.root ?? null;
   const ms = Date.now() - started;
   const { graph, stranded } = prepared;
-  options.onZone?.({
-    layout: plan.layout, shape, terminals: zone.terminals.length, labels: zone.terminals.map((index) => ctx.terminals[index]!.element.label ?? ''),
-    nodes: graph.nodeCount, roots: graph.roots.length,
-    stranded: graph.leaves.flatMap((leaves, index) => {
-      if (leaves.length) return [];
-      const source = ctx.terminals[zone.terminals[index]!]!;
-      return [`${source.element.label} lip ${Math.round(source.lip.x)},${Math.round(source.lip.y)} n ${source.normal.x},${source.normal.y} v${source.variants?.length ?? 0}`];
-    }),
-    ms, ok: Boolean(root), at: prepared.reframe.origin, solved: solved ? `tree, ${solved.errors} errors on its own` : 'none',
-  });
+  if (options.onZone || zoneInspector) {
+    const entry: ZoneEntry = {
+      layout: plan.layout, shape, terminals: zone.terminals.length, labels: zone.terminals.map((index) => ctx.terminals[index]!.element.label ?? ''),
+      nodes: graph.nodeCount, roots: graph.roots.length,
+      stranded: graph.leaves.flatMap((leaves, index) => {
+        if (leaves.length) return [];
+        const source = ctx.terminals[zone.terminals[index]!]!;
+        return [`${source.element.label} lip ${Math.round(source.lip.x)},${Math.round(source.lip.y)} n ${source.normal.x},${source.normal.y} v${source.variants?.length ?? 0}`];
+      }),
+      ms, ok: Boolean(root), at: prepared.reframe.origin, solved: solved ? `tree, ${solved.errors} errors on its own` : 'none', rounds: stats.rounds,
+    };
+    options.onZone?.(entry);
+    zoneInspector?.(entry);
+  }
   if (!root) {
     const label = stranded >= 0 ? (ctx.terminals[zone.terminals[stranded]!]!.element.label || 'a terminal') : null;
     const tags = tagList(zone.terminals.map((index) => ctx.terminals[index]!.element.label ?? ''));
@@ -1336,7 +1367,7 @@ function stitch(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan: 
     // Rip up and reroute: where the zones before leave this one no tree, it is routed as if they were not there,
     // and those its tree runs into are routed again after it, round it.
     if ('reason' in result && routed.size && ripUps < MAX_RIP_UPS * plan.zones.length) {
-      const alone = routeZone(ctx, shape, plan, zone, id, fixed, options);
+      const alone = routeZone(ctx, shape, plan, zone, id, fixed, options, false, ZONE_RETRY_ROUNDS);
       ms += alone.ms;
       followMoved();
       if (!('reason' in alone)) {
@@ -1365,7 +1396,7 @@ function stitch(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan: 
         restretch(main, siblings, insulation);
         ductsOf[zone.main] = mainBoxes(ctx, main, `${ctx.unitId}:zoned-main-${zone.main}`);
         fixed = fixedFor();
-        const moved = routeZone(ctx, shape, plan, zone, id, [...fixed, ...[...boxesOf.values()].flat()], options);
+        const moved = routeZone(ctx, shape, plan, zone, id, [...fixed, ...[...boxesOf.values()].flat()], options, false, ZONE_RETRY_ROUNDS);
         ms += moved.ms;
         if (!('reason' in moved)) { result = moved; break; }
       }

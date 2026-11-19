@@ -354,7 +354,7 @@ export const BuildingOverlay = forwardRef<BuildingOverlayHandle, BuildingOverlay
     if (!drag || drag.pointerId !== event.pointerId) return;
     gripDrag.current = null;
     setGripDraft(null);
-    if (drag.result && changesPart(drag.part, drag.result.updates)) commit(drag.result.label, updatePartCommand(drag.part.id, drag.result.updates, parts, walls, rooms));
+    if (drag.result && changesPart(drag.part, drag.result.updates)) commit(drag.result.label, updatePartCommand(drag.part.id, drag.result.updates, parts, walls, rooms, hvacElements));
   };
   /** The drag dropped, the part as it was (Esc, or the browser took the pointer). */
   const cancelGrip = () => {

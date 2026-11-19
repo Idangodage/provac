@@ -126,7 +126,8 @@ export function BuildingPartEditor({ part, readOnly = false, showHeader = true }
     if (readOnly) return;
     const next = { ...part, ...updates } as BuildingPart;
     const named = 'covering' in updates || 'system' in updates ? { ...updates, name: renamedPart(next) } : updates;
-    commit(label, updatePartCommand(part.id, named, parts, walls, rooms));
+    // (Read at the change: the units standing on a slab or roof ride with its top.)
+    commit(label, updatePartCommand(part.id, named, parts, walls, rooms, useSmartDrawingStore.getState().hvacElements));
   };
   // A part that follows the walls or rooms, turned into a drawn outline its grips can reshape.
   const detach = () => {

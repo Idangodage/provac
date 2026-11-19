@@ -42,6 +42,8 @@ import type { DuctLeg, DuctNodeOverride, DuctPoint3 } from './ductTypes';
 
 /** The duct's top under the soffit: the hangers' gap (mm, practice; ductAutoLayout keeps the same 50). */
 export const SOFFIT_GAP_MM = 50;
+/** The duct's floor in the void: this far above the terminals' highest spigot (mm, practice). */
+export const TERMINAL_FLOOR_GAP_MM = 50;
 /** Least clear height of the connection's duct (mm): below it the void takes no duct. */
 export const LEAST_DUCT_HEIGHT_MM = 150;
 /** A side collar's connection widened to keep its area: at most this aspect ratio. */
@@ -276,7 +278,7 @@ export function packagedDrawingPort(
   const lips = listTerminalPorts(scene).map((terminal) => terminal.lip.z);
   const insulationMm = settings.defaultConstruction === 'gi-nbr' ? (port.kind === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm) : 0;
   const made = packagedDuctConnection({
-    unit, port, others, towards: null, soffitZ, floorZ: lips.length ? Math.max(...lips) + 50 : null, insulationMm, settings,
+    unit, port, others, towards: null, soffitZ, floorZ: lips.length ? Math.max(...lips) + TERMINAL_FLOOR_GAP_MM : null, insulationMm, settings,
     walls: building.walls, rooms: building.rooms,
   });
   return made.ok ? { port: made.connection.entry, message: null } : { port, message: made.message };

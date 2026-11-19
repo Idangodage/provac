@@ -9,6 +9,7 @@ import { AlertTriangle, ArrowUpToLine, Check, CheckCircle2, ChevronRight, Circle
 import { useMemo, type ReactNode } from 'react';
 import { shallow } from 'zustand/shallow';
 
+import { raiseSoffitCommand } from '../../../building/buildingCommands';
 import { useSmartDrawingStore } from '../../../store';
 import { generateId } from '../../../utils/geometry';
 
@@ -157,6 +158,37 @@ function returnThroughCeiling(unitId: string, onRouteAgain?: () => void): void {
   onRouteAgain?.();
 }
 
+/** Where the unit stands on a slab or roof (its placement recorded it), that part's id. */
+function standsOnPartId(unitId: string): string | undefined {
+  const unit = useSmartDrawingStore.getState().hvacElements.find((element) => element.id === unitId);
+  const id = unit?.properties?.packagedRoofPartId;
+  return typeof id === 'string' ? id : undefined;
+}
+
+/**
+ * The slab or roof over the unit's ducts raised until its underside reaches the level they need (its walls follow,
+ * the units and roof drains on it ride with it; one undo step), then route again.
+ */
+function raiseSoffit(unitId: string, fromMm: number, toMm: number, onRouteAgain?: () => void): void {
+  const state = useSmartDrawingStore.getState();
+  const made = raiseSoffitCommand(fromMm, toMm, state.buildingParts, state.walls, state.rooms, state.hvacElements, standsOnPartId(unitId));
+  if (!made) {
+    useCondensatePreviewStore.getState().setMessage(`No slab or roof has its underside at ${fromMm} mm: raise the soffit in the Building panel, then route again.`);
+    return;
+  }
+  state.commitBuildingCommand(made.part.kind === 'slab' ? 'Raise the slab' : 'Raise the roof', made.command);
+  onRouteAgain?.();
+}
+
+/** The part a "raise the soffit" advice moves, as the button names it, and the level it goes to (null: no part gives it). */
+function soffitTarget(unitId: string, fromMm: number, toMm: number): { name: string; topMm: number } | null {
+  const state = useSmartDrawingStore.getState();
+  const made = raiseSoffitCommand(fromMm, toMm, state.buildingParts, state.walls, state.rooms, [], standsOnPartId(unitId));
+  if (!made) return null;
+  const name = made.part.kind === 'roof' ? 'roof' : made.part.role === 'roof' ? 'roof slab' : 'slab';
+  return { name, topMm: made.topMm };
+}
+
 function turnUnit(unitId: string, angleDeg: number, onRouteAgain?: () => void): void {
   useSmartDrawingStore.getState().setSelectedIds([unitId]);
   if (requestHvacRotate({ angleDeg, pivot: 'group' })) onRouteAgain?.();
@@ -194,6 +226,16 @@ function UnitAdvice({ unit, onRouteAgain }: { unit: AutoRouteDuctUnit; onRouteAg
   };
   return <div className="space-y-1.5" data-testid="auto-route-unit-advice">
     {unit.advice.map(advice => {
+      if (advice.kind === 'raise-soffit') {
+        const target = soffitTarget(unit.unitId, advice.soffitMm, advice.neededSoffitMm);
+        return <div key="soffit" className="rounded-lg border border-amber-200 bg-amber-50/70 p-2 text-[11px] text-amber-950">
+          <p className="break-words">{units.text(advice.message)}</p>
+          {target ? <button type="button" onClick={() => raiseSoffit(unit.unitId, advice.soffitMm, advice.neededSoffitMm, onRouteAgain)} data-testid="auto-route-raise-soffit"
+            title={`The ${target.name} goes up until its underside is at the level the ducts need: the walls under it follow, the units on it ride with it (one undo step), then Auto route runs again`}
+            className={`${adviceButton} bg-amber-600 text-white hover:bg-amber-700`}><ArrowUpToLine size={12} aria-hidden="true" /> {units.text(`Raise the ${target.name} to ${target.topMm} mm and route again`)}</button>
+            : <p className="mt-1 text-amber-800">Raise the soffit in the Building panel, then route again.</p>}
+        </div>;
+      }
       if (advice.kind === 'ceiling-return') {
         return <div key="ceiling" className="rounded-lg border border-amber-200 bg-amber-50/70 p-2 text-[11px] text-amber-950">
           <p className="break-words">{units.text(advice.message)}</p>

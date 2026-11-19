@@ -118,7 +118,9 @@ import { buildRoutingGraph, ROUTE_CLEARANCE_MM } from './optimizer/routingGraph'
 import { legLabel, MAX_RECT_HEIGHT_MM, SizingModel, type ShapeMode } from './optimizer/sizingModel';
 import { emptyCuts, GROUPED_MAX_TERMINALS, groupTerminals, layerMemoWorthKeeping, newLayerMemo, routeTrees, type LayerMemo } from './optimizer/steinerArborescence';
 import { designedDoublingBack, isZonedDesign, learnZonedDesigns, zonedDesigns } from './optimizer/zonedDesign';
-import { packagedConnectionVolumes, packagedDuctConnection, type PackagedConnectionResult } from './packagedDuctConnection';
+import {
+  packagedConnectionVolumes, packagedDuctConnection, SOFFIT_GAP_MM, TERMINAL_FLOOR_GAP_MM, type PackagedConnectionResult,
+} from './packagedDuctConnection';
 
 export type { AutoDuctIssue, AutoDuctIssueCode } from './ductAutoContext';
 
@@ -244,6 +246,28 @@ export interface AutoDuctServiceResult {
   terminalUpdates: HvacElement[];
   /** Sized by constant friction: every section, what set it, and the basis. */
   sizingReport?: DuctSystemSizingReport | null;
+  /** The void far too shallow for its ducts: not searched (VOID_STOP_RATIO); what the void gives and what it needs. */
+  voidShortfall?: VoidShortfall;
+}
+
+/** A void too shallow for a service's ducts (Auto route says so before searching), in its own numbers. */
+export interface VoidShortfall {
+  service: DuctService;
+  /** The soffit now, and the level it needs for the main and its runouts (mm above the floor; null: no main would do). */
+  soffitMm: number;
+  neededSoffitMm: number | null;
+  /** The ducts' floor in the void: a rooftop unit's terminals' spigots and a gap above them, else its collar's bottom. */
+  floorMm: number;
+  floorAtTerminals: boolean;
+  /** The duct height the void gives now. */
+  heightMm: number;
+  airflowM3h: number;
+  /** The deepest duct that fits, how fast it would carry the air, and the trunk velocity limit (m/s). */
+  deepest: DuctLeg;
+  velocityMs: number;
+  capMs: number;
+  /** The shallowest main within the limit (null: none a void takes). */
+  main: DuctLeg | null;
 }
 
 /** One whole design (every service), verified and priced. */
@@ -1685,6 +1709,48 @@ export function generateAutoDuctInShape(scene: readonly HvacElement[], request: 
 
 /** Of a rectangular-throughout design, the share of its time the first of its two designs takes (for the progress bar). */
 const RECTANGULAR_FIRST_SHARE = 0.65;
+/**
+ * How much faster than the trunk velocity the deepest duct a void takes may carry a service's air before Auto route
+ * stops without searching (practice: half as fast again is past any main a low-pressure system runs; within it the
+ * main runs faster to its first take-offs, with a warning, as before).
+ */
+const VOID_STOP_RATIO = 1.5;
+/**
+ * The room a void keeps above the main's depth for the runouts to bend down to their spigots, as a share of the
+ * largest terminal neck (practice, from the user's open space of 19 November: a 300 mm main and 150 mm more laid
+ * every Ø250 runout within one diameter's bend; the main's 300 mm alone left them bent too tight).
+ */
+const RUNOUT_ROOM_SHARE = 0.6;
+
+/** What a void too shallow for a service gives, and what it needs (the layout's room under the soffit, inverted). */
+function voidShortfallOf(
+  ctx: ServiceCtx, airflowM3h: number, overCap: { section: DuctLeg; velocityMs: number; capMs: number },
+  at: { bottomZ: number; insulationMm: number; atTerminals: boolean },
+): VoidShortfall {
+  const step = ductRectStepMm(ctx.settings);
+  const main = new SizingModel(ctx, 'rectangular', airflowM3h).shallowestTrunk(airflowM3h);
+  const neck = Math.max(0, ...ctx.terminals.map((terminal) => terminal.neck));
+  const room = main ? main.heightMm + Math.ceil((RUNOUT_ROOM_SHARE * neck) / step - 1e-9) * step : null;
+  const needed = room === null ? null : Math.ceil((at.bottomZ + room + 2 * at.insulationMm + SOFFIT_GAP_MM) / 50 - 1e-9) * 50;
+  return {
+    service: ctx.service, soffitMm: Math.round(resolveSoffitZ(ctx.settings)), neededSoffitMm: needed, floorMm: Math.round(at.bottomZ),
+    floorAtTerminals: at.atTerminals, heightMm: Math.round(ctx.maxHeightMm), airflowM3h: Math.round(airflowM3h),
+    deepest: overCap.section, velocityMs: overCap.velocityMs, capMs: overCap.capMs, main,
+  };
+}
+
+/** The shortfall as the unit's card says it (its reason for no layout), in its own numbers. */
+function voidShortfallMessage(shortfall: VoidShortfall): string {
+  const floor = shortfall.floorAtTerminals
+    ? `the terminals' spigots (${shortfall.floorMm - TERMINAL_FLOOR_GAP_MM} mm)` : `the duct's connection (${shortfall.floorMm} mm)`;
+  const needs = shortfall.main && shortfall.neededSoffitMm !== null
+    ? `It needs a main of about ${legLabel(shortfall.main)} and room for the runouts to bend down to their spigots: the soffit at ${shortfall.neededSoffitMm} mm or higher.`
+    : 'No duct a ceiling void takes carries it within the limit: share the air among more units.';
+  return `The ceiling void is too shallow for the ${shortfall.service} ducts: ${shortfall.heightMm} mm of duct height between ${floor} and the soffit `
+    + `(${shortfall.soffitMm} mm). The deepest duct that fits, ${legLabel(shortfall.deepest)}, would carry ${shortfall.airflowM3h} m³/h at `
+    + `${shortfall.velocityMs.toFixed(1)} m/s (limit ${shortfall.capMs} m/s). ${needs}`;
+}
+
 /** Of one design, the share of its time the whole designs take, after every service (for the progress bar). */
 const DESIGNS_SHARE = 0.05;
 /**
@@ -1861,6 +1927,8 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
   const tickService = (service: 'supply' | 'return', fraction: number, mark: string) =>
     tickWork((service === 'return' ? servicePart('supply') : 0) + servicePart(service) * fraction, mark);
 
+  // (A service its void cannot take: the unit's other service is not searched either.)
+  let voidStopped: DuctService | null = null;
   for (const service of ['supply', 'return'] as const) {
     if (!request.services[service]) continue;
     const group = requested.filter((element) => readDuctTerminalSpec(element)?.service === service);
@@ -1870,6 +1938,11 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       service, layout: null, airflowM3h: airflow, runs: [], removeIds: [], terminalUpdates: [], terminals: [], trunkSections: [], plans: [], pressure: null, issues: [], candidates: [],
       label: '', shape, cost: null,
     };
+    if (voidStopped) {
+      serviceResult.issues.push({ code: 'DU_AUTO_NO_LAYOUT', severity: 'error', service, message: `Not designed: the ${voidStopped} ducts cannot be run in this void, and the unit is designed whole.` });
+      result.staticServices.push(serviceResult);
+      continue;
+    }
     const unitPort = ports.find((candidate) => candidate.kind === service);
     if (!unitPort) {
       serviceResult.issues.push({ code: 'DU_AUTO_NO_PORT', severity: 'error', service, message: `${result.unitLabel} has no ${service} collar.` });
@@ -1948,7 +2021,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       return [placed];
     });
     const bottomZ = port.lip.z - port.heightMm / 2;
-    const maxHeightMm = Math.max(0, resolveSoffitZ(settings) - bottomZ - 2 * insulation - 50);
+    const maxHeightMm = Math.max(0, resolveSoffitZ(settings) - bottomZ - 2 * insulation - SOFFIT_GAP_MM);
     if (maxHeightMm < port.heightMm) {
       serviceResult.issues.push({ code: 'DU_AUTO_VOID', severity: 'warning', service, message: `Only ${Math.round(maxHeightMm)} mm between the duct's bottom and the soffit.` });
     }
@@ -2044,6 +2117,18 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     // A flow no trunk the void takes carries within the trunk velocity (a large unit): the main off the collar runs
     // faster until its first take-offs, said once.
     const overCap = new SizingModel(ctx, shape === 'optimal' ? 'rect' : shape, airflow).trunkOverCap(total);
+    // Far faster than that (the deepest duct that fits over half as fast again as the limit): no design is to be had,
+    // so none is searched for. The service says so at once, with the level its soffit needs (the user's open space,
+    // 19 November: a 150 mm void under a 15 TR rooftop unit, its main at 36.7 m/s, searched 87 s to "no branch
+    // reaches"). The unit's other service waits for the void too: the unit is designed whole.
+    if (overCap && overCap.velocityMs > overCap.capMs * VOID_STOP_RATIO) {
+      const shortfall = voidShortfallOf(ctx, total, overCap, { bottomZ, insulationMm: insulation, atTerminals: Boolean(made) });
+      serviceResult.voidShortfall = shortfall;
+      serviceResult.issues.push({ code: 'DU_AUTO_NO_LAYOUT', severity: 'error', service, message: voidShortfallMessage(shortfall) });
+      result.staticServices.push(serviceResult);
+      voidStopped = service;
+      continue;
+    }
     if (overCap) {
       serviceResult.issues.push({
         code: 'DU_AUTO_TRUNK_VELOCITY', severity: 'warning', service,
@@ -2063,15 +2148,13 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       // terminals stay among them. The stub check is a heuristic: a station it calls blocked can still be built
       // from, and every option is sized and verified before one is chosen.
       // (Ticked between the four sets: the progress bar's points in what can be the longest part of a design.)
-      const trunks = trunkCandidates(ctx);
-      tickService(service, SERVICE_CANDIDATES_SHARE * 0.25, `${service} trunks`);
-      // A large service: its plain trunks only. Each of the other three sets costs seconds for dozens of terminals
-      // (twice over, a rectangular design being made beside one with round branches), and their trunks' take-offs,
-      // moved or turned, are what its zones lay out better (the user's room of 18 November 2026: 22 of them, 31 s,
-      // none sized).
-      if (large) {
-        candidates.push(...trunks);
-      } else {
+      // A large service: none here. Its zoned designs (below) lay it, and its plain trunks are made only where those
+      // leave nothing clean: a set costs seconds for dozens of terminals (8 of the 34 s of the user's 36 diffusers of
+      // 19 November, and their sizing more), and its trunks' take-offs are what the zones lay out better. (The other
+      // three sets were left out for it on 18 November: 22 of them, 31 s, none sized.)
+      if (!large) {
+        const trunks = trunkCandidates(ctx);
+        tickService(service, SERVICE_CANDIDATES_SHARE * 0.25, `${service} trunks`);
         const moved = [...trunks, ...facingTrunkCandidates(ctx)];
         tickService(service, SERVICE_CANDIDATES_SHARE * 0.5, `${service} facing trunks`);
         const atTerminalsCtx: ServiceCtx = { ...ctx, tapStations: 'at-terminals' };
@@ -2091,15 +2174,20 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       result.staticServices.push(serviceResult);
       continue;
     }
-    const seeds: ServiceDesign[] = [];
-    for (const [index, candidate] of candidates.entries()) {
-      tickService(service, SERVICE_CANDIDATES_SHARE + (SERVICE_SEEDS_SHARE - SERVICE_CANDIDATES_SHARE) * (index / candidates.length), `${service} seed`);
-      const design = designFromRuns(candidate.terminals ? { ...ctx, terminals: candidate.terminals } : ctx, candidate.runs, AUTO_DUCT_LAYOUT_LABELS[candidate.layout], exitLengthMm(port), 0, candidate.notes);
-      if (!design) continue;
-      design.kind = candidate.layout;
-      if (candidate.penalty) design.pressurePenaltyPa = fanOutletSystemEffectPa(port, total);
-      seeds.push(design);
-    }
+    // The candidates as designs (seeds), ticked from `from` to `to` of the service.
+    const seedsOf = (list: readonly Candidate[], from: number, to: number): ServiceDesign[] => {
+      const out: ServiceDesign[] = [];
+      for (const [index, candidate] of list.entries()) {
+        tickService(service, from + (to - from) * (index / list.length), `${service} seed`);
+        const design = designFromRuns(candidate.terminals ? { ...ctx, terminals: candidate.terminals } : ctx, candidate.runs, AUTO_DUCT_LAYOUT_LABELS[candidate.layout], exitLengthMm(port), 0, candidate.notes);
+        if (!design) continue;
+        design.kind = candidate.layout;
+        if (candidate.penalty) design.pressurePenaltyPa = fanOutletSystemEffectPa(port, total);
+        out.push(design);
+      }
+      return out;
+    };
+    const seeds = seedsOf(candidates, SERVICE_CANDIDATES_SHARE, SERVICE_SEEDS_SHARE);
     tickService(service, SERVICE_SEEDS_SHARE, `${service} seeds`);
     // The tree router's own trees, at two prices of fan pressure (the sizing then prices it exactly).
     // Optimal routes with each shape's catalogue too, so it never does worse than either alone.
@@ -2274,6 +2362,14 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
         if (large || options.length > before.options) exact = false;
       }
       tickService(service, SERVICE_SEEDS_SHARE + SERVICE_ROUTERS_SHARE, `${service} zones`);
+      // A large service its zones left with nothing clean (but what withZonedTolerances keeps as warnings): its plain
+      // trunks after all, sized and verified beside the zones' designs.
+      const tolerable = (option: ServiceOption) => option.issues.every((issue) => issue.severity !== 'error'
+        || issue.code === 'DU_AUTO_DOUBLE_BACK' || issue.code === 'DU_TERMINAL_APPROACH');
+      if (large && !options.some(tolerable)) {
+        const fallback = seedsOf(trunkCandidates(ctx), SERVICE_SEEDS_SHARE + SERVICE_ROUTERS_SHARE, SERVICE_SEEDS_SHARE + SERVICE_ROUTERS_SHARE);
+        if (fallback.length) sizeTrees(fallback, allShapes);
+      }
     }
     if (shape !== 'round' && shape !== 'rectangular' && candidates.length) {
       // The reference: the v1 layout as it sizes it (equal friction, a rectangular main with round branches). A

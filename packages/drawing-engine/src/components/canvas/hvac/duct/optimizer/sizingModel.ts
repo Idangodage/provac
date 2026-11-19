@@ -163,6 +163,17 @@ export class SizingModel {
   }
 
   /**
+   * The shallowest rectangular trunk that carries the flow within the trunk velocity, whatever this void takes (width
+   * ≥ height, aspect ≤ 4, up to MAX_DEEP_RECT_HEIGHT_MM deep; the narrowest at that depth): the main a void must hold.
+   * Null where none does.
+   */
+  shallowestTrunk(airflowM3h: number): DuctLeg | null {
+    if (airflowM3h <= 0) return null;
+    const cap = sizingLimits(this.settings, this.ctx.service, 'trunk').maxVelocityMs;
+    return this.rectangles(MAX_DEEP_RECT_HEIGHT_MM, (leg) => velocityMs(leg, airflowM3h) <= cap * 1.001, true)[0] ?? null;
+  }
+
+  /**
    * Branch sizes to one terminal: round, its neck and the stock sizes above it
    * within the branch cap (at most three steps); rectangular throughout, the
    * smallest rectangles within the cap on the fabricator's step, flat (width ≥

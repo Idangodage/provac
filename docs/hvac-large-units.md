@@ -160,6 +160,45 @@ diffuser served once, nothing through anything, no error, within the fan. Test: 
 `D:/claude-perf/scenes/open-space-1118.json` built from the screenshot): Auto route lays it in 43 s; applied, 69 runs
 serve all 60 diffusers and the design check has no errors (53 warnings); the project restored exactly.
 
+## A void too shallow for a rooftop unit's ducts (19 November): the user's 47.5 x 27 m room
+
+**Request:** "what is the issue of this layout ... ducts are not generated", then "still failed" with the drawing's
+JSON export: a Daikin UATQ180 (11,892 m³/h) on the roof slab, 36 square diffusers in three rows in front of it.
+
+**What was wrong.**
+- **The void.** The roof slab's underside is at 2900 mm and the diffusers' side spigots at 2650 mm (the diffusers sit at
+  2400). A rooftop unit's ducts run from 50 mm over the highest spigot to 50 mm under the soffit: 150 mm of duct
+  height. The deepest duct that fits (600 x 150) would carry the air at 36.7 m/s, 3.4 times the 10.8 m/s limit. (The
+  tile ceiling's level makes no difference: the ducts' floor is the terminals' spigots.)
+- **The search went on anyway.** Auto route warned of the velocity, then searched: 87 s on a quiet computer (5 minutes
+  on a busy one, the user's first run) to "no branch from the main reaches SAD-7", which hid the reason.
+
+**What it is now.**
+- **Said at once.** Where the deepest duct a void takes would carry a service's air more than 1.5 times as fast as the
+  trunk velocity allows, the service is not searched, nor the unit's other one. The unit's card says so in 0.6 s, with
+  its numbers and the soffit it needs: the shallowest main within the limit (sides at most 4 : 1), plus 0.6 of the
+  largest neck for the runouts to bend down to their spigots, plus the insulation and the gap.
+- **Its advice: "Raise the roof slab to 3350 mm and route again"** (one undo step). The slab or roof whose underside
+  gives the soffit goes up to the level needed; the walls under it follow, and the units and roof drains standing on it
+  ride with it. They used to stay behind when a slab moved: dragging or typing a slab's level now carries them too.
+- **On the user's room:** raised 300 mm it is laid (all 36 diffusers once, no errors); raised only 150 mm the main fits
+  but the runouts are bent too tight (13 faults), hence the runout room in the level asked for.
+
+Test: `rooftopVoid.test.ts` (the user's export, trimmed: `__fixtures__/users-rooftop-room.json`).
+
+## Faster for big units (19 November)
+
+- **Trunk candidates only as a fallback.** A service of more than 16 terminals makes its plain trunk candidates only
+  where its zoned designs leave nothing clean. They took 8 of the 34 s on the user's room, their sizing more, and were
+  never the design kept.
+- **A zone with no tree, tried again, is cheap.** Round its neighbours or with its take-off moved, it gets 2 rounds of
+  its feasibility loop, not 6 (a failed loop is the dearest search: 17 s a try for four diffusers in a rebuild of the
+  room). A zone whose tree has errors keeps its full loop at each other take-off it tries: there the later rounds make
+  it clean (cut too, Open Space 1 lost its design).
+- **In tests on this laptop, designs unchanged** (the same runs, duct length, no errors): the user's room with the slab
+  raised 33 -> 13 s; a rebuild of the room from its screenshot (a deep void) 68 -> 39 s; Open Space 1 64 -> 51 s.
+- `inspectZones` (zonedDesign.ts) shows every zone routed in any run, with the rounds it took: how these were measured.
+
 ## Open
 
 - **Zone trees for pairs along a main** sometimes reach a diffuser from behind its spigot or double back a little

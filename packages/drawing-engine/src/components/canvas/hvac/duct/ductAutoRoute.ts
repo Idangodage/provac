@@ -33,7 +33,9 @@ import { ceilingReturnNote, ceilingReturnPa, returnsThroughCeiling, withOpenToVo
 import { listAirPorts } from './ductAirPorts';
 import { airSystemTags, analyseAirSystems, isAirSystemUnit, readAirSystemAssignment, servingUnits, withSystemAssignments } from './ductAirSystems';
 import type { AutoDuctIssue } from './ductAutoContext';
-import { AUTO_DUCT_LAYOUT_LABELS, generateAutoDuctInShape, removalTree, type AutoDuctLayoutKind, type AutoDuctShape } from './ductAutoLayout';
+import {
+  AUTO_DUCT_LAYOUT_LABELS, generateAutoDuctInShape, removalTree, type AutoDuctLayoutKind, type AutoDuctShape, type VoidShortfall,
+} from './ductAutoLayout';
 import type { DuctWallInput } from './ductBuilding';
 import { ductDesignSettingsKey, type DuctDesignSettings } from './ductSettings';
 import type { FanSpeed } from './ductSizing';
@@ -43,6 +45,7 @@ import { isDuctTerminalElement, listTerminalPorts, readDuctTerminalSpec } from '
 import { isDuctElement, readDuctRunSpec, type DuctService } from './ductTypes';
 import { terminalShortfall, unitTurnToFaceTerminals } from './ductUnitAdvice';
 import { withReplaced } from './optimizer/designTree';
+import { legLabel } from './optimizer/sizingModel';
 import { designSettingsForUnit } from './unitCriteria';
 
 
@@ -111,12 +114,28 @@ export type AutoRouteDuctAdvice =
   | { kind: 'turn-unit'; angleDeg: 90 | 180 | 270; ahead: number; aheadNow: number; total: number; message: string }
   | { kind: 'add-terminals'; service: DuctService; neckMm: number; total: number; current: number; airflowM3h: number; message: string }
   /** No ducted return reaches its grilles: its return air through the ceiling void instead (ceilingReturn.ts). */
-  | { kind: 'ceiling-return'; message: string };
+  | { kind: 'ceiling-return'; message: string }
+  /** The void far too shallow for its ducts (not searched): the soffit raised to the level they need (raiseSoffitCommand). */
+  | { kind: 'raise-soffit'; soffitMm: number; neededSoffitMm: number; message: string };
 
-/** The advice for one unit, from its terminals, its airflow and what the design found. */
+/**
+ * The advice for one unit, from its terminals, its airflow and what the design found (`shortfalls`: its services the
+ * void could not take, ductAutoLayout's VoidShortfall).
+ */
 export function unitAdvice(unit: HvacElement, terminals: readonly HvacElement[], airflowM3h: number, diagnostics: readonly AutoDuctIssue[],
-  tag: string, settings: DuctDesignSettings): AutoRouteDuctAdvice[] {
+  tag: string, settings: DuctDesignSettings, shortfalls: readonly VoidShortfall[] = []): AutoRouteDuctAdvice[] {
   const advice: AutoRouteDuctAdvice[] = [];
+  // A void too shallow for its ducts first: nothing else can be laid until it is deeper (the highest level any of its
+  // services needs).
+  const needs = shortfalls.filter((shortfall) => shortfall.neededSoffitMm !== null);
+  if (needs.length) {
+    const deepest = needs.reduce((best, shortfall) => (shortfall.neededSoffitMm! > best.neededSoffitMm! ? shortfall : best));
+    advice.push({
+      kind: 'raise-soffit', soffitMm: deepest.soffitMm, neededSoffitMm: deepest.neededSoffitMm!,
+      message: `${tag}: raise the soffit to ${deepest.neededSoffitMm} mm or higher (now ${deepest.soffitMm} mm), for its ${legLabel(deepest.main!)} ${deepest.service} main `
+        + 'and the runouts under it.',
+    });
+  }
   // Terminals behind a collar: none reached (no layout), or some reached round the unit (doubling back).
   if (diagnostics.some((issue) => issue.code === 'DU_AUTO_BEHIND_COLLAR' || (issue.code === 'DU_AUTO_DOUBLE_BACK' && issue.behindCollar))) {
     const turn = unitTurnToFaceTerminals(unit, terminals);
@@ -473,7 +492,8 @@ export function planAutoRouteDucts(
       // (First of its notes: it says how the unit's return works at all.)
       if (throughCeiling) unitResult.notes.unshift(ceilingReturnNote(ceilingGrilles.length, ceilingPa));
       // What puts the unit right, ahead of the notes: it is what to do.
-      const advice = unitAdvice(unit, group, auto.airflowM3h ?? airflowOf(unit), diagnostics, unitResult.tag ?? label, settings);
+      const advice = unitAdvice(unit, group, auto.airflowM3h ?? airflowOf(unit), diagnostics, unitResult.tag ?? label, settings,
+        auto.staticServices.flatMap((service) => (service.voidShortfall ? [service.voidShortfall] : [])));
       if (advice.length) {
         unitResult.advice = advice;
         unitResult.notes = [...advice.map((entry) => entry.message), ...unitResult.notes.filter((note) => !advice.some((entry) => entry.message === note))];

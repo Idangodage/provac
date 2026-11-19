@@ -180,13 +180,17 @@ export function applyScenarioCommand(
   };
 }
 
-/** The command for a part changed in place: its walls follow a new slab soffit or wall plate, rooms their ceiling. */
+/**
+ * The command for a part changed in place: its walls follow a new slab soffit or wall plate, rooms their ceiling, and
+ * (given the drawing's units) the units and roof drains standing on a slab or roof ride with its top.
+ */
 export function updatePartCommand(
   id: string,
   updates: Partial<BuildingPart>,
   existing: readonly BuildingPart[],
   walls: readonly Wall[],
   rooms: readonly RoomLike[],
+  hvacElements: readonly HvacElement[] = [],
 ): BuildingCommand {
   const before = existing.find((part) => part.id === id);
   if (!before) return {};
@@ -205,9 +209,72 @@ export function updatePartCommand(
       const met = walls.filter((wall) => Math.abs((wall.properties3D?.baseElevation ?? 0) + (wall.properties3D?.height ?? 0) - levelBefore) < 2);
       command.wallUpdates = wallsToLevel(met, polygons, levelAfter);
     }
+    const riding = ridingOnPart(id, partTopShiftMm(before as SlabPart | RoofPart, after), hvacElements);
+    if (riding.length) command.hvac = { updates: riding };
   }
   if (after.kind === 'ceiling') command.roomUpdates = roomCeilingUpdates(next, walls, rooms);
   return command;
+}
+
+/**
+ * How far a slab's or roof's top moves with a change (mm): a slab's top; a roof's wall plate, where only its level
+ * changes (a new pitch, form or depth moves its surface unevenly: nothing on it is carried).
+ */
+function partTopShiftMm(before: SlabPart | RoofPart, after: SlabPart | RoofPart): number {
+  if (before.kind === 'slab' && after.kind === 'slab') return after.topMm - before.topMm;
+  if (before.kind === 'roof' && after.kind === 'roof') {
+    const same = before.form === after.form && before.pitchDeg === after.pitchDeg && before.depthMm === after.depthMm && before.directionDeg === after.directionDeg;
+    return same ? after.wallPlateMm - before.wallPlateMm : 0;
+  }
+  return 0;
+}
+
+/**
+ * The units and roof drains standing on a part (as their placement recorded it: `packagedRoofPartId`), moved up or
+ * down with its top: their elevation and the levels they recorded (a packaged unit's base top, a drain's inlet).
+ */
+export function ridingOnPart(partId: string, shiftMm: number, hvacElements: readonly HvacElement[]): Array<{ id: string; updates: Partial<HvacElement> }> {
+  if (Math.abs(shiftMm) < 1) return [];
+  return hvacElements.filter((element) => element.properties?.packagedRoofPartId === partId).map((element) => {
+    const properties: Record<string, unknown> = { ...element.properties };
+    for (const key of ['packagedBaseTopMm', 'inletElevationMm']) {
+      const level = properties[key];
+      if (typeof level === 'number' && Number.isFinite(level)) properties[key] = level + shiftMm;
+    }
+    return { id: element.id, updates: { elevation: element.elevation + shiftMm, properties: properties as HvacElement['properties'] } };
+  });
+}
+
+/** A slab's or roof's underside where it bears on the walls (mm): the soffit the services under it meet. */
+function partSoffitMm(part: SlabPart | RoofPart): number {
+  return part.kind === 'slab' ? part.topMm - part.thicknessMm - (part.beams?.downstandMm ?? 0) : part.wallPlateMm;
+}
+
+/**
+ * Auto route's "raise the roof" advice as a command: the slab or roof whose soffit is at `fromMm` (else the one the
+ * unit stands on) moved up until it is at `toMm`; its walls follow and what stands on it rides with it (one undo).
+ * Null where no part gives that soffit.
+ */
+export function raiseSoffitCommand(
+  fromMm: number,
+  toMm: number,
+  existing: readonly BuildingPart[],
+  walls: readonly Wall[],
+  rooms: readonly RoomLike[],
+  hvacElements: readonly HvacElement[],
+  standsOnPartId?: string,
+): { part: SlabPart | RoofPart; topMm: number; command: BuildingCommand } | null {
+  const candidates = existing.filter((part): part is SlabPart | RoofPart => part.kind === 'slab' || part.kind === 'roof');
+  const part = candidates.find((candidate) => candidate.id === standsOnPartId && Math.abs(partSoffitMm(candidate) - fromMm) < 2)
+    ?? candidates.find((candidate) => Math.abs(partSoffitMm(candidate) - fromMm) < 2)
+    ?? candidates.find((candidate) => candidate.id === standsOnPartId);
+  const shift = toMm - fromMm;
+  if (!part || shift <= 0) return null;
+  const updates: Partial<BuildingPart> = part.kind === 'slab' ? { topMm: part.topMm + shift } : { wallPlateMm: part.wallPlateMm + shift };
+  return {
+    part, topMm: part.kind === 'slab' ? part.topMm + shift : part.wallPlateMm + shift,
+    command: updatePartCommand(part.id, updates, existing, walls, rooms, hvacElements),
+  };
 }
 
 /** A new part from a drawn polygon or chosen rooms, with the drawing's levels. */
