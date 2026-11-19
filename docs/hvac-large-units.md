@@ -213,3 +213,13 @@ Test: `rooftopVoid.test.ts` (the user's export, trimmed: `__fixtures__/users-roo
   gives is uneven in a hall (T/L 0.6 to 2.0 at Ø400).
 - **Smaller halls with Propose terminals' crowded layouts** (40 x 30 m) still get no layout. The 52 x 36 m test hall
   failed on short branches before the Open Space fixes and is to be checked again.
+- **Rectangular throughout (the app's default) on the user's room, slab raised 300 mm: no layout.** Its zoned design
+  ends with a take-off on a main overlapping the main's reducer and a branch's first leg 102 mm short: the rectangular
+  catalogue's fittings are longer than the plan allowed for (as the Open Space's were). It was so before 19 November.
+  Optimal ducts lay the room in 13 s; rectangular lays it with the slab top at 3550 mm but not at 3350 or 3750. The
+  zoned planner needs the rectangular fittings' lengths (reducers, take-off windows) as it places the take-offs.
+- **The two front-row diffusers beside the drop** (the user's room) are reached by 12 and 13.7 m of duct, 3.4 times
+  their straight distance: the front row stands within the drop's elbow and transition, so the mains run behind it.
+  Take-offs off the run from the drop to the split were tried twice: chosen by their runout points, and by their boxes'
+  centres, they clashed with the transition (not laid); kept clear of it, none qualify. A branch off the vertical drop,
+  along the back of the front row (its spigots face the unit), is the fit for it.
