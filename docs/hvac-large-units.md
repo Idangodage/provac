@@ -254,6 +254,19 @@ back along the main, 3.5 times its straight distance.
 
 Tests: `rooftopVoid.test.ts` (at most one winding note), `duct/ductAutoWinding.test.ts` (the drop not counted).
 
+**In the app: the diffusers rise once the slab is up.** As drawn the room's diffusers hang 200 mm under the 2600 mm
+tile ceiling: the 300 mm void could not take their boxes. Once the slab is up they fit, and the toolbar's Auto route
+seats them flush with the ceiling first (the drawing's "seat units first"). Their spigots rose 200 mm and the ducts'
+floor with them: after a raise to 3350 mm the void was 250 mm again, the main at 13.2 m/s, nothing laid and no button
+left (the tests had never seated them).
+- The card's button now raises as far as the ducts need over the terminals as Auto route will then seat them:
+  "Raise the roof slab to 3550 mm and route again", with "200 mm of it for the terminals: once it is up they are seated
+  flush in the ceiling, 200 mm higher, and the ducts rise with them" (`soffitWithSeatedTerminals`, buildingCommands.ts).
+- A search over the velocity limit that finds no layout now offers the soffit its main needs too.
+- **Seen in the app (localhost:3000, rooftop-void.mjs):** as drawn the card answers in 1.7 s; the button raises the slab
+  to 3550 mm (walls 3400, the unit up 500 mm), the room is laid in 14 s (42 runs, zoned split, 21 zones); applied, all
+  36 diffusers are served and the design check has no errors; the project restored exactly.
+
 ## Open
 
 - **Trapeze loads on the big main**: two design-check errors after Apply. On the 2550 x 750 main, a 2653 mm trapeze
@@ -269,5 +282,8 @@ Tests: `rooftopVoid.test.ts` (at most one winding note), `duct/ductAutoWinding.t
   from the collar. A take-off off the run from the drop to the split would be the fit: tried twice (chosen by runout
   points, then by boxes' centres), those take-offs clashed with the drop's transition, and kept clear of it none
   qualified. With the spigot turned to face the run, one may qualify now.
+- **The progress bar on the faster room:** laid in 14 s now (about 24 before), the bar stood at 40 to 49 % for most of
+  the run and then jumped to the end (42 points off at worst, 16 on average). Its zoned time model and curve were fitted
+  on the slower runs: to be recorded and fitted again.
 - **Runout positions lost on the router's grid** for zones of several terminals and for small units (above): matching
   them within the merge distance everywhere needs the zone's cost limit taken from its first buildable tree first.
