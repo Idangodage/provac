@@ -5,7 +5,7 @@
  * what it changed (each row lights its elements up on the plan, a click takes the plan there) and what it could not
  * put right.
  */
-import { ArrowDownToLine, ArrowUpToLine, Droplets, LayoutGrid, Loader2, RotateCw, Shuffle, Wand2, Wind } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, Droplets, LayoutGrid, Loader2, Move, RotateCw, Shuffle, Wand2, Wind } from 'lucide-react';
 
 import { useSmartDrawingStore } from '../../../../store';
 import { goToElement } from '../checks/designCheckUiStore';
@@ -20,6 +20,7 @@ import { usePutRightStore } from './putRightStore';
 
 const ICONS: Record<PutRightChangeKind, typeof Wand2> = {
   raise: ArrowUpToLine, seat: ArrowDownToLine, reassign: Shuffle, turn: RotateCw, 'add-terminals': LayoutGrid, 'ceiling-return': Wind, pump: Droplets,
+  'move-terminal': Move, 'relay-terminals': LayoutGrid, 'move-unit': Move,
 };
 
 const highlight = (id: string | null) => useCondensatePreviewStore.getState().setHighlightUnit(id);
@@ -40,7 +41,7 @@ export function PutRightButton({ result }: { result: UnifiedAutoRouteResult }) {
   if (!canPutRight(result) || (outcome?.result === result && !outcome.changes.length)) return null;
   return <div className="mt-2 border-t border-amber-200 pt-2" data-testid="auto-route-put-right-offer">
     <button type="button" data-testid="auto-route-put-right" disabled={running} onClick={() => { void putItRight(); }}
-      title="Change the drawing as Auto route advises (raise the slab, seat and turn units, add diffusers, fit pumps), then lay everything again. Shown before it is kept: Apply keeps it all as one undo step, Discard puts the drawing back"
+      title="Change the drawing as Auto route advises (raise the slab, seat and turn units, add diffusers, fit pumps) and move the diffusers no duct reaches, then lay everything again. Shown before it is kept: Apply keeps it all as one undo step, Discard puts the drawing back"
       className="inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 disabled:opacity-50">
       {running ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <Wand2 size={12} aria-hidden="true" />} Put it right</button>
     <p className="mt-1 text-[11px] opacity-80">Changes what stops it and lays everything again. You see it first: Apply keeps it as one undo step.</p>

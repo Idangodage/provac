@@ -24,8 +24,11 @@ const isClockMade = (text: string) => FROZEN_TOKENS.some((token) => text.include
 /** A token: a run of id characters. */
 const TOKEN = /[A-Za-z0-9_.:-]+/g;
 
-/** Fields that measure the run, not its answer. */
-const VOLATILE_KEYS = new Set(['timings']);
+/**
+ * Fields that measure the run, not its answer (`timings`), or say why there is none in a form Put it right acts on
+ * (`diagnosis`: a duct unit left without a layout, the terminals its run names; added after the golden master).
+ */
+const VOLATILE_KEYS = new Set(['timings', 'diagnosis']);
 
 type Plain = null | boolean | number | string | Plain[] | { [key: string]: Plain };
 

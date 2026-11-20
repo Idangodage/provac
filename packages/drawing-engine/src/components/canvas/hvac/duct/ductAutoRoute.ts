@@ -34,7 +34,7 @@ import { listAirPorts } from './ductAirPorts';
 import { airSystemTags, analyseAirSystems, isAirSystemUnit, readAirSystemAssignment, servingUnits, withSystemAssignments } from './ductAirSystems';
 import type { AutoDuctIssue } from './ductAutoContext';
 import {
-  AUTO_DUCT_LAYOUT_LABELS, generateAutoDuctInShape, removalTree, type AutoDuctLayoutKind, type AutoDuctShape, type VoidShortfall,
+  AUTO_DUCT_LAYOUT_LABELS, generateAutoDuctInShape, removalTree, type AutoDuctLayoutKind, type AutoDuctResult, type AutoDuctShape, type VoidShortfall,
 } from './ductAutoLayout';
 import type { DuctWallInput } from './ductBuilding';
 import { ductDesignSettingsKey, type DuctDesignSettings } from './ductSettings';
@@ -103,6 +103,44 @@ export interface AutoRouteDuctUnit {
   returnTerminals?: number;
   /** What would put the unit right, most effective first: each a change the Auto route panel offers in one click. */
   advice?: AutoRouteDuctAdvice[];
+  /**
+   * A unit left without a layout: the terminals its run names as the cause, or where a check failed (Put it right
+   * moves them). Kept out of the golden master's fingerprint, as a run's timings are.
+   */
+  diagnosis?: DuctUnitDiagnosis[];
+}
+
+/** One cause of a unit's missing layout: the terminals it names (element ids), or the point where a check failed. */
+export interface DuctUnitDiagnosis {
+  service: DuctService;
+  why: 'behind' | 'stranded' | 'under-main' | 'overloaded' | 'clash';
+  terminalIds: string[];
+  point?: Point2D;
+}
+
+/** The causes a duct design names for a unit it left without a layout (see DuctUnitDiagnosis). */
+export function ductUnitDiagnosis(auto: Pick<AutoDuctResult, 'staticServices' | 'services' | 'designs' | 'selected'>): DuctUnitDiagnosis[] {
+  const out: DuctUnitDiagnosis[] = [];
+  for (const service of auto.staticServices) {
+    const unreached = service.unreached;
+    if (!unreached) continue;
+    const add = (why: DuctUnitDiagnosis['why'], ids: readonly string[]) => { if (ids.length) out.push({ service: service.service, why, terminalIds: [...ids] }); };
+    add('behind', unreached.behind);
+    add('under-main', unreached.underMain);
+    add('stranded', unreached.stranded);
+    add('overloaded', unreached.overloaded);
+  }
+  // A design with errors: where each clash or failed check is (the terminal nearest it is the one to move).
+  const design = auto.designs[auto.selected];
+  if (design && design.errors > 0) {
+    for (const service of auto.services) {
+      for (const issue of service.issues) {
+        if (issue.severity !== 'error' || !issue.point) continue;
+        out.push({ service: service.service, why: 'clash', terminalIds: [], point: issue.point });
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -441,6 +479,7 @@ export function planAutoRouteDucts(
         unitId: unit.id, unitLabel: label, status: 'kept', services: [], requiredEspPa: auto.requiredEspPa, maxEspPa: auto.maxEspPa,
         firstCost: design?.firstCost ?? null, lifeCycleCost: design?.lifeCycleCost ?? null, currency: auto.currency, runIds: [],
         exact: auto.certificate?.exact ?? null, notes: messages, diagnostics, terminalIds: group.map(terminal => terminal.id),
+        ...(canPropose ? {} : (() => { const diagnosis = ductUnitDiagnosis(auto); return diagnosis.length ? { diagnosis } : {}; })()),
         tag: tags.get(unit.id) ?? label,
         supplyTerminals: group.filter((terminal) => terminalPorts.get(terminal.id)!.kind === 'supply').length,
         returnTerminals: throughCeiling ? ceilingGrilles.length : group.filter((terminal) => terminalPorts.get(terminal.id)!.kind === 'return').length,

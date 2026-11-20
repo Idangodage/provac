@@ -248,6 +248,11 @@ export interface AutoDuctServiceResult {
   sizingReport?: DuctSystemSizingReport | null;
   /** The void far too shallow for its ducts: not searched (VOID_STOP_RATIO); what the void gives and what it needs. */
   voidShortfall?: VoidShortfall;
+  /**
+   * No layout: the terminals its reasons name (element ids), each list a cause: behind the collar, too much air for
+   * the neck, no runout reaches it, under its main (Put it right moves them).
+   */
+  unreached?: { behind: string[]; overloaded: string[]; stranded: string[]; underMain: string[] };
 }
 
 /** A void too shallow for a service's ducts (Auto route says so before searching), in its own numbers. */
@@ -2373,6 +2378,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     // Past the tree router's limit, or where its search found nothing clean: zoned designs (mains with zones off
     // them, each zone's tree the router's; zonedDesign.ts), sized and verified like any other.
     let zonedReasons: string[] = [];
+    let zonedCulprits: NonNullable<ReturnType<typeof zonedDesigns>['culprits']> = [];
     if (request.layout !== 'plenum' && (large || !options.some((option) => option.errors === 0))) {
       const before = { options: options.length, failures: failures.length };
       // (A large service's zones are most of its time: the bar hears each as it is laid, then each feasibility round.)
@@ -2385,7 +2391,10 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
         ...(large ? { onProgress: (done: number) => tickService(service, SERVICE_SEEDS_SHARE + (zonesTo - SERVICE_SEEDS_SHARE) * done, `${service} zones`) } : {}),
       });
       routerMs += zoned.routerMs;
-      if (large) zonedReasons = zoned.reasons;
+      if (large) {
+        zonedReasons = zoned.reasons;
+        zonedCulprits = zoned.culprits ?? [];
+      }
       if (zoned.designs.length) {
         // Their feasibility loop: each failure traced to its zone, that zone routed again round it (zonedDesign.ts),
         // until one is clean (a large service's: but for what withZonedTolerances keeps as warnings).
@@ -2464,6 +2473,12 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       serviceResult.issues.push(...why.issues, {
         code: 'DU_AUTO_NO_LAYOUT', severity: 'error', service, message: noLayoutMessage(shape, why.reason, zonedReasons, crossingWhy),
       });
+      const named = (list: readonly string[]) => [...new Set(list)];
+      serviceResult.unreached = {
+        behind: why.terminals.behind, overloaded: why.terminals.overloaded,
+        stranded: named([...why.terminals.stranded, ...zonedCulprits.filter((entry) => entry.why === 'stranded').map((entry) => entry.terminalId)]),
+        underMain: named(zonedCulprits.filter((entry) => entry.why === 'under-main').map((entry) => entry.terminalId)),
+      };
       // Its main over the trunk velocity in this void (if under half as fast again: searched, and nothing found): the
       // card offers the soffit the main needs, as it does where the void stops the search at once (a raise that left
       // the void short again, its terminals seated higher once it was up, had no button left: the user's room).

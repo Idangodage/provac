@@ -17,6 +17,7 @@ import {
   onAutoRouteCancel,
   onAutoRouteDiscard,
   runAutoRouteRound,
+  runAutoRouteTrial,
   setAutoRouteStage,
   showAutoRoutePreview,
 } from '../autoRouteController';
@@ -24,13 +25,14 @@ import { useCondensatePreviewStore, type AutoRouteSignatures } from '../condensa
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 
 import { applyPutRightFixes, type PutRightChange } from './putRightFixes';
+import { moveTerminalsForDucts, type DuctTrial } from './putRightMoves';
 import { problemsByUnit, putRightProblems, putRightScore, scoreImproves } from './putRightProblems';
 import { usePutRightStore, type PutRightOutcome } from './putRightStore';
 
 /** The undo step Put it right's changes make (Apply joins its services to it). */
 export const PUT_IT_RIGHT_STEP = 'Put it right';
 /** Rounds at most: each one a whole run. */
-const MAX_ROUNDS = 4;
+const MAX_ROUNDS = 6;
 /** The time allowed for all of it (ms). */
 const TIME_ALLOWED_MS = 5 * 60_000;
 
@@ -92,12 +94,28 @@ export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: 
     if ('error' in outcome) { stoppedBecause = outcome.error; return 'stop'; }
     return outcome;
   };
+  /** A try of one unit's ducts in a scene of its own (the drawing left as it is). */
+  const trial: DuctTrial = async (scene, unitId, terminalIds, words) => {
+    const outcome = await runAutoRouteTrial(scene, unitId, terminalIds, `Put it right · ${words}`);
+    if (cancelled || 'cancelled' in outcome) { cancelled = true; return 'stop'; }
+    if ('error' in outcome) return null;
+    return outcome.result.ducts?.units.find((unit) => unit.unitId === unitId) ?? null;
+  };
   try {
     while (putRightProblems(best).length) {
       if (rounds >= maxRounds) { stoppedBecause = `it stopped after ${maxRounds} rounds`; break; }
       if (Date.now() > deadline) { stoppedBecause = 'the time allowed ran out'; break; }
       const before = drawingNow();
-      const changes = applyPutRightFixes(best, tried, say);
+      // The run's own advice first; then the terminals no duct reaches moved, each place tried first.
+      let changes = applyPutRightFixes(best, tried, say);
+      if (!changes.length) {
+        const moved = await moveTerminalsForDucts(best, tried, { say, trial, deadline });
+        if (moved === 'stop' || cancelled) {
+          cancelled = true;
+          break;
+        }
+        changes = moved;
+      }
       if (!changes.length) { stoppedBecause = 'nothing more it can change'; break; }
       let laid = await layAgain('laying everything again');
       if (laid === 'stop') {
@@ -108,30 +126,30 @@ export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: 
       let made = changes;
       if (!scoreImproves(putRightScore(laid.result), bestScore)) {
         // The round laid no more as a whole: the changes of the units it put right kept (none of a unit it left
-        // worse), the rest taken back, and the drawing laid again. Its fixes are not made again either way.
+        // worse), the rest taken back, and the drawing laid again. Its fixes are not made again either way: the
+        // rounds go on with what is left to try.
         const was = problemsByUnit(best);
         const now = problemsByUnit(laid.result);
         const better = (unitId: string) => (now.get(unitId) ?? 0) < (was.get(unitId) ?? 0);
         const worse = (unitId: string) => (now.get(unitId) ?? 0) > (was.get(unitId) ?? 0);
         const helped = changes.filter((change) => change.unitIds.some(better) && !change.unitIds.some(worse));
         useSmartDrawingStore.getState().restoreDrawing(before);
-        if (!helped.length || helped.length === changes.length || rounds >= maxRounds || Date.now() > deadline) {
-          stoppedBecause = 'its last changes laid no more';
-          break;
-        }
+        stoppedBecause = 'its last changes laid no more';
+        if (!helped.length || helped.length === changes.length || rounds >= maxRounds || Date.now() > deadline) continue;
         made = applyPutRightFixes(best, tried, say, { only: new Set(helped.map((change) => change.key)) });
+        if (!made.length) continue;
         laid = await layAgain('laying everything again, with only the changes that helped');
-        if (laid !== 'stop') log.push(`round ${rounds}: only ${made.map((change) => change.key).join(', ')} -> ${undone(laid.result)} undone`);
         if (laid === 'stop') {
           if (!cancelled && !drawingChanged) useSmartDrawingStore.getState().restoreDrawing(before);
           break;
         }
-        if (!made.length || !scoreImproves(putRightScore(laid.result), bestScore)) {
+        log.push(`round ${rounds}: only ${made.map((change) => change.key).join(', ')} -> ${undone(laid.result)} undone`);
+        if (!scoreImproves(putRightScore(laid.result), bestScore)) {
           useSmartDrawingStore.getState().restoreDrawing(before);
-          stoppedBecause = 'its last changes laid no more';
-          break;
+          continue;
         }
       }
+      stoppedBecause = null;
       best = laid.result;
       bestSignatures = laid.signatures;
       bestScore = putRightScore(laid.result);

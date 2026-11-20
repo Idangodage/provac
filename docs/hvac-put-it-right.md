@@ -63,7 +63,7 @@ back. Cancel during the run puts the drawing back exactly as it was at the click
 - **Plan:** a turned or moved element shows its old outline, dashed, with the way it went. Added terminals are ringed.
   Each change carries a short tag ("turned 180°", "new", "roof slab → 3550 mm", "pump fitted").
 
-## Phase 1 (this commit): today's fixes chained
+## Phase 1: today's fixes chained
 
 **Proof:**
 - **User's open space (19 Nov), void 150 mm deep.** In about 24 s in vitest it raises the roof slab to 3550 mm and
@@ -91,8 +91,72 @@ over them, and the check only asks for sleeves.
   - the building as drawn
 - App driver: `D:\claude-tmp-vrf-check\put-right.mjs` (`CASE=room3` or `CASE=building`).
 
+## Phase 2: moving diffusers
+
+When the run's own advice is used up, a unit still without ducts gets its terminals moved
+(`putRight/putRightMoves.ts`, `moveTerminalsForDucts`).
+
+**Which terminals.** In this order:
+- **The terminals the run names.** The duct engine now says which terminals each failed service could not reach, and
+  why (`AutoRouteDuctUnit.diagnosis`, from `ductUnitDiagnosis`):
+  - behind the collar
+  - out of every runout's reach
+  - under its main
+  - too much air for its neck (a move does not help this one, so it is left alone)
+
+  These come from `explainNoLayout` (`terminals`) and the zoned designs (`culprits`, the zone that failed last). A design
+  with errors gives the points where its checks failed instead. The terminal nearest the most of those points is moved
+  first, then the next one.
+- **Terminals that break the placement rules where they stand.** Where the run names none ("No buildable layout",
+  rectangular throughout), the suspects are terminals closer than 1.5 m ahead of the collar, behind it, or crowding a
+  wall, a body or each other.
+
+**Where to.** Places on the ceiling's 300 mm module, at most 1.5 m away (`TERMINAL_MOVE_LIMIT_MM`). The rules come from
+the new `duct/terminalPlacement.ts`; the terminal proposal in `ductUnitAdvice.ts` uses the same rules:
+- in the room
+- 800 mm from walls
+- 900 mm from the unit
+- 300 mm from other bodies
+- one face plus 300 mm from the service's other terminals
+- at least 1.5 m ahead of the collar
+
+They are ranked in this order:
+1. out of the straight run ahead of the collar, where a main leaves it (at least 900 mm across its axis; further across
+   than it was, where it lay under its main)
+2. clear of the other service
+3. the room's air most even (ASHRAE's ADPI; a place that turns an even room draughty is never taken)
+4. the nearest
+
+**How a place is chosen.** Each place is tried in the background worker first (`runAutoRouteTrial`): the unit's ducts
+are designed alone in a scene of their own, with the other units' proposed ducts in it. The k-th best place of every
+suspect is tried at once, best first, up to 3 tries per set. The first place that lays the unit goes into the drawing
+through the move model, as a hand move, so anything attached follows. The full round then checks the whole drawing.
+
+**Fallback.** If no single move does it, the failing service's terminals are laid out again: the same number of them,
+in rows ahead of the collar, each taking the nearest place left (`relayTerminals`, which reuses the proposal's rows and
+the air judged with no extra terminals). This is one change, and it is tried first like the moves.
+
+**The golden master never sees the diagnosis.** `diagnosis` is volatile in its fingerprint, as `timings` is, so normal
+runs compare exactly as before (9/9).
+
+**Proof:**
+- An FDUM140 with 3 diffusers in a row 4 m ahead, and a fourth 300 mm in front of the collar:
+  - **Round branches:** the best design runs through the fourth diffuser.
+  - **Rectangular throughout:** there is no design at all.
+  - In both, one click moves only that diffuser (1.5 m, out of the collar's path) and the unit is laid.
+- In the app, inside the user's own room, with the default rectangular shape:
+  - "Moved SAD-5 1500 mm north-west (DU-1)", laid in 47 s
+  - Apply then one Undo gives the drawing as loaded; so does Discard
+  - `put-right.mjs` `CASE=office`: 11/11
+- Before the rule-breaking suspects were added, the same app case fell back to the re-lay ("Laid DU-1's 4 diffusers out
+  again in rows ahead of its collar") and was laid that way too.
+
+**Tests:** `putRight/putRightMoves.test.ts`:
+- both shapes
+- one undo
+- the re-lay keeps every rule
+
 ## Next
 
-- **Phase 2:** move diffusers that no duct reaches.
 - **Phase 3:** move units whose position is the cause.
 - **Phase 4:** run it on every drawing of the user's.

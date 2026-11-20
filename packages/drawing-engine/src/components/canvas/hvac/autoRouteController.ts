@@ -257,6 +257,23 @@ export function runAutoRouteRound(stage: string): Promise<AutoRouteRunOutcome> {
   return executeAutoRoute(prepared, { partial: false, stage });
 }
 
+/**
+ * A try, the drawing left as it is: one unit's ducts designed alone in `scene` (the drawing with Put it right's
+ * candidate change, and the other units' proposed ducts in it), with the last run's duct options; the progress bar
+ * follows it, its words after `stage`.
+ */
+export function runAutoRouteTrial(scene: HvacElement[], unitId: string, terminalIds: readonly string[], stage: string): Promise<AutoRouteRunOutcome> {
+  if (activeWorker) return Promise.resolve({ error: 'Auto route is already running.' });
+  if (!lastRunOptions) return Promise.resolve({ error: 'Run Auto route first.' });
+  const services: AutoRouteServices = {
+    gas: false, liquid: false, condensate: false,
+    supplyDuct: lastRunOptions.services.supplyDuct ?? false, returnDuct: lastRunOptions.services.returnDuct ?? false,
+  };
+  const prepared = prepareAutoRoute({ ...lastRunOptions, services, scope: 'selection' }, [unitId, ...terminalIds], scene);
+  if ('refused' in prepared) return Promise.resolve({ error: prepared.refused });
+  return executeAutoRoute(prepared, { partial: false, stage });
+}
+
 /** Shows `result` as the preview, made on the drawing `signatures` describe (Put it right's last round). */
 export function showAutoRoutePreview(result: UnifiedAutoRouteResult, signatures: AutoRouteSignatures): void {
   stopProgressTimer();
@@ -271,14 +288,16 @@ export function setAutoRouteStage(stage: string | null): void {
   useCondensatePreviewStore.getState().setRunning(stage === null ? null : { stage, completed: 0, total: 0 });
 }
 
-function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly string[] | null = null): PreparedAutoRoute | { refused: string } {
+/** `sceneOverride`: a try's scene in place of the drawing's HVAC elements (its signatures are then of no use). */
+function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly string[] | null = null, sceneOverride: HvacElement[] | null = null): PreparedAutoRoute | { refused: string } {
   const { services } = options;
   if (!services.gas && !services.liquid && !services.condensate && !wantsDucts(services)) {
     return { refused: 'Tick ducts, gas, liquid or condensate to route.' };
   }
   const state = useSmartDrawingStore.getState();
   const selected = new Set(selectionIds ?? state.selectedIds);
-  const selection = options.scope === 'selection' ? state.hvacElements.filter((element) => selected.has(element.id)) : [];
+  const elements = sceneOverride ?? state.hvacElements;
+  const selection = options.scope === 'selection' ? elements.filter((element) => selected.has(element.id)) : [];
   if (options.scope === 'selection' && !selection.length) {
     return { refused: 'Select the units (and their gullies, diffusers or grilles) to route, or choose all units in the drawing.' };
   }
@@ -299,7 +318,7 @@ function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly s
   };
   const request: UnifiedAutoRouteRequest = {
     type: 'route',
-    scene: [...state.hvacElements],
+    scene: [...elements],
     ...(options.inlineTasks ? { inlineTasks: true } : {}),
     options: {
       services,

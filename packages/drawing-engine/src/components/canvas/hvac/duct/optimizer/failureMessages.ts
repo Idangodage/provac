@@ -154,7 +154,11 @@ const names = (terminals: readonly TerminalCtx[]) => {
  * reason is the short form for the "No buildable layout" line (null: none of
  * the plain causes, only the trees' failures).
  */
-export function explainNoLayout(ctx: ServiceCtx, graphs: readonly RoutingGraph[], failures: readonly TreeFailure[]): { issues: AutoDuctIssue[]; reason: string | null } {
+export function explainNoLayout(ctx: ServiceCtx, graphs: readonly RoutingGraph[], failures: readonly TreeFailure[]): {
+  issues: AutoDuctIssue[]; reason: string | null;
+  /** The terminals each cause names (element ids): behind the collar, too much air for the neck, no runout reaches. */
+  terminals: { behind: string[]; overloaded: string[]; stranded: string[] };
+} {
   const issues: AutoDuctIssue[] = [];
   const reasons: string[] = [];
   // Terminals the router could reach from nowhere in any of its graphs.
@@ -186,5 +190,6 @@ export function explainNoLayout(ctx: ServiceCtx, graphs: readonly RoutingGraph[]
   }
   // Nothing as plain as those: what failed most often across the trees (its sentences stand beside the line).
   if (!reasons.length && failures.length) issues.push(...explainNoCleanDesign(ctx, failures, []));
-  return { issues, reason: reasons.length ? reasons.join('; ') : null };
+  const ids = (list: readonly ServiceCtx['terminals'][number][]) => list.map((terminal) => terminal.element.id);
+  return { issues, reason: reasons.length ? reasons.join('; ') : null, terminals: { behind: ids(behind), overloaded: ids(overloaded), stranded: ids(stranded) } };
 }

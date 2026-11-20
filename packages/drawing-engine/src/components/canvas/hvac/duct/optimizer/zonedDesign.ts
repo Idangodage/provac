@@ -247,6 +247,8 @@ export interface ZonedResult {
   designs: ServiceDesign[];
   /** Why a layout gave no design (one line each). */
   reasons: string[];
+  /** Where no layout gave a design: the terminals the reasons name (element ids), and why. */
+  culprits?: Array<{ terminalId: string; why: 'under-main' | 'stranded' }>;
   /** Router time spent (ms). */
   routerMs: number;
 }
@@ -1875,6 +1877,13 @@ export function zonedDesigns(ctx: ServiceCtx, options: ZonedOptions): ZonedResul
 function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
   const designs: ServiceDesign[] = [];
   const reasons: string[] = [];
+  // The terminals the reasons name: one under its main (planLayout says so by its label), those of a zone no tree laid.
+  const culprits = new Map<string, 'under-main' | 'stranded'>();
+  const underMain = (said: string) => {
+    const terminal = ctx.terminals.find((entry) => entry.element.label && said.startsWith(`${entry.element.label} lies under its main`));
+    if (terminal) culprits.set(terminal.element.id, 'under-main');
+  };
+  let lastStranded: string[] = [];
   let routerMs = 0;
   // Rows whole up to the router's exact count, rows packed in fours; halved where a zone cannot be designed.
   const exact = Math.max(2, options.zoneSize);
@@ -1936,7 +1945,7 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
         let made: ReturnType<typeof stitch> | null = null;
         for (let attempt = 0; attempt <= REPLAN_ATTEMPTS && !made?.design; attempt += 1) {
           const plan = planLayout(ctx, model, layout, size, singles, true, paired);
-          if (typeof plan === 'string') { reason = plan; break; }
+          if (typeof plan === 'string') { reason = plan; underMain(plan); break; }
           // (Its first plan is the weight counted beforehand; each one after is more.)
           if (stitched > 0) {
             const more = planWeight(plan);
@@ -1946,6 +1955,8 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
           stitched += 1;
           made = stitch(ctx, shape, plan, options, onWork);
           routerMs += made.ms;
+          // (The zone that failed last: the earlier ones were planned again since.)
+          if (!made.design && made.failed) lastStranded = made.failed.terminals.map((index) => ctx.terminals[index]!.element.id);
           if (made.design || !made.failed || Date.now() > options.deadline) break;
           // (A take-off of its own by the main with no tree: the zone it was taken from, planned again.)
           if (made.failed.near) { for (const index of made.failed.near) paired.add(index); continue; }
@@ -1964,5 +1975,6 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
     }
   }
   say(1);
-  return { designs, reasons, routerMs };
+  for (const id of lastStranded) if (!culprits.has(id)) culprits.set(id, 'stranded');
+  return { designs, reasons, routerMs, ...(designs.length || !culprits.size ? {} : { culprits: [...culprits].map(([terminalId, why]) => ({ terminalId, why })) }) };
 }

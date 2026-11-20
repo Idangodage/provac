@@ -27,7 +27,7 @@ import { planDuctedUnitTurns, unitTurnUpdates } from '../unitOrientation';
 
 import { putRightProblems } from './putRightProblems';
 
-export type PutRightChangeKind = 'raise' | 'seat' | 'reassign' | 'turn' | 'add-terminals' | 'ceiling-return' | 'pump';
+export type PutRightChangeKind = 'raise' | 'seat' | 'reassign' | 'turn' | 'add-terminals' | 'ceiling-return' | 'pump' | 'move-terminal' | 'relay-terminals' | 'move-unit';
 
 /** Where an element stood before a change (the plan draws it there, faint, with the way it went). */
 export interface PutRightPlace {
