@@ -204,7 +204,8 @@ Test: `rooftopVoid.test.ts` (the user's export, trimmed: `__fixtures__/users-roo
 **Rectangular throughout (the app's default) on the user's room, slab raised: laid.** Its constant friction sizing
 widened the zones' ducts past what they were laid out for (a take-off then overlapped the main's reducer, a branch's
 first leg ran 102 mm short). A zoned design's sizing may now narrow a duct, never widen it past the layout ("fittings as
-laid out" on the sizing card).
+laid out" on the sizing card), where the rate's own sizes have errors and those held to the layout fewer: held always,
+the second room lost its design with round branches (its return then ran its supply through a fitting).
 
 **Request:** "Tidier ducts: four diffusers, mostly in the front row closest to the unit, get long winding ducts."
 

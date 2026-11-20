@@ -1,5 +1,58 @@
 # Auto route progress bar
 
+## 20 November 2026: big units after the tidier ducts
+
+**Request:** "yes", to fixing the bar that jumped near the end on the user's room.
+
+**What was wrong.** After the tidier ducts the user's room laid in 14 to 21 s, and in the app the bar stood at 40 to
+49 % for most of the run, then jumped: 42 points off at its worst, 16 on average. Recorded zone by zone
+(`zzProgressRecord`, now with each zone's time) and replayed (`zzProgressTune2`, `zzProgressTune3`):
+- **Two passes weighed as equals.** A design rectangular throughout runs twice (rectangular, then with round branches
+  to compare), and the bar gave the first pass 65 % of the unit. A big unit's second pass gets the first's zones again:
+  with one service the first is nine tenths of the time (the user's room, Open Space 1), with two about half (the second
+  room, the IntelliPak hall: the second service's obstacles are the first's runs, sized otherwise). This was most of it.
+- **A zone told only once laid.** A group of four routed in 2.4 s, then tried 4.3 s a step along the main: the bar
+  heard nothing for 7 s. A zone's tries again take a quarter of its time with round branches, half rectangular
+  throughout (8 times its first route in the TJM room).
+- **Zone weights.** A zone of n terminals weighed n^1.5; their first routes measure 0.1, 0.5, 0.8, 2.6 and 4.6 s for one
+  to five terminals (195 zones), so fours weigh twice what n^1.5 gave them.
+- **A stopped run taught a false pace.** The room as drawn stops at once (its void too shallow): the bar took its 1.6 s
+  for a design expected to take 20 s, kept a pace several times the computer's, and the next run raced ahead.
+
+**What it is now.**
+- `generateAutoDuctInShape` weighs a big unit's two passes as they take (`RECTANGULAR_FIRST_SHARE_ZONED`: one service
+  0.9, two 0.55); small units keep 0.65.
+- A zone tells its weight in parts (`stitch`): `ZONE_FIRST_SHARE` once its first tree is routed (0.75 with round
+  branches, 0.5 rectangular throughout), half of the rest at each try again, all of it once laid. A layout planned again
+  adds its own weight instead of saying nothing until it passes where it had got to. `ZONE_WEIGHTS` from the measured
+  first routes (0.6, 2.8, 4.7, 15, 27).
+- `ductUnitZoned`: base 8000 + 350 ms a terminal, its own shape factors (1: the passes are weighed above), chosen by
+  replaying the five big rooms in both shapes. Its tick curve is kept: refitted ones suited the user's room better and
+  made others worse (Open Space 1 with round branches 15 to 42 points).
+- A unit its void stops says so (`cutWork`, `WORK_CUT_MARK`, sent at once, not held with the ticks): the bar learns no
+  pace from it.
+
+**Results** (replayed, worst / mean points; before: the recordings of 19 November evening with the model then):
+
+| Run | Rectangular throughout | Round branches |
+|---|---|---|
+| The user's room, raised and seated | 45 / 23 -> 22 / 12 | 18 / 12 -> 18 / 13 |
+| Open Space 1 | 40 / 16 -> 20 / 11 | 15 / 5 -> 15 / 6 |
+| The TJM room | 30 / 12 -> 27 / 13 | 25 / 14 -> 25 / 15 |
+| The second room | 29 / 16 -> 22 / 10 | 42 / 23 -> 42 / 22 |
+| The IntelliPak hall | 22 / 7 -> 13 / 6 | 33 / 18 -> 32 / 18 |
+
+In the app (`rooftop-void.mjs`, the user's room through the card's button): 42 / 16 before; 24 / 14 and 29 / 13 after,
+as the pace the bar keeps for the computer changed between runs; the run as drawn no longer moves it.
+
+**Not met.** The user's room is 22 / 12 replayed against the 20 / 10 aimed at. What is left is mostly the run itself:
+the same room takes 6 to 40 s on the reference laptop for the same number of terminals, its tries again from a quarter
+to eight times its first routes, and nothing foretells them.
+
+Held by `autoRouteProgress.replay.test.ts` (the user's room and Open Space 1 rectangular throughout, as the app runs
+them, in place of the room's older run), `autoRouteProgress.test.ts` (a zoned unit's own shape factor; no pace from a
+cut unit) and `autoRouteWork.test.ts` (the cut mark sent at once).
+
 ## 19 November 2026: big units (zoned duct designs)
 
 **Request:** "time progress line should accurate as far as possible", with the big rooms' Auto route.
