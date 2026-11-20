@@ -1833,6 +1833,14 @@ function bindRoomAttributes(room: Room, defaults?: Partial<Room3D>): Room {
 // Store Interface
 // =============================================================================
 
+/** The parts of the drawing a building or HVAC command changes (restoreDrawing puts them back). */
+export interface HvacDrawingSnapshot {
+  hvacElements: HvacElement[];
+  buildingParts: BuildingPart[];
+  walls: Wall[];
+  rooms: Room[];
+}
+
 export interface HvacElementCommand {
   add?: HvacElement[];
   removeIds?: string[];
@@ -2216,6 +2224,12 @@ export interface DrawingState {
    * is not the latest (an undo since) or is the initial state.
    */
   amendLastHistoryEntry: (action?: string) => boolean;
+  /**
+   * The drawing (its HVAC elements, building parts, walls and rooms) put back as `drawing` holds them, with no undo
+   * step: changes made without history (Put it right's rounds, committed with `skipHistory`) taken back. The arrays
+   * are the store's own from before those changes (commands replace arrays, never edit them), so nothing is copied.
+   */
+  restoreDrawing: (drawing: HvacDrawingSnapshot) => void;
   undo: () => void;
   redo: () => void;
   clearHistory: () => void;
@@ -5337,6 +5351,26 @@ export const useDrawingStore = create<DrawingState>()(
           return { history: [...state.history.slice(0, state.historyIndex), entry] };
         });
         return amended;
+      },
+
+      restoreDrawing: (drawing) => {
+        set((state) => {
+          const present = new Set([...drawing.hvacElements, ...drawing.buildingParts, ...drawing.walls, ...drawing.rooms].map((item) => item.id));
+          const selected = state.selectedIds.filter((id) => present.has(id));
+          return {
+            hvacElements: drawing.hvacElements,
+            buildingParts: drawing.buildingParts,
+            walls: drawing.walls,
+            rooms: drawing.rooms,
+            selectedElementIds: state.selectedElementIds.filter((id) => present.has(id)),
+            selectedIds: selected,
+            hoveredElementId: null,
+          };
+        });
+        // (As an undo does: the rooms and elevations follow the walls put back.)
+        invalidateDocumentRuntime();
+        get().detectRooms();
+        get().regenerateElevations();
       },
 
       undo: () => {

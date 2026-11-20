@@ -153,27 +153,43 @@ export function reassignableFarTerminals(among?: readonly string[]): string[] {
  * (moving it is a re-route), as is one no other unit can take.
  */
 export function reassignToNearestUnits(terminalIds: readonly string[]): string {
+  const planned = planReassignToNearestUnits(terminalIds);
+  if (planned.updates) useSmartDrawingStore.getState().commitHvacElementCommand(planned.action, { updates: planned.updates });
+  return report(planned.message);
+}
+
+/**
+ * The reassignment reassignToNearestUnits commits (its command, its undo step's name and its message), worked out on
+ * the drawing as it is; `updates` null: nothing to move (the message says why). Put it right commits it in its own
+ * step.
+ */
+export function planReassignToNearestUnits(terminalIds: readonly string[]): {
+  updates: Array<{ id: string; updates: Partial<HvacElement> }> | null; action: string; message: string; moved: Array<{ terminalId: string; unitId: string }>;
+} {
   const state = useSmartDrawingStore.getState();
   const scene = state.hvacElements;
   const serving = servingUnits(scene);
   const wanted = new Set(terminalIds.filter((id) => !serving.has(id)));
   const terminals = scene.filter((element) => wanted.has(element.id) && isDuctTerminalElement(element));
-  if (!terminals.length) return report(terminalIds.length ? 'Air systems: their ducts already reach them; re-route them to move them.' : 'Air systems: no terminal to reassign.');
+  const none = (message: string) => ({ updates: null, action: '', message, moved: [] });
+  if (!terminals.length) return none(terminalIds.length ? 'Air systems: their ducts already reach them; re-route them to move them.' : 'Air systems: no terminal to reassign.');
   const before = new Map(terminals.map((terminal) => [terminal.id, readAirSystemAssignment(terminal)]));
   const cleared = scene.map((element) => (before.has(element.id) ? { ...element, properties: { ...element.properties, airSystem: null } } : element));
   const problem = assignmentProblemFromScene(cleared, state.rooms, state.walls, { terminalIds: [...before.keys()] });
   const solved = solveAirSystemAssignment(problem.units, problem.terminals, problem.walls, assignmentOptions(state.ductSettings));
   const moves = solved.assignments.filter((entry) => before.get(entry.terminalId) !== entry.unitId);
-  if (!moves.length) return report('Air systems: each of them is already with the nearest unit that can take it.');
+  if (!moves.length) return none('Air systems: each of them is already with the nearest unit that can take it.');
   const tags = airSystemTags(scene);
   const byId = new Map(terminals.map((terminal) => [terminal.id, terminal]));
-  state.commitHvacElementCommand(moves.length === 1 ? `Reassign ${tagOfTerminal(byId.get(moves[0]!.terminalId)!)} to ${tags.get(moves[0]!.unitId)}` : `Reassign ${moves.length} terminals to nearer units`, {
+  return {
+    action: moves.length === 1 ? `Reassign ${tagOfTerminal(byId.get(moves[0]!.terminalId)!)} to ${tags.get(moves[0]!.unitId)}` : `Reassign ${moves.length} terminals to nearer units`,
     updates: [
       ...moves.map((entry) => ({ id: entry.terminalId, updates: { properties: { airSystem: { unitId: entry.unitId } } } })),
       ...tagUpdates(scene, moves.map((entry) => entry.unitId)),
     ],
-  });
-  return report(`Air systems: ${moves.map((entry) => `${tagOfTerminal(byId.get(entry.terminalId)!)} → ${tags.get(entry.unitId)}`).join(', ')}.`);
+    message: `Air systems: ${moves.map((entry) => `${tagOfTerminal(byId.get(entry.terminalId)!)} → ${tags.get(entry.unitId)}`).join(', ')}.`,
+    moved: moves.map((entry) => ({ terminalId: entry.terminalId, unitId: entry.unitId })),
+  };
 }
 
 /** The terminals of a unit's system, and those the current selection would add (for the card's "Assign selected"). */

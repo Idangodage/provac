@@ -176,6 +176,7 @@ import {
 } from "./canvas/hvac/pipeRoute3d";
 import { routingSettingsFromRuleProfile } from "./canvas/hvac/pipeRoutingSettings";
 import { resolvePipeRuleContext } from "./canvas/hvac/pipeRuleModel";
+import { usePutRightStore } from "./canvas/hvac/putRight/putRightStore";
 import { createRefrigerantSegmentProvider } from "./canvas/hvac/refrigerant/RefrigerantSegmentCard";
 import { refrigerantOpenEnds } from "./canvas/hvac/refrigerant/refrigerantCut";
 import { refrigerantKitOf } from "./canvas/hvac/refrigerant/refrigerantKits";
@@ -998,6 +999,14 @@ export function DrawingCanvas({
         for (const hop of store.unified?.condensate?.hopProposals ?? []) if (!store.approvedHopKeys.includes(hop.key)) store.toggleHop(hop.key);
       },
       applyAutoRoute: () => applyAutoRoutePreview(),
+      /** Put it right: whether it works, and what it did for its preview (its changes, what is still open, each round). */
+      getPutRight: () => {
+        const { running, outcome } = usePutRightStore.getState();
+        return { running, outcome: outcome ? {
+          changes: outcome.changes.map((change) => ({ kind: change.kind, key: change.key, title: change.title, unitIds: change.unitIds })),
+          stillOpen: outcome.stillOpen, rounds: outcome.rounds, seconds: outcome.seconds, stoppedBecause: outcome.stoppedBecause, log: outcome.log,
+        } : null };
+      },
       discardAutoRoute: () => discardAutoRoutePreview(),
       planCondensate: () => {
         const state = useSmartDrawingStore.getState();

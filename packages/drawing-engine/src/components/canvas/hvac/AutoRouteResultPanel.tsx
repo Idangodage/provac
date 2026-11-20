@@ -28,6 +28,7 @@ import { proposeTerminals } from './duct/ductUnitAdvice';
 import { useTerminalProposalStore } from './duct/terminalProposalStore';
 import { HVAC_SERVICE_COLORS } from './hvacServiceColors';
 import { requestHvacRotate } from './move/hvacMoveBus';
+import { PutRightButton, PutRightChanges } from './putRight/PutRightPanel';
 import type { UnifiedAutoRouteResult } from './unifiedAutoRoute';
 import { unitTurnText } from './unitOrientation';
 import { sizesText } from './units/hvacUnits';
@@ -324,7 +325,9 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
           <p className="mt-0.5 text-[11.5px] opacity-80">{subline}</p></div>
       </div>
       {review.partialApply ? <PartialApply {...review.partialApply} /> : null}
+      <PutRightButton result={result} />
     </div>
+    <PutRightChanges result={result} />
 
     <div className="grid grid-cols-3 gap-2" aria-label="Proposed service coverage">
       {ducts ? <ServiceTile label="Ducts" icon={Wind} done={designed} total={ducts.units.length} color={HVAC_SERVICE_COLORS.supply.stroke}

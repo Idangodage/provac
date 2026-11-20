@@ -34,6 +34,7 @@ import { DEFAULT_AUTO_DUCT_SHAPE, type AutoDuctShape } from './duct/ductAutoLayo
 import { FAN_SPEED_LABELS, FAN_SPEEDS, type FanSpeed } from './duct/ductSizing';
 import { HVAC_SERVICE_COLORS, type HvacService } from './hvacServiceColors';
 import { requestSeatUnits } from './move/hvacMoveBus';
+import { canPutRight, putItRight } from './putRight/putRightController';
 import { wantsDucts, type AutoRouteServices } from './unifiedAutoRoute';
 import { fromDisplay, toDisplay } from './units/hvacUnits';
 import { useHvacUnits } from './units/useHvacUnits';
@@ -300,6 +301,10 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
               {chip.label} <span className="font-semibold tabular-nums text-slate-800">{chip.value}</span>
             </span>
           ))}
+          {canPutRight(unified) ? <button type="button" onClick={() => { setShowOptions(false); void putItRight(); }} data-testid="auto-route-put-right-chip"
+            title="Change what stops it (raise the slab, seat and turn units, add diffusers, fit pumps) and lay everything again; shown before it is kept"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-teal-700 px-2 text-[11px] font-semibold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
+            <Wand2 size={11} aria-hidden="true" /> Put it right</button> : null}
           <button type="button" onClick={() => { setShowOptions(false); openAutoRouteReview(); }} data-testid="auto-route-open-review"
             className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-full px-2 text-[11px] font-medium text-sky-800 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
             Review <ChevronRight size={12} aria-hidden="true" />

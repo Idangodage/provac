@@ -297,11 +297,12 @@ export function planUnitOrientations(scene: readonly HvacElement[], options: Uni
 /**
  * The ducted units to turn: those the duct step could not design and advises to turn (terminals behind their
  * collars), when they are free to turn as a cassette is and their body fits there. A half turn keeps the footprint.
+ * `turnHandTurned`: one turned by hand may turn too (Put it right, which the user asked for; never Auto route alone).
  */
 export function planDuctedUnitTurns(
   scene: readonly HvacElement[],
   units: ReadonlyArray<Pick<AutoRouteDuctUnit, 'unitId' | 'status' | 'advice'>>,
-  options: { walls: readonly Wall[]; replaceable: ReadonlySet<string> },
+  options: { walls: readonly Wall[]; replaceable: ReadonlySet<string>; turnHandTurned?: boolean },
 ): { turns: UnitTurn[]; kept: UnitKept[] } {
   const turns: UnitTurn[] = [];
   const kept: UnitKept[] = [];
@@ -311,7 +312,7 @@ export function planDuctedUnitTurns(
     const unit = advice?.kind === 'turn-unit' ? scene.find((element) => element.id === entry.unitId) : undefined;
     if (advice?.kind !== 'turn-unit' || !unit) continue;
     const label = labelOf(unit);
-    if (unit.properties?.[ORIENTATION_SET_BY] === 'user') { kept.push({ unitId: unit.id, label, reason: 'turned by hand' }); continue; }
+    if (unit.properties?.[ORIENTATION_SET_BY] === 'user' && !options.turnHandTurned) { kept.push({ unitId: unit.id, label, reason: 'turned by hand' }); continue; }
     if (unit.properties?.locked === true) { kept.push({ unitId: unit.id, label, reason: 'locked' }); continue; }
     if (unitRuns(scene, unit.id).some((run) => !options.replaceable.has(run.id))) {
       kept.push({ unitId: unit.id, label, reason: 'its ducts, pipes or drain are kept as they are' });

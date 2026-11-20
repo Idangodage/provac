@@ -38,6 +38,8 @@ import { PLAN_LEGEND_CLEAR } from '../labels/PlanLegend';
 import { layoutPlanLabels, type PlacedPlanLabel } from '../labels/planLabelLayout';
 import { markerObstacle, usePlanLabelRegistry } from '../labels/planLabelRegistry';
 import { serviceLineObstacles } from '../labels/serviceLineObstacles';
+import { PutRightPlanMarks } from '../putRight/PutRightPlanMarks';
+import { usePutRightStore } from '../putRight/putRightStore';
 import { pickWithModifier } from '../segments/piecePicking';
 import { domainOf, focusId, useSegmentUiStore, type SegmentFocus } from '../segments/segmentUiStore';
 
@@ -105,6 +107,9 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
   // An Auto route preview's turned cassettes (drawn here, in the drawing's frame, with the preview's drains).
   const turnPreview = useCondensatePreviewStore((state) => state.unified?.orientation ?? null);
   const highlightUnitId = useCondensatePreviewStore((state) => state.highlightUnitId);
+  // What Put it right changed, marked while its preview is open.
+  const unifiedPreview = useCondensatePreviewStore((state) => state.unified);
+  const putRightMarked = usePutRightStore((state) => Boolean(state.outcome?.changes.length && state.outcome.result === unifiedPreview));
 
   const syncViewTransform = useCallback((vpt: readonly number[]) => {
     if (vpt.length < 6) return;
@@ -349,7 +354,7 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
   const toneOf = (id: string): 'info' | 'ok' | 'pump' | 'bad' => (id.startsWith('turn:') ? 'ok'
     : id.startsWith('unit:') ? unitTones.get(id.slice(5)) ?? 'bad' : 'info');
 
-  if (!enabled || (!committed.length && !gullies.length && !preview && !drawing && !turnPreview?.turns.length)) return null;
+  if (!enabled || (!committed.length && !gullies.length && !preview && !drawing && !turnPreview?.turns.length && !putRightMarked)) return null;
   const matrix = liveViewportRef.current
     ? affineMatrixToSvg(fabricViewportToWorldSvgMatrix(liveViewportRef.current))
     : canvasTransformToSvgMatrix(view);
@@ -422,12 +427,13 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
         </svg>
         {editPipe && edit.model ? <CondensateEditBar pipe={editPipe} api={edit} /> : null}
       </div>
-      {labels.size || highlightUnit ? (
+      {labels.size || highlightUnit || putRightMarked ? (
         // Every tag above the pipes (z 8) and under the check signs (z 12); each unit's preview tag (pump, short, skipped:
         // the usual gravity drain has none) dims with the rest when another unit is picked out.
         <div className="absolute left-0 top-0 z-[9]" style={{ width, height, pointerEvents: 'none' }} data-testid="plan-label-layer">
           <svg width={width} height={height} style={{ display: 'block', pointerEvents: 'none' }}>
             <g ref={labelGRef} transform={matrix}>
+              {putRightMarked ? <PutRightPlanMarks unified={unifiedPreview} hvacElements={hvacElements} hpx={hpx} /> : null}
               {highlightUnit ? (() => {
                 // A soft pulsing ring round the unit (with room round it), the review row's unit on the plan.
                 const margin = hpx(10);

@@ -17,7 +17,7 @@ import { effectiveAutoRouteSettings, type AutoRouteCostRates } from './autoRoute
 import { createAutoRouteProgress } from './autoRouteProgress';
 import { routingBuildingOf, withBuildingLevels } from './buildingRoutingState';
 import { condensateSourceSignature, prepareCondensateCommand, type CondensateCommandSource } from './condensate/condensateCommand';
-import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
+import { useCondensatePreviewStore, type AutoRouteSignatures } from './condensate/condensatePreviewStore';
 import { buildRefrigerantHopUpdates } from './condensate/refrigerantHopProposal';
 import { drawingBuildingRouting } from './drawingBuilding';
 import { isAirSystemUnit } from './duct/airSystemUnits';
@@ -40,6 +40,7 @@ import {
   type AutoRouteStepMemo,
   type HvacElementUpdate,
   type UnifiedAutoRouteProgress,
+  type UnifiedAutoRouteResult,
 } from './unifiedAutoRoute';
 import type { UnifiedAutoRouteRequest, UnifiedAutoRouteResponse } from './unifiedAutoRouteProtocol';
 import { autoTurnSettingsOf } from './unitOrientation';
@@ -64,8 +65,17 @@ export interface AutoRouteRunOptions {
 }
 
 let activeWorker: Worker | null = null;
+/** The run waiting for its answer, told when it is cancelled (its worker stops and answers nothing). */
+let pendingCancel: (() => void) | null = null;
 /** The last run's steps: the next run takes from them whatever has not changed. */
 let lastSteps: AutoRouteStepMemo | null = null;
+/** The options the last run was asked with (the toolbar's): Put it right's rounds route with them. */
+let lastRunOptions: AutoRouteRunOptions | null = null;
+/** Put it right's undo step: the next Apply joins it (the changes and the services one step), while it is the newest. */
+let applyFoldsInto: string | null = null;
+/** Hear a Cancel (Put it right stops its rounds) and a Discard (it takes its changes back). */
+const cancelListeners = new Set<() => void>();
+const discardListeners = new Set<() => void>();
 /** The rule profile the open preview was calculated with (needed again at apply). */
 let previewProfile: ManufacturerRuleProfile | undefined;
 /** Moves the progress bar between the run's messages (it moves with time). */
@@ -135,37 +145,143 @@ export function cancelAutoRoute(): void {
   runSerial += 1;
   activeWorker?.terminate();
   activeWorker = null;
+  const cancelled = pendingCancel;
+  pendingCancel = null;
+  cancelled?.();
   const preview = useCondensatePreviewStore.getState();
   // (With whatever part of a proposal it had shown.)
   preview.setUnified(null, null);
   preview.setRunning(null);
   preview.setMessage('Auto route cancelled.');
+  for (const listener of [...cancelListeners]) listener();
 }
 
 export function discardAutoRoutePreview(): void {
   previewProfile = undefined;
+  applyFoldsInto = null;
   useCondensatePreviewStore.getState().clear();
+  useTerminalProposalStore.getState().setProposal(null);
+  for (const listener of [...discardListeners]) listener();
+}
+
+/** `listener` hears every Cancel (the run's and Put it right's); returns what stops it hearing. */
+export function onAutoRouteCancel(listener: () => void): () => void {
+  cancelListeners.add(listener);
+  return () => { cancelListeners.delete(listener); };
+}
+
+/** `listener` hears every Discard of the preview; returns what stops it hearing. */
+export function onAutoRouteDiscard(listener: () => void): () => void {
+  discardListeners.add(listener);
+  return () => { discardListeners.delete(listener); };
+}
+
+/** The options the last run was asked with (null: none run yet). */
+export function lastAutoRouteRunOptions(): AutoRouteRunOptions | null {
+  return lastRunOptions;
+}
+
+/** The next Apply joins the newest undo step when it is named `action` (Put it right's); null: Apply makes its own. */
+export function foldNextApplyInto(action: string | null): void {
+  applyFoldsInto = action;
+}
+
+/** A run ready to go: what the worker is asked, what the drawing looked like (to refuse a stale Apply), and the units that cannot fit. */
+interface PreparedAutoRoute {
+  request: UnifiedAutoRouteRequest;
+  signatures: AutoRouteSignatures;
+  cannotFit: string[];
+  profile: ManufacturerRuleProfile | undefined;
+}
+
+/** The outcome of one run: its result (and the drawing it was made on), why there is none, or that it was cancelled. */
+export type AutoRouteRunOutcome =
+  | { result: UnifiedAutoRouteResult; signatures: AutoRouteSignatures }
+  | { error: string }
+  | { cancelled: true };
+
+/** The selection a run of the selection routed (its units, gullies and terminals), for Put it right's rounds. */
+let lastRunSelectionIds: string[] | null = null;
+
+/** Before a run: any live manual draft ended (a generated network is previewed); terminals proposed for the last one go. */
+function settleForRun(): void {
+  useSmartDrawingStore.getState().setTool('select');
   useTerminalProposalStore.getState().setProposal(null);
 }
 
 export function runAutoRoute(options: AutoRouteRunOptions): void {
   const preview = useCondensatePreviewStore.getState();
   if (activeWorker) return;
+  const prepared = prepareAutoRoute(options);
+  if ('refused' in prepared) {
+    preview.setMessage(prepared.refused);
+    return;
+  }
+  lastRunOptions = options;
+  lastRunSelectionIds = options.scope === 'selection' ? [...useSmartDrawingStore.getState().selectedIds] : null;
+  settleForRun();
+  preview.setMessage(null);
+  preview.setUnified(null, null);
+  const outcome = executeAutoRoute(prepared, { partial: true });
+  const run = runSerial;
+  void outcome.then((outcome) => {
+    // (Not if the run was cancelled, or another started, meanwhile.)
+    if ('cancelled' in outcome || run !== runSerial) return;
+    const store = useCondensatePreviewStore.getState();
+    if ('error' in outcome) {
+      store.setUnified(null, null);
+      store.setRunning(null);
+      store.setMessage(outcome.error);
+      return;
+    }
+    // The answer is there: the bar full for a moment (the run is seen to finish), then the review and Apply.
+    setTimeout(() => {
+      if (run !== runSerial) return;
+      const latest = useCondensatePreviewStore.getState();
+      latest.setUnified(outcome.result, outcome.signatures);
+      latest.setMessage(null);
+    }, FULL_BAR_MS);
+  });
+}
+
+/**
+ * One whole run of the drawing as it is now, with the options of the last (Put it right's rounds): the progress bar
+ * follows it, its words after `stage`; the preview is left alone (the caller shows the answer it chooses).
+ */
+export function runAutoRouteRound(stage: string): Promise<AutoRouteRunOutcome> {
+  if (activeWorker) return Promise.resolve({ error: 'Auto route is already running.' });
+  if (!lastRunOptions) return Promise.resolve({ error: 'Run Auto route first.' });
+  const prepared = prepareAutoRoute(lastRunOptions, lastRunSelectionIds);
+  if ('refused' in prepared) return Promise.resolve({ error: prepared.refused });
+  settleForRun();
+  return executeAutoRoute(prepared, { partial: false, stage });
+}
+
+/** Shows `result` as the preview, made on the drawing `signatures` describe (Put it right's last round). */
+export function showAutoRoutePreview(result: UnifiedAutoRouteResult, signatures: AutoRouteSignatures): void {
+  stopProgressTimer();
+  const store = useCondensatePreviewStore.getState();
+  store.setUnified(result, signatures);
+  store.setMessage(null);
+}
+
+/** Moves the progress bar's words on between runs (Put it right changing the drawing); null: the bar put away. */
+export function setAutoRouteStage(stage: string | null): void {
+  stopProgressTimer();
+  useCondensatePreviewStore.getState().setRunning(stage === null ? null : { stage, completed: 0, total: 0 });
+}
+
+function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly string[] | null = null): PreparedAutoRoute | { refused: string } {
   const { services } = options;
   if (!services.gas && !services.liquid && !services.condensate && !wantsDucts(services)) {
-    preview.setMessage('Tick ducts, gas, liquid or condensate to route.');
-    return;
+    return { refused: 'Tick ducts, gas, liquid or condensate to route.' };
   }
   const state = useSmartDrawingStore.getState();
-  const selected = new Set(state.selectedIds);
+  const selected = new Set(selectionIds ?? state.selectedIds);
   const selection = options.scope === 'selection' ? state.hvacElements.filter((element) => selected.has(element.id)) : [];
   if (options.scope === 'selection' && !selection.length) {
-    preview.setMessage('Select the units (and their gullies, diffusers or grilles) to route, or choose all units in the drawing.');
-    return;
+    return { refused: 'Select the units (and their gullies, diffusers or grilles) to route, or choose all units in the drawing.' };
   }
-  // End any live manual draft before a generated network is previewed; terminals proposed for the last one go.
-  state.setTool('select');
-  useTerminalProposalStore.getState().setProposal(null);
   // The building (roof, slab, ceilings): its levels in the services' settings, its keep-outs for the run.
   const building = (options.insideBuilding ?? state.buildingSettings.routeInsideVoid) ? drawingBuildingRouting(state) : null;
   const levels = building
@@ -226,74 +342,89 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
       },
     },
   };
-  previewProfile = options.profile;
-  preview.setMessage(null);
-  preview.setUnified(null, null);
+  return { request, signatures, cannotFit, profile: options.profile };
+}
+
+/**
+ * Runs `prepared` in its own worker (on this thread where there are no module workers), the progress bar following it
+ * (`stage`: words before the run's own); `partial`: the proposal so far shown as each service finishes. Resolves with
+ * the result (the units that cannot fit among its issues), why there is none, or that it was cancelled.
+ */
+function executeAutoRoute(prepared: PreparedAutoRoute, options: { partial: boolean; stage?: string }): Promise<AutoRouteRunOutcome> {
+  const { request, signatures, cannotFit } = prepared;
+  previewProfile = prepared.profile;
   // The progress bar (autoRouteProgress.ts): the run's steps worked out here at once, the rest as the worker tells
   // them; moved on with time between messages, so it never stands still while work is left.
-  const run = (runSerial += 1);
+  runSerial += 1;
   const pace = readAutoRoutePace();
   const estimator = createAutoRouteProgress({
     outline: runWorkOutline(request.scene, request.options, request.inlineTasks ? 1 : poolSizeFor(typeof navigator === 'undefined' ? undefined : navigator.hardwareConcurrency)),
     ...(pace ? { speed: pace.speed, speedWeightMs: pace.weightMs } : {}),
   });
+  const prefix = options.stage ? `${options.stage} · ` : '';
   let words: UnifiedAutoRouteProgress = { stage: 'Preparing equipment, drains and routing rules', completed: 0, total: 0 };
-  const redraw = () => useCondensatePreviewStore.getState().setRunning({ ...words, ...estimator.at() });
+  const redraw = () => useCondensatePreviewStore.getState().setRunning({ ...words, stage: prefix + words.stage, ...estimator.at() });
   redraw();
   stopProgressTimer();
   progressTimer = setInterval(redraw, PROGRESS_REDRAW_MS);
-  const finish = (response: UnifiedAutoRouteResponse) => {
-    const store = useCondensatePreviewStore.getState();
-    if (response.type === 'progress') { words = response.progress; redraw(); return; }
-    if (response.type === 'work') { estimator.hearWork(response.events); return; }
-    if (response.type === 'partial') { store.setPartial(response.result); return; }
-    activeWorker?.terminate();
-    activeWorker = null;
-    stopProgressTimer();
-    if (response.type === 'error') {
-      store.setUnified(null, null);
-      store.setRunning(null);
-      store.setMessage(response.message);
-      return;
+  return new Promise<AutoRouteRunOutcome>((resolve) => {
+    let settled = false;
+    const settle = (outcome: AutoRouteRunOutcome) => {
+      if (settled) return;
+      settled = true;
+      if (pendingCancel === cancel) pendingCancel = null;
+      resolve(outcome);
+    };
+    const cancel = () => settle({ cancelled: true });
+    pendingCancel = cancel;
+    const finish = (response: UnifiedAutoRouteResponse) => {
+      if (settled) return;
+      if (response.type === 'progress') { words = response.progress; redraw(); return; }
+      if (response.type === 'work') { estimator.hearWork(response.events); return; }
+      if (response.type === 'partial') {
+        if (options.partial) useCondensatePreviewStore.getState().setPartial(response.result);
+        return;
+      }
+      activeWorker?.terminate();
+      activeWorker = null;
+      stopProgressTimer();
+      if (response.type === 'error') {
+        settle({ error: response.message });
+        return;
+      }
+      lastSteps = response.memo ?? null;
+      estimator.finish();
+      keepAutoRoutePace(estimator.pace());
+      // The answer is there: the bar full (the run is seen to finish).
+      useCondensatePreviewStore.getState().setRunning({ ...words, stage: prefix + words.stage, ...estimator.at() });
+      const result = cannotFit.length ? { ...response.result, issues: [...new Set([...cannotFit, ...response.result.issues])] } : response.result;
+      settle({ result, signatures });
+    };
+    try {
+      const worker = new Worker(new URL('./unifiedAutoRoute.worker.ts', import.meta.url), { type: 'module' });
+      activeWorker = worker;
+      worker.onmessage = ({ data }: MessageEvent<UnifiedAutoRouteResponse>) => {
+        if (activeWorker !== worker) return;
+        finish(data);
+      };
+      worker.onerror = () => {
+        if (activeWorker !== worker) return;
+        finish({ type: 'error', message: 'Auto route could not finish. The drawing is unchanged; try again.' });
+      };
+      worker.postMessage(request);
+    } catch {
+      // No module-worker support (tests, older browsers): compute on the main thread.
+      activeWorker = null;
+      void planUnifiedAutoRoute(request.scene, {
+        ...request.options,
+        onProgress: (progress) => finish({ type: 'progress', progress }),
+        onWork: (events) => finish({ type: 'work', events }),
+      }).then(
+        (result) => finish({ type: 'result', result }),
+        (error: unknown) => finish({ type: 'error', message: error instanceof Error ? error.message : 'Unable to calculate the network.' }),
+      );
     }
-    lastSteps = response.memo ?? null;
-    estimator.finish();
-    keepAutoRoutePace(estimator.pace());
-    // The answer is there: the bar full for a moment (the run is seen to finish), then the review and Apply.
-    store.setRunning({ ...words, ...estimator.at() });
-    const result = cannotFit.length ? { ...response.result, issues: [...new Set([...cannotFit, ...response.result.issues])] } : response.result;
-    setTimeout(() => {
-      // (Not if the run was cancelled, or another started, meanwhile.)
-      if (run !== runSerial) return;
-      const latest = useCondensatePreviewStore.getState();
-      latest.setUnified(result, signatures);
-      latest.setMessage(null);
-    }, FULL_BAR_MS);
-  };
-  try {
-    const worker = new Worker(new URL('./unifiedAutoRoute.worker.ts', import.meta.url), { type: 'module' });
-    activeWorker = worker;
-    worker.onmessage = ({ data }: MessageEvent<UnifiedAutoRouteResponse>) => {
-      if (activeWorker !== worker) return;
-      finish(data);
-    };
-    worker.onerror = () => {
-      if (activeWorker !== worker) return;
-      finish({ type: 'error', message: 'Auto route could not finish. The drawing is unchanged; try again.' });
-    };
-    worker.postMessage(request);
-  } catch {
-    // No module-worker support (tests, older browsers): compute on the main thread.
-    activeWorker = null;
-    void planUnifiedAutoRoute(request.scene, {
-      ...request.options,
-      onProgress: (progress) => finish({ type: 'progress', progress }),
-      onWork: (events) => finish({ type: 'work', events }),
-    }).then(
-      (result) => finish({ type: 'result', result }),
-      (error: unknown) => finish({ type: 'error', message: error instanceof Error ? error.message : 'Unable to calculate the network.' }),
-    );
-  }
+  });
 }
 
 /**
@@ -377,7 +508,13 @@ export function applyAutoRoutePreview(options: { completeOnly?: boolean } = {}):
     profile: previewProfile, walls: state.walls,
   });
   if (issues.length) return refuse(`Nothing was applied. ${issues[0]}`);
-  state.commitHvacElementCommand('Auto route', { add, removeIds, updates: withDuctLeftOutReasons(updates, state.hvacElements, unified.ducts), selectedIds: [] });
+  // After Put it right: its changes and these services one undo step, while its step is still the newest.
+  const newest = state.history[state.historyIndex];
+  const fold = applyFoldsInto && newest?.action === applyFoldsInto && state.historyIndex === state.history.length - 1 ? applyFoldsInto : null;
+  applyFoldsInto = null;
+  state.commitHvacElementCommand(fold ?? 'Auto route', { add, removeIds, updates: withDuctLeftOutReasons(updates, state.hvacElements, unified.ducts), selectedIds: [] },
+    fold ? { skipHistory: true } : undefined);
+  if (fold) useSmartDrawingStore.getState().amendLastHistoryEntry(fold);
   const refrigerantUnits = unified.refrigerant?.connectedIndoorIds.length ?? 0;
   const refrigerantChanged = Boolean(unified.refrigerant && (unified.refrigerant.elementsToAdd.length
     || unified.refrigerant.removeElementIds.length || unified.refrigerant.updates.length));
