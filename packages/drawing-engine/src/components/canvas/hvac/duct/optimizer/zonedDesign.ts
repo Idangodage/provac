@@ -219,13 +219,23 @@ export interface ZoneEntry {
 }
 
 /**
- * A zone's share of its layout's work, for the progress bar: its time grows with its terminals about as n^1.5 (the
- * user's rooms of 18 and 19 November: two terminals 0.4 s, three 0.6, four 0.9 to 3.5); a single terminal's direct
- * stub is all but free.
+ * A zone's share of its layout's work, for the progress bar, by its terminals: its first route's median time on the
+ * five big rooms of 18 and 19 November, both shapes (195 zones: one terminal 0.1 s, two 0.5, three 0.8, four 2.6,
+ * five 4.6), over a pair's.
  */
+const ZONE_WEIGHTS = [0, 0.6, 2.8, 4.7, 15, 27];
 function zoneWeight(zone: Pick<Zone, 'terminals'>): number {
-  return zone.terminals.length <= 1 ? 0.3 : zone.terminals.length ** 1.5;
+  const n = zone.terminals.length;
+  return n < ZONE_WEIGHTS.length ? ZONE_WEIGHTS[n]! : ZONE_WEIGHTS[ZONE_WEIGHTS.length - 1]! * (n / (ZONE_WEIGHTS.length - 1)) ** 2;
 }
+
+/**
+ * The share of a zone's weight told once its first tree is routed: the rest as its tries again elsewhere end (half of
+ * what is left at each), and all of it once it is laid. Its tries again take a quarter of a zone's time with round
+ * branches and half of it rectangular throughout (the same rooms): told only once it was laid, the bar heard nothing
+ * for 7 s on the user's room of 19 November (four terminals routed in 2.4 s, then 4.3 s tried a step along the main).
+ */
+const ZONE_FIRST_SHARE: Record<'rect' | 'round' | 'rectangular', number> = { rect: 0.75, round: 0.75, rectangular: 0.5 };
 
 /** Tests and probes: every zone routed in any run, as it is routed (beside a call's own onZone). */
 let zoneInspector: ((entry: ZoneEntry) => void) | null = null;
@@ -1412,11 +1422,23 @@ function planBoxesFor(ctx: ServiceCtx, plan: Plan, zone: Zone, insulationMm: num
 
 /** The layout's design with every zone routed by one router, stitched into one tree (or why not). */
 function stitch(
-  ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan: Plan, options: ZonedOptions, onLaid?: (zone: Zone) => void,
+  ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan: Plan, options: ZonedOptions, onWork?: (zone: Zone, share: number) => void,
 ): { design: ServiceDesign | null; reason: string | null; ms: number; failed?: Zone } {
   const model = new SizingModel(ctx, shape, options.unitAirflowM3h);
   const insulation = model.costContext.insulationMm;
   let ms = 0;
+  // The progress bar: how much of each zone's weight has been told (ZONE_FIRST_SHARE), each part told once.
+  const toldOf = new Map<Zone, number>();
+  const tell = (zone: Zone, upTo: number) => {
+    const before = toldOf.get(zone) ?? 0;
+    if (upTo <= before) return;
+    toldOf.set(zone, upTo);
+    onWork?.(zone, upTo - before);
+  };
+  const triedAgain = (zone: Zone) => {
+    const before = toldOf.get(zone) ?? 0;
+    tell(zone, before + (1 - before) / 2);
+  };
   // The plan's own ducts: the run to the bullhead, and each main (its stretch where a zone leaves is that zone's unit).
   const rootBoxes = splitRunBoxes(ctx, plan, insulation);
   const ductsOf = plan.mains.map((main, index) => mainBoxes(ctx, main, `${ctx.unitId}:zoned-main-${index}`));
@@ -1452,12 +1474,14 @@ function stitch(
     // again, re-keyed; the checks of the whole design judge it with its new neighbours.)
     let result = routeZone(ctx, shape, plan, zone, id, [...fixed, ...[...boxesOf.values()].flat()], options);
     ms += result.ms;
+    tell(zone, ZONE_FIRST_SHARE[shape]);
     followMoved();
     // Rip up and reroute: where the zones before leave this one no tree, it is routed as if they were not there,
     // and those its tree runs into are routed again after it, round it.
     if ('reason' in result && routed.size && ripUps < MAX_RIP_UPS * plan.zones.length) {
       const alone = routeZone(ctx, shape, plan, zone, id, fixed, options, false, ZONE_RETRY_ROUNDS);
       ms += alone.ms;
+      triedAgain(zone);
       followMoved();
       if (!('reason' in alone)) {
         computeFlows(alone.root);
@@ -1487,6 +1511,7 @@ function stitch(
         fixed = fixedFor();
         const moved = routeZone(ctx, shape, plan, zone, id, [...fixed, ...[...boxesOf.values()].flat()], options, false, ZONE_RETRY_ROUNDS);
         ms += moved.ms;
+        triedAgain(zone);
         if (!('reason' in moved)) { result = moved; break; }
       }
       if ('reason' in result) {
@@ -1519,6 +1544,7 @@ function stitch(
         ductsOf[zone.main] = mainBoxes(ctx, main, `${ctx.unitId}:zoned-main-${zone.main}`);
         const moved = routeZone(ctx, shape, plan, zone, id, [...fixedFor(), ...[...boxesOf.values()].flat()], options, false, winding ? ZONE_RETRY_ROUNDS : ZONE_ROUNDS);
         ms += moved.ms;
+        triedAgain(zone);
         if ('reason' in moved || moved.errors < 0) continue;
         const winds = windingMm(moved.root);
         // (A direct stub may have moved the take-off again: kept where it ended.)
@@ -1533,7 +1559,7 @@ function stitch(
     routed.set(zone, result.root);
     records.set(zone, result.record);
     boxesOf.set(zone, runBoxes(ctx, model, result.root, `${ctx.unitId}:zone-${id}`));
-    onLaid?.(zone);
+    tell(zone, 1);
   }
   const design = assemble(ctx, shape, plan, routed, options);
   if (!design) return { design: null, reason: 'a side of the split serves nothing', ms };
@@ -1863,11 +1889,13 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
   const hopeless = (index: number) => Number.isFinite(measured[index]!) && measured[index]! > shortest * HOPELESS_RATIO;
   const order = [...layouts.keys()].filter((index) => !hopeless(index)).concat([...layouts.keys()].filter(hopeless));
   // The progress bar: each layout to route weighed by its zones as first planned, for each router; one routed only
-  // where the others gave nothing counted once it starts. A zone counts as it is laid; a layout planned again (its
-  // zones laid anew) or its next zone size says nothing more until it passes where it had got to.
+  // where the others gave nothing counted once it starts. A zone counts as it is routed, tried again and laid
+  // (stitch); a layout planned again (its zones laid anew) or at its next zone size is more work, its zones counted
+  // as they come: the bar goes on hearing the run, not waiting until it has passed where it had got to.
+  const planWeight = (plan: Plan) => plan.zones.reduce((sum, zone) => sum + zoneWeight(zone), 0);
   const weightOf = (index: number) => {
     const plan = firstPlans[index]!;
-    return (typeof plan === 'string' ? 0 : plan.zones.reduce((sum, zone) => sum + zoneWeight(zone), 0)) * options.shapes.length;
+    return (typeof plan === 'string' ? 0 : planWeight(plan)) * options.shapes.length;
   };
   let expected = order.filter((index) => !hopeless(index)).reduce((sum, index) => sum + weightOf(index), 0);
   let finished = 0;
@@ -1891,9 +1919,11 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
     for (const shape of options.shapes) {
       let reason: string | null = null;
       let laid = 0;
-      const onLaid = (zone: Zone) => {
-        laid += zoneWeight(zone);
-        say((finished + Math.min(laid, layoutWeight)) / expected);
+      let weight = layoutWeight;
+      let stitched = 0;
+      const onWork = (zone: Zone, share: number) => {
+        laid += zoneWeight(zone) * share;
+        say((finished + Math.min(laid, weight)) / expected);
       };
       // (Kept from one zone size to the next: a take-off of its own by the main that found no tree finds none there.)
       const paired = new Set<number>();
@@ -1907,8 +1937,14 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
         for (let attempt = 0; attempt <= REPLAN_ATTEMPTS && !made?.design; attempt += 1) {
           const plan = planLayout(ctx, model, layout, size, singles, true, paired);
           if (typeof plan === 'string') { reason = plan; break; }
-          laid = 0;
-          made = stitch(ctx, shape, plan, options, onLaid);
+          // (Its first plan is the weight counted beforehand; each one after is more.)
+          if (stitched > 0) {
+            const more = planWeight(plan);
+            weight += more;
+            expected += more;
+          }
+          stitched += 1;
+          made = stitch(ctx, shape, plan, options, onWork);
           routerMs += made.ms;
           if (made.design || !made.failed || Date.now() > options.deadline) break;
           // (A take-off of its own by the main with no tree: the zone it was taken from, planned again.)
@@ -1923,7 +1959,7 @@ function designZones(ctx: ServiceCtx, options: ZonedOptions): ZonedResult {
       // (Once a layout: its second shape fails for the same reason.)
       const said = reason ? `${ZONED_REASON_PREFIX[layout]}: ${reason}` : null;
       if (said && !reasons.includes(said)) reasons.push(said);
-      finished += layoutWeight;
+      finished += weight;
       say(finished / expected);
     }
   }

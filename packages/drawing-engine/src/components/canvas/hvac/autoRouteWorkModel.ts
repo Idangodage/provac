@@ -49,7 +49,7 @@ export const WORK_MODEL = {
    * reference laptop's 6 to 43 s); their times vary three times over for the same count (a zone that fails and is
    * tried again, a hall's long mains), so the bar leans on the zones' own ticks (tickCurves, trust) as they come.
    */
-  ductUnitZoned: { base: 2000, perTerminal: 450 },
+  ductUnitZoned: { base: 8000, perTerminal: 350, shape: { 1: 1, 2: 1, 3: 1, 4: 1 } as Record<number, number> },
   /** One round of refrigerant starts: base + perUnit × units^power; with fewer workers than starts, a little more. */
   refRound: { base: 20, perUnit: 446, power: 1.4, perExtraWave: 0.3 },
   refFinish: { base: 28, perUnit: 9 },
@@ -160,9 +160,11 @@ export function modelKindOf(kind: string, f?: WorkFeatures): string {
 }
 
 function ductUnitMs(supply: number, ret: number, shape: number, index: number): number {
-  const service = (terminals: number) => (terminals > ZONED_ABOVE_TERMINALS ? M.ductUnitZoned.base + M.ductUnitZoned.perTerminal * terminals
-    : terminals > 0 ? M.ductUnit.base + M.ductUnit.perTerminal * terminals ** M.ductUnit.power : 0);
-  return (service(supply) + service(ret)) * (M.ductUnit.shape[shape] ?? 1) * (1 + M.ductUnit.laterUnit * index);
+  // (A zoned service's shape factor is its own: rectangular throughout it is not the small units' 1.58 times as long.)
+  const service = (terminals: number) => (terminals > ZONED_ABOVE_TERMINALS
+    ? (M.ductUnitZoned.base + M.ductUnitZoned.perTerminal * terminals) * (M.ductUnitZoned.shape[shape] ?? 1)
+    : terminals > 0 ? (M.ductUnit.base + M.ductUnit.perTerminal * terminals ** M.ductUnit.power) * (M.ductUnit.shape[shape] ?? 1) : 0);
+  return (service(supply) + service(ret)) * (1 + M.ductUnit.laterUnit * index);
 }
 
 function refRoundMs(units: number, starts: number, workers: number): number {

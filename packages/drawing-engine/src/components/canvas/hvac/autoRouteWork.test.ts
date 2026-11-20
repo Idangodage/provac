@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { drawSyntheticBuilding } from './__fixtures__/autoRouteCorpus';
 import { canonicalAutoRouteResult, FROZEN_NOW } from './__fixtures__/autoRouteFingerprint';
 import { cancelAutoRoute, runAutoRoute } from './autoRouteController';
-import { beginWork, declareWork, endWork, factWork, inWork, skipWork, taskWork, tickWork, withWorkLog, workHeard, workRange, type WorkEvent } from './autoRouteWork';
+import { beginWork, cutWork, declareWork, endWork, factWork, inWork, skipWork, taskWork, tickWork, withWorkLog, WORK_CUT_MARK, workHeard, workRange, type WorkEvent } from './autoRouteWork';
 import { planUnifiedAutoRoute, type AutoRouteStepMemo, type UnifiedAutoRouteResult } from './unifiedAutoRoute';
 import type { UnifiedAutoRouteRequest } from './unifiedAutoRouteProtocol';
 
@@ -116,6 +116,19 @@ describe('The work an Auto route run tells the progress bar', () => {
     // Each task's latest count arrived before the round's end.
     expect(tasks.filter((event) => (event as { task: number }).task === 2).at(-1)).toMatchObject({ completed: 197 });
     expect(events.at(-1)).toMatchObject({ e: 'end', id: 'refrigerant' });
+  });
+
+  it("sends a piece's cut mark at once: its next tick, sent at once after, does not take its place", async () => {
+    const { events, sink } = listener();
+    await withWorkLog(sink, async () => {
+      beginWork(declareWork('ducts', 'ducts'));
+      tickWork(0.05);
+      // (A void too shallow for a unit's ducts: none of the work its model expects is done.)
+      cutWork();
+      tickWork(0.95, 'services');
+      endWork('ducts');
+    });
+    expect(events.find((event) => event.e === 'tick' && event.mark === WORK_CUT_MARK)).toMatchObject({ id: 'ducts' });
   });
 
   it('a run inside a heard run is a part of it', async () => {

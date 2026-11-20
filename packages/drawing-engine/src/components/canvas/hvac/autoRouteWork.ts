@@ -153,6 +153,20 @@ export function inWork<T>(localId: string, kind: string, features: WorkFeatures 
   return result;
 }
 
+/**
+ * A tick's mark for a piece that stopped short of the work its model expects (a ceiling void too shallow for a unit's
+ * ducts: none searched): its time says nothing of this computer's pace (autoRouteProgress.ts).
+ */
+export const WORK_CUT_MARK = 'cut';
+
+/** The piece under way stopped short of the work it was expected to do (WORK_CUT_MARK). */
+export function cutWork(): void {
+  const piece = innermost();
+  if (!log || !piece) return;
+  // (Sent at once, not held with the ticks: the piece's next tick would take its place, and the mark be lost.)
+  send({ e: 'tick', at: stamp(), id: piece.id, done: Math.round(piece.done * 10_000) / 10_000, mark: WORK_CUT_MARK });
+}
+
 /** How much of the piece under way is done, 0 to 1 of the part this code was given. */
 export function tickWork(done: number, mark?: string): void {
   const piece = innermost();

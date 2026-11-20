@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createAutoRouteProgress, formatAutoRouteTimeLeft } from './autoRouteProgress';
-import type { WorkEvent } from './autoRouteWork';
+import { WORK_CUT_MARK, type WorkEvent } from './autoRouteWork';
 import { expectedOwnMs, modelKindOf, tickTime, WORK_MODEL, ZONED_ABOVE_TERMINALS, type ModelContext } from './autoRouteWorkModel';
 import { GROUPED_MAX_TERMINALS } from './duct/optimizer/steinerArborescence';
 import type { RunWorkStep } from './unifiedAutoRoute';
@@ -161,15 +161,45 @@ describe('The Auto route progress bar', () => {
     expect(pace!.speed).toBeLessThan(1.6);
   });
 
+  it('learns no pace from a unit that stopped short of its work (a ceiling void too shallow for its ducts)', () => {
+    const f = { ducted: 1, supply: 36, return: 0, shape: 1 };
+    const runOf = (cut: boolean) => {
+      const run = scripted([{ id: 'ducts', kind: 'ducts', f }]);
+      run.say(200, [
+        { e: 'piece', id: 'ducts', kind: 'ducts', f },
+        { e: 'begin', id: 'ducts' },
+        { e: 'piece', id: 'ducts/as-placed', kind: 'duct-pass', parent: 'ducts' },
+        { e: 'begin', id: 'ducts/as-placed' },
+        { e: 'piece', id: 'ducts/as-placed/u:1', kind: 'duct-unit', parent: 'ducts/as-placed', f: { supply: 36, return: 0, shape: 1, index: 0 } },
+        { e: 'begin', id: 'ducts/as-placed/u:1' },
+      ]);
+      run.say(1500, [{ e: 'tick', id: 'ducts/as-placed/u:1', done: 0.01, ...(cut ? { mark: WORK_CUT_MARK } : {}) }]);
+      run.say(1700, [
+        { e: 'tick', id: 'ducts/as-placed/u:1', done: 0.95 },
+        { e: 'end', id: 'ducts/as-placed/u:1' }, { e: 'end', id: 'ducts/as-placed' }, { e: 'end', id: 'ducts' },
+      ]);
+      run.sample(0, 1800, 100);
+      run.estimator.finish(1800);
+      return run.estimator.pace();
+    };
+    // Taken at its word, its 1.5 s against a design's 20 s would make this computer several times the reference's speed
+    // (the next run raced ahead: the user's room of 19 November)...
+    expect(runOf(false)!.speed).toBeLessThan(0.5);
+    // ...cut, it teaches nothing: the next run starts from the pace there was.
+    expect(runOf(true)).toBeNull();
+  });
+
   it('expects a zoned unit from its terminals, and reads its ticks on its own curve', () => {
     // (The duct design lays a service of more terminals than its tree router takes by zoned designs.)
     expect(ZONED_ABOVE_TERMINALS).toBe(GROUPED_MAX_TERMINALS);
     expect(modelKindOf('duct-unit', { supply: 17, return: 0 })).toBe('duct-unit-zoned');
     expect(modelKindOf('duct-unit', { supply: 16, return: 16 })).toBe('duct-unit');
-    // 36 diffusers: about 19 s on the reference laptop, not the small units' curve's three minutes and more.
-    const unit = (supply: number) => expectedOwnMs({ id: 'ducts/as-placed/u:1', kind: 'duct-unit', f: { supply, return: 0, shape: 4, index: 0 }, maybe: false, parent: null, children: [] }, {} as ModelContext);
+    // 36 diffusers: about 21 s on the reference laptop, not the small units' curve's three minutes and more; its shape
+    // factor its own (rectangular throughout is not the small units' 1.58 times as long).
+    const unit = (supply: number, shape = 4) => expectedOwnMs({ id: 'ducts/as-placed/u:1', kind: 'duct-unit', f: { supply, return: 0, shape, index: 0 }, maybe: false, parent: null, children: [] }, {} as ModelContext);
     const zoned = WORK_MODEL.ductUnitZoned;
-    expect(unit(36)).toBeCloseTo((zoned.base + zoned.perTerminal * 36) * WORK_MODEL.ductUnit.shape[4]!, 6);
+    expect(unit(36)).toBeCloseTo((zoned.base + zoned.perTerminal * 36) * zoned.shape[4]!, 6);
+    expect(unit(36, 1)).toBeCloseTo((zoned.base + zoned.perTerminal * 36) * zoned.shape[1]!, 6);
     expect(unit(36)).toBeLessThan(30_000);
     expect(unit(8)).toBeCloseTo((WORK_MODEL.ductUnit.base + WORK_MODEL.ductUnit.perTerminal * 8 ** WORK_MODEL.ductUnit.power) * WORK_MODEL.ductUnit.shape[4]!, 6);
     // Its ticks on its own curve (its zones say each as it is laid), a small unit's on theirs.

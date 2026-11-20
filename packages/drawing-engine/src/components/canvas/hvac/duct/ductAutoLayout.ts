@@ -19,7 +19,7 @@
  * the design values are project settings labelled practice.
  */
 import type { HvacElement, Point2D } from '../../../../types';
-import { tickWork, workRange } from '../autoRouteWork';
+import { cutWork, tickWork, workRange } from '../autoRouteWork';
 import { getActiveRoutingBuilding } from '../buildingRoutingState';
 import { isCondensatePipe } from '../condensate/condensateTypes';
 import { listNetworkPipeLanes } from '../networkPipeClearance';
@@ -1715,14 +1715,35 @@ export function chooseRectangularDesign(rectangular: AutoDuctResult, alternative
  */
 export function generateAutoDuctInShape(scene: readonly HvacElement[], request: AutoDuctRequest, settings: DuctDesignSettings): AutoDuctResult {
   const rectangular = (request.shape ?? DEFAULT_AUTO_DUCT_SHAPE) === 'rectangular';
-  // (The progress bar's share of each design: the first has two routers, the second one.)
-  const result = workRange(0, rectangular ? RECTANGULAR_FIRST_SHARE : 1, () => generateAutoDuct(scene, request, settings));
+  // (The progress bar's share of each design: the first has two routers, the second one; for a unit laid by zoned
+  // designs, see RECTANGULAR_FIRST_SHARE_ZONED.)
+  let share = RECTANGULAR_FIRST_SHARE;
+  if (rectangular) {
+    const wanted = new Set(request.terminalIds);
+    const counts = { supply: 0, return: 0 };
+    for (const element of scene) {
+      if (!wanted.has(element.id)) continue;
+      const service = readDuctTerminalSpec(element)?.service;
+      if ((service === 'supply' || service === 'return') && request.services[service]) counts[service] += 1;
+    }
+    if (counts.supply > GROUPED_MAX_TERMINALS || counts.return > GROUPED_MAX_TERMINALS) {
+      share = counts.supply && counts.return ? RECTANGULAR_FIRST_SHARE_ZONED.two : RECTANGULAR_FIRST_SHARE_ZONED.one;
+    }
+  }
+  const result = workRange(0, rectangular ? share : 1, () => generateAutoDuct(scene, request, settings));
   if (!rectangular) return result;
-  return chooseRectangularDesign(result, workRange(RECTANGULAR_FIRST_SHARE, 1, () => generateAutoDuct(scene, { ...request, shape: 'rect' }, settings)));
+  return chooseRectangularDesign(result, workRange(share, 1, () => generateAutoDuct(scene, { ...request, shape: 'rect' }, settings)));
 }
 
 /** Of a rectangular-throughout design, the share of its time the first of its two designs takes (for the progress bar). */
 const RECTANGULAR_FIRST_SHARE = 0.65;
+/**
+ * ... of a unit laid by zoned designs. Its second design gets the first's zones again where its service's obstacles are
+ * the same (zonedDesigns keeps them): with one service it is quick, nine tenths of the time the first's (the user's
+ * room of 19 November, Open Space 1); with two, the second service's obstacles are the first's runs, sized otherwise,
+ * and it is designed again, about half (the second room, the IntelliPak hall).
+ */
+const RECTANGULAR_FIRST_SHARE_ZONED = { one: 0.9, two: 0.55 };
 /**
  * How much faster than the trunk velocity the deepest duct a void takes may carry a service's air before Auto route
  * stops without searching (practice: half as fast again is past any main a low-pressure system runs; within it the
@@ -2146,6 +2167,8 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       serviceResult.issues.push({ code: 'DU_AUTO_NO_LAYOUT', severity: 'error', service, message: voidShortfallMessage(shortfall) });
       result.staticServices.push(serviceResult);
       voidStopped = service;
+      // (The progress bar: none of the work this unit's model expects was done.)
+      cutWork();
       continue;
     }
     if (overCap) {

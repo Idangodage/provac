@@ -13,7 +13,7 @@
  *
  * Pure: its clock is passed in, so a recorded run can be replayed through it (docs/hvac-auto-route-progress.md).
  */
-import type { WorkEvent, WorkFeatures } from './autoRouteWork';
+import { WORK_CUT_MARK, type WorkEvent, type WorkFeatures } from './autoRouteWork';
 import { counterpartOf, expectedOwnMs, likelihoodOf, modelKindOf, overheadMs, tickTime, WORK_MODEL, type ModelContext, type ModelPiece } from './autoRouteWorkModel';
 import type { RunWorkStep } from './unifiedAutoRoute';
 
@@ -76,6 +76,8 @@ interface Piece extends ModelPiece {
   doneAt: number | null;
   tasks: Map<number, Task>;
   provisional: boolean;
+  /** It stopped short of the work its model expects (WORK_CUT_MARK): its time teaches no pace. */
+  cut?: boolean;
 }
 
 export function createAutoRouteProgress(options: AutoRouteProgressOptions = {}): AutoRouteProgressEstimator {
@@ -169,7 +171,7 @@ export function createAutoRouteProgress(options: AutoRouteProgressOptions = {}):
     let actual = priorSpeed * priorWeight;
     let reference = priorWeight;
     for (const piece of pieces.values()) {
-      if (piece.children.length || piece.reused || piece.beganAt === null || !fromModel.has(piece.id)) continue;
+      if (piece.children.length || piece.reused || piece.cut || piece.beganAt === null || !fromModel.has(piece.id)) continue;
       let pieceActual = 0;
       let pieceReference = 0;
       if (piece.state === 'done' && piece.endedAt !== null) {
@@ -254,6 +256,13 @@ export function createAutoRouteProgress(options: AutoRouteProgressOptions = {}):
         case 'tick': {
           const piece = pieces.get(event.id);
           if (!piece) break;
+          // (Stopped short of its work: the user's room of 19 November, its void too shallow, ended at once where a
+          // design was expected and taught the bar a pace five times this computer's, so the next run raced ahead.)
+          if (event.mark === WORK_CUT_MARK && !piece.cut) {
+            piece.cut = true;
+            paceCache = null;
+            cache = new Map();
+          }
           // What the piece says, as the share of its time that has gone (tickCurves).
           const done = tickTime(piece.kind, event.done, piece.f);
           if (done >= piece.done) {
@@ -431,7 +440,7 @@ export function createAutoRouteProgress(options: AutoRouteProgressOptions = {}):
     pace() {
       let reference = 0;
       for (const piece of pieces.values()) {
-        if (!piece.children.length && piece.state === 'done' && !piece.reused && fromModel.has(piece.id)) reference += expected(piece);
+        if (!piece.children.length && piece.state === 'done' && !piece.reused && !piece.cut && fromModel.has(piece.id)) reference += expected(piece);
       }
       return reference >= 500 ? { speed: speed(), weightMs: Math.min(20_000, reference) } : null;
     },
