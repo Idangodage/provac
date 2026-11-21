@@ -313,8 +313,10 @@ ducted room:
   - The terminals need each box plus 25 mm for its hangers (the Building panel's rule).
   - The level the soffit needs is the higher of the two, to the next 50 mm.
 - **The engine** (`duct/ductAutoLayout.ts`):
-  - The connection's "void takes no duct", a void that takes no trunk at all, and a round system whose smallest round
-    main does not fit now each stop at once with a `voidShortfall`.
+  - The connection's "void takes no duct", a void that takes no duct at all (under the smallest rectangle or round
+    size), and a round system whose largest round that fits would run over half as fast again as its limit now each
+    stop at once with a `voidShortfall`. That is the rule rectangular systems already had: a single diffuser's branch in
+    a shallow void is laid as before.
   - That shortfall carries the soffit and the level needed, the main, what sets the level, the boxes that do not fit
     and the ceiling's face.
   - Rule kept: a main up to 1.5 × its limit is still laid with a warning, so designs that laid before lay the same.
