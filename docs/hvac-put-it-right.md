@@ -156,7 +156,82 @@ runs compare exactly as before (9/9).
 - one undo
 - the re-lay keeps every rule
 
-## Next
+## Phase 3: moving indoor units
 
-- **Phase 3:** move units whose position is the cause.
-- **Phase 4:** run it on every drawing of the user's.
+When moving terminals does not do it, a unit still left without a service (its ducts, its refrigerant or its drain)
+is moved, and turned if that helps, within its room (`putRight/putRightUnitMoves.ts`, `moveUnitsForServices`).
+
+**What it never moves:**
+- a locked unit
+- a rooftop or packaged unit (its curb and roof opening go with it)
+- a unit with ducts, pipes or drains of its own (they would be left behind)
+
+**Where it may stand** (the new `move/unitPlacement.ts`):
+- Every place on a 300 mm grid within 3 m (`UNIT_MOVE_LIMIT_MM`), at each quarter turn.
+- Its footprint, as turned, stays inside its room, 600 mm clear of the walls (service space).
+- Each collar that carries ducts has its 1.5 m straight inside the room. A collar with no terminals needs none; the
+  first try moved a supply-only unit 1.2 m to give an unused return collar its straight.
+- Its body stays 300 mm clear of every body in its height band: units, terminals, ducts, walls.
+
+**How the places are ranked:**
+- **Its ducts failing:**
+  1. the fewest of its terminals out of a duct's reach (behind their collar, under 1.5 m ahead of it, or crowding its
+     body); a place that leaves more of them out than now is no place
+  2. the most room round its body
+  3. the nearest (a quarter turn weighs as 600 mm, a half turn as 450 mm)
+- **Its pipes or drain failing:**
+  1. the most room round its body (300 mm steps, up to 1.2 m)
+  2. the nearest
+
+**How a place is chosen:**
+- **Ducts:** the best 4 places are tried with its ducts alone (`runAutoRouteTrial`).
+- **Pipes or drains:** the best 2 are tried with the whole drawing (`runAutoRouteWholeTrial`). A place is taken only if
+  the unit has nothing left undone there and the drawing as a whole lays more.
+- The unit goes into the drawing where the first try lays it. A turn is marked as Auto route's.
+
+**The refrigerant now says why each unit it left out was left out:** `AutoRouteNetworkResult.diagnosis`, the reason its
+branch-kit positions failed most often. Like the duct diagnosis, the golden master's fingerprint does not see it: 9/9.
+
+**Tests:** `putRight/putRightUnitMoves.test.ts`. The unit is hard against a wall, its collar 400 mm from it and facing
+it, its diffusers behind it:
+- it takes the nearest place a designer would: 300 mm south, turned 180°, its body 600 mm clear of the walls
+- locked units and units with a drain of their own are left alone
+
+**One change at a time.** When a round of several changes lays no more as a whole, and no unit came out better, each
+change is tried alone (`FIX_KINDS`; moves are tried before they are made anyway). Two changes for one unit can undo
+each other: on the IntelliPak hall, the roof raised for the supply main spoilt the return through the ceiling.
+
+**What it cannot give** (`missingEquipment`):
+- Refrigerant left undone in a drawing with no outdoor unit.
+- Drains left undone in a drawing with no floor gully or drain point.
+
+The button says so ("the drawing has no outdoor unit for the refrigerant: add one, then route again"), and spends no
+tries moving units for it.
+
+## Phase 4: the user's drawings
+
+Each of the user's saved drawings (`D:/claude-perf/scenes`) went through the app's own Auto route: every service, the
+toolbar's default shape (rectangular throughout). Where something was left undone, Put it right ran
+(`putRight/putRight.drawings.test.ts`, only with `PUT_RIGHT_DRAWING=<name>`; results in
+`D:/claude-perf/put-right-drawings.txt`). Times are vitest's, about three times the app's.
+
+| Drawing | As drawn | Put it right |
+|---|---|---|
+| Building as drawn (23 Oct) | DU-2 without ducts (too much air through SAD-5's neck) | 2 diffusers and 2 grilles added to DU-2; everything laid (1 round, 156 s) |
+| IntelliPak hall (18 Nov) | DU-1 without ducts (no branch reaches RG6; no crossover fits under the roof) | Round 1: raise + return through the ceiling, no better. Round 2: the raise alone, no better. Round 3: the return through the ceiling alone, laid (205 s) |
+| Open space, room 3 (19 Nov, fixture) | Void 150 mm deep | Roof slab raised to 3550 mm, 36 diffusers seated, laid (Phase 1) |
+| Two-unit office (16 Nov) | Both units off the refrigerant | Nothing to change: the drawing has no outdoor unit (33 s) |
+| Two rooms (10 Nov), hall (17 Nov) | A drain left undone | Nothing to change: no floor gully or drain point (at once) |
+| TJM room, second room, Open Space 1, RTU-50 hall | Everything laid | Not offered |
+
+**In the app (`put-right.mjs`):**
+- room 3 10/10
+- building 12/12
+- office 11/11 (Phase 2)
+
+## Still open
+
+- Rooftop and packaged units are never moved: their curb and roof opening would go with them.
+- The two moves try a few places each (3 per diffuser, 4 or 2 per unit). A place further down the ranking may lay a
+  unit that the tried ones did not.
+- The time allowed (5 minutes) is wall-clock time: on a laptop that sleeps, it runs out across the sleep.
