@@ -108,6 +108,11 @@ export interface AutoRouteDuctUnit {
    * moves them). Kept out of the golden master's fingerprint, as a run's timings are.
    */
   diagnosis?: DuctUnitDiagnosis[];
+  /**
+   * The void too shallow for its ducts or its terminals' boxes (no layout searched): what it gives and the level it
+   * needs, the deepest of its services' (the review's card says it in numbers, Put it right raises or lowers to it).
+   */
+  ceiling?: VoidShortfall;
 }
 
 /** One cause of a unit's missing layout: the terminals it names (element ids), or the point where a check failed. */
@@ -156,6 +161,14 @@ export type AutoRouteDuctAdvice =
   /** The void far too shallow for its ducts (not searched): the soffit raised to the level they need (raiseSoffitCommand). */
   | { kind: 'raise-soffit'; soffitMm: number; neededSoffitMm: number; message: string };
 
+/** Of a unit's services the void could not take, the one that needs the highest soffit (one that no void would do first). */
+export function deepestShortfall(shortfalls: readonly VoidShortfall[]): VoidShortfall {
+  return shortfalls.reduce((best, shortfall) => {
+    if (shortfall.neededSoffitMm === null) return best.neededSoffitMm === null ? best : shortfall;
+    return best.neededSoffitMm !== null && shortfall.neededSoffitMm > best.neededSoffitMm ? shortfall : best;
+  });
+}
+
 /**
  * The advice for one unit, from its terminals, its airflow and what the design found (`shortfalls`: its services the
  * void could not take, ductAutoLayout's VoidShortfall).
@@ -167,11 +180,13 @@ export function unitAdvice(unit: HvacElement, terminals: readonly HvacElement[],
   // services needs).
   const needs = shortfalls.filter((shortfall) => shortfall.neededSoffitMm !== null);
   if (needs.length) {
-    const deepest = needs.reduce((best, shortfall) => (shortfall.neededSoffitMm! > best.neededSoffitMm! ? shortfall : best));
+    const deepest = deepestShortfall(needs);
     advice.push({
       kind: 'raise-soffit', soffitMm: deepest.soffitMm, neededSoffitMm: deepest.neededSoffitMm!,
-      message: `${tag}: raise the soffit to ${deepest.neededSoffitMm} mm or higher (now ${deepest.soffitMm} mm), for its ${legLabel(deepest.main!)} ${deepest.service} main `
-        + 'and the runouts under it.',
+      message: deepest.binding === 'terminals'
+        ? `${tag}: raise the soffit to ${deepest.neededSoffitMm} mm or higher (now ${deepest.soffitMm} mm), for its terminals' boxes and its ${legLabel(deepest.main!)} ${deepest.service} main over them.`
+        : `${tag}: raise the soffit to ${deepest.neededSoffitMm} mm or higher (now ${deepest.soffitMm} mm), for its ${legLabel(deepest.main!)} ${deepest.service} main `
+          + 'and the runouts under it.',
     });
   }
   // Terminals behind a collar: none reached (no layout), or some reached round the unit (doubling back).
@@ -531,8 +546,9 @@ export function planAutoRouteDucts(
       // (First of its notes: it says how the unit's return works at all.)
       if (throughCeiling) unitResult.notes.unshift(ceilingReturnNote(ceilingGrilles.length, ceilingPa));
       // What puts the unit right, ahead of the notes: it is what to do.
-      const advice = unitAdvice(unit, group, auto.airflowM3h ?? airflowOf(unit), diagnostics, unitResult.tag ?? label, settings,
-        auto.staticServices.flatMap((service) => (service.voidShortfall ? [service.voidShortfall] : [])));
+      const shortfalls = auto.staticServices.flatMap((service) => (service.voidShortfall ? [service.voidShortfall] : []));
+      const advice = unitAdvice(unit, group, auto.airflowM3h ?? airflowOf(unit), diagnostics, unitResult.tag ?? label, settings, shortfalls);
+      if (shortfalls.length && unitResult.status !== 'designed') unitResult.ceiling = deepestShortfall(shortfalls);
       if (advice.length) {
         unitResult.advice = advice;
         unitResult.notes = [...advice.map((entry) => entry.message), ...unitResult.notes.filter((note) => !advice.some((entry) => entry.message === note))];

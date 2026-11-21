@@ -28,7 +28,7 @@ import { SMACNA_TABLE_3_1 } from '../ductRoundRules';
 import type { DuctDesignSettings } from '../ductSettings';
 import { ductRectStepMm, ductRoundSizesMm, isOnStep, nearestStep, onStep } from '../ductSizeCatalog';
 import { frictionPaPerM, sizingLimits, velocityMs, velocityPressurePa } from '../ductSizing';
-import { isRoundLeg, isRoundMainTapStyle, roundLeg, type DuctConstruction, type DuctLeg, type DuctSplitStyle, type DuctSystemShape, type DuctTapStart, type DuctTapStyle } from '../ductTypes';
+import { isRoundLeg, isRoundMainTapStyle, roundLeg, type DuctConstruction, type DuctLeg, type DuctService, type DuctSplitStyle, type DuctSystemShape, type DuctTapStart, type DuctTapStyle } from '../ductTypes';
 
 /** The system's shape the catalogues follow: rectangular throughout, a rectangular main with round branches, round, or mixed. */
 export type ShapeMode = DuctSystemShape;
@@ -49,6 +49,33 @@ const OVER_CAP_SPREAD = 1.15;
 export interface CostLoss {
   cost: number;
   loss: number;
+}
+
+/**
+ * The shallowest rectangular trunk that carries a flow within the service's trunk velocity, whatever a void takes
+ * (width ≥ height, aspect ≤ 4, on the fabricator's step, up to MAX_DEEP_RECT_HEIGHT_MM deep; the narrowest at that
+ * depth): the main a void must hold. Null where none does.
+ */
+export function shallowestRectTrunk(settings: DuctDesignSettings, service: DuctService, airflowM3h: number): DuctLeg | null {
+  if (airflowM3h <= 0) return null;
+  const cap = sizingLimits(settings, service, 'trunk').maxVelocityMs;
+  const step = ductRectStepMm(settings);
+  for (let i = Math.ceil(100 / step - 1e-9); onStep(i, step) <= MAX_DEEP_RECT_HEIGHT_MM + 1e-6; i += 1) {
+    const h = onStep(i, step);
+    for (let j = i; onStep(j, step) <= 4 * h + 1e-6; j += 1) {
+      const leg = { widthMm: onStep(j, step), heightMm: h };
+      if (velocityMs(leg, airflowM3h) <= cap * 1.001) return leg;
+    }
+  }
+  return null;
+}
+
+/** The smallest round size the stock offers that carries a flow within the service's trunk velocity (null: none does). */
+export function smallestRoundTrunk(settings: DuctDesignSettings, service: DuctService, airflowM3h: number): DuctLeg | null {
+  if (airflowM3h <= 0) return null;
+  const cap = sizingLimits(settings, service, 'trunk').maxVelocityMs;
+  const size = [...ductRoundSizesMm(settings)].sort((a, b) => a - b).find((d) => velocityMs(roundLeg(d), airflowM3h) <= cap * 1.001);
+  return size === undefined ? null : roundLeg(size);
 }
 
 export class SizingModel {
@@ -168,9 +195,30 @@ export class SizingModel {
    * Null where none does.
    */
   shallowestTrunk(airflowM3h: number): DuctLeg | null {
+    return shallowestRectTrunk(this.settings, this.ctx.service, airflowM3h);
+  }
+
+  /**
+   * Whether the void takes any duct off the collar at all: a round size under its height (a round system's), else a
+   * rectangular section it offers (trunkOptions; over the cap where none is within it). False where it takes none: no
+   * design can be had (ductAutoLayout says why without searching).
+   */
+  voidTakesTrunk(airflowM3h: number): boolean {
+    return this.shape === 'round' ? this.roundSizesMm.some((d) => d <= this.maxHeightMm + 1e-6) : this.trunkOptions(airflowM3h, true, false).length > 0;
+  }
+
+  /**
+   * A round system's trunkOverCap: where no round size the void takes carries the flow within the trunk velocity, the
+   * largest it takes (the slowest) and its velocity, and the cap (m/s). Null where one does, or none fits at all.
+   */
+  roundOverCap(airflowM3h: number): { section: DuctLeg; velocityMs: number; capMs: number } | null {
     if (airflowM3h <= 0) return null;
     const cap = sizingLimits(this.settings, this.ctx.service, 'trunk').maxVelocityMs;
-    return this.rectangles(MAX_DEEP_RECT_HEIGHT_MM, (leg) => velocityMs(leg, airflowM3h) <= cap * 1.001, true)[0] ?? null;
+    const fitting = this.roundSizesMm.filter((d) => d <= this.maxHeightMm + 1e-6);
+    if (!fitting.length) return null;
+    const section = roundLeg(Math.max(...fitting));
+    const velocity = velocityMs(section, airflowM3h);
+    return velocity > cap * 1.001 ? { section, velocityMs: velocity, capMs: cap } : null;
   }
 
   /**

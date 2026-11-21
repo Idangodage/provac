@@ -5,8 +5,13 @@
  * few plain words; hover lights it up on the plan, a click takes the plan there), and the one thing to press: Put it
  * right. Where Put it right could not, the card says so and each row says what the user can do. The technical text is
  * in Details, closed.
+ *
+ * A ceiling void too shallow says its numbers under its row (what it has, needs and is short; what that is for) and
+ * offers its two ways out as buttons: the slab or roof raised, or the ceiling lowered (or why it cannot be). Each runs
+ * Put it right with that change only: shown first, Apply keeps it as one undo step.
  */
-import { AlertTriangle, Check, ChevronRight, Loader2, Wand2 } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, ArrowUpToLine, Check, ChevronRight, Loader2, Wand2 } from 'lucide-react';
+import { useMemo } from 'react';
 
 import { useSmartDrawingStore } from '../../../../store';
 import { applyAutoRoutePreview } from '../autoRouteController';
@@ -15,8 +20,9 @@ import { useCondensatePreviewStore } from '../condensate/condensatePreviewStore'
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 import { useHvacUnits } from '../units/useHvacUnits';
 
+import { ceilingOptions, type CeilingShortage } from './ceilingOptions';
 import type { PlainProblem } from './plainReasons';
-import { canPutRight, putItRight } from './putRightController';
+import { canPutRight, CEILING_KINDS, putItRight } from './putRightController';
 import { usePutRightStore } from './putRightStore';
 
 const highlight = (id: string | null) => useCondensatePreviewStore.getState().setHighlightUnit(id);
@@ -24,6 +30,45 @@ function showOnPlan(id: string | null): void {
   if (!id) return;
   const element = useSmartDrawingStore.getState().hvacElements.find((candidate) => candidate.id === id);
   if (element) goToElement(element, 4000);
+}
+
+const choiceButton = 'inline-flex h-7 items-center gap-1 rounded-md border border-amber-300 bg-white px-2 text-[11.5px] font-medium text-amber-900 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 disabled:opacity-50';
+
+/** A void too shallow: its two ways out (ceilingOptions.ts), each run by Put it right on its own. */
+function CeilingChoices({ shortage, running }: { shortage: CeilingShortage; running: boolean }) {
+  const units = useHvacUnits();
+  const buildingParts = useSmartDrawingStore((state) => state.buildingParts);
+  const walls = useSmartDrawingStore((state) => state.walls);
+  const rooms = useSmartDrawingStore((state) => state.rooms);
+  const hvacElements = useSmartDrawingStore((state) => state.hvacElements);
+  const buildingSettings = useSmartDrawingStore((state) => state.buildingSettings);
+  const options = useMemo(() => ceilingOptions({ buildingParts, walls, rooms, hvacElements, buildingSettings }, shortage),
+    [shortage, buildingParts, walls, rooms, hvacElements, buildingSettings]);
+  if (!options.raise && !options.lower && !options.lowerWhyNot) return null;
+  const mm = (value: number) => `${Math.round(value).toLocaleString('en-GB')} mm`;
+  return (
+    <div className="mt-1 space-y-1 px-1.5 pb-1" data-testid="auto-route-ceiling-choices">
+      <div className="flex flex-wrap gap-1.5">
+        {options.raise ? (
+          <button type="button" className={choiceButton} disabled={running} data-testid="auto-route-ceiling-raise"
+            onClick={() => { void putItRight({ ceiling: 'raise', kinds: CEILING_KINDS }); }}
+            title={units.text(`Its underside goes from ${mm(shortage.soffitMm)} to ${mm(options.raise.soffitMm)}: the walls under it follow, what stands on it rides with it, and everything is laid again. You see it first: Apply keeps it as one undo step`)}>
+            <ArrowUpToLine size={12} aria-hidden="true" /> {units.text(`Raise the ${options.raise.name} to ${mm(options.raise.topMm)}`)}
+          </button>
+        ) : null}
+        {options.lower ? (
+          <button type="button" className={choiceButton} disabled={running} data-testid="auto-route-ceiling-lower"
+            onClick={() => { void putItRight({ ceiling: 'lower', kinds: CEILING_KINDS }); }}
+            title={units.text(`${options.lower.plan.readout}. Everything is laid again; you see it first: Apply keeps it as one undo step`)}>
+            <ArrowDownToLine size={12} aria-hidden="true" /> {units.text(`Lower the ceiling to ${mm(options.lower.toMm)}`)}
+          </button>
+        ) : null}
+      </div>
+      {!options.lower && options.lowerWhyNot ? (
+        <p className="text-[11px] leading-4 text-amber-800" data-testid="auto-route-ceiling-lower-why">{units.text(`The ceiling cannot come down instead: ${options.lowerWhyNot}.`)}</p>
+      ) : null}
+    </div>
+  );
 }
 
 /** "1 unit not laid out", "3 things to put right". */
@@ -57,8 +102,11 @@ export function ProblemsCard({ result, problems, partialApply }: {
               className="w-full rounded-md px-1.5 py-1 text-left text-[12px] leading-[17px] hover:bg-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
               <span className="font-semibold">{problem.label}</span>
               <span className="text-amber-900"> · {units.text(problem.reason)}</span>
+              {problem.facts ? <span className="mt-0.5 block text-[11px] tabular-nums text-amber-900" data-testid="auto-route-problem-facts">{units.text(problem.facts)}</span> : null}
+              {problem.affected ? <span className="block text-[11px] text-amber-800" data-testid="auto-route-problem-affected">{units.text(problem.affected)}</span> : null}
               {tried ? <span className="mt-0.5 block text-[11px] text-amber-800" data-testid="auto-route-problem-todo">{units.text(problem.todo)}</span> : null}
             </button>
+            {problem.ceiling ? <CeilingChoices shortage={problem.ceiling} running={running} /> : null}
           </li>
         ))}
       </ul>

@@ -17,7 +17,7 @@ import type { PutRightChangeKind } from './putRightFixes';
 import { usePutRightStore } from './putRightStore';
 
 const ICONS: Record<PutRightChangeKind, typeof Wand2> = {
-  raise: ArrowUpToLine, seat: ArrowDownToLine, reassign: Shuffle, turn: RotateCw, 'add-terminals': LayoutGrid, 'ceiling-return': Wind, pump: Droplets,
+  raise: ArrowUpToLine, 'lower-ceiling': ArrowDownToLine, seat: ArrowDownToLine, reassign: Shuffle, turn: RotateCw, 'add-terminals': LayoutGrid, 'ceiling-return': Wind, pump: Droplets,
   'move-terminal': Move, 'relay-terminals': LayoutGrid, 'move-unit': Move,
 };
 

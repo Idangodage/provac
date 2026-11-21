@@ -17,7 +17,7 @@
  * PURE.
  */
 import { jogOffset } from './ductOffsets';
-import type { DuctDesignSettings } from './ductSettings';
+import { ductVoidGaps, type DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm } from './ductSizeCatalog';
 import type { DuctLeg, DuctNodeOverride, DuctPoint3, DuctRunSpec } from './ductTypes';
 
@@ -27,8 +27,6 @@ export const DUCT_CROSSING_GAP_MM = 25;
 export const CROSSING_MIN_HEIGHT_MM = 150;
 /** The flattest a duct may be made at a crossing (width : height). */
 export const CROSSING_MAX_ASPECT = 4;
-/** Clear of the soffit, as every duct hangs (mm; packagedDuctConnection, ductAutoLayout). */
-const SOFFIT_GAP_MM = 50;
 
 /** What a duct crosses there, and the room round it. */
 export interface DuctCrossingRoom {
@@ -46,7 +44,7 @@ export interface DuctCrossingRoom {
 }
 
 export type DuctCrossingSettings = Pick<DuctDesignSettings, 'elbowNeckMm' | 'elbowCentrelineRatio' | 'rectStepMm' | 'sizeSeries'
-  | 'transitionTaperDeg'>;
+  | 'transitionTaperDeg'> & Partial<Pick<DuctDesignSettings, 'voidHangerGapMm'>>;
 
 export interface DuctCrossingPlan {
   side: 'under' | 'over';
@@ -129,13 +127,15 @@ export function planDuctCrossing(section: DuctLeg, room: DuctCrossingRoom, setti
   }
   // Over: its outer bottom 25 mm above the crossed duct's outer top, its outer top under the soffit's hanger gap.
   const overBottom = room.crossedTopZ + DUCT_CROSSING_GAP_MM;
-  const roomOver = room.soffitZ - SOFFIT_GAP_MM - overBottom;
+  // (Clear of the soffit by the hangers' gap, as every duct hangs.)
+  const hangerGap = ductVoidGaps(settings).hangerMm;
+  const roomOver = room.soffitZ - hangerGap - overBottom;
   if (roomOver >= outer(section) - 0.5) return make('over', section, overBottom + ins);
   const flat = flattenedTo(section, roomOver - 2 * ins, step);
   if (flat) return make('over', flat, overBottom + ins);
   const need = outer(isRound(section) ? section : { widthMm: section.widthMm, heightMm: Math.min(section.heightMm, CROSSING_MIN_HEIGHT_MM) })
     + (room.crossedTopZ - room.crossedBottomZ) + DUCT_CROSSING_GAP_MM;
-  const voidMm = room.soffitZ - SOFFIT_GAP_MM - (room.floorZ ?? room.crossedBottomZ);
+  const voidMm = room.soffitZ - hangerGap - (room.floorZ ?? room.crossedBottomZ);
   return {
     ok: false,
     reason: `the void is ${Math.round(Math.max(0, voidMm))} mm at the crossing; the two ducts need ${Math.round(need)}${room.floorZ === null ? ' (with nothing said under the ducts, a crossing goes over)' : ''}`,

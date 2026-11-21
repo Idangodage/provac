@@ -35,6 +35,9 @@ export interface UnitFit {
   structureMm: number | null;
   /** In plain words. */
   message: string;
+  /** One that cannot fit: the height it needs over its floor (the ceiling face, or the void's floor) and what the void has there (mm). */
+  neededMm?: number;
+  availableMm?: number;
 }
 
 /** The ceiling's own units: flush with its face. */
@@ -80,7 +83,7 @@ export function unitFit(element: HvacElement, building: ResolvedBuilding, clearA
     const deficit = Math.ceil(needed - (structureMm! - floor));
     const lowerTo = ceilingFaceMm !== null ? ceilingFaceMm - deficit : null;
     return {
-      ...base, status: 'cannot', seatElevationMm: null,
+      ...base, status: 'cannot', seatElevationMm: null, neededMm: Math.round(needed), availableMm: Math.round(Math.max(0, structureMm! - floor)),
       message: `${label} needs ${mm(needed)} above the ${kind === 'flush' ? 'ceiling face' : 'ceiling'}; the void has ${mm(Math.max(0, structureMm! - floor))} here. `
         + `${lowerTo !== null ? `Lower the ceiling to ${mm(lowerTo)}, or raise` : 'Raise'} the ${coverWord} by ${mm(deficit)}.`,
     };

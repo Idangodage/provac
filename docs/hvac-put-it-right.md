@@ -275,6 +275,112 @@ The old screen showed about 150 words.
 - `putRight/plainReasons.test.ts`: each cause's reason and what to do, the marks, each problem once
 - `duct/ductAirSystems.test.ts`: tags only while a review is open
 
+## Ceiling space too shallow (21 November 2026)
+
+**Request:** the user's hall (74.8 × 43.7 m, DU-1 on the roof, 52 diffusers; ceiling 2,600 mm, slab underside 2,900 mm).
+Auto route said "DU-1 · no duct route found for its 52 diffusers. Move the unit nearer its diffusers, or split them
+between two units", and Put it right found nothing. The Building panel said "Units fit 0/52: SAD-1 needs 460 mm above the
+ceiling face; the void has 300 mm here". With more ceiling space the ducts were laid. The user's brief: find the real
+cause in the code, say why with the numbers, name what is affected, offer fixes within the engineering limits, change
+nothing without approval, keep everything else as it was.
+
+**Root cause.** Nothing reached the drawing to render: the engine returned no layout. It was a validation failure, not
+a rendering one. Three holes, each reproduced on a copy of the hall (the IntelliPak hall with a 300 mm void) and on a
+ducted room:
+1. **Rooftop and packaged units.**
+   - The connection code found "0 mm between the soffit and the terminals" and returned a bare failure
+     (`duct/packagedDuctConnection.ts`; split air handlers the same, `duct/airHandlerDuctConnection.ts`).
+   - The layout filed it as a missing collar (`DU_AUTO_NO_PORT`), so no void measurement was made and no "raise the
+     soffit" advice.
+   - The card fell back to its generic reason and wrong advice, and Put it right had nothing to act on.
+2. **No duct fits at all (under 100 mm of duct height).**
+   - The early void stop needed one duct that fits: `SizingModel.trunkOverCap` returns null when none does, and always
+     for round systems.
+   - So the search ran and blamed something else. A 200 mm void left 21 mm, and the run said "too much air through each
+     terminal for their necks".
+3. **Terminals and units the void cannot take.**
+   - Auto route never checked them itself. The Building panel's check was only copied into "Installation checks"
+     (52 identical lines, folded).
+   - Where the ducts fitted but a box or the unit reached into the slab, the run showed a green "Ready".
+
+**What changed:**
+- **One ceiling-space check** (`duct/ceilingClearance.ts`, pure):
+  - The ducts need the shallowest main within the trunk velocity limit: the flattest the 4 : 1 limit allows, or for a
+    round system the smallest round size. Above it, the runouts' bend room (0.6 × the largest neck). Then the
+    insulation on both faces and the hangers' gap under the soffit.
+  - All of that sits above the ducts' floor: the terminals' spigots and a gap for a rooftop unit or air handler, or the
+    collar's bottom for a ducted unit.
+  - The terminals need each box plus 25 mm for its hangers (the Building panel's rule).
+  - The level the soffit needs is the higher of the two, to the next 50 mm.
+- **The engine** (`duct/ductAutoLayout.ts`):
+  - The connection's "void takes no duct", a void that takes no trunk at all, and a round system whose smallest round
+    main does not fit now each stop at once with a `voidShortfall`.
+  - That shortfall carries the soffit and the level needed, the main, what sets the level, the boxes that do not fit
+    and the ceiling's face.
+  - Rule kept: a main up to 1.5 × its limit is still laid with a warning, so designs that laid before lay the same.
+- **New Route defaults** (Ducts):
+  - "Gap under the soffit, for hangers" and "Gap over the terminals' spigots", both 50 mm as before (they were
+    constants).
+  - Settings saved without them get those values (`ductVoidGaps`).
+- **The unit's result** carries the shortfall (`AutoRouteDuctUnit.ceiling`). The run's result carries the units and
+  terminals the void cannot take (`ceilingFits`, from `building/unitFit.ts`, now with `neededMm` and `availableMm`).
+- **The card** (`putRight/plainReasons.ts`, `putRight/ProblemsCard.tsx`) says it in the void's numbers:
+  - "DU-1 · ceiling space too shallow"
+  - "Has 300 mm · needs 800 mm · 500 mm short"
+  - "Its 1050×300 supply main and 36 diffusers (410 mm each)"
+  - Two buttons: "Raise the roof slab to …" and "Lower the ceiling to …".
+  - Where lowering is not possible, the card says why: below the door or window heads of its rooms, below the lowest
+    a ceiling goes (1,800 mm), or the unit hangs above the ceiling so lowering gives its ducts nothing.
+  - Each button runs Put it right with that change only (`CEILING_KINDS`): shown first, and Apply keeps it as one undo
+    step.
+  - Units and terminals the void cannot take where the ducts were laid: one row, "Ceiling space · 2 diffusers don't
+    fit · Need up to 410 mm · has 395 mm · 15 mm short", with the same buttons. Apply stays open: the decision is the
+    user's.
+  - Their "Installation checks" lines are that row now; the full text is in Details.
+- **Put it right** (`putRight/putRightFixes.ts`, `putRight/ceilingOptions.ts`):
+  - New change kind `lower-ceiling`: `planCeilingMove` plus the ceiling move command, the terminals, units and
+    services on it riding.
+  - Its own default stays raising the slab or roof.
+  - Both work for rooftop units, for "nothing fits" voids and for misfits, since they read the shortfall.
+- **The plan** (`putRight/ProblemPlanMarks.tsx`):
+  - Amber rings on the unit and on every terminal whose box does not fit.
+  - Where everything is laid, an amber glow along the straights a shallow void squeezed: a main faster than its
+    limit, also one line under Needs attention.
+
+**Measured** (tests on the user's open space of 19 November, its diffusers flush in the 300 mm void as in the hall):
+- The run says it in under 20 s with no search.
+- The card shows the numbers above, and rings the unit and the 36 diffusers.
+- Lowering the ceiling by the shortfall, as the button does it, gets the room laid.
+
+**Tests:**
+- `duct/ceilingClearance.test.ts` (12):
+  - mains by airflow (400×150, 1000×250, 2050×550) and the level growing with them
+  - the round main (Ø560)
+  - the exact boundary (fits at the level needed, 1 mm short below it)
+  - the box rule and its 5 mm tolerance
+  - insulation counted twice, and the hanger gap setting
+  - settings saved without the gaps
+  - the engine: enough space laid as before; 99 mm said as "no duct fits there at all"; at 100 mm the deepest duct
+    named with its speed; the round stop; an obstacle under the soffit gone round with no false shortfall
+  - a return short while the supply fits
+- `putRight/ceilingSpace.test.ts` (7):
+  - the hall's case end to end, with Put it right lowering the ceiling until the room is laid
+  - door heads, the lowest ceiling and a hanging unit stopping the lowering
+  - misfits as one problem
+  - other failures keeping their own reasons
+- `putRight/plainReasons.test.ts`: the squeezed main.
+- Golden master and the full suite.
+
+**Limits:**
+- A unit is laid whole: if its return cannot fit, its supply is not laid either. Other units are kept ("Apply what is
+  laid").
+- Ducts that were never laid have no tags, so the card names the unit's main by its size and the terminals it serves.
+- No option goes past the limits: the aspect stays within 4 : 1 and the velocities within the Route defaults. A flatter
+  or faster main is not offered.
+- The ducts are checked against the soffit the router uses (one level). Terminals and units are checked at their own
+  place (a pitched roof or beams vary it).
+- Lowering a ceiling lowers all of it (every room under that ceiling part). The button's tooltip says what follows.
+
 ## Still open
 
 - Rooftop and packaged units are never moved: their curb and roof opening would go with them.

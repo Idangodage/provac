@@ -3,12 +3,13 @@
  * committed without an undo step of its own: the round's caller makes the one step, or takes the round back).
  *
  * In order, as each needs the one before: the slab or roof raised where the void is too shallow (with the terminals
- * that are then seated flush in the ceiling), units and terminals seated, far terminals given to nearer units, units
- * turned to face their terminals, the terminals each service needs added, the return through the ceiling where no
- * ducted return is laid, and a pump on a unit whose drain is short of fall. A fix is tried once (`tried`): a round
- * that does not help is not made again.
+ * that are then seated flush in the ceiling), or the ceiling lowered where that is the card's choice (ceilingOptions.ts),
+ * and likewise for units and terminals the void cannot take where they are; units and terminals seated, far terminals
+ * given to nearer units, units turned to face their terminals, the terminals each service needs added, the return
+ * through the ceiling where no ducted return is laid, and a pump on a unit whose drain is short of fall. A fix is tried
+ * once (`tried`): a round that does not help is not made again.
  */
-import { raiseSoffitCommand, soffitWithSeatedTerminals } from '../../../../building/buildingCommands';
+import { raiseSoffitCommand } from '../../../../building/buildingCommands';
 import { resolveBuilding } from '../../../../building/buildingModel';
 import { unitFits } from '../../../../building/unitFit';
 import { useSmartDrawingStore } from '../../../../store';
@@ -21,13 +22,27 @@ import { ceilingReturnChange } from '../duct/ceilingReturn';
 import type { AutoRouteDuctAdvice, AutoRouteDuctUnit } from '../duct/ductAutoRoute';
 import { isDuctTerminalElement } from '../duct/ductTerminals';
 import { proposeTerminals } from '../duct/ductUnitAdvice';
+import { ceilingMoveBuildingCommand, ceilingMoveCondensate, ceilingMoveStructureMm } from '../move/ceilingMoveCommand';
 import { seatUnitsCommand } from '../move/seatUnits';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 import { planDuctedUnitTurns, unitTurnUpdates } from '../unitOrientation';
 
+import { lowerOption, raiseOption, standsOnPartId, type CeilingShortage } from './ceilingOptions';
 import { putRightProblems } from './putRightProblems';
 
-export type PutRightChangeKind = 'raise' | 'seat' | 'reassign' | 'turn' | 'add-terminals' | 'ceiling-return' | 'pump' | 'move-terminal' | 'relay-terminals' | 'move-unit';
+export type PutRightChangeKind = 'raise' | 'lower-ceiling' | 'seat' | 'reassign' | 'turn' | 'add-terminals' | 'ceiling-return' | 'pump' | 'move-terminal' | 'relay-terminals' | 'move-unit';
+
+/** A void too shallow: put right by raising the slab or roof (Put it right's own way) or by lowering the ceiling. */
+export type CeilingChoice = 'raise' | 'lower';
+
+export interface PutRightFixOptions {
+  /** Exactly these changes again (their keys, as a round made them): the round taken back without the rest. */
+  only?: ReadonlySet<string>;
+  /** How a void too shallow is put right (default: the slab or roof raised). */
+  ceiling?: CeilingChoice;
+  /** Only changes of these kinds (the card's ceiling buttons: the ceiling change and the seating it needs). */
+  kinds?: ReadonlySet<PutRightChangeKind>;
+}
 
 /** Where an element stood before a change (the plan draws it there, faint, with the way it went). */
 export interface PutRightPlace {
@@ -67,12 +82,6 @@ const placeOf = (element: HvacElement): PutRightPlace => ({
 const labelOf = (unit: Pick<AutoRouteDuctUnit, 'tag' | 'unitLabel'>) => unit.tag ?? unit.unitLabel;
 const isLocked = (element: HvacElement | undefined) => element?.properties?.locked === true;
 
-/** The part a unit stands on (a packaged unit on a roof slab), as its placement recorded it. */
-function standsOnPartId(element: HvacElement | undefined): string | undefined {
-  const id = element?.properties?.packagedRoofPartId;
-  return typeof id === 'string' ? id : undefined;
-}
-
 /** The unit a terminal belongs to (its air system), else the element itself (a unit). */
 function unitOf(element: HvacElement | undefined): string | null {
   if (!element) return null;
@@ -82,13 +91,14 @@ function unitOf(element: HvacElement | undefined): string | null {
 
 /**
  * Applies every fix `result` calls for that has not been tried, in order; returns what it changed. Only the units
- * something is wrong with are changed (a unit laid stays as it is, its advice for another day); a slab raised, units
- * and terminals seated and far terminals reassigned serve the drawing as a whole. `only`: exactly these changes again
- * (their keys, as a round made them), the round taken back without the rest.
+ * something is wrong with are changed (a unit laid stays as it is, its advice for another day); a slab raised (or a
+ * ceiling lowered), units and terminals seated and far terminals reassigned serve the drawing as a whole. `only`:
+ * exactly these changes again (their keys, as a round made them), the round taken back without the rest.
  */
 export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<string>, say: (stage: string) => void,
-  options: { only?: ReadonlySet<string> } = {}): PutRightChange[] {
+  options: PutRightFixOptions = {}): PutRightChange[] {
   const { only } = options;
+  const allowed = (kind: PutRightChangeKind) => !options.kinds || options.kinds.has(kind);
   const changes: PutRightChange[] = [];
   const units = result.ducts?.units ?? [];
   const focus = new Set(putRightProblems(result).flatMap((problem) => ('unitId' in problem ? [problem.unitId] : [])));
@@ -102,37 +112,76 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
   const adviceOf = <K extends AutoRouteDuctAdvice['kind']>(kind: K) => units.flatMap((unit) => (unit.advice ?? [])
     .filter((advice): advice is Extract<AutoRouteDuctAdvice, { kind: K }> => advice.kind === kind).map((advice) => ({ unit, advice })));
 
-  // 1. The void too shallow: the slab or roof over it raised to the level its deepest main needs, and as much again
-  // as its terminals rise when they are seated flush in the ceiling (which the void then takes).
+  // 1. The void too shallow for a unit's ducts or its terminals' boxes: the slab or roof over it raised to the level they
+  // need, and as much again as its terminals rise when they are seated flush in the ceiling (which the void then takes);
+  // or, the card's other choice, their ceiling lowered by as much, everything on it riding (ceilingOptions.ts). Then the
+  // units and terminals the void cannot take where the ducts were laid, by the most any of them is short.
+  const shortages: Array<{ shortage: CeilingShortage; unitIds: string[]; label: string; why: string }> = [];
   for (const { unit, advice } of adviceOf('raise-soffit').sort((a, b) => b.advice.neededSoffitMm - a.advice.neededSoffitMm)) {
+    shortages.push({
+      shortage: { unitId: unit.unitId, terminalIds: unit.terminalIds ?? [], soffitMm: advice.soffitMm, neededSoffitMm: advice.neededSoffitMm, floorAtTerminals: unit.ceiling?.floorAtTerminals ?? false },
+      unitIds: [unit.unitId], label: labelOf(unit), why: advice.message,
+    });
+  }
+  {
+    const said = new Set(units.flatMap((unit) => (unit.ceiling && unit.status !== 'designed' ? [unit.unitId, ...unit.ceiling.terminalIds] : [])));
+    const fits = (result.ceilingFits ?? []).filter((fit) => !said.has(fit.unitId) && fit.neededMm !== undefined && fit.availableMm !== undefined && fit.structureMm !== null);
+    if (fits.length) {
+      const worst = fits.reduce((best, fit) => (fit.neededMm! - fit.availableMm! > best.neededMm! - best.availableMm! ? fit : best));
+      const short = worst.neededMm! - worst.availableMm!;
+      const byId = new Map(useSmartDrawingStore.getState().hvacElements.map((element) => [element.id, element]));
+      shortages.push({
+        shortage: { unitId: null, terminalIds: fits.map((fit) => fit.unitId), soffitMm: worst.structureMm!, neededSoffitMm: worst.structureMm! + short, floorAtTerminals: true },
+        unitIds: [...new Set(fits.map((fit) => unitOf(byId.get(fit.unitId))).filter((id): id is string => id !== null))],
+        label: fits.length === 1 ? worst.label : `${fits.length} units and terminals`,
+        why: `${fits.length === 1 ? `${worst.label} reaches` : `${fits.length} units and terminals reach`} into the structure: ${worst.label} needs ${worst.neededMm} mm over ${worst.kind === 'flush' ? 'the ceiling' : 'the void\'s floor'}, the void has ${worst.availableMm} mm.`,
+      });
+    }
+  }
+  for (const { shortage, unitIds, label, why } of shortages) {
     const state = useSmartDrawingStore.getState();
-    const element = state.hvacElements.find((candidate) => candidate.id === unit.unitId);
-    const standsOn = standsOnPartId(element);
-    const ids = new Set(unit.terminalIds ?? []);
-    const terminals = state.hvacElements.filter((candidate) => ids.has(candidate.id));
-    const target = state.buildingSettings.routeInsideVoid
-      ? soffitWithSeatedTerminals(advice.soffitMm, advice.neededSoffitMm, state.buildingParts, state.walls, state.rooms, terminals, standsOn)
-      : { soffitMm: advice.neededSoffitMm, riseMm: 0 };
-    const made = raiseSoffitCommand(advice.soffitMm, target.soffitMm, state.buildingParts, state.walls, state.rooms, state.hvacElements, standsOn);
+    if (options.ceiling === 'lower') {
+      if (!allowed('lower-ceiling')) continue;
+      const lower = lowerOption(state, shortage).option;
+      if (!lower) continue;
+      const key = `lower-ceiling:${lower.partId}:${lower.toMm}`;
+      if (!take(key)) continue;
+      say(`Lowering the ceiling to ${lower.toMm} mm`);
+      const made = ceilingMoveBuildingCommand(state, lower.plan, {
+        ductSettings: state.ductSettings, rooms: state.rooms,
+        condensate: ceilingMoveCondensate(condensateEditContext(), lower.plan, ceilingMoveStructureMm(state, lower.plan)),
+      });
+      state.commitBuildingCommand(made.label, made.command, { skipHistory: true });
+      changes.push({
+        key, kind: 'lower-ceiling', elementIds: shortage.unitId ? [shortage.unitId] : [...shortage.terminalIds], unitIds, tag: `ceiling → ${lower.toMm} mm`,
+        title: `Lowered the ceiling to ${lower.toMm} mm (from ${lower.fromMm} mm) for ${label}`,
+        why: `${why} ${lower.plan.readout}.`,
+      });
+      continue;
+    }
+    if (!allowed('raise')) continue;
+    const element = shortage.unitId ? state.hvacElements.find((candidate) => candidate.id === shortage.unitId) : undefined;
+    const target = raiseOption(state, shortage);
+    if (!target) continue;
+    const made = raiseSoffitCommand(shortage.soffitMm, target.soffitMm, state.buildingParts, state.walls, state.rooms, state.hvacElements, standsOnPartId(element));
     if (!made) continue;
     const key = `raise:${made.part.id}:${made.topMm}`;
     if (!take(key)) continue;
-    const name = made.part.kind === 'roof' ? 'roof' : made.part.role === 'roof' ? 'roof slab' : 'slab';
-    say(`Raising the ${name} to ${made.topMm} mm`);
+    say(`Raising the ${target.name} to ${made.topMm} mm`);
     state.commitBuildingCommand(made.part.kind === 'slab' ? 'Raise the slab' : 'Raise the roof', made.command, { skipHistory: true });
     changes.push({
-      key, kind: 'raise', elementIds: [unit.unitId], unitIds: [unit.unitId], tag: `${name} → ${made.topMm} mm`,
-      title: `Raised the ${name} to ${made.topMm} mm: its underside from ${advice.soffitMm} to ${target.soffitMm} mm`,
+      key, kind: 'raise', elementIds: shortage.unitId ? [shortage.unitId] : [...shortage.terminalIds], unitIds, tag: `${target.name} → ${made.topMm} mm`,
+      title: `Raised the ${target.name} to ${made.topMm} mm: its underside from ${shortage.soffitMm} to ${target.soffitMm} mm`,
       why: target.riseMm > 0
-        ? `${advice.message} ${target.riseMm} mm of it for the terminals, seated flush in the ceiling once the void takes them.`
-        : advice.message,
+        ? `${why} ${target.riseMm} mm of it for the terminals, seated flush in the ceiling once the void takes them.`
+        : why,
     });
   }
 
   // 2. Units and terminals off their place (hanging under the ceiling, or a unit not where its ceiling holds it): seated.
   {
     const state = useSmartDrawingStore.getState();
-    if (state.buildingParts.length && state.buildingSettings.routeInsideVoid && takesKind('seat:')) {
+    if (state.buildingParts.length && state.buildingSettings.routeInsideVoid && takesKind('seat:') && allowed('seat')) {
       const byId = new Map(state.hvacElements.map((element) => [element.id, element]));
       const fits = unitFits(state.hvacElements, resolveBuilding(state.buildingParts, state.walls, state.rooms))
         .filter((fit) => fit.status === 'off' && fit.seatElevationMm !== null && !isLocked(byId.get(fit.unitId))
@@ -160,7 +209,7 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
   }
 
   // 3. Terminals served by a far unit when another in their room is much nearer: given to the nearer unit.
-  if (takesKind('reassign:')) {
+  if (takesKind('reassign:') && allowed('reassign')) {
     const state = useSmartDrawingStore.getState();
     const routed = new Set(units.flatMap((unit) => unit.terminalIds ?? []));
     const far = farAssignments(state.hvacElements, state.rooms, assignmentWallsOf(state.walls), state.ductSettings)
@@ -187,7 +236,7 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
   // never one locked or with ducts, pipes or drains of its own).
   {
     const state = useSmartDrawingStore.getState();
-    const wanted = units.filter((unit) => unit.status === 'kept' && unit.advice?.some((advice) => advice.kind === 'turn-unit') && take(`turn:${unit.unitId}`));
+    const wanted = allowed('turn') ? units.filter((unit) => unit.status === 'kept' && unit.advice?.some((advice) => advice.kind === 'turn-unit') && take(`turn:${unit.unitId}`)) : [];
     if (wanted.length) {
       const planned = planDuctedUnitTurns(state.hvacElements, wanted, { walls: state.walls, replaceable: new Set(), turnHandTurned: true });
       if (planned.turns.length) {
@@ -211,7 +260,7 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
   // laid out as the panel proposes them: in rows ahead of the collar (a unit turned above, as turned), clear of walls
   // and bodies.
   for (const { unit, advice } of adviceOf('add-terminals')) {
-    if (!focus.has(unit.unitId)) continue;
+    if (!focus.has(unit.unitId) || !allowed('add-terminals')) continue;
     const key = `terminals:${unit.unitId}:${advice.service}`;
     if (!take(key)) continue;
     const state = useSmartDrawingStore.getState();
@@ -246,7 +295,7 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
 
   // 6. A return no ducted layout reaches while the supply is laid: its air back through the ceiling void.
   for (const { unit, advice } of adviceOf('ceiling-return')) {
-    if (!focus.has(unit.unitId)) continue;
+    if (!focus.has(unit.unitId) || !allowed('ceiling-return')) continue;
     const key = `ceiling:${unit.unitId}`;
     if (!take(key)) continue;
     const state = useSmartDrawingStore.getState();
@@ -263,7 +312,7 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
 
   // 7. A drain short of fall that a pump would lift: the unit's condensate pump fitted.
   for (const drain of result.condensate?.perUnit ?? []) {
-    if (drain.status !== 'infeasible' || !drain.pumpWouldHelp) continue;
+    if (drain.status !== 'infeasible' || !drain.pumpWouldHelp || !allowed('pump')) continue;
     const key = `pump:${drain.unitId}`;
     if (!take(key)) continue;
     const state = useSmartDrawingStore.getState();

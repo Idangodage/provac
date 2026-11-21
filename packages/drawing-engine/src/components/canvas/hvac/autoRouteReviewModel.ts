@@ -113,8 +113,11 @@ export function buildAutoRouteReview(result: UnifiedAutoRouteResult, approvedHop
   const capacityWarnings = (refrigerant?.connectionRatios ?? []).map(connectionRatioMessage);
   const capacitySet = new Set(capacityWarnings.map(canonical));
   const resolvedMessages = new Set(result.clashes.map(clash => canonical(clash.message)));
+  // The units and terminals the void cannot take: the review's card says them as one problem (their text in its Details).
+  const ceilingFitMessages = new Set((result.ceilingFits ?? []).map(fit => canonical(fit.message)));
   const advisory = uniqueMessages(result.issues).filter(message => !seenMessages.has(canonical(message))
-    && !ductNotes.has(canonical(message)) && !resolvedMessages.has(canonical(message)) && !capacitySet.has(canonical(message)));
+    && !ductNotes.has(canonical(message)) && !resolvedMessages.has(canonical(message)) && !capacitySet.has(canonical(message))
+    && !ceilingFitMessages.has(canonical(message)));
   // These remain advisory: absent verified manufacturer data cannot become an
   // invented failure or a claim that the geometry is an approved installation.
   const manufacturerNotes = advisory.filter(message => /manufacturer|capacity ind(?:ex|ices)|equivalent length|component size|branch-kit sizing/i.test(message));

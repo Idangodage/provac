@@ -159,6 +159,13 @@ export interface DuctDesignSettings {
   rectangularBranchEnd: 'square-to-round' | 'end-cap-collar';
   /** Room a trunk leaves under the soffit for what crosses it, where the void allows at a tenth more cost at most (mm). */
   autoCrossingRoomMm: number;
+  /** A duct's top (its insulation's) keeps this far under the soffit: room for its hangers' nuts and fixings (mm). */
+  voidHangerGapMm: number;
+  /**
+   * A rooftop unit's or an air handler's ducts in the void keep this far above their terminals' highest spigot: room for
+   * the runouts to drop to them (mm).
+   */
+  voidSpigotGapMm: number;
   /** Rectangular ducts are sized in steps of this much on each side (mm): the fabricator's sizes. */
   rectStepMm: 25 | 50 | 100;
   /**
@@ -319,6 +326,8 @@ export const DEFAULT_DUCT_SETTINGS: DuctDesignSettings = {
   autoAngledOffsets: true,
   rectangularBranchEnd: 'square-to-round',
   autoCrossingRoomMm: 100,
+  voidHangerGapMm: 50,
+  voidSpigotGapMm: 50,
   rectStepMm: 50,
   sizeSeries: 'metric',
   autoExactTerminals: 8,
@@ -446,6 +455,8 @@ export const DUCT_RULE_SOURCES: Partial<Record<keyof DuctDesignSettings, DuctRul
   rectangularBranchEnd: practice('A rectangular branch ends in a square-to-round at its runout, or runs on into an end cap with a round side collar (spin-in and damper) for the runout: the fitter\'s choice, set per project.'),
   autoAngledOffsets: practice('A sideways step of a duct is made with two 45° elbows (else 60° or 30°: a mitred offset, SMACNA Fig. 2-7) where the legs either side leave room: shorter and much less pressure lost than two 90° elbows (ASHRAE fittings CR3-1, CD3-1).'),
   autoCrossingRoomMm: practice('A pipe pair or drain needs about this much over a duct to cross it.'),
+  voidHangerGapMm: practice('Threaded rod nuts, washers and the drop-in anchor take about 50 mm between the duct (or its insulation) and the soffit.'),
+  voidSpigotGapMm: practice('A runout leaving a main needs about 50 mm over the spigot it drops to, besides its bend.'),
   rectStepMm: practice('Rectangular duct is fabricated to round sizes: 50 mm steps are usual (25 for a fine fit, 100 for a short list of sizes).'),
   sizeSeries: practice('Metric: the fabricator\'s step and the EN 1506 round series. Inch: rectangular sides in even inches and the usual stocked round sizes (4–10 in by the inch, then by 2 in).'),
   autoExactTerminals: practice('The exact tree search grows as 3^k in time and 2^k in memory; above this many terminals only the layout candidates are sized (labelled, not exact).'),
@@ -566,6 +577,18 @@ export function savedDuctSettings(saved: Partial<DuctDesignSettings>): DuctDesig
   });
 }
 
+/**
+ * The void's two gaps (mm): the hangers' under the soffit, and the runouts' over the terminals' spigots. Their defaults
+ * where a settings object predates them (a scene's settings taken as saved, without resolveDuctSettings).
+ */
+export function ductVoidGaps(settings: Partial<Pick<DuctDesignSettings, 'voidHangerGapMm' | 'voidSpigotGapMm'>>): { hangerMm: number; spigotMm: number } {
+  const finiteOr = (value: unknown, fallback: number) => (typeof value === 'number' && Number.isFinite(value) ? value : fallback);
+  return {
+    hangerMm: finiteOr(settings.voidHangerGapMm, DEFAULT_DUCT_SETTINGS.voidHangerGapMm),
+    spigotMm: finiteOr(settings.voidSpigotGapMm, DEFAULT_DUCT_SETTINGS.voidSpigotGapMm),
+  };
+}
+
 export function resolveDuctSettings(input?: Partial<DuctDesignSettings> | null): DuctDesignSettings {
   const raw = (input ?? {}) as Partial<Record<keyof DuctDesignSettings, unknown>>;
   const d = DEFAULT_DUCT_SETTINGS;
@@ -647,6 +670,8 @@ export function resolveDuctSettings(input?: Partial<DuctDesignSettings> | null):
     autoAngledOffsets: bool(raw.autoAngledOffsets, d.autoAngledOffsets),
     rectangularBranchEnd: oneOf(raw.rectangularBranchEnd, ['square-to-round', 'end-cap-collar'] as const, d.rectangularBranchEnd),
     autoCrossingRoomMm: clampNumber(raw.autoCrossingRoomMm, d.autoCrossingRoomMm, 0, 500),
+    voidHangerGapMm: clampNumber(raw.voidHangerGapMm, d.voidHangerGapMm, 0, 300),
+    voidSpigotGapMm: clampNumber(raw.voidSpigotGapMm, d.voidSpigotGapMm, 0, 300),
     rectStepMm: raw.rectStepMm === 25 || raw.rectStepMm === 50 || raw.rectStepMm === 100 ? raw.rectStepMm : d.rectStepMm,
     sizeSeries: oneOf(raw.sizeSeries, ['metric', 'imperial'] as const, d.sizeSeries),
     autoExactTerminals: Math.round(clampNumber(raw.autoExactTerminals, d.autoExactTerminals, 1, 10)),

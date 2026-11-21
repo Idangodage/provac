@@ -2,12 +2,22 @@
  * What an Auto route left undone, in plain words: one row per problem, the unit it is about, why in a few words, and
  * what the user can do where Put it right cannot (the review's summary card says these; the technical text is in
  * Details). Units are named by their tag ("DU-1"), else their model.
+ *
+ * A ceiling void too shallow is said in its own numbers: what it has, what the unit's ducts and terminals need and how
+ * much it is short, what that is for (its main, the terminals whose boxes do not fit), with the level the card's two
+ * buttons raise the slab or lower the ceiling to (ceilingOptions.ts). So are the units and terminals the void cannot
+ * take where the ducts were laid (they reach into the slab or roof).
  */
+import { UNIT_TOP_CLEARANCE_MM, type UnitFit } from '../../../../building/unitFit';
 import type { HvacElement, Point2D } from '../../../../types';
 import type { UnitRejection } from '../autoRouteNetwork';
 import { isCondensateGully } from '../condensate/condensateTypes';
+import type { VoidShortfall } from '../duct/ductAutoLayout';
 import type { AutoRouteDuctUnit } from '../duct/ductAutoRoute';
+import { legLabel } from '../duct/optimizer/sizingModel';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
+
+import type { CeilingShortage } from './ceilingOptions';
 
 export interface PlainProblem {
   key: string;
@@ -25,9 +35,82 @@ export interface PlainProblem {
   markIds: string[];
   /** The technical text, for Details. */
   detail: string | null;
+  /** Its numbers in one line ("Has 300 mm · needs 1,250 mm · 950 mm short"). */
+  facts?: string | null;
+  /** What they are for, in one line ("Its 2700×700 supply main and 45 diffusers (460 mm each)"). */
+  affected?: string | null;
+  /** A void too shallow: what the card's buttons raise the slab or lower the ceiling for (ceilingOptions.ts). */
+  ceiling?: CeilingShortage | null;
 }
 
 const names = (labels: readonly string[]) => (labels.length <= 2 ? labels.join(' and ') : `${labels.slice(0, 2).join(', ')} and ${labels.length - 2} more`);
+const mm = (value: number) => `${Math.round(value).toLocaleString('en-GB')} mm`;
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** "45 diffusers", "2 grilles", "3 terminals": what the elements are, counted. */
+function terminalsCounted(elements: readonly HvacElement[]): string {
+  const kinds = new Set(elements.map((element) => element.type));
+  const noun = kinds.size === 1 && kinds.has('diffuser') ? 'diffuser' : kinds.size === 1 && kinds.has('return-grille') ? 'grille' : 'terminal';
+  return counted(elements.length, noun);
+}
+
+/** "(460 mm each)", "(up to 460 mm)": what their boxes need over the ceiling's face, hangers included. */
+function boxNeeds(elements: readonly HvacElement[]): string {
+  const needs = elements.map((element) => Math.round(Math.max(0, element.height) + UNIT_TOP_CLEARANCE_MM));
+  const most = Math.max(...needs);
+  return needs.every((need) => need === most) ? `(${mm(most)} each)` : `(up to ${mm(most)})`;
+}
+
+/** A unit whose ducts the void cannot take (its run's shortfall): its row, in the void's own numbers. */
+function ceilingRow(unit: AutoRouteDuctUnit, shortfall: VoidShortfall, byId: ReadonlyMap<string, HvacElement>, label: string): PlainProblem {
+  // The void is said from the ceiling's face where the building gives one (as the Building panel says it), else from
+  // the ducts' floor.
+  const from = shortfall.ceilingFaceMm ?? shortfall.floorMm;
+  const has = Math.max(0, shortfall.soffitMm - from);
+  const needed = shortfall.neededSoffitMm;
+  const boxes = shortfall.terminalIds.flatMap((id) => { const element = byId.get(id); return element ? [element] : []; });
+  const parts = [
+    shortfall.main ? `its ${legLabel(shortfall.main)} ${shortfall.service} main` : null,
+    boxes.length ? `${terminalsCounted(boxes)} ${boxNeeds(boxes)}` : null,
+  ].filter((part): part is string => part !== null);
+  const errors = (unit.diagnostics ?? []).filter((issue) => issue.severity === 'error').map((issue) => issue.message);
+  return {
+    key: `ducts:${unit.unitId}`, unitId: unit.unitId, label, what: 'ducts',
+    reason: needed !== null ? 'ceiling space too shallow' : 'no ceiling space holds its air',
+    todo: needed !== null ? 'Raise the slab or roof, or lower the ceiling, then route again.' : 'Share its air among more units: no duct within the velocity limit fits any ceiling space.',
+    markIds: [unit.unitId, ...shortfall.terminalIds],
+    detail: errors.join(' ') || unit.notes[0] || null,
+    facts: needed !== null ? `Has ${mm(has)} · needs ${mm(needed - from)} · ${mm(needed - shortfall.soffitMm)} short` : `Has ${mm(has)}`,
+    affected: parts.length ? capitalised(parts.join(' and ')) : null,
+    ceiling: needed !== null && needed > shortfall.soffitMm
+      ? { unitId: unit.unitId, terminalIds: unit.terminalIds ?? [], soffitMm: shortfall.soffitMm, neededSoffitMm: needed, floorAtTerminals: shortfall.floorAtTerminals }
+      : null,
+  };
+}
+
+/** The units and terminals the void cannot take where they are (none a row above already says): one row. */
+function fitRow(fits: readonly UnitFit[], byId: ReadonlyMap<string, HvacElement>): PlainProblem | null {
+  const measured = fits.filter((fit) => fit.neededMm !== undefined && fit.availableMm !== undefined && fit.structureMm !== null);
+  if (!measured.length) return null;
+  const worst = measured.reduce((best, fit) => (fit.neededMm! - fit.availableMm! > best.neededMm! - best.availableMm! ? fit : best));
+  const short = worst.neededMm! - worst.availableMm!;
+  const terminals = measured.flatMap((fit) => { const element = fit.kind === 'flush' ? byId.get(fit.unitId) : undefined; return element ? [element] : []; });
+  const units = measured.filter((fit) => fit.kind === 'in-void');
+  const what = [terminals.length ? terminalsCounted(terminals) : null, units.length === 1 ? units[0]!.label : units.length ? counted(units.length, 'unit') : null]
+    .filter((part): part is string => part !== null).join(' and ');
+  const one = measured.length === 1;
+  return {
+    key: 'ceiling:fit', unitId: one ? worst.unitId : null, label: 'Ceiling space', what: 'terminals',
+    reason: `${what} ${one ? "doesn't" : "don't"} fit`,
+    todo: 'Raise the slab or roof, or lower the ceiling: they reach into the structure.',
+    markIds: measured.map((fit) => fit.unitId),
+    detail: measured.map((fit) => fit.message).join(' '),
+    facts: `Need${one ? 's' : ''} ${one ? '' : 'up to '}${mm(worst.neededMm!)} · has ${mm(worst.availableMm!)} · ${mm(short)} short`,
+    affected: null,
+    ceiling: { unitId: null, terminalIds: measured.map((fit) => fit.unitId), soffitMm: worst.structureMm!, neededSoffitMm: worst.structureMm! + short, floorAtTerminals: true },
+  };
+}
 
 /** Why a unit has no ducts, and what to do, from what its run says (most actionable first). */
 function ductReason(unit: AutoRouteDuctUnit, labelOf: (id: string) => string): { reason: string; todo: string; markIds: string[] } {
@@ -91,6 +174,10 @@ export function plainProblems(result: UnifiedAutoRouteResult, scene: readonly Hv
 
   for (const unit of result.ducts?.units ?? []) {
     if (unit.status === 'designed') continue;
+    if (unit.ceiling) {
+      out.push(ceilingRow(unit, unit.ceiling, byId, labelOf(unit.unitId)));
+      continue;
+    }
     const said = ductReason(unit, labelOf);
     out.push({ key: `ducts:${unit.unitId}`, unitId: unit.unitId, label: labelOf(unit.unitId), what: 'ducts', ...said,
       detail: (unit.diagnostics ?? []).filter((issue) => issue.severity === 'error').map((issue) => issue.message).join(' ') || unit.notes[0] || null });
@@ -126,6 +213,11 @@ export function plainProblems(result: UnifiedAutoRouteResult, scene: readonly Hv
     }
   }
 
+  // Units and terminals the void cannot take where they are, none of a void row above (it says them already).
+  const said = new Set(out.flatMap((problem) => (problem.ceiling ? problem.markIds : [])));
+  const fits = fitRow((result.ceilingFits ?? []).filter((fit) => !said.has(fit.unitId)), byId);
+  if (fits) out.push(fits);
+
   const unserved = result.ducts?.unservedTerminalIds ?? [];
   if (unserved.length) {
     out.push({ key: 'terminals:unserved', unitId: null, label: 'Diffusers', what: 'terminals',
@@ -145,6 +237,29 @@ export function plainProblems(result: UnifiedAutoRouteResult, scene: readonly Hv
   for (const detail of result.blockingDetails ?? []) if (detail.code === 'solid-clash') clash(detail.message, detail.elementIds);
   for (const entry of result.clashes) if (!entry.resolvedByHop) clash(entry.message, entry.elementIds);
   return out;
+}
+
+/** A unit laid with its main squeezed by the ceiling void: faster than the trunk limit off its collar (a check, not a problem). */
+export interface SqueezedMain {
+  unitId: string;
+  label: string;
+  /** What its run says (the void, the flow, the speed and the section). */
+  message: string;
+  /** Its straights sized at the most the void and the aspect limit allow (the plan glows them amber). */
+  runIds: string[];
+}
+
+/** The units laid whose main the void squeezes (their run's DU_AUTO_TRUNK_VELOCITY), with the straights it capped. */
+export function squeezedMains(result: UnifiedAutoRouteResult, scene: readonly HvacElement[]): SqueezedMain[] {
+  const byId = new Map(scene.map((element) => [element.id, element]));
+  return (result.ducts?.units ?? []).flatMap((unit) => {
+    if (unit.status !== 'designed') return [];
+    const fast = (unit.diagnostics ?? []).filter((issue) => issue.code === 'DU_AUTO_TRUNK_VELOCITY');
+    if (!fast.length) return [];
+    const runIds = [...new Set((unit.diagnostics ?? []).flatMap((issue) => (issue.code === 'DU_SIZE_CAPPED' && issue.runId ? [issue.runId] : [])))];
+    const label = unit.tag || byId.get(unit.unitId)?.label || unit.unitLabel;
+    return [{ unitId: unit.unitId, label, message: fast.map((issue) => issue.message).join(' '), runIds }];
+  });
 }
 
 /** Where a problem is on the plan: the centre of each element it rings. */

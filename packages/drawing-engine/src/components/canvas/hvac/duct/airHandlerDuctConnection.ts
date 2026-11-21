@@ -21,14 +21,13 @@ import { PACKAGED_COLLAR_TAPER_DEG } from './airSystemUnits';
 import type { DuctAirPort } from './ductAirPorts';
 import { roundUp } from './ductAutoContext';
 import { transitionMinLengthMm } from './ductFabricationPlanner';
-import type { DuctDesignSettings } from './ductSettings';
+import { ductVoidGaps, type DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm } from './ductSizeCatalog';
 import type { DuctLeg, DuctPoint3 } from './ductTypes';
 import {
   dropTransitionMm,
   entryPort,
   packagedConnectionSection,
-  SOFFIT_GAP_MM,
   type PackagedConnectionInput,
   type PackagedConnectionResult,
 } from './packagedDuctConnection';
@@ -106,7 +105,7 @@ export function airHandlerDuctConnection(input: PackagedConnectionInput): Packag
   const { port, settings, insulationMm } = input;
   const name = input.unit.label || 'The air handler';
   const step = ductRectStepMm(settings);
-  const top = input.soffitZ - SOFFIT_GAP_MM - 2 * insulationMm;
+  const top = input.soffitZ - ductVoidGaps(settings).hangerMm - 2 * insulationMm;
   const room = top - (input.floorZ ?? -Infinity);
   const connector = settings.flexibleConnectorAtUnit ? settings.connectorFabricMm + 2 * settings.connectorMetalMm : 0;
 
@@ -121,7 +120,7 @@ export function airHandlerDuctConnection(input: PackagedConnectionInput): Packag
     const collar: DuctLeg = alongX ? { widthMm: port.heightMm, heightMm: port.widthMm } : { widthMm: port.widthMm, heightMm: port.heightMm };
     const section = packagedConnectionSection({ ...collar, base: false }, Number.isFinite(room) ? room : collar.heightMm, step);
     if (!section) {
-      return { ok: false, message: `The void under the soffit takes no ${port.kind} duct (${Math.max(0, Math.round(room))} mm between the soffit and the terminals): ${name}'s ducts cannot be run.` };
+      return { ok: false, voidTooShallow: true, message: `The void under the soffit takes no ${port.kind} duct (${Math.max(0, Math.round(room))} mm between the soffit and the terminals): ${name}'s ducts cannot be run.` };
     }
     const bottomZ = top - section.heightMm;
     const elbowCentreZ = bottomZ + section.heightMm / 2;
@@ -150,7 +149,7 @@ export function airHandlerDuctConnection(input: PackagedConnectionInput): Packag
   if (squared) return squared;
   let section = packagedConnectionSection(port, Number.isFinite(room) ? room : port.heightMm, step);
   if (!section) {
-    return { ok: false, message: `The void under the soffit takes no ${port.kind} duct (${Math.max(0, Math.round(room))} mm between the soffit and the terminals): ${name}'s ducts cannot be run.` };
+    return { ok: false, voidTooShallow: true, message: `The void under the soffit takes no ${port.kind} duct (${Math.max(0, Math.round(room))} mm between the soffit and the terminals): ${name}'s ducts cannot be run.` };
   }
   // The riser's two elbows (each its setback and neck) between the collar's bottom and the duct's in the void: where
   // they do not fit, a flatter section (the collar's area kept, up to 4 : 1) stands higher in the void and turns in

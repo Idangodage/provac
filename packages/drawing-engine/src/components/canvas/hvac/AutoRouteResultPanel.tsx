@@ -30,7 +30,7 @@ import { HVAC_SERVICE_COLORS } from './hvacServiceColors';
 import { requestHvacRotate } from './move/hvacMoveBus';
 import { ProblemsCard } from './putRight/ProblemsCard';
 import { PutRightChanges } from './putRight/PutRightPanel';
-import { plainProblems } from './putRight/plainReasons';
+import { plainProblems, squeezedMains } from './putRight/plainReasons';
 import type { UnifiedAutoRouteResult } from './unifiedAutoRoute';
 import { unitTurnText } from './unitOrientation';
 import { sizesText } from './units/hvacUnits';
@@ -288,6 +288,8 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
   const existingIds = new Set(existingElements.map(element => element.id));
   // What is not laid, in plain words: one card says it all (the rest of the panel does not say it again).
   const problems = useMemo(() => plainProblems(result, existingElements), [result, existingElements]);
+  // Laid, but a shallow void makes a main run faster than its limit: a check (its straights glow amber on the plan).
+  const squeezed = useMemo(() => (problems.length ? [] : squeezedMains(result, existingElements)), [problems, result, existingElements]);
   const review = buildAutoRouteReview(result, approved, id => existingElements.find(element => element.id === id)?.label || id);
   const { ducts, refrigerant, condensate } = result;
   const equipmentToReview = refrigerant?.connectedIndoorIds.find(id => existingIds.has(id));
@@ -295,7 +297,7 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
   // Engine sentences in the display system (their SI figures with the IP ones beside them in IP).
   const units = useHvacUnits();
   const StatusIcon = review.state === 'blocked' ? AlertTriangle : review.state === 'ready' ? CheckCircle2 : Circle;
-  const attentionCount = review.capacityWarnings.length + (problems.length ? 0 : review.issues.length + (feedback?.additionalIssues.length ? 1 : 0));
+  const attentionCount = review.capacityWarnings.length + squeezed.length + (problems.length ? 0 : review.issues.length + (feedback?.additionalIssues.length ? 1 : 0));
   const turns = result.orientation?.turns ?? [];
   const kept = result.orientation?.kept ?? [];
   const designed = ducts?.units.filter(unit => unit.status === 'designed').length ?? 0;
@@ -342,6 +344,9 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
       {(refrigerant?.connectionRatios ?? []).map(ratio => <Attention key={ratio.outdoorId} title={ratio.percent > ratio.maxPercent ? 'Outdoor unit too small' : 'Outdoor unit too large'} testId="auto-route-capacity">
         {/* (One line: its model and the share; the whole sentence, with what to do, on hover.) */}
         <p className="break-words" title={connectionRatioMessage(ratio)}>{shortModel(ratio.outdoorLabel)}: {Math.round(ratio.percent)} % of its capacity (allowed {ratio.minPercent}–{ratio.maxPercent} %).</p>
+      </Attention>)}
+      {squeezed.map(entry => <Attention key={`squeezed:${entry.unitId}`} title={`${entry.label}: main squeezed by the ceiling space`} testId="auto-route-squeezed">
+        <p className="break-words" onPointerEnter={() => highlight(entry.unitId)} onPointerLeave={() => highlight(null)}>{units.text(entry.message)}</p>
       </Attention>)}
       {ducts && !problems.length ? <FarTerminalsBanner result={result} onRouteAgain={onRouteAgain} /> : null}
       {(problems.length ? [] : review.issues).map(issue => <Attention key={issue.key} title={issue.title}>

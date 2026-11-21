@@ -1,6 +1,7 @@
 /**
  * What an Auto route left undone, as Put it right reads it: each duct unit with no layout (and what its card
- * advises), each unit the refrigerant or the drains do not reach, the terminals no unit serves, and what blocks Apply.
+ * advises), each unit the refrigerant or the drains do not reach, the terminals no unit serves, the units and terminals
+ * the ceiling void cannot take where they are (none a duct unit's void shortfall already names), and what blocks Apply.
  * The score compares two runs: fewer things left undone wins, then fewer blocking problems, then more laid.
  */
 import type { AutoRouteDuctAdvice } from '../duct/ductAutoRoute';
@@ -11,6 +12,7 @@ export type PutRightProblem =
   | { kind: 'refrigerant'; unitId: string }
   | { kind: 'drain'; unitId: string; label: string; reason: string | null; pumpWouldHelp: boolean }
   | { kind: 'terminals'; terminalIds: readonly string[] }
+  | { kind: 'fit'; elementIds: readonly string[] }
   | { kind: 'blocked'; message: string; elementIds: readonly string[] };
 
 export function putRightProblems(result: UnifiedAutoRouteResult): PutRightProblem[] {
@@ -27,6 +29,9 @@ export function putRightProblems(result: UnifiedAutoRouteResult): PutRightProble
   }
   const unserved = result.ducts?.unservedTerminalIds ?? [];
   if (unserved.length) problems.push({ kind: 'terminals', terminalIds: unserved });
+  const shortOf = new Set((result.ducts?.units ?? []).flatMap((unit) => (unit.ceiling && unit.status !== 'designed' ? [unit.unitId, ...unit.ceiling.terminalIds] : [])));
+  const misfits = (result.ceilingFits ?? []).filter((fit) => !shortOf.has(fit.unitId)).map((fit) => fit.unitId);
+  if (misfits.length) problems.push({ kind: 'fit', elementIds: misfits });
   for (const detail of result.blockingDetails ?? []) problems.push({ kind: 'blocked', message: detail.message, elementIds: detail.elementIds });
   // (The plain sentences no detail stands for: a hop that cannot be built, an incomplete rebuild.)
   const detailed = new Set((result.blockingDetails ?? []).map((detail) => detail.message));
@@ -78,6 +83,7 @@ export function problemText(problem: PutRightProblem, labelOf: (id: string) => s
     case 'refrigerant': return `${labelOf(problem.unitId)}: no refrigerant route`;
     case 'drain': return `${problem.label}: no drain route${problem.reason ? ` (${problem.reason})` : ''}`;
     case 'terminals': return `${problem.terminalIds.length} terminal${problem.terminalIds.length === 1 ? '' : 's'} with no unit to serve ${problem.terminalIds.length === 1 ? 'it' : 'them'}`;
+    case 'fit': return `${problem.elementIds.length} unit${problem.elementIds.length === 1 ? '' : 's'} or terminal${problem.elementIds.length === 1 ? '' : 's'} reaching into the slab or roof`;
     default: return problem.message;
   }
 }

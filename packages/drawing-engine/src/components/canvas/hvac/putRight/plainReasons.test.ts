@@ -8,7 +8,7 @@ import type { HvacElement } from '../../../../types';
 import type { AutoRouteDuctUnit } from '../duct/ductAutoRoute';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 
-import { plainProblems } from './plainReasons';
+import { plainProblems, squeezedMains } from './plainReasons';
 
 const element = (id: string, type: string, label: string) => ({ id, type, label, position: { x: 0, y: 0 }, width: 600, depth: 600, rotation: 0, properties: {} }) as unknown as HvacElement;
 const SCENE = [element('u1', 'ducted-ac', 'FDU224'), element('u2', 'ceiling-cassette-ac', 'FDT28'), element('t1', 'diffuser', 'SAD-1'),
@@ -77,5 +77,18 @@ describe('plain reasons for pipes, drains, terminals and clashes', () => {
       clashes: [{ elementIds: ['u1', 't1'], services: ['supply-duct', 'gas'], distanceMm: 0, requiredMm: 50, message: 'A duct crosses a pipe.', resolvedByHop: false }] as never,
     }), SCENE);
     expect(problems.map((problem) => `${problem.label} · ${problem.reason}`)).toEqual(['Diffusers · 2 have no unit to serve them', 'Clash · two services would run into each other']);
+  });
+});
+
+describe('a main squeezed by the ceiling void (laid: a check, not a problem)', () => {
+  it('names the unit, what its run says, and the straights it capped', () => {
+    const laid = ductUnit({ status: 'designed', diagnostics: [
+      { code: 'DU_AUTO_TRUNK_VELOCITY', severity: 'warning', message: 'No duct the 221 mm void takes carries 4320 m³/h within 5 m/s: the main off the collar runs at up to 7.5 m/s (800×200) until its first take-offs.' },
+      { code: 'DU_SIZE_CAPPED', severity: 'warning', runId: 'run-7', message: 'Main: even 800×200, the largest within the aspect limit and the ceiling void, is over 0.80 Pa/m.' },
+    ] });
+    const result = { services: { gas: false, liquid: false, condensate: false, supplyDuct: true, returnDuct: false }, ducts: ducts(laid), refrigerant: null, condensate: null, clashes: [], issues: [] } as never;
+    expect(plainProblems(result, SCENE)).toEqual([]);
+    expect(squeezedMains(result, SCENE)).toEqual([{ unitId: 'u1', label: 'DU-1', message: expect.stringMatching(/runs at up to 7\.5 m\/s/), runIds: ['run-7'] }]);
+    expect(squeezedMains({ ...(result as object), ducts: ducts(ductUnit({ status: 'designed', diagnostics: [] })) } as never, SCENE)).toEqual([]);
   });
 });

@@ -35,15 +35,11 @@ import type { DuctRoomOutline, DuctWall } from './ductBuilding';
 import { transitionMinLengthMm } from './ductFabricationPlanner';
 import { transitionSlopeMm } from './ductFittingRules';
 import { crossingParameter, DUCT_CURB_HEIGHT_MM, PENETRATION_JOINT_MARGIN_MM, wallSides } from './ductPenetrations';
-import type { DuctDesignSettings } from './ductSettings';
+import { ductVoidGaps, type DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm } from './ductSizeCatalog';
 import { listTerminalPorts } from './ductTerminals';
 import type { DuctLeg, DuctNodeOverride, DuctPoint3 } from './ductTypes';
 
-/** The duct's top under the soffit: the hangers' gap (mm, practice; ductAutoLayout keeps the same 50). */
-export const SOFFIT_GAP_MM = 50;
-/** The duct's floor in the void: this far above the terminals' highest spigot (mm, practice). */
-export const TERMINAL_FLOOR_GAP_MM = 50;
 /** Least clear height of the connection's duct (mm): below it the void takes no duct. */
 export const LEAST_DUCT_HEIGHT_MM = 150;
 /** A side collar's connection widened to keep its area: at most this aspect ratio. */
@@ -69,7 +65,8 @@ export interface PackagedConnection {
   through: { kind: 'roof' | 'wall'; point: Point2D; wallId?: string } | null;
 }
 
-export type PackagedConnectionResult = { ok: true; connection: PackagedConnection } | { ok: false; message: string };
+/** `voidTooShallow`: no duct fits between the terminals' spigots and the soffit (the layout says it as a void too shallow). */
+export type PackagedConnectionResult = { ok: true; connection: PackagedConnection } | { ok: false; message: string; voidTooShallow?: true };
 
 export interface PackagedConnectionInput {
   unit: Pick<HvacElement, 'id' | 'label' | 'type' | 'width' | 'depth' | 'height' | 'elevation' | 'properties'>;
@@ -92,7 +89,7 @@ export interface PackagedConnectionInput {
   insulationMm: number;
   settings: Pick<DuctDesignSettings,
     'flexibleConnectorAtUnit' | 'connectorFabricMm' | 'connectorMetalMm' | 'elbowNeckMm' | 'elbowCentrelineRatio' | 'rectStepMm' | 'sizeSeries'
-    | 'transitionTaperDeg' | 'transitionMaxDivergingIncludedDeg' | 'transitionMaxConvergingIncludedDeg' | 'transitionMaxEccentricDeg'>;
+    | 'transitionTaperDeg' | 'transitionMaxDivergingIncludedDeg' | 'transitionMaxConvergingIncludedDeg' | 'transitionMaxEccentricDeg' | 'voidHangerGapMm'>;
   walls: readonly DuctWall[];
   rooms: readonly DuctRoomOutline[];
 }
@@ -278,7 +275,7 @@ export function packagedDrawingPort(
   const lips = listTerminalPorts(scene).map((terminal) => terminal.lip.z);
   const insulationMm = settings.defaultConstruction === 'gi-nbr' ? (port.kind === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm) : 0;
   const made = packagedDuctConnection({
-    unit, port, others, towards: null, soffitZ, floorZ: lips.length ? Math.max(...lips) + TERMINAL_FLOOR_GAP_MM : null, insulationMm, settings,
+    unit, port, others, towards: null, soffitZ, floorZ: lips.length ? Math.max(...lips) + ductVoidGaps(settings).spigotMm : null, insulationMm, settings,
     walls: building.walls, rooms: building.rooms,
   });
   return made.ok ? { port: made.connection.entry, message: null } : { port, message: made.message };
@@ -293,12 +290,12 @@ export function packagedDuctConnection(input: PackagedConnectionInput): Packaged
   const name = input.unit.label || 'The unit';
   const step = ductRectStepMm(settings);
   // (The layout's own room under the soffit: soffit - bottom - twice the insulation - the gap; the same here.)
-  const top = input.soffitZ - SOFFIT_GAP_MM - 2 * insulationMm;
+  const top = input.soffitZ - ductVoidGaps(settings).hangerMm - 2 * insulationMm;
   const room = top - (input.floorZ ?? -Infinity);
   const beside = roomBesideMm(port, input.others, insulationMm);
   const between = packagedConnectionSection(port, Number.isFinite(room) ? room : port.heightMm, step, beside);
   if (!between) {
-    return { ok: false, message: `The void under the soffit takes no ${port.kind} duct (${Math.max(0, Math.round(room))} mm between the soffit and the terminals): ${name}'s ducts cannot be run.` };
+    return { ok: false, voidTooShallow: true, message: `The void under the soffit takes no ${port.kind} duct (${Math.max(0, Math.round(room))} mm between the soffit and the terminals): ${name}'s ducts cannot be run.` };
   }
   // A section so tall that its bottom comes down among the terminals' plenums (a large collar kept whole) is
   // flattened to run over them where that keeps the collar's area (same velocity, flattened in the drop's transition)

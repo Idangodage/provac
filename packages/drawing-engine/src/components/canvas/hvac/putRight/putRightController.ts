@@ -27,14 +27,16 @@ import { useCondensatePreviewStore, type AutoRouteSignatures } from '../condensa
 import { isCondensateGully } from '../condensate/condensateTypes';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 
-import { applyPutRightFixes, type PutRightChange, type PutRightChangeKind } from './putRightFixes';
+import { applyPutRightFixes, type CeilingChoice, type PutRightChange, type PutRightChangeKind } from './putRightFixes';
 import { moveTerminalsForDucts, type DuctTrial } from './putRightMoves';
 import { problemsByUnit, putRightProblems, putRightScore, scoreImproves } from './putRightProblems';
 import { usePutRightStore, type PutRightOutcome } from './putRightStore';
 import { moveUnitsForServices, type WholeTrial } from './putRightUnitMoves';
 
 /** The kinds of change applyPutRightFixes can make again one by one (`only`); moves are tried before they are made. */
-const FIX_KINDS: ReadonlySet<PutRightChangeKind> = new Set(['raise', 'seat', 'reassign', 'turn', 'add-terminals', 'ceiling-return', 'pump']);
+const FIX_KINDS: ReadonlySet<PutRightChangeKind> = new Set(['raise', 'lower-ceiling', 'seat', 'reassign', 'turn', 'add-terminals', 'ceiling-return', 'pump']);
+/** What the card's ceiling buttons let Put it right change: the void's depth, and the terminals then seated in the ceiling. */
+export const CEILING_KINDS: ReadonlySet<PutRightChangeKind> = new Set(['raise', 'lower-ceiling', 'seat']);
 
 /**
  * What the drawing lacks that no change Put it right makes can stand in for: an outdoor unit for refrigerant left
@@ -72,9 +74,10 @@ export function canPutRight(result: UnifiedAutoRouteResult | null): boolean {
 
 /**
  * Puts the open preview's drawing right (see above). Resolves with what it did (null: it did not start, or was
- * cancelled).
+ * cancelled). `ceiling`: how a void too shallow is put right (default: the slab or roof raised); `kinds`: only changes
+ * of these kinds (the card's ceiling buttons: no moves either).
  */
-export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: number } = {}): Promise<PutRightOutcome | null> {
+export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: number; ceiling?: CeilingChoice; kinds?: ReadonlySet<PutRightChangeKind> } = {}): Promise<PutRightOutcome | null> {
   const preview = useCondensatePreviewStore.getState();
   const start = preview.unified;
   const startSignatures = preview.signatures;
@@ -134,8 +137,9 @@ export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: 
       if (Date.now() > deadline) { stoppedBecause = 'the time allowed ran out'; break; }
       const before = drawingNow();
       // The run's own advice first; then the terminals no duct reaches moved, each place tried first.
-      let changes = applyPutRightFixes(best, tried, say);
-      if (!changes.length) {
+      const fixOptions = { ...(options.ceiling ? { ceiling: options.ceiling } : {}), ...(options.kinds ? { kinds: options.kinds } : {}) };
+      let changes = applyPutRightFixes(best, tried, say, fixOptions);
+      if (!changes.length && !options.kinds) {
         const moved = await moveTerminalsForDucts(best, tried, { say, trial, deadline });
         if (moved === 'stop' || cancelled) {
           cancelled = true;
@@ -144,7 +148,7 @@ export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: 
         changes = moved;
       }
       // Then the units whose own place is the cause moved (and turned) in their rooms, each place tried first.
-      if (!changes.length) {
+      if (!changes.length && !options.kinds) {
         const moved = await moveUnitsForServices(best, tried, { say, ductTrial: trial, wholeTrial, deadline });
         if (moved === 'stop' || cancelled) {
           cancelled = true;
@@ -179,7 +183,7 @@ export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: 
         let stop = false;
         for (const subset of retries) {
           if (rounds >= maxRounds || Date.now() > deadline) break;
-          const again = applyPutRightFixes(best, tried, say, { only: new Set(subset.map((change) => change.key)) });
+          const again = applyPutRightFixes(best, tried, say, { ...fixOptions, only: new Set(subset.map((change) => change.key)) });
           if (!again.length) continue;
           laid = await layAgain(subset.length === 1 ? `laying everything again with only: ${subset[0]!.title}` : 'laying everything again, with only the changes that helped');
           if (laid === 'stop') {

@@ -6,7 +6,7 @@
  */
 
 import { resolveBuilding } from '../../../building/buildingModel';
-import { unitFits } from '../../../building/unitFit';
+import { unitFits, type UnitFit } from '../../../building/unitFit';
 import { useSmartDrawingStore } from '../../../store';
 import type { HvacElement } from '../../../types';
 import type { ManufacturerRuleProfile } from '../../../vrf/rules';
@@ -191,6 +191,7 @@ interface PreparedAutoRoute {
   request: UnifiedAutoRouteRequest;
   signatures: AutoRouteSignatures;
   cannotFit: string[];
+  ceilingFits: UnitFit[];
   profile: ManufacturerRuleProfile | undefined;
 }
 
@@ -315,10 +316,11 @@ function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly s
   const levels = building
     ? withBuildingLevels({ routing: state.pipeRoutingSettings, condensate: state.condensateSettings, duct: state.ductSettings }, building)
     : { routing: state.pipeRoutingSettings, condensate: state.condensateSettings, duct: state.ductSettings };
-  // The units that cannot fit the void (whatever the routes do): the review lists them.
-  const cannotFit = building
-    ? unitFits(state.hvacElements, resolveBuilding(state.buildingParts, state.walls, state.rooms)).filter((fit) => fit.status === 'cannot').map((fit) => fit.message)
+  // The units that cannot fit the void (whatever the routes do): the review says them (one problem, its numbers).
+  const ceilingFits = building
+    ? unitFits(state.hvacElements, resolveBuilding(state.buildingParts, state.walls, state.rooms)).filter((fit) => fit.status === 'cannot')
     : [];
+  const cannotFit = ceilingFits.map((fit) => fit.message);
   const signatures = {
     refrigerant: services.gas || services.liquid ? autoRouteSourceSignature(refrigerantSource(options.profile)) : null,
     condensate: services.condensate ? condensateSourceSignature(condensateSource()) : null,
@@ -370,7 +372,7 @@ function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly s
       },
     },
   };
-  return { request, signatures, cannotFit, profile: options.profile };
+  return { request, signatures, cannotFit, ceilingFits, profile: options.profile };
 }
 
 /**
@@ -379,7 +381,7 @@ function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly s
  * the result (the units that cannot fit among its issues), why there is none, or that it was cancelled.
  */
 function executeAutoRoute(prepared: PreparedAutoRoute, options: { partial: boolean; stage?: string }): Promise<AutoRouteRunOutcome> {
-  const { request, signatures, cannotFit } = prepared;
+  const { request, signatures, cannotFit, ceilingFits } = prepared;
   previewProfile = prepared.profile;
   // The progress bar (autoRouteProgress.ts): the run's steps worked out here at once, the rest as the worker tells
   // them; moved on with time between messages, so it never stands still while work is left.
@@ -425,7 +427,7 @@ function executeAutoRoute(prepared: PreparedAutoRoute, options: { partial: boole
       keepAutoRoutePace(estimator.pace());
       // The answer is there: the bar full (the run is seen to finish).
       useCondensatePreviewStore.getState().setRunning({ ...words, stage: prefix + words.stage, ...estimator.at() });
-      const result = cannotFit.length ? { ...response.result, issues: [...new Set([...cannotFit, ...response.result.issues])] } : response.result;
+      const result = cannotFit.length ? { ...response.result, issues: [...new Set([...cannotFit, ...response.result.issues])], ceilingFits } : response.result;
       settle({ result, signatures });
     };
     try {

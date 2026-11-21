@@ -27,6 +27,7 @@
  *     fails, compare one drainage-first alternative with the same duct layout.
  *     Physical validity and coverage precede normalized installation preference.
  */
+import type { UnitFit } from '../../../building/unitFit';
 import type { HvacElement, Point2D, Room, Wall } from '../../../types';
 
 
@@ -181,6 +182,12 @@ export interface UnifiedAutoRouteResult {
   /** The cassettes turned before routing (as they will be), and those kept as placed (why). */
   orientation?: { turns: UnitTurn[]; kept: UnitKept[]; units: HvacElement[] };
   timings?: AutoRouteTimings;
+  /**
+   * The units and terminals the ceiling void cannot take where they are (building/unitFit.ts, 'cannot'), whatever the
+   * routes do: their boxes or bodies reach into the slab or roof. Set by the controller from the drawing (the review
+   * says them as one problem; Put it right raises or lowers for them).
+   */
+  ceilingFits?: UnitFit[];
 }
 
 export function routedServiceOf(element: HvacElement | undefined): RoutedService {
