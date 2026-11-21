@@ -13,11 +13,11 @@ import { raiseSoffitCommand, soffitWithSeatedTerminals } from '../../../building
 import { useSmartDrawingStore } from '../../../store';
 import { generateId } from '../../../utils/geometry';
 
-import { applyAutoRoutePreview } from './autoRouteController';
 import { autoRouteDuctFeedback } from './autoRouteDuctFeedback';
 import { buildAutoRouteReview, ductUnitReview } from './autoRouteReviewModel';
 import { goToElement } from './checks/designCheckUiStore';
 import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
+import { connectionRatioMessage } from './connectionRatio';
 import { farAssignments } from './duct/airSystemAssignment';
 import { assignmentWallsOf, reassignToNearestUnits } from './duct/airSystemController';
 import { ceilingReturnChange } from './duct/ceilingReturn';
@@ -28,7 +28,9 @@ import { proposeTerminals } from './duct/ductUnitAdvice';
 import { useTerminalProposalStore } from './duct/terminalProposalStore';
 import { HVAC_SERVICE_COLORS } from './hvacServiceColors';
 import { requestHvacRotate } from './move/hvacMoveBus';
-import { PutRightButton, PutRightChanges } from './putRight/PutRightPanel';
+import { ProblemsCard } from './putRight/ProblemsCard';
+import { PutRightChanges } from './putRight/PutRightPanel';
+import { plainProblems } from './putRight/plainReasons';
 import type { UnifiedAutoRouteResult } from './unifiedAutoRoute';
 import { unitTurnText } from './unitOrientation';
 import { sizesText } from './units/hvacUnits';
@@ -91,6 +93,8 @@ function Attention({ title, children, testId }: { title: string; children: React
 }
 
 const metres = (mm: number) => (mm / 1000).toFixed(1);
+/** A unit's model from its library label ("MHI Outdoor VRF — FDC280KXZE1 (3D)" -> "FDC280KXZE1"). */
+const shortModel = (label: string) => (label.split('—').pop() ?? label).replace(/\s*\(3D\)\s*$/, '').trim() || label;
 
 /**
  * The terminals this proposal routes that are served by a far unit (another
@@ -115,22 +119,6 @@ function FarTerminalsBanner({ result, onRouteAgain }: { result: UnifiedAutoRoute
       className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-amber-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-amber-700">
       <Shuffle size={12} aria-hidden="true" /> Reassign and route again</button>
   </Attention>;
-}
-
-/**
- * "Apply complete parts": when some parts are incomplete, the complete ones
- * can still be applied (one undo); the panel names the parts left out. The
- * main Apply keeps refusing an incomplete preview.
- */
-function PartialApply({ leftOut, reason }: { leftOut: readonly string[]; reason: string | null }) {
-  return <div className="mt-2 border-t border-amber-200 pt-2">
-    <button type="button" data-testid="auto-route-apply-complete" disabled={Boolean(reason)} onClick={() => applyAutoRoutePreview({ completeOnly: true })}
-      title={reason ?? 'Apply every part that is complete as one undo step; the parts left out stay as they are, flagged'}
-      className="inline-flex items-center gap-1 rounded-md bg-sky-700 px-2 py-1 text-[11px] font-medium text-white hover:bg-sky-800 disabled:opacity-40">
-      <Check size={12} aria-hidden="true" /> Apply complete parts</button>
-    <p className="mt-1 text-[11px]" data-testid="auto-route-left-out">
-      Left out: {leftOut.join(', ')}.{reason ? ` Not yet: ${reason}` : ''}</p>
-  </div>;
 }
 
 const adviceButton = 'mt-1.5 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium';
@@ -298,6 +286,8 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
 }) {
   const existingElements = useSmartDrawingStore(state => state.hvacElements);
   const existingIds = new Set(existingElements.map(element => element.id));
+  // What is not laid, in plain words: one card says it all (the rest of the panel does not say it again).
+  const problems = useMemo(() => plainProblems(result, existingElements), [result, existingElements]);
   const review = buildAutoRouteReview(result, approved, id => existingElements.find(element => element.id === id)?.label || id);
   const { ducts, refrigerant, condensate } = result;
   const equipmentToReview = refrigerant?.connectedIndoorIds.find(id => existingIds.has(id));
@@ -305,7 +295,7 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
   // Engine sentences in the display system (their SI figures with the IP ones beside them in IP).
   const units = useHvacUnits();
   const StatusIcon = review.state === 'blocked' ? AlertTriangle : review.state === 'ready' ? CheckCircle2 : Circle;
-  const attentionCount = review.capacityWarnings.length + review.issues.length + (feedback?.additionalIssues.length ? 1 : 0);
+  const attentionCount = review.capacityWarnings.length + (problems.length ? 0 : review.issues.length + (feedback?.additionalIssues.length ? 1 : 0));
   const turns = result.orientation?.turns ?? [];
   const kept = result.orientation?.kept ?? [];
   const designed = ducts?.units.filter(unit => unit.status === 'designed').length ?? 0;
@@ -313,10 +303,10 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
     : review.state === 'ready' ? (attentionCount ? `Ready · ${attentionCount} thing${attentionCount === 1 ? '' : 's'} to look at` : 'Ready to apply')
       : 'No changes proposed';
   const subline = review.state === 'blocked' ? 'The drawing has not changed. Fix what is listed under Needs attention.'
-    : review.state === 'ready' ? 'Every service checked together, clash-free. Apply saves it as one undo step.'
+    : review.state === 'ready' ? 'Clash-free. Apply keeps it as one undo step.'
       : 'The existing layout is already the best found for the units chosen.';
   return <div className="space-y-3 text-[12px] leading-[18px] text-slate-600" data-testid="auto-route-review">
-    <div className={`rounded-xl border p-3 ${review.state === 'blocked'
+    {problems.length ? <ProblemsCard result={result} problems={problems} partialApply={review.partialApply} /> : <div className={`rounded-xl border p-3 ${review.state === 'blocked'
       ? 'border-amber-200 bg-amber-50 text-amber-950' : review.state === 'ready'
         ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
       <div className="flex items-start gap-2" role="status">
@@ -324,9 +314,7 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
         <div><p className="text-[13px] font-semibold">{headline}</p>
           <p className="mt-0.5 text-[11.5px] opacity-80">{subline}</p></div>
       </div>
-      {review.partialApply ? <PartialApply {...review.partialApply} /> : null}
-      <PutRightButton result={result} />
-    </div>
+    </div>}
     <PutRightChanges result={result} />
 
     <div className="grid grid-cols-3 gap-2" aria-label="Proposed service coverage">
@@ -340,7 +328,7 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
         color={HVAC_SERVICE_COLORS.drain.dot} detail="units drained" blocked={condensate.metrics.unitsConnected < condensate.metrics.unitsTotal} /> : null}
     </div>
 
-    {(refrigerant?.metrics || condensate || turns.length) ? <dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3 py-2 text-[11.5px]" data-testid="auto-route-totals">
+    {!problems.length && (refrigerant?.metrics || condensate || turns.length) ? <dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3 py-2 text-[11.5px]" data-testid="auto-route-totals">
       {refrigerant?.metrics ? <><dt className="text-slate-500">Refrigerant pipe</dt><dd className="text-right font-medium tabular-nums text-slate-800">{units.fmt('length', refrigerant.metrics.pipeLengthMm / 1000, 1)}</dd>
         <dt className="text-slate-500">Branch pairs</dt><dd className="text-right font-medium tabular-nums text-slate-800">{refrigerant.metrics.branchPairCount}</dd></> : null}
       {condensate ? <><dt className="text-slate-500">Drain pipe</dt><dd className="text-right font-medium tabular-nums text-slate-800">{units.fmt('length', condensate.metrics.pipeLengthMm / 1000, 1)}</dd>
@@ -351,11 +339,12 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
     {attentionCount || ducts ? <section aria-label="Needs attention" className="space-y-2">
       {attentionCount ? <h3 className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-500">Needs attention
         <span className="rounded-full bg-amber-100 px-2 text-[10.5px] leading-[18px] text-amber-900">{attentionCount}</span></h3> : null}
-      {review.capacityWarnings.map(message => <Attention key={message} title="Outdoor unit capacity" testId="auto-route-capacity">
-        <p className="break-words">{units.text(message)}</p>
+      {(refrigerant?.connectionRatios ?? []).map(ratio => <Attention key={ratio.outdoorId} title={ratio.percent > ratio.maxPercent ? 'Outdoor unit too small' : 'Outdoor unit too large'} testId="auto-route-capacity">
+        {/* (One line: its model and the share; the whole sentence, with what to do, on hover.) */}
+        <p className="break-words" title={connectionRatioMessage(ratio)}>{shortModel(ratio.outdoorLabel)}: {Math.round(ratio.percent)} % of its capacity (allowed {ratio.minPercent}–{ratio.maxPercent} %).</p>
       </Attention>)}
-      {ducts ? <FarTerminalsBanner result={result} onRouteAgain={onRouteAgain} /> : null}
-      {review.issues.map(issue => <Attention key={issue.key} title={issue.title}>
+      {ducts && !problems.length ? <FarTerminalsBanner result={result} onRouteAgain={onRouteAgain} /> : null}
+      {(problems.length ? [] : review.issues).map(issue => <Attention key={issue.key} title={issue.title}>
         <p className="break-words">{units.text(issue.message)}</p>
         <div className="flex flex-wrap gap-1.5">
           {issue.action?.kind === 'fit-pump' ? <button type="button" onClick={() => fitPump(issue.action!.unitId, onRouteAgain)} data-testid="auto-route-fit-pump"
@@ -367,7 +356,7 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
             : issue.elementIds.length > 0 ? <p className="mt-1.5 text-[11px] text-amber-800">Shown on the drawing's preview.</p> : null}
         </div>
       </Attention>)}
-      {feedback?.additionalIssues.length ? <Attention title="Ducts">{feedback.additionalIssues.map(message => <p key={message}>{units.text(message)}</p>)}</Attention> : null}
+      {!problems.length && feedback?.additionalIssues.length ? <Attention title="Ducts">{feedback.additionalIssues.map(message => <p key={message}>{units.text(message)}</p>)}</Attention> : null}
     </section> : null}
 
     {turns.length || kept.length ? <Fold title="Units turned" count={turns.length} testId="auto-route-turns">
@@ -378,7 +367,7 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
       <p className="text-[10.5px] text-slate-400">Turned with the routes (one undo). A 4-way cassette throws the same air at every quarter turn; a ducted unit's collars then face its terminals.</p>
     </Fold> : null}
 
-    {ducts?.units.length ? <Fold title="Ducts by unit" count={ducts.units.length} open={ducts.units.some(unit => unit.status !== 'designed')} testId="auto-route-ducts">
+    {ducts?.units.length ? <Fold title="Ducts by unit" count={ducts.units.length} testId="auto-route-ducts">
       {ducts.units.map(unit => {
         const isDesigned = unit.status === 'designed';
         const details = ductUnitReview(unit);

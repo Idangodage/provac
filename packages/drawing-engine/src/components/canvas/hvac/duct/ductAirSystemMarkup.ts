@@ -26,6 +26,11 @@ export interface AirSystemMarkupOptions {
   showTags: boolean;
   /** Pick mode: the unit clicks assign to, and the terminal under the cursor. */
   pickUnitId?: string | null;
+  /**
+   * An Auto route review is open: each system in focus shows only its tag, no tethers or rings (the review marks what
+   * it is about; fifty tethers would hide it).
+   */
+  quiet?: boolean;
   hoverTerminalId?: string | null;
 }
 
@@ -92,7 +97,7 @@ export function airSystemMarkup(analysis: AirSystemsAnalysis, options: AirSystem
     if (!focused(system.unit.id)) continue;
     anyFocus = true;
     const unitCentre = centreOf(system.unit);
-    for (const member of airSystemMembers(system)) {
+    for (const member of options.quiet ? [] : airSystemMembers(system)) {
       const collar = (member.spec.service === 'supply' ? system.supply.collar : system.return.collar)?.lip ?? null;
       const connected = Boolean(member.connection) && !member.mismatch && !member.serviceMismatch;
       if (!connected) parts.push(memberTether(member, collar ? { x: collar.x, y: collar.y } : null, unitCentre, system.color, px));
@@ -111,7 +116,7 @@ export function airSystemMarkup(analysis: AirSystemsAnalysis, options: AirSystem
     parts.push(`<rect x="${f(pill.x - width / 2)}" y="${f(pill.y - height / 2)}" width="${f(width)}" height="${f(height)}" rx="${f(height / 2)}" fill="${system.color}" stroke="#ffffff" stroke-width="1.5" vector-effect="non-scaling-stroke" data-air-system-tag="${escapeText(system.unit.id)}"/>`);
     parts.push(`<text x="${f(pill.x)}" y="${f(pill.y)}" font-size="${f(px(11))}" font-family="system-ui, sans-serif" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="#ffffff">${escapeText(text)}</text>`);
   }
-  if (anyFocus) {
+  if (anyFocus && !options.quiet) {
     for (const terminal of analysis.unassigned) {
       parts.push(`<path d="${pathData(grownOutline(terminal, px(5)), true)}" fill="none" stroke="${UNASSIGNED}" stroke-width="1.4" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" data-air-system-unassigned="${escapeText(terminal.id)}"/>`);
     }

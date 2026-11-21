@@ -129,6 +129,15 @@ describe('air systems: assigned, connected, mismatched', () => {
     expect(remove).toContain('Remove SAD-1 from DU-1');
   });
 
+  it('while an Auto route review is open, a system in focus shows its tag only: no tethers or rings over the review', () => {
+    const analysis = analyseAirSystems(scene);
+    const quiet = airSystemMarkup(analysis, { k: 0.2, focusUnitIds: new Set(['u1']), showAll: true, showTags: true, quiet: true });
+    expect(quiet).toContain('data-air-system-tag="u1"');
+    expect(quiet).not.toContain('data-air-system-tether');
+    expect(quiet).not.toContain('data-air-system-member');
+    expect(quiet).not.toContain('data-air-system-unassigned');
+  });
+
   it('schedules every terminal by system and service, with the CSV', () => {
     const rows = airTerminalSchedule(analyseAirSystems(scene), settings, new Map([['room-1', 'Office']]));
     expect(rows.map((row) => [row.tag, row.system, row.service, row.status])).toEqual([

@@ -38,6 +38,7 @@ import { PLAN_LEGEND_CLEAR } from '../labels/PlanLegend';
 import { layoutPlanLabels, type PlacedPlanLabel } from '../labels/planLabelLayout';
 import { markerObstacle, usePlanLabelRegistry } from '../labels/planLabelRegistry';
 import { serviceLineObstacles } from '../labels/serviceLineObstacles';
+import { ProblemPlanMarks } from '../putRight/ProblemPlanMarks';
 import { PutRightPlanMarks } from '../putRight/PutRightPlanMarks';
 import { usePutRightStore } from '../putRight/putRightStore';
 import { pickWithModifier } from '../segments/piecePicking';
@@ -354,7 +355,7 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
   const toneOf = (id: string): 'info' | 'ok' | 'pump' | 'bad' => (id.startsWith('turn:') ? 'ok'
     : id.startsWith('unit:') ? unitTones.get(id.slice(5)) ?? 'bad' : 'info');
 
-  if (!enabled || (!committed.length && !gullies.length && !preview && !drawing && !turnPreview?.turns.length && !putRightMarked)) return null;
+  if (!enabled || (!committed.length && !gullies.length && !preview && !drawing && !turnPreview?.turns.length && !putRightMarked && !unifiedPreview)) return null;
   const matrix = liveViewportRef.current
     ? affineMatrixToSvg(fabricViewportToWorldSvgMatrix(liveViewportRef.current))
     : canvasTransformToSvgMatrix(view);
@@ -427,12 +428,13 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
         </svg>
         {editPipe && edit.model ? <CondensateEditBar pipe={editPipe} api={edit} /> : null}
       </div>
-      {labels.size || highlightUnit || putRightMarked ? (
+      {labels.size || highlightUnit || putRightMarked || unifiedPreview ? (
         // Every tag above the pipes (z 8) and under the check signs (z 12); each unit's preview tag (pump, short, skipped:
         // the usual gravity drain has none) dims with the rest when another unit is picked out.
         <div className="absolute left-0 top-0 z-[9]" style={{ width, height, pointerEvents: 'none' }} data-testid="plan-label-layer">
           <svg width={width} height={height} style={{ display: 'block', pointerEvents: 'none' }}>
             <g ref={labelGRef} transform={matrix}>
+              {unifiedPreview ? <ProblemPlanMarks unified={unifiedPreview} hvacElements={hvacElements} hpx={hpx} /> : null}
               {putRightMarked ? <PutRightPlanMarks unified={unifiedPreview} hvacElements={hvacElements} hpx={hpx} /> : null}
               {highlightUnit ? (() => {
                 // A soft pulsing ring round the unit (with room round it), the review row's unit on the plan.

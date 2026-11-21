@@ -756,6 +756,8 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
   const cardPreview = useDuctAutoPreviewStore((state) => (isAutoDuctPreviewCurrent(state, hvacElements, settings, props.walls, props.rooms) ? state.result : null));
   // The unified Auto route's duct proposal previews the same way.
   const routePreview = useCondensatePreviewStore((state) => state.unified?.ducts ?? null);
+  // While its review is open the air systems show their tags only: the review marks what it is about.
+  const autoRouteReviewOpen = useCondensatePreviewStore((state) => Boolean(state.unified));
   const autoPreview = useMemo(() => {
     const runs = [...(cardPreview?.runs ?? []), ...(routePreview?.elementsToAdd ?? [])];
     const removeIds = [...(cardPreview?.removeIds ?? []), ...(routePreview?.removeElementIds ?? [])];
@@ -899,7 +901,7 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
             ))}
           </g>
           <AirSystemLayer analysis={airSystems} hvacElements={hvacElements} k={k} focusUnitIds={focusUnitIds}
-            showAll={settings.showAirSystems} showTags={style.showTags} />
+            showAll={settings.showAirSystems} showTags={style.showTags} quiet={autoRouteReviewOpen} />
           {openEndMarkup ? <g data-testid="duct-open-ends" style={{ pointerEvents: 'none' }} dangerouslySetInnerHTML={{ __html: openEndMarkup }} /> : null}
           <g data-testid="duct-auto-preview" dangerouslySetInnerHTML={{ __html: previewMarkup }} />
           <g ref={networkRef} data-testid="duct-network-focus" style={{ pointerEvents: 'none' }} />

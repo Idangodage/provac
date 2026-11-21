@@ -27,14 +27,16 @@ export interface AirSystemLayerProps {
   focusUnitIds: ReadonlySet<string>;
   showAll: boolean;
   showTags: boolean;
+  /** An Auto route review is open: tags only (see airSystemMarkup). */
+  quiet?: boolean;
 }
 
-export function AirSystemLayer({ analysis, hvacElements, k, focusUnitIds, showAll, showTags }: AirSystemLayerProps) {
+export function AirSystemLayer({ analysis, hvacElements, k, focusUnitIds, showAll, showTags, quiet = false }: AirSystemLayerProps) {
   const pickUnitId = useAirSystemUiStore((state) => state.pickUnitId);
   const [hoverTerminalId, setHoverTerminalId] = useState<string | null>(null);
   useEffect(() => { if (!pickUnitId) setHoverTerminalId(null); }, [pickUnitId]);
-  const markup = useMemo(() => airSystemMarkup(analysis, { k, focusUnitIds, showAll, showTags, pickUnitId, hoverTerminalId }),
-    [analysis, k, focusUnitIds, showAll, showTags, pickUnitId, hoverTerminalId]);
+  const markup = useMemo(() => airSystemMarkup(analysis, { k, focusUnitIds, showAll, showTags, pickUnitId, hoverTerminalId, quiet }),
+    [analysis, k, focusUnitIds, showAll, showTags, pickUnitId, hoverTerminalId, quiet]);
   const targets = useMemo(() => (pickUnitId ? hvacElements.filter(isDuctTerminalElement).map((terminal) => ({
     id: terminal.id, points: footprintCorners(terminal).map((point) => `${point.x},${point.y}`).join(' '),
   })) : []), [hvacElements, pickUnitId]);

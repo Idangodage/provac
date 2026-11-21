@@ -229,6 +229,52 @@ toolbar's default shape (rectangular throughout). Where something was left undon
 - building 12/12
 - office 11/11 (Phase 2)
 
+## The screen when a run fails (21 November 2026)
+
+**Request:** "see this is not still user friendly. it is messy and many texts and user will distract with the
+solution". The screenshot was a 63 × 34 m hall: DU-1 with 56 diffusers, no layout, and Put it right found nothing.
+
+**What was wrong:**
+- The plan had 56 dashed air-system tethers. They show when the unit, or one of its diffusers, is selected (the last
+  diffuser placed). They hid the drawing.
+- The panel said "No viable duct layout for 1 unit. Resolve duct issues…" three times (the Put it right card, Needs
+  attention, the footer). The real reason was folded under "Duct layout constraint".
+
+**What it is now:**
+- **One card** (`putRight/ProblemsCard.tsx`) replaces the yellow headline, Needs attention's copies and the Put it right
+  card when something is not laid:
+  - "1 unit not laid out", or "2 things to put right"
+  - one row per problem: its label and why in a few plain words (`putRight/plainReasons.ts`); hover lights it up, and a
+    click takes the plan there
+  - **Put it right**, and **Apply what is laid**
+  - Details, closed
+- **Where Put it right could not**, the card says "Couldn't fix it automatically", and each row adds what to do: "Add
+  an outdoor unit, then route again", "Move the unit nearer the middle of its diffusers, or split them between two
+  units".
+- **After a fix:** the green "Ready" card, and the changes as one line each, each reason folded.
+- **Shorter elsewhere:**
+  - The footer keeps only its buttons.
+  - The outdoor unit's capacity is one line: "FDC280KXZE1: 220 % of its capacity (allowed 50–130 %)", with the whole
+    sentence on hover.
+  - The totals and the far-diffusers box do not show while something is not laid (Put it right reassigns far
+    diffusers itself).
+- **The plan, while a review is open:**
+  - The air systems show only their tags (`airSystemMarkup` `quiet`): no tethers, no rings.
+  - Each unit not laid, and each diffuser its run names, has an amber ring (`putRight/ProblemPlanMarks.tsx`).
+
+**Measured in the app** (`D:\claude-tmp-vrf-check\calm-screen.mjs`), counting the words the review shows before Details:
+
+| Drawing | Words | Arrows during the review | Amber marks |
+|---|---|---|---|
+| Two-unit office | 53 (problems) / 63 (could not fix) | 0 (6 before the run) | 2 |
+| Building as drawn | 67 (problem) / 108 (ready, with its totals) | 0 | 3 |
+
+The old screen showed about 150 words.
+
+**Tests:**
+- `putRight/plainReasons.test.ts`: each cause's reason and what to do, the marks, each problem once
+- `duct/ductAirSystems.test.ts`: tags only while a review is open
+
 ## Still open
 
 - Rooftop and packaged units are never moved: their curb and roof opening would go with them.

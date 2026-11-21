@@ -60,9 +60,7 @@ export function AutoRouteReview() {
         <AutoRouteResultPanel result={unified} approved={approved} toggleHop={toggleHop} onRouteAgain={requestAutoRouteAgain} />
       </div>
       <footer className="border-t border-slate-200 bg-white px-3.5 py-3">
-        {message || applyReason ? (
-          <p className="mb-2 text-[11px] leading-4 text-amber-800" role="status">{message ?? applyReason}</p>
-        ) : null}
+        {message ? <p className="mb-2 text-[11px] leading-4 text-amber-800" role="status">{message}</p> : null}
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => applyAutoRoutePreview()} disabled={!review.hasChanges || Boolean(applyReason)} data-testid="auto-route-review-apply"
             title={applyReason ?? (review.hasChanges ? 'Commit every ticked service (and the approved hops) as one undo step' : 'Nothing to apply')}
@@ -78,7 +76,6 @@ export function AutoRouteReview() {
             <RefreshCw size={14} aria-hidden="true" />
           </button>
         </div>
-        <p className="mt-1.5 text-[10.5px] text-slate-400">Apply saves every service as one undo step.</p>
       </footer>
     </section>
   );
