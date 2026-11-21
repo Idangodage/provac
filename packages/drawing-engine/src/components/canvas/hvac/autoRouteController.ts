@@ -274,6 +274,15 @@ export function runAutoRouteTrial(scene: HvacElement[], unitId: string, terminal
   return executeAutoRoute(prepared, { partial: false, stage });
 }
 
+/** A try of the whole drawing as `scene` would make it (the last run's options and scope), the drawing left as it is. */
+export function runAutoRouteWholeTrial(scene: HvacElement[], stage: string): Promise<AutoRouteRunOutcome> {
+  if (activeWorker) return Promise.resolve({ error: 'Auto route is already running.' });
+  if (!lastRunOptions) return Promise.resolve({ error: 'Run Auto route first.' });
+  const prepared = prepareAutoRoute(lastRunOptions, lastRunSelectionIds, scene);
+  if ('refused' in prepared) return Promise.resolve({ error: prepared.refused });
+  return executeAutoRoute(prepared, { partial: false, stage });
+}
+
 /** Shows `result` as the preview, made on the drawing `signatures` describe (Put it right's last round). */
 export function showAutoRoutePreview(result: UnifiedAutoRouteResult, signatures: AutoRouteSignatures): void {
   stopProgressTimer();

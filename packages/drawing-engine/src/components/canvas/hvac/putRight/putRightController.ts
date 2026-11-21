@@ -9,6 +9,7 @@
  * drawing back as it was at the click.
  */
 import { useSmartDrawingStore, type HvacDrawingSnapshot } from '../../../../store';
+import type { HvacElement } from '../../../../types';
 import {
   cancelAutoRoute,
   foldNextApplyInto,
@@ -18,16 +19,36 @@ import {
   onAutoRouteDiscard,
   runAutoRouteRound,
   runAutoRouteTrial,
+  runAutoRouteWholeTrial,
   setAutoRouteStage,
   showAutoRoutePreview,
 } from '../autoRouteController';
 import { useCondensatePreviewStore, type AutoRouteSignatures } from '../condensate/condensatePreviewStore';
+import { isCondensateGully } from '../condensate/condensateTypes';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 
-import { applyPutRightFixes, type PutRightChange } from './putRightFixes';
+import { applyPutRightFixes, type PutRightChange, type PutRightChangeKind } from './putRightFixes';
 import { moveTerminalsForDucts, type DuctTrial } from './putRightMoves';
 import { problemsByUnit, putRightProblems, putRightScore, scoreImproves } from './putRightProblems';
 import { usePutRightStore, type PutRightOutcome } from './putRightStore';
+import { moveUnitsForServices, type WholeTrial } from './putRightUnitMoves';
+
+/** The kinds of change applyPutRightFixes can make again one by one (`only`); moves are tried before they are made. */
+const FIX_KINDS: ReadonlySet<PutRightChangeKind> = new Set(['raise', 'seat', 'reassign', 'turn', 'add-terminals', 'ceiling-return', 'pump']);
+
+/**
+ * What the drawing lacks that no change Put it right makes can stand in for: an outdoor unit for refrigerant left
+ * undone, a floor gully or drain point for drains left undone (null: nothing).
+ */
+export function missingEquipment(result: UnifiedAutoRouteResult, scene: readonly HvacElement[]): string | null {
+  const notes: string[] = [];
+  const refrigerantOpen = Boolean(result.refrigerant?.unconnectedIndoorIds.length) || (result.blockingIssues ?? []).some((message) => /refrigerant route/i.test(message));
+  if (refrigerantOpen && !scene.some((element) => element.type === 'outdoor-unit')) notes.push('the drawing has no outdoor unit for the refrigerant: add one, then route again');
+  const drainOpen = (result.condensate?.perUnit ?? []).some((unit) => unit.status === 'infeasible' || unit.status === 'skipped')
+    || (result.blockingIssues ?? []).some((message) => /drain route/i.test(message));
+  if (drainOpen && !scene.some(isCondensateGully)) notes.push('the drawing has no floor gully or drain point for the drains: add one, then route again');
+  return notes.length ? notes.join('; ') : null;
+}
 
 /** The undo step Put it right's changes make (Apply joins its services to it). */
 export const PUT_IT_RIGHT_STEP = 'Put it right';
@@ -101,6 +122,12 @@ export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: 
     if ('error' in outcome) return null;
     return outcome.result.ducts?.units.find((unit) => unit.unitId === unitId) ?? null;
   };
+  /** A try of the whole drawing as a scene would make it. */
+  const wholeTrial: WholeTrial = async (scene, words) => {
+    const outcome = await runAutoRouteWholeTrial(scene, `Put it right · ${words}`);
+    if (cancelled || 'cancelled' in outcome) { cancelled = true; return 'stop'; }
+    return 'error' in outcome ? null : outcome.result;
+  };
   try {
     while (putRightProblems(best).length) {
       if (rounds >= maxRounds) { stoppedBecause = `it stopped after ${maxRounds} rounds`; break; }
@@ -116,6 +143,15 @@ export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: 
         }
         changes = moved;
       }
+      // Then the units whose own place is the cause moved (and turned) in their rooms, each place tried first.
+      if (!changes.length) {
+        const moved = await moveUnitsForServices(best, tried, { say, ductTrial: trial, wholeTrial, deadline });
+        if (moved === 'stop' || cancelled) {
+          cancelled = true;
+          break;
+        }
+        changes = moved;
+      }
       if (!changes.length) { stoppedBecause = 'nothing more it can change'; break; }
       let laid = await layAgain('laying everything again');
       if (laid === 'stop') {
@@ -125,29 +161,42 @@ export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: 
       log.push(`round ${rounds}: ${changes.map((change) => change.key).join(', ')} -> ${undone(laid.result)} undone (was ${undone(best)})`);
       let made = changes;
       if (!scoreImproves(putRightScore(laid.result), bestScore)) {
-        // The round laid no more as a whole: the changes of the units it put right kept (none of a unit it left
-        // worse), the rest taken back, and the drawing laid again. Its fixes are not made again either way: the
-        // rounds go on with what is left to try.
+        // The round laid no more as a whole: taken back, and what to try instead laid again, the likeliest first:
+        // the changes of the units it put right (none of a unit it left worse); else, of several changes, each alone
+        // (two changes for one unit can undo each other: a roof raised under its own return through the ceiling).
+        // Its fixes are not made again either way: the rounds go on with what is left to try.
         const was = problemsByUnit(best);
         const now = problemsByUnit(laid.result);
         const better = (unitId: string) => (now.get(unitId) ?? 0) < (was.get(unitId) ?? 0);
         const worse = (unitId: string) => (now.get(unitId) ?? 0) > (was.get(unitId) ?? 0);
-        const helped = changes.filter((change) => change.unitIds.some(better) && !change.unitIds.some(worse));
+        const fixes = changes.filter((change) => FIX_KINDS.has(change.kind));
+        const helped = fixes.filter((change) => change.unitIds.some(better) && !change.unitIds.some(worse));
         useSmartDrawingStore.getState().restoreDrawing(before);
         stoppedBecause = 'its last changes laid no more';
-        if (!helped.length || helped.length === changes.length || rounds >= maxRounds || Date.now() > deadline) continue;
-        made = applyPutRightFixes(best, tried, say, { only: new Set(helped.map((change) => change.key)) });
-        if (!made.length) continue;
-        laid = await layAgain('laying everything again, with only the changes that helped');
-        if (laid === 'stop') {
-          if (!cancelled && !drawingChanged) useSmartDrawingStore.getState().restoreDrawing(before);
-          break;
-        }
-        log.push(`round ${rounds}: only ${made.map((change) => change.key).join(', ')} -> ${undone(laid.result)} undone`);
-        if (!scoreImproves(putRightScore(laid.result), bestScore)) {
+        const retries = helped.length && helped.length < changes.length ? [helped]
+          : !helped.length && fixes.length > 1 ? fixes.map((change) => [change]) : [];
+        let improved = false;
+        let stop = false;
+        for (const subset of retries) {
+          if (rounds >= maxRounds || Date.now() > deadline) break;
+          const again = applyPutRightFixes(best, tried, say, { only: new Set(subset.map((change) => change.key)) });
+          if (!again.length) continue;
+          laid = await layAgain(subset.length === 1 ? `laying everything again with only: ${subset[0]!.title}` : 'laying everything again, with only the changes that helped');
+          if (laid === 'stop') {
+            if (!cancelled && !drawingChanged) useSmartDrawingStore.getState().restoreDrawing(before);
+            stop = true;
+            break;
+          }
+          log.push(`round ${rounds}: only ${again.map((change) => change.key).join(', ')} -> ${undone(laid.result)} undone`);
+          if (scoreImproves(putRightScore(laid.result), bestScore)) {
+            made = again;
+            improved = true;
+            break;
+          }
           useSmartDrawingStore.getState().restoreDrawing(before);
-          continue;
         }
+        if (stop) break;
+        if (!improved || laid === 'stop') continue;
       }
       stoppedBecause = null;
       best = laid.result;
@@ -178,7 +227,10 @@ export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: 
     latest.setMessage('The drawing changed while Put it right worked: it stopped. Run Auto route again.');
     return null;
   }
-  const outcome: PutRightOutcome = { result: best, changes: kept, stillOpen: putRightProblems(best), rounds, seconds, stoppedBecause: putRightProblems(best).length ? stoppedBecause : null, log };
+  // What nothing it moves could give: an outdoor unit, a drain point.
+  const missing = missingEquipment(best, store.hvacElements);
+  const outcome: PutRightOutcome = { result: best, changes: kept, stillOpen: putRightProblems(best), rounds, seconds,
+    stoppedBecause: putRightProblems(best).length ? missing ?? stoppedBecause : null, log };
   if (!kept.length) {
     store.restoreDrawing(atClick);
     showAutoRoutePreview(start, startSignatures);

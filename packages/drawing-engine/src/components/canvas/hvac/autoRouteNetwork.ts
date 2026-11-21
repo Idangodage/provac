@@ -85,6 +85,11 @@ export interface AutoRouteNetworkResult {
   connectionRatios?: ConnectionRatio[];
   /** By outdoor unit: the first round's start its network came from, where no later round bettered it. */
   winningStarts?: Record<string, AutoRouteStart>;
+  /**
+   * Each unit left out: why its branch-kit positions failed most often (Put it right reads it). Kept out of the golden
+   * master's fingerprint, as a run's timings are.
+   */
+  diagnosis?: Record<string, UnitRejection>;
 }
 interface Unit { element: HvacElement; port: RefrigerantPipeBundleConnection }
 interface System { outdoor: Unit; indoors: Unit[] }
@@ -103,7 +108,7 @@ interface SearchStats {
   unitRejections: Map<string, Map<UnitRejection, number>>;
 }
 /** Why a branch-kit position for a unit failed, in a designer's terms. */
-type UnitRejection = 'approach' | 'clash' | 'clearance-zone' | 'kit-spacing' | 'no-route' | 'equipment' | 'other';
+export type UnitRejection = 'approach' | 'clash' | 'clearance-zone' | 'kit-spacing' | 'no-route' | 'equipment' | 'other';
 const UNIT_REJECTION_TEXT: Record<UnitRejection, string> = {
   approach: 'every branch-kit position near it leaves too little straight for the bends down to its connections',
   clash: 'every branch-kit position near it clashes with another pipe or a duct',
@@ -1594,6 +1599,7 @@ async function planNetwork(inputScene: HvacElement[], inputOptions: AutoRouteNet
     for (const id of result.unconnectedIndoorIds) {
       const counts = [...(searchStats.unitRejections.get(id) ?? new Map<UnitRejection, number>())].sort((a, b) => b[1] - a[1]);
       if (!counts.length) continue;
+      result.diagnosis = { ...(result.diagnosis ?? {}), [id]: counts[0]![0] };
       const element = inputScene.find(candidate => candidate.id === id);
       issues.push(`${element?.label || id}: not connected — ${UNIT_REJECTION_TEXT[counts[0]![0]]}. Move the unit, or the ducts and pipes by its connections, or route its pipes by hand.`);
     }
