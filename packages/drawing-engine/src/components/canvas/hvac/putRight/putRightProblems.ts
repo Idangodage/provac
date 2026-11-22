@@ -1,7 +1,8 @@
 /**
  * What an Auto route left undone, as Put it right reads it: each duct unit with no layout (and what its card
- * advises), each unit the refrigerant or the drains do not reach, the terminals no unit serves, the units and terminals
- * the ceiling void cannot take where they are (none a duct unit's void shortfall already names), and what blocks Apply.
+ * advises), each unit the refrigerant or the drains do not reach, the terminals no unit serves, the terminals left
+ * without because their unit's collar already has a duct, the units and terminals the ceiling void cannot take where
+ * they are (none a duct unit's void shortfall already names), and what blocks Apply.
  * The score compares two runs: fewer things left undone wins, then fewer blocking problems, then more laid.
  */
 import type { AutoRouteDuctAdvice } from '../duct/ductAutoRoute';
@@ -12,8 +13,15 @@ export type PutRightProblem =
   | { kind: 'refrigerant'; unitId: string }
   | { kind: 'drain'; unitId: string; label: string; reason: string | null; pumpWouldHelp: boolean }
   | { kind: 'terminals'; terminalIds: readonly string[] }
+  | { kind: 'occupied'; unitId: string; service: 'supply' | 'return'; terminalIds: readonly string[] }
   | { kind: 'fit'; elementIds: readonly string[] }
   | { kind: 'blocked'; message: string; elementIds: readonly string[] };
+
+/** The terminals no unit serves, but for those waiting on a collar that already has a duct (a problem of their own). */
+export function unassignedTerminals(result: UnifiedAutoRouteResult): string[] {
+  const waiting = new Set((result.ducts?.busyCollars ?? []).flatMap((entry) => entry.terminalIds));
+  return (result.ducts?.unservedTerminalIds ?? []).filter((id) => !waiting.has(id));
+}
 
 export function putRightProblems(result: UnifiedAutoRouteResult): PutRightProblem[] {
   const problems: PutRightProblem[] = [];
@@ -27,8 +35,9 @@ export function putRightProblems(result: UnifiedAutoRouteResult): PutRightProble
     if (unit.status !== 'infeasible') continue;
     problems.push({ kind: 'drain', unitId: unit.unitId, label: unit.label, reason: unit.reason ?? null, pumpWouldHelp: Boolean(unit.pumpWouldHelp) });
   }
-  const unserved = result.ducts?.unservedTerminalIds ?? [];
+  const unserved = unassignedTerminals(result);
   if (unserved.length) problems.push({ kind: 'terminals', terminalIds: unserved });
+  for (const entry of result.ducts?.busyCollars ?? []) problems.push({ kind: 'occupied', unitId: entry.unitId, service: entry.service, terminalIds: entry.terminalIds });
   const shortOf = new Set((result.ducts?.units ?? []).flatMap((unit) => (unit.ceiling && unit.status !== 'designed' ? [unit.unitId, ...unit.ceiling.terminalIds] : [])));
   const misfits = (result.ceilingFits ?? []).filter((fit) => !shortOf.has(fit.unitId)).map((fit) => fit.unitId);
   if (misfits.length) problems.push({ kind: 'fit', elementIds: misfits });
@@ -51,7 +60,7 @@ export function problemsByUnit(result: UnifiedAutoRouteResult): Map<string, numb
 
 /** How far a run is from done: what it leaves undone, what still blocks Apply, and what it lays. */
 export interface PutRightScore {
-  /** Duct units with no layout, units off the refrigerant, drains that cannot be laid, terminals no unit serves. */
+  /** Duct units with no layout (or whose collar's duct leaves terminals without: one each, so replacing that duct for a failed layout is no gain), units off the refrigerant, drains that cannot be laid, terminals no unit serves. */
   open: number;
   /** Clashes and other checks that stop Apply. */
   blocking: number;
@@ -84,6 +93,7 @@ export function problemText(problem: PutRightProblem, labelOf: (id: string) => s
     case 'drain': return `${problem.label}: no drain route${problem.reason ? ` (${problem.reason})` : ''}`;
     case 'terminals': return `${problem.terminalIds.length} terminal${problem.terminalIds.length === 1 ? '' : 's'} with no unit to serve ${problem.terminalIds.length === 1 ? 'it' : 'them'}`;
     case 'fit': return `${problem.elementIds.length} unit${problem.elementIds.length === 1 ? '' : 's'} or terminal${problem.elementIds.length === 1 ? '' : 's'} reaching into the slab or roof`;
+    case 'occupied': return `${labelOf(problem.unitId)}: its ${problem.service} collar already has a duct (${problem.terminalIds.length} terminal${problem.terminalIds.length === 1 ? '' : 's'} left without)`;
     default: return problem.message;
   }
 }

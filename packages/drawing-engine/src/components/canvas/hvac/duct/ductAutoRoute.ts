@@ -232,6 +232,11 @@ export interface AutoRouteDuctResult {
   issues: string[];
   /** Explicitly selected, unserved terminals with no assignable unit/collar. */
   unservedTerminalIds?: string[];
+  /**
+   * Units whose collar already has a duct (Rebuild existing off) while terminals are left without for it: those
+   * assigned to the unit, and those only it could take (its room's, never another room's). The duct there stays.
+   */
+  busyCollars?: Array<{ unitId: string; service: DuctService; portId: string; terminalIds: string[] }>;
   /** The ducted units turned to face their terminals (this result is designed with them turned), and those kept as placed. */
   unitTurns?: { turns: UnitTurn[]; kept: UnitKept[] };
 }
@@ -259,7 +264,8 @@ function servedTerminals(scene: readonly HvacElement[], except: ReadonlySet<stri
   return served;
 }
 
-function collarRuns(scene: readonly HvacElement[], unitId: string, portId: string): HvacElement[] {
+/** The duct runs that start at a unit's collar (`portId`). */
+export function collarRuns(scene: readonly HvacElement[], unitId: string, portId: string): HvacElement[] {
   return scene.filter((element) => {
     if (!isDuctElement(element)) return false;
     const start = readDuctRunSpec(element)?.start;
@@ -378,6 +384,16 @@ export function planAutoRouteDucts(
   const unitIds = new Set(allUnits.map((unit) => unit.id));
   const formerly = servingUnits(scene);
   const collarBusy: string[] = [];
+  const busy = new Map<string, { unitId: string; service: DuctService; portId: string; terminalIds: string[] }>();
+  /** `terminalId` is left for the duct already on `owner`'s collar of its service, where there is one. */
+  const leftAtBusyCollar = (terminalId: string, owner: string, service: DuctService) => {
+    const port = ports.find((candidate) => candidate.unitId === owner && candidate.kind === service);
+    if (!port || !collarRuns(scene, owner, port.portId).length) return;
+    const key = `${owner}|${service}`;
+    const entry = busy.get(key) ?? { unitId: owner, service, portId: port.portId, terminalIds: [] };
+    entry.terminalIds.push(terminalId);
+    busy.set(key, entry);
+  };
   const pending: HvacElement[] = [];
   for (const terminal of terminals) {
     const service = terminalPorts.get(terminal.id)!.kind;
@@ -388,6 +404,7 @@ export function planAutoRouteDucts(
     if (!inScope.has(owner)) continue;
     if (!collars.has(`${owner}|${service}`)) {
       collarBusy.push(`${terminal.label} (${tags.get(owner) ?? 'its unit'} ${service})`);
+      leftAtBusyCollar(terminal.id, owner, service as DuctService);
       continue;
     }
     assigned.set(owner, [...(assigned.get(owner) ?? []), terminal]);
@@ -405,7 +422,15 @@ export function planAutoRouteDucts(
     for (const entry of solved.assignments) assigned.set(entry.unitId, [...(assigned.get(entry.unitId) ?? []), byId.get(entry.terminalId)!]);
     orphans = solved.unassignable.length;
     if (pickedTerminals) for (const entry of solved.unassignable) (result.unservedTerminalIds ??= []).push(entry.terminalId);
+    // Of those, the ones a unit would take but for the duct already on its collar (never another room's unit).
+    if (orphans && occupied.length) {
+      const withBusy = assignmentProblemFromScene(scene, options.rooms ?? [], options.walls ?? [],
+        { unitIds: [...inScope], terminalIds: solved.unassignable.map((entry) => entry.terminalId) });
+      const takers = solveAirSystemAssignment(withBusy.units, withBusy.terminals, withBusy.walls, { ...assignmentOptions(options.settings), adoptRoomsWithoutUnit: false });
+      for (const entry of takers.assignments) leftAtBusyCollar(entry.terminalId, entry.unitId, terminalPorts.get(entry.terminalId)!.kind as DuctService);
+    }
   }
+  if (busy.size) result.busyCollars = [...busy.values()];
   if (occupied.length && (pickedUnits || collarBusy.length || orphans)) {
     result.issues.push(`Ducts: ${occupied.join(', ')} already ${occupied.length === 1 ? 'has' : 'have'} a duct — tick Rebuild existing ducts to replace ${occupied.length === 1 ? 'it' : 'them'}.`);
   }

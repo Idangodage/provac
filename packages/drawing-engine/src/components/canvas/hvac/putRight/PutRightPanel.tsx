@@ -5,7 +5,7 @@
  * what it changed (each row lights its elements up on the plan, a click takes the plan there) and what it could not
  * put right.
  */
-import { ArrowDownToLine, ArrowUpToLine, Box, Droplets, LayoutGrid, Move, PlusCircle, RotateCw, Shuffle, Wand2, Wind } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, Box, Droplets, LayoutGrid, Move, PlusCircle, RefreshCw, RotateCw, Shuffle, Timer, Wand2, Wind } from 'lucide-react';
 
 import { useSmartDrawingStore } from '../../../../store';
 import { goToElement } from '../checks/designCheckUiStore';
@@ -20,6 +20,7 @@ import { usePutRightStore } from './putRightStore';
 export const CHANGE_ICONS: Record<PutRightChangeKind, typeof Wand2> = {
   raise: ArrowUpToLine, 'lower-ceiling': ArrowDownToLine, seat: ArrowDownToLine, reassign: Shuffle, turn: RotateCw, 'add-terminals': LayoutGrid, 'ceiling-return': Wind, pump: Droplets,
   'move-terminal': Move, 'relay-terminals': LayoutGrid, 'move-unit': Move, 'add-outdoor': Box, 'add-drain': PlusCircle,
+  rebuild: RefreshCw, 'more-time': Timer,
 };
 
 const highlight = (id: string | null) => useCondensatePreviewStore.getState().setHighlightUnit(id);

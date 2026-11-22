@@ -7,8 +7,11 @@
  * and likewise for units and terminals the void cannot take where they are; units and terminals seated, far terminals
  * given to nearer units, units turned to face their terminals, the terminals each service needs added, the return
  * through the ceiling where no ducted return is laid, a pump on a unit whose drain is short of fall, and the equipment
- * the drawing lacks (an outdoor unit, a floor drain point) where it would go. A fix is tried once (`tried`): a round
- * that does not help is not made again.
+ * the drawing lacks (an outdoor unit, a floor drain point) where it would go; terminals no unit takes given to the
+ * nearest that can, a unit's ducts replaced where its collar's duct leaves terminals of its own without (as Rebuild
+ * existing would, for it alone), and the search allowed more time where the time allowed stopped it. A fix is tried
+ * once (`tried`): a round that does not help is not made again. A fix never changes or takes out what is locked
+ * (locks.ts), and its title says everything it changes: the user accepts it on those words.
  */
 import { raiseSoffitCommand } from '../../../../building/buildingCommands';
 import { resolveBuilding } from '../../../../building/buildingModel';
@@ -20,8 +23,13 @@ import { isCondensateGully } from '../condensate/condensateTypes';
 import { farAssignments } from '../duct/airSystemAssignment';
 import { assignmentWallsOf, planReassignToNearestUnits } from '../duct/airSystemController';
 import { ceilingReturnChange } from '../duct/ceilingReturn';
+import { listAirPorts } from '../duct/ductAirPorts';
+import { airSystemTags, readAirSystemAssignment, servingUnits } from '../duct/ductAirSystems';
+import { AUTO_DUCT_ID_PREFIX } from '../duct/ductAutoLayout';
 import type { AutoRouteDuctAdvice, AutoRouteDuctUnit } from '../duct/ductAutoRoute';
-import { isDuctTerminalElement } from '../duct/ductTerminals';
+import { DEFAULT_TIME_BUDGET_MS, MAX_TIME_BUDGET_MS, type DuctDesignSettings } from '../duct/ductSettings';
+import { isDuctTerminalElement, readDuctTerminalSpec } from '../duct/ductTerminals';
+import { readDuctRunSpec } from '../duct/ductTypes';
 import { proposeTerminals } from '../duct/ductUnitAdvice';
 import { ceilingMoveBuildingCommand, ceilingMoveCondensate, ceilingMoveStructureMm } from '../move/ceilingMoveCommand';
 import { seatUnitsCommand } from '../move/seatUnits';
@@ -31,10 +39,12 @@ import { planDuctedUnitTurns, unitTurnUpdates } from '../unitOrientation';
 import { lowerOption, raiseOption, standsOnPartId, type CeilingShortage } from './ceilingOptions';
 import { liveWorkspace, type DrawingWorkspace } from './drawingWorkspace';
 import { suggestDrainPoint, suggestOutdoorUnit } from './equipmentSuggestions';
-import { putRightProblems } from './putRightProblems';
+import { changesLocked, ductsOffCollar, isLockedElement as isLocked } from './locks';
+import { terminalsCounted } from './plainReasons';
+import { putRightProblems, unassignedTerminals } from './putRightProblems';
 
 export type PutRightChangeKind = 'raise' | 'lower-ceiling' | 'seat' | 'reassign' | 'turn' | 'add-terminals' | 'ceiling-return' | 'pump' | 'move-terminal' | 'relay-terminals' | 'move-unit'
-  | 'add-outdoor' | 'add-drain';
+  | 'add-outdoor' | 'add-drain' | 'rebuild' | 'more-time';
 
 /** A void too shallow: put right by raising the slab or roof (Put it right's own way) or by lowering the ceiling. */
 export type CeilingChoice = 'raise' | 'lower';
@@ -79,6 +89,8 @@ export interface PutRightChange {
   tag?: string;
   /** The units it is for (a round that lays no more keeps the changes of the units it put right). */
   unitIds: string[];
+  /** Duct settings it changed, as they were (Discard puts them back: they are not in the drawing's undo steps). */
+  settingsBefore?: Partial<DuctDesignSettings>;
 }
 
 const centreOf = (element: Pick<HvacElement, 'position' | 'width' | 'depth'>) => ({ x: element.position.x + element.width / 2, y: element.position.y + element.depth / 2 });
@@ -86,9 +98,9 @@ const placeOf = (element: HvacElement): PutRightPlace => ({
   id: element.id, x: element.position.x, y: element.position.y, width: element.width, depth: element.depth, rotation: element.rotation ?? 0,
 });
 const labelOf = (unit: Pick<AutoRouteDuctUnit, 'tag' | 'unitLabel'>) => unit.tag ?? unit.unitLabel;
-const isLocked = (element: HvacElement | undefined) => element?.properties?.locked === true;
 /** A level as the card says it: "3,550 mm". */
 const mmText = (value: number) => `${Math.round(value).toLocaleString('en-GB')} mm`;
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 /** The unit a terminal belongs to (its air system), else the element itself (a unit). */
 function unitOf(element: HvacElement | undefined): string | null {
@@ -160,10 +172,15 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
         ductSettings: state.ductSettings, rooms: state.rooms,
         condensate: ceilingMoveCondensate(condensateEditContext(state), lower.plan, ceilingMoveStructureMm(state, lower.plan)),
       });
+      if (changesLocked(state.hvacElements, made.command.hvac)) continue;
       ws.commitBuilding(made.label, made.command);
+      const riders = lower.plan.moves.flatMap((move) => { const element = state.hvacElements.find((candidate) => candidate.id === move.unitId); return element ? [element] : []; });
+      const ridingTerminals = riders.filter(isDuctTerminalElement);
+      const ridingUnits = riders.length - ridingTerminals.length;
+      const withIt = [ridingTerminals.length ? terminalsCounted(ridingTerminals) : null, ridingUnits ? counted(ridingUnits, 'unit') : null].filter(Boolean);
       changes.push({
         key, kind: 'lower-ceiling', elementIds: shortage.unitId ? [shortage.unitId] : [...shortage.terminalIds], unitIds, tag: `ceiling → ${mmText(lower.toMm)}`,
-        title: `Lowered the ceiling to ${mmText(lower.toMm)} (from ${mmText(lower.fromMm)}) for ${label}`,
+        title: `Lowered the ceiling to ${mmText(lower.toMm)} (from ${mmText(lower.fromMm)}) for ${label}${withIt.length ? `, with the ${withIt.join(' and ')} on it` : ''}`,
         why: `${why} ${lower.plan.readout}.`,
       });
       continue;
@@ -174,13 +191,17 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
     if (!target) continue;
     const made = raiseSoffitCommand(shortage.soffitMm, target.soffitMm, state.buildingParts, state.walls, state.rooms, state.hvacElements, standsOnPartId(element));
     if (!made) continue;
+    if (changesLocked(state.hvacElements, made.command.hvac)) continue;
     const key = `raise:${made.part.id}:${made.topMm}`;
     if (!take(key)) continue;
+    const riding = made.command.hvac?.updates?.length ?? 0;
+    const following = [made.command.wallUpdates?.length ? 'its walls' : null, riding === 1 ? 'the unit on it' : riding ? `the ${riding} units on it` : null].filter(Boolean);
+    const follows = following.length ? ` (${following.join(' and ')} ${following.length === 1 && riding === 1 ? 'follows' : 'follow'})` : '';
     say(`Raising the ${target.name} to ${made.topMm} mm`);
     ws.commitBuilding(made.part.kind === 'slab' ? 'Raise the slab' : 'Raise the roof', made.command);
     changes.push({
       key, kind: 'raise', elementIds: shortage.unitId ? [shortage.unitId] : [...shortage.terminalIds], unitIds, tag: `${target.name} → ${mmText(made.topMm)}`,
-      title: `Raised the ${target.name} to ${mmText(made.topMm)}: its underside from ${mmText(shortage.soffitMm)} to ${mmText(target.soffitMm)}`,
+      title: `Raised the ${target.name} to ${mmText(made.topMm)}: its underside from ${mmText(shortage.soffitMm)} to ${mmText(target.soffitMm)}${follows}`,
       why: target.riseMm > 0
         ? `${why} ${target.riseMm} mm of it for the terminals, seated flush in the ceiling once the void takes them.`
         : why,
@@ -199,17 +220,18 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
         say(`Seating ${fits.length} unit${fits.length === 1 ? '' : 's'} and terminal${fits.length === 1 ? '' : 's'} in the ceiling`);
         for (const fit of fits) tried.add(`seat:${fit.unitId}:${fit.seatElevationMm}`);
         const seated = seatUnitsCommand(state.hvacElements, fits, { ductSettings: state.ductSettings, condensate: condensateEditContext(state), ceilingVoid: null });
-        if (seated.command && seated.seatedIds.length) {
+        if (seated.command && seated.seatedIds.length && !changesLocked(state.hvacElements, seated.command)) {
           ws.commitHvac('Seat units in the ceiling', seated.command);
           const levels = [...new Set(fits.filter((fit) => seated.seatedIds.includes(fit.unitId)).map((fit) => fit.seatElevationMm!))];
           const terminalCount = seated.seatedIds.filter((id) => { const element = byId.get(id); return element && isDuctTerminalElement(element); }).length;
           const unitCount = seated.seatedIds.length - terminalCount;
           const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
-          const what = [unitCount ? counted(unitCount, 'unit') : null, terminalCount ? counted(terminalCount, 'terminal') : null].filter(Boolean).join(' and ');
+          const terminals = seated.seatedIds.flatMap((id) => { const element = byId.get(id); return element && isDuctTerminalElement(element) ? [element] : []; });
+          const what = [unitCount ? counted(unitCount, 'unit') : null, terminalCount ? terminalsCounted(terminals) : null].filter(Boolean).join(' and ');
           changes.push({
             key: `seat:${seated.seatedIds.join(',')}`, kind: 'seat', elementIds: seated.seatedIds, tag: 'seated',
             unitIds: [...new Set(seated.seatedIds.map((id) => unitOf(byId.get(id))).filter((id): id is string => id !== null))],
-            title: `Seated ${what} flush in the ceiling${levels.length === 1 ? ` (at ${levels[0]} mm)` : ''}`,
+            title: `Seated ${what} flush in the ceiling${levels.length === 1 ? ` (at ${mmText(levels[0]!)})` : ''}`,
             why: `${seated.seatedIds.length === 1 ? 'It hung' : 'They hung'} off ${seated.seatedIds.length === 1 ? 'its' : 'their'} place in the ceiling: the void is worked out from where ${seated.seatedIds.length === 1 ? 'it sits' : 'they sit'}.`,
           });
         }
@@ -222,11 +244,12 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
     const state = ws.state();
     const routed = new Set(units.flatMap((unit) => unit.terminalIds ?? []));
     const far = farAssignments(state.hvacElements, state.rooms, assignmentWallsOf(state.walls), state.ductSettings)
-      .filter((entry) => !entry.ducted && routed.has(entry.terminalId) && (only || !tried.has(`reassign:${entry.terminalId}`)));
+      .filter((entry) => !entry.ducted && routed.has(entry.terminalId) && (only || !tried.has(`reassign:${entry.terminalId}`))
+        && !isLocked(state.hvacElements.find((element) => element.id === entry.terminalId)));
     if (far.length) {
       for (const entry of far) tried.add(`reassign:${entry.terminalId}`);
       const planned = planReassignToNearestUnits(far.map((entry) => entry.terminalId), state);
-      if (planned.updates) {
+      if (planned.updates && !changesLocked(state.hvacElements, { updates: planned.updates })) {
         const byId = new Map(state.hvacElements.map((element) => [element.id, element]));
         say('Giving far terminals to nearer units');
         ws.commitHvac(planned.action, { updates: planned.updates });
@@ -236,6 +259,34 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
           unitIds: [...new Set(planned.moved.flatMap((entry) => [entry.unitId, unitOf(byId.get(entry.terminalId))]).filter((id): id is string => Boolean(id)))],
           title: planned.message.replace(/^Air systems: /, 'Gave terminals to nearer units: '),
           why: 'They were served by a unit far across the room: their ducts would cross it and box in the nearer units\' ducts.',
+        });
+      }
+    }
+  }
+
+  // 3b. Terminals no unit takes (none in their room, none selected with them): given to the nearest unit that can serve
+  // them, across a wall where it must (the designer's assignment, which Auto route never makes unasked).
+  const assigned: Array<{ terminalId: string; unitId: string }> = [];
+  {
+    const state = ws.state();
+    const unserved = unassignedTerminals(result).filter((id) => !isLocked(state.hvacElements.find((element) => element.id === id)));
+    const key = `assign:${[...unserved].sort().join(',')}`;
+    if (unserved.length && allowed('reassign') && take(key)) {
+      const planned = planReassignToNearestUnits(unserved, state);
+      if (planned.updates && !changesLocked(state.hvacElements, { updates: planned.updates })) {
+        say('Giving terminals with no unit to the nearest');
+        ws.commitHvac(planned.action, { updates: planned.updates });
+        assigned.push(...planned.moved);
+        const tags = airSystemTags(ws.state().hvacElements);
+        const takers = [...new Set(planned.moved.map((entry) => tags.get(entry.unitId) ?? 'a unit'))];
+        const byId = new Map(state.hvacElements.map((element) => [element.id, element]));
+        const named = (ids: readonly string[]) => terminalsCounted(ids.flatMap((id) => { const element = byId.get(id); return element ? [element] : []; }));
+        changes.push({
+          key, kind: 'reassign', tag: 'assigned',
+          elementIds: planned.moved.map((entry) => entry.terminalId),
+          unitIds: [...new Set(planned.moved.map((entry) => entry.unitId))],
+          title: `Gave ${named(planned.moved.map((entry) => entry.terminalId))} with no unit to ${takers.join(', ')}, the nearest that can serve ${planned.moved.length === 1 ? 'it' : 'them'}`,
+          why: `${named(unserved)} had no unit to serve ${unserved.length === 1 ? 'it' : 'them'}: none in ${unserved.length === 1 ? 'its' : 'their'} room, and Auto route never takes another room's unasked.`,
         });
       }
     }
@@ -276,7 +327,7 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
     const element = state.hvacElements.find((candidate) => candidate.id === unit.unitId);
     if (!element || isLocked(element)) continue;
     const proposal = proposeTerminals(state.hvacElements, state.rooms, unit.unitId, unit.terminalIds ?? [], advice.service, advice.airflowM3h, state.ductSettings, generateId);
-    if (!proposal || (!proposal.add.length && !proposal.updates.length)) continue;
+    if (!proposal || (!proposal.add.length && !proposal.updates.length) || changesLocked(state.hvacElements, { updates: proposal.updates })) continue;
     const kind = advice.service === 'supply' ? 'diffuser' : 'return grille';
     say(proposal.add.length ? `Adding ${proposal.add.length} ${kind}${proposal.add.length === 1 ? '' : 's'} for ${labelOf(unit)}` : `Re-necking ${labelOf(unit)}'s ${kind}s`);
     const byId = new Map(state.hvacElements.map((candidate) => [candidate.id, candidate]));
@@ -292,12 +343,18 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
       } })),
     });
     const added = proposal.add.map((terminal) => terminal.id);
+    const neckOf = (terminal: HvacElement | undefined) => (terminal ? readDuctTerminalSpec(terminal)?.neckDiameterMm : undefined);
+    const resized = proposal.updates.filter((updated) => byId.has(updated.id) && neckOf(byId.get(updated.id)) !== neckOf(updated));
+    const alike = moved.length === resized.length && resized.every((updated) => moved.some((other) => other.id === updated.id));
+    const there = alike
+      ? (moved.length ? `, ${moved.length} there moved and made Ø${proposal.neckMm}` : '')
+      : `${moved.length ? `, ${moved.length} there moved` : ''}${resized.length ? `, ${resized.length} there made Ø${proposal.neckMm}` : ''}`;
     changes.push({
       key, kind: 'add-terminals', elementIds: [...added, ...proposal.updates.map((updated) => updated.id)], unitIds: [unit.unitId], addedIds: added,
       ...(moved.length ? { before: moved.map((updated) => placeOf(byId.get(updated.id)!)) } : {}),
       title: proposal.add.length
-        ? `Added ${proposal.add.length} ${kind}${proposal.add.length === 1 ? '' : 's'} for ${labelOf(unit)}: ${proposal.total} × Ø${proposal.neckMm} in all`
-        : `Made ${labelOf(unit)}'s ${kind}s Ø${proposal.neckMm}`,
+        ? `Added ${proposal.add.length} ${kind}${proposal.add.length === 1 ? '' : 's'} for ${labelOf(unit)}: ${proposal.total} × Ø${proposal.neckMm} in all${there}`
+        : `Made ${labelOf(unit)}'s ${kind}s Ø${proposal.neckMm}${moved.length ? `, ${moved.length} there moved` : ''}`,
       why: advice.message,
     });
   }
@@ -310,7 +367,7 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
     const state = ws.state();
     if (isLocked(state.hvacElements.find((candidate) => candidate.id === unit.unitId))) continue;
     const change = ceilingReturnChange(state.hvacElements, state.rooms, unit.unitId, true);
-    if (change.refused || !change.updates.length) continue;
+    if (change.refused || !change.updates.length || changesLocked(state.hvacElements, { updates: change.updates })) continue;
     say(`Returning ${labelOf(unit)}'s air through the ceiling`);
     ws.commitHvac('Return through the ceiling', {
       updates: change.updates.map((updated) => ({ id: updated.id, updates: { properties: updated.properties, height: updated.height } })),
@@ -368,6 +425,84 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
           why: `The drawing has no floor gully or drain point, so the drains of ${undrained.length} unit${undrained.length === 1 ? '' : 's'} had nowhere to go.`,
         });
       }
+    }
+  }
+
+  // 9. A unit whose collar already has a duct while terminals of its own get none (Rebuild existing off), or that the
+  // run could not lay for that duct: its ducts off that collar replaced, as Rebuild existing would for it alone (taken
+  // out here, laid again by the run), the terminals they reached kept with it. So for a unit just given terminals
+  // (3b): the same round, or the assignment alone would lay no more and be taken back.
+  if (allowed('rebuild')) {
+    const state = ws.state();
+    const scene = state.hvacElements;
+    const ports = listAirPorts(scene);
+    const busy = [
+      ...(result.ducts?.busyCollars ?? []).map((entry) => ({ unitId: entry.unitId, service: entry.service, portId: entry.portId, left: entry.terminalIds.length })),
+      ...units.filter((unit) => unit.status !== 'designed').flatMap((unit) => (unit.diagnostics ?? [])
+        .filter((issue) => issue.code === 'DU_AUTO_OCCUPIED' && issue.service)
+        .flatMap((issue) => {
+          const port = ports.find((candidate) => candidate.unitId === unit.unitId && candidate.kind === issue.service);
+          return port ? [{ unitId: unit.unitId, service: issue.service!, portId: port.portId, left: 0 }] : [];
+        })),
+      ...assigned.flatMap(({ terminalId, unitId }) => {
+        const terminal = scene.find((candidate) => candidate.id === terminalId);
+        const service = terminal ? readDuctTerminalSpec(terminal)?.service : undefined;
+        const port = ports.find((candidate) => candidate.unitId === unitId && candidate.kind === service);
+        return port && service
+          ? [{ unitId, service, portId: port.portId, left: assigned.filter((entry) => entry.unitId === unitId).length }] : [];
+      }),
+    ];
+    const tags = busy.length ? airSystemTags(scene) : new Map<string, string>();
+    for (const entry of busy) {
+      const key = `rebuild:${entry.unitId}:${entry.service}`;
+      const element = scene.find((candidate) => candidate.id === entry.unitId);
+      if (!element || isLocked(element)) continue;
+      const { runs, removeIds } = ductsOffCollar(scene, entry.unitId, entry.portId);
+      if (!runs.length) continue;
+      const removing = new Set(removeIds);
+      // (A duct locked is never taken out, nor what hangs off it.)
+      if (changesLocked(scene, { removeIds })) continue;
+      if (!take(key)) continue;
+      const serving = servingUnits(scene);
+      const keep = scene.filter((candidate) => {
+        const reached = isDuctTerminalElement(candidate) ? serving.get(candidate.id) : undefined;
+        return reached !== undefined && reached.unitId === entry.unitId && removing.has(reached.runId) && readAirSystemAssignment(candidate) !== entry.unitId
+          && !isLocked(candidate);
+      });
+      const label = tags.get(entry.unitId) || element.label || element.modelLabel || 'the unit';
+      // (A run off the collar with no design record, or any run among them with an id no design gives, may be the user's own.)
+      const byHand = runs.some((run) => !readDuctRunSpec(run)?.initialSizing) || removeIds.some((id) => !id.startsWith(AUTO_DUCT_ID_PREFIX));
+      say(`Replacing ${label}'s ${entry.service} ducts`);
+      ws.commitHvac(`Rebuild ${label}'s ${entry.service} ducts`, {
+        removeIds, updates: keep.map((terminal) => ({ id: terminal.id, updates: { properties: { airSystem: { unitId: entry.unitId } } } })),
+      });
+      const noun = entry.service === 'return' ? 'grille' : 'diffuser';
+      changes.push({
+        key, kind: 'rebuild', elementIds: [entry.unitId], unitIds: [entry.unitId], tag: 'ducts replaced',
+        title: `Replaced ${label}'s ${entry.service} ducts (${counted(removeIds.length, 'run')}${byHand ? ', may be drawn by hand' : ''}) with a ${entry.left ? `layout that also reaches ${counted(entry.left, `more ${noun}`)}` : 'new layout'}`,
+        why: entry.left
+          ? `Its ${entry.service} collar already had a duct, so ${counted(entry.left, noun)} got none (Rebuild existing ducts was off).`
+          : `Its ${entry.service} collar already had a duct (Rebuild existing ducts was off).`,
+      });
+    }
+  }
+
+  // 10. A unit whose search the time allowed stopped before it found a layout: the search allowed more (the default,
+  // else twice as long, at most the longest the settings take).
+  {
+    const stopped = units.filter((unit) => unit.status !== 'designed' && (unit.diagnostics ?? []).some((issue) => /time allowed ran out/i.test(issue.message)));
+    const now = ws.state().ductSettings.autoTimeBudgetMs;
+    const target = Math.min(MAX_TIME_BUDGET_MS, Math.max(DEFAULT_TIME_BUDGET_MS, now * 2));
+    const key = `more-time:${target}`;
+    if (stopped.length && allowed('more-time') && target > now && take(key)) {
+      say(`Allowing each unit ${Math.round(target / 1000)} s`);
+      ws.commitDuctSettings('Allow the duct search more time', { autoTimeBudgetMs: target });
+      changes.push({
+        key, kind: 'more-time', elementIds: stopped.map((unit) => unit.unitId), unitIds: stopped.map((unit) => unit.unitId), tag: 'more time',
+        title: `Allowed each unit ${Math.round(target / 1000)} s to search (it had ${Math.round(now / 1000)} s; Route defaults, Time per unit)`,
+        why: `The time allowed ran out before the search found a layout for ${stopped.map(labelOf).join(', ')}.`,
+        settingsBefore: { autoTimeBudgetMs: now },
+      });
     }
   }
 

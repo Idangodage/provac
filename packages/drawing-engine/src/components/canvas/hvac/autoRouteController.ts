@@ -24,6 +24,7 @@ import { isAirSystemUnit } from './duct/airSystemUnits';
 import { DEFAULT_AUTO_DUCT_SHAPE, terminalSpigotUpdates, type AutoDuctShape } from './duct/ductAutoLayout';
 import { ductSourceSignature } from './duct/ductAutoRoute';
 import { ductWallInputs } from './duct/ductBuilding';
+import type { DuctDesignSettings } from './duct/ductSettings';
 import type { FanSpeed } from './duct/ductSizing';
 import { stampDesignedAt } from './duct/ductSizingRecord';
 import { isDuctTerminalElement } from './duct/ductTerminals';
@@ -260,6 +261,9 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
   });
 }
 
+/** A drawing a run may be made on instead of the store's: a copy (a fix tried before it is offered), with its own duct settings where it has them. */
+export type RunDrawing = HvacDrawingSnapshot & { ductSettings?: DuctDesignSettings };
+
 /** How a quiet run tells its progress (the share of its time gone, about how long is left, and what it is doing). */
 export type QuietProgress = (reading: { fraction: number; timeLeftMs: number | null; stage: string }) => void;
 
@@ -267,7 +271,7 @@ export type QuietProgress = (reading: { fraction: number; timeLeftMs: number | n
  * One whole run of `drawing` (a copy: a fix tried before it is offered) with the last run's options, quietly: the
  * preview, the bar and the drawing are left alone; `progress` hears how far it is.
  */
-export function runAutoRouteOnCopy(drawing: HvacDrawingSnapshot, stage: string, progress: QuietProgress): Promise<AutoRouteRunOutcome> {
+export function runAutoRouteOnCopy(drawing: RunDrawing, stage: string, progress: QuietProgress): Promise<AutoRouteRunOutcome> {
   if (activeWorker) return Promise.resolve({ error: 'Auto route is already running.' });
   if (!lastRunOptions) return Promise.resolve({ error: 'Run Auto route first.' });
   const prepared = prepareAutoRoute(lastRunOptions, lastRunSelectionIds, null, drawing);
@@ -306,7 +310,7 @@ export function runAutoRouteRound(stage: string): Promise<AutoRouteRunOutcome> {
  * follows it, its words after `stage`.
  */
 export function runAutoRouteTrial(scene: HvacElement[], unitId: string, terminalIds: readonly string[], stage: string,
-  copy: { drawing: HvacDrawingSnapshot; progress: QuietProgress } | null = null): Promise<AutoRouteRunOutcome> {
+  copy: { drawing: RunDrawing; progress: QuietProgress } | null = null): Promise<AutoRouteRunOutcome> {
   if (activeWorker) return Promise.resolve({ error: 'Auto route is already running.' });
   if (!lastRunOptions) return Promise.resolve({ error: 'Run Auto route first.' });
   const services: AutoRouteServices = {
@@ -323,7 +327,7 @@ export function runAutoRouteTrial(scene: HvacElement[], unitId: string, terminal
  * `copy`: on a copy of the drawing (its building, walls and rooms), quietly.
  */
 export function runAutoRouteWholeTrial(scene: HvacElement[], stage: string,
-  copy: { drawing: HvacDrawingSnapshot; progress: QuietProgress } | null = null): Promise<AutoRouteRunOutcome> {
+  copy: { drawing: RunDrawing; progress: QuietProgress } | null = null): Promise<AutoRouteRunOutcome> {
   if (activeWorker) return Promise.resolve({ error: 'Auto route is already running.' });
   if (!lastRunOptions) return Promise.resolve({ error: 'Run Auto route first.' });
   const prepared = prepareAutoRoute(lastRunOptions, lastRunSelectionIds, scene, copy?.drawing ?? null);
@@ -351,11 +355,12 @@ export function setAutoRouteStage(stage: string | null): void {
  * settings are the drawing's), its signatures those of the copy.
  */
 function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly string[] | null = null, sceneOverride: HvacElement[] | null = null,
-  drawing: HvacDrawingSnapshot | null = null): PreparedAutoRoute | { refused: string } {
+  drawing: RunDrawing | null = null): PreparedAutoRoute | { refused: string } {
   const { services } = options;
   if (!services.gas && !services.liquid && !services.condensate && !wantsDucts(services)) {
     return { refused: 'Tick ducts, gas, liquid or condensate to route.' };
   }
+  // (A copy's duct settings, where it has them, are its own: its run and its signatures are made with them.)
   const state: DrawingState = drawing ? { ...useSmartDrawingStore.getState(), ...drawing } : useSmartDrawingStore.getState();
   const selected = new Set(selectionIds ?? state.selectedIds);
   const elements = sceneOverride ?? state.hvacElements;

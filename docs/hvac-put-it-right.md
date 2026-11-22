@@ -446,9 +446,89 @@ between its diffusers.
   the refrigerant laid to it, accepted. No drain point: added, the drain laid.
 - `putRight/plainReasons.test.ts`: the run's own words where no plain reason is known; the occupied collar.
 
+## Route assistant, the rest of the plan (22 November 2026)
+
+The first delivery (3ed7043) left parts of the approved plan out. "Have you all implementations": these are the rest.
+
+**Three more fixes, tested on a copy like the others:**
+- **More time:** where the time allowed stopped a unit's search before it found a layout.
+  - The duct engine now says so. Before, such a failure read as a bare "No buildable layout".
+  - The fix allows 300 s a unit, else twice as long, at most 600 s (Route defaults, Time per unit).
+  - Discard puts the setting back: settings are not in the drawing's undo steps.
+- **Replace that unit's ducts:** where its collar already has a duct while diffusers are left without for it.
+  - The engine lists these (`busyCollars`): diffusers assigned to the unit, and those only it could take in their room.
+  - Rebuild existing would replace every unit's ducts. The fix takes out that unit's alone, and the run lays them again.
+  - A locked duct is never taken out, nor what hangs off it. Runs with no design record, or with an id no design
+    gives, are said to be perhaps drawn by hand.
+- **Give diffusers to the nearest unit:** where selected diffusers have no unit that may take them. If that unit's
+  collar is busy, its ducts are replaced in the same round.
+
+**A fix never costs what there was** (`costsDucts`): a round that replaces ducts or assigns diffusers is taken back,
+whatever its score, where such a unit is then not laid or any diffuser loses the duct it had when the rounds began.
+
+**The other option, for every problem that has one** (`otherWay`):
+- The ceiling lowered where the slab was raised, else the rounds again without the recommended fix's main change (a
+  unit moved instead of a diffuser, for example).
+- It has the same time allowed as the recommended fix, and is shown with its own changes and its own test, only where
+  it lays as much. Otherwise the card says none was found.
+- There is none for missing equipment or for time.
+
+**No catch-all:**
+- Where "No buildable layout" gives no reason, the card says what the search found failed most often (its warnings).
+- A sentence that says why and then what to do is split into the two.
+- Collar connections and drain causes have their own words and what to do.
+
+**Kept as it was:** in a whole-drawing run, diffusers of a room with no unit are no obligation of the run
+(`ductAutoRoute.test.ts` holds this rule), so they are not reported as a problem. Select them to have the fix offered.
+
+**Tests:**
+- `putRight/everyCause.test.ts`: every cause through the card, the search's own list taken from the engine.
+- `putRight/fixesOnCopy.test.ts`: every kind of change on a copy. The drawing is untouched, and Accept's replay gives
+  exactly the copy.
+- `putRight/testedFixKinds.test.ts`: real routing through Accept, Apply, Undo and Discard for turn and add diffusers,
+  move a diffuser, replace ducts, assign, return through the ceiling, pump and more time. Also the guard, and a drawing
+  already routed showing no card.
+- `putRight/otherOption.test.ts`: the ceiling lowered, and the unit moved, as the other option, each taken.
+- `putRight/putRight.scenes.test.ts` (`PUT_RIGHT_SCENES=1`) starts each drawing from an empty store now, and passes 2
+  of 2. Run as a whole, it had failed since it was written (the same at d269579 and at 3ed7043): the building was
+  routed under room 3's roof slab and ceiling, with that room's duct settings.
+- App checks: `route-assistant.mjs` has cases `building`, `room3`, `other` and `busy` beside `hall`, `office`, `clean`.
+  All seven pass on this code (56 checks, no page errors). The building and room 3 are also applied and routed again:
+  no card.
+
+**What the app checks and an audit of every fix kind found, put right here (each with a test that failed first):**
+- **Locks** (`putRight/locks.ts`):
+  - A duct's lock is its run's own (`properties.ductRun.locked`). The fix read `properties.locked`, so it would have
+    replaced a locked duct.
+  - Adding diffusers, the return through the ceiling, reassigning and lowering the ceiling did not look at locks at all.
+  - Now a fix never changes or takes out what is locked, and the card says when a collar's duct is locked.
+- **Titles say everything a fix changes:** diffusers there that are moved or made larger, what comes down with a
+  lowered ceiling, the walls and the unit that follow a raised slab.
+- **On the plan before Accept** (`putRight/fixGhosts.ts`): diffusers to add and those to move, as ghosts. Labels that
+  would lie on each other are one ("2 suggested · 1 moves here").
+- **Ways back:** a run cancelled after ducts were replaced puts the old ducts back. Discard after a later edit says
+  the fix stays and how to undo it.
+- **The Ducts count** includes a unit left for its busy collar: "0/1", where it showed "0/0" and a full bar.
+
 ## Still open
 
 - Rooftop and packaged units are never moved: their curb and roof opening would go with them.
 - The two moves try a few places each (3 per diffuser, 4 or 2 per unit). A place further down the ranking may lay a
   unit that the tried ones did not.
 - The time allowed (5 minutes) is wall-clock time: on a laptop that sleeps, it runs out across the sleep.
+- Rebuild existing, ticked by the user, takes out locked ducts: the engine's rebuild does not read a duct's lock (the
+  assistant's own fix does). Nothing in the app's interface sets that lock today; a saved drawing can carry it.
+- A whole-drawing run leaves the diffusers of a room with no unit without a word (the rule above).
+- Moving far diffusers to a nearer unit and laying diffusers out again in rows are tested on a copy with stand-in
+  runs, not with real routing.
+- An outdoor unit too small for its indoor units is a design warning, not a routing failure: no fix is offered for it.
+- **"Tested: everything routes" and "Ready" do not mean a good or fault-free route** (found 22 November on the user's
+  hall of 30 diffusers, rebuilt from a screenshot):
+  - the app's checker finds 22 errors there (20 doubling back, 2 fed from behind the inlet); `withZonedTolerances`
+    and `withUnavoidableDoublingBack` turn them into warnings, which the review shows only among the folded design notes;
+  - 9 sections are held narrower than the project's friction rate (the main: 2.2 Pa/m against 0.8, 10.4 m/s);
+  - seen also in the user-drawings check, over a 371 mm void: a unit 'designed' with a 450 mm take-off and 12.2 m/s
+    in necks limited to 2.8 m/s, both only warnings (`DU_SIZE_VOID`, `DU_TERMINAL_VELOCITY`; the same at d269579);
+  - a route searched as a whole (straight main, four straight branches) passes the same checker with no error at 27 %
+    less first cost and 29 % less sheet (study: D:/claude-perf/route-study).
+- The default fix for a shallow void raises the slab or roof; its cost is not priced, nor compared with lowering the ceiling.

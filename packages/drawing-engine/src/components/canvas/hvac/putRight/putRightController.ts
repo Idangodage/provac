@@ -34,6 +34,8 @@ import {
 } from '../autoRouteController';
 import { useCondensatePreviewStore, type AutoRouteSignatures } from '../condensate/condensatePreviewStore';
 import { isCondensateGully } from '../condensate/condensateTypes';
+import { servingUnits } from '../duct/ductAirSystems';
+import { applyDuctProposal } from '../duct/ductAutoRoute';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 
 import { copyWorkspace, liveWorkspace, replayOnDrawing, type DrawingWorkspace, type WorkspaceCommand } from './drawingWorkspace';
@@ -44,7 +46,10 @@ import { usePutRightStore, type PutRightOutcome } from './putRightStore';
 import { moveUnitsForServices, type WholeTrial } from './putRightUnitMoves';
 
 /** The kinds of change applyPutRightFixes can make again one by one (`only`); moves are tried before they are made. */
-const FIX_KINDS: ReadonlySet<PutRightChangeKind> = new Set(['raise', 'lower-ceiling', 'seat', 'reassign', 'turn', 'add-terminals', 'ceiling-return', 'pump', 'add-outdoor', 'add-drain']);
+const FIX_KINDS: ReadonlySet<PutRightChangeKind> = new Set(['raise', 'lower-ceiling', 'seat', 'reassign', 'turn', 'add-terminals', 'ceiling-return', 'pump', 'add-outdoor', 'add-drain',
+  'rebuild', 'more-time']);
+/** Every kind of change the rounds make: the fixes, and the moves (each place tried first). */
+export const ALL_CHANGE_KINDS: ReadonlySet<PutRightChangeKind> = new Set([...FIX_KINDS, 'move-terminal', 'relay-terminals', 'move-unit']);
 /** What the card's ceiling buttons let Put it right change: the void's depth, and the terminals then seated in the ceiling. */
 export const CEILING_KINDS: ReadonlySet<PutRightChangeKind> = new Set(['raise', 'lower-ceiling', 'seat']);
 
@@ -82,6 +87,21 @@ export function canPutRight(result: UnifiedAutoRouteResult | null): boolean {
   return Boolean(result && lastAutoRouteRunOptions() && putRightProblems(result).length);
 }
 
+/**
+ * Whether a round that replaces ducts or gives a unit more terminals costs what there was: a unit it is for left with
+ * no layout, or a terminal without the duct it had (the drawing's, or the run's before). Such a round is no gain,
+ * whatever its score says.
+ */
+export function costsDucts(changes: readonly PutRightChange[], was: { scene: readonly HvacElement[]; result: UnifiedAutoRouteResult },
+  now: { scene: readonly HvacElement[]; result: UnifiedAutoRouteResult }): boolean {
+  const risky = changes.filter((change) => change.kind === 'rebuild' || change.key.startsWith('assign:'));
+  if (!risky.length) return false;
+  const designed = new Set((now.result.ducts?.units ?? []).flatMap((unit) => (unit.status === 'designed' ? [unit.unitId] : [])));
+  if (risky.some((change) => change.unitIds.some((id) => !designed.has(id)))) return true;
+  const after = servingUnits(applyDuctProposal(now.scene, now.result.ducts ?? null));
+  return [...servingUnits(applyDuctProposal(was.scene, was.result.ducts ?? null)).keys()].some((id) => !after.has(id));
+}
+
 /** How the rounds lay and try: the drawing's own runs, or quiet runs on a copy. */
 interface RoundRunners {
   /** One whole run of the workspace's drawing (`words`: what the bar says): its result, or why the rounds stop. */
@@ -113,6 +133,10 @@ async function fixRounds(start: UnifiedAutoRouteResult, startSignatures: AutoRou
   let bestSignatures = startSignatures;
   let bestScore = putRightScore(start);
   const kept: PutRightChange[] = [];
+  // (Judged against the drawing and the run the rounds began from: a later round cannot lose what an earlier kept.)
+  const origin = { scene: ws.drawing().hvacElements, result: start };
+  const improves = (result: UnifiedAutoRouteResult, made: readonly PutRightChange[]) => scoreImproves(putRightScore(result), bestScore)
+    && !costsDucts([...kept, ...made], origin, { scene: ws.drawing().hvacElements, result });
   const tried = new Set<string>();
   let rounds = 0;
   let stoppedBecause: string | null = null;
@@ -126,15 +150,17 @@ async function fixRounds(start: UnifiedAutoRouteResult, startSignatures: AutoRou
     if (rounds >= maxRounds) { stoppedBecause = `it stopped after ${maxRounds} rounds`; break; }
     if (Date.now() > deadline) { stoppedBecause = 'the time allowed ran out'; break; }
     const before = ws.mark();
-    // The run's own advice first; then the terminals no duct reaches moved, each place tried first.
+    // The run's own advice first; then the terminals no duct reaches moved, each place tried first (where the kinds
+    // allowed take moves: all of them, unless the card's buttons or another way to try name only some).
     let changes = applyPutRightFixes(best, tried, say, fixOptions);
-    if (!changes.length && !options.kinds) {
+    const kinds = options.kinds;
+    if (!changes.length && (!kinds || kinds.has('move-terminal') || kinds.has('relay-terminals'))) {
       const moved = await moveTerminalsForDucts(best, tried, { say, trial: runners.trial, deadline, workspace: ws });
       if (moved === 'stop' || runners.cancelled()) break;
       changes = moved;
     }
     // Then the units whose own place is the cause moved (and turned) in their rooms, each place tried first.
-    if (!changes.length && !options.kinds) {
+    if (!changes.length && (!kinds || kinds.has('move-unit'))) {
       const moved = await moveUnitsForServices(best, tried, { say, ductTrial: runners.trial, wholeTrial: runners.wholeTrial, deadline, workspace: ws });
       if (moved === 'stop' || runners.cancelled()) break;
       changes = moved;
@@ -147,7 +173,7 @@ async function fixRounds(start: UnifiedAutoRouteResult, startSignatures: AutoRou
     }
     log.push(`round ${rounds}: ${changes.map((change) => change.key).join(', ')} -> ${undone(laid.result)} undone (was ${undone(best)})`);
     let made = changes;
-    if (!scoreImproves(putRightScore(laid.result), bestScore)) {
+    if (!improves(laid.result, made)) {
       // The round laid no more as a whole: taken back, and what to try instead laid again, the likeliest first:
       // the changes of the units it put right (none of a unit it left worse); else, of several changes, each alone
       // (two changes for one unit can undo each other: a roof raised under its own return through the ceiling).
@@ -175,7 +201,7 @@ async function fixRounds(start: UnifiedAutoRouteResult, startSignatures: AutoRou
           break;
         }
         log.push(`round ${rounds}: only ${again.map((change) => change.key).join(', ')} -> ${undone(laid.result)} undone`);
-        if (scoreImproves(putRightScore(laid.result), bestScore)) {
+        if (improves(laid.result, again)) {
           made = again;
           improved = true;
           break;
@@ -212,6 +238,10 @@ export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: 
   }
   const startedAt = Date.now();
   const atClick = drawingNow();
+  const settingsAtClick = useSmartDrawingStore.getState().ductSettings;
+  const restoreSettings = () => {
+    if (useSmartDrawingStore.getState().ductSettings !== settingsAtClick) useSmartDrawingStore.setState({ ductSettings: settingsAtClick });
+  };
   let cancelled = false;
   let drawingChanged = false;
   let stopError: string | null = null;
@@ -260,8 +290,9 @@ export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: 
   const latest = useCondensatePreviewStore.getState();
 
   if (cancelled) {
-    // The drawing as it was at the click, and the run it had.
+    // The drawing as it was at the click (its duct settings too), and the run it had.
     store.restoreDrawing(atClick);
+    restoreSettings();
     usePutRightStore.getState().end(null);
     showAutoRoutePreview(start, startSignatures);
     latest.setMessage('Put it right cancelled: the drawing is as it was.');
@@ -281,6 +312,7 @@ export async function putItRight(options: { timeAllowedMs?: number; maxRounds?: 
     stoppedBecause: putRightProblems(best).length ? missing ?? stoppedBecause : null, log };
   if (!kept.length) {
     store.restoreDrawing(atClick);
+    restoreSettings();
     showAutoRoutePreview(start, startSignatures);
     usePutRightStore.getState().end({ ...outcome, result: start });
     return outcome;
@@ -396,15 +428,30 @@ function takeBackChanges(): void {
   if (!outcome) return;
   usePutRightStore.getState().clear();
   if (!outcome.changes.length) return;
+  // (Duct settings a change set are not in the drawing's undo steps: put back as they were.)
+  for (const change of [...outcome.changes].reverse()) if (change.settingsBefore) useSmartDrawingStore.getState().setDuctSettings(change.settingsBefore);
   const state = useSmartDrawingStore.getState();
   const newest = state.history[state.historyIndex];
-  if (newest?.action !== PUT_IT_RIGHT_STEP || state.historyIndex !== state.history.length - 1) return;
+  if (newest?.action !== PUT_IT_RIGHT_STEP || state.historyIndex !== state.history.length - 1) {
+    // (Edited since: the fix is under that edit, never taken back over it, and never kept without a word.)
+    if (outcome.changes.some((change) => !change.settingsBefore) && state.history.slice(0, state.historyIndex + 1).some((step) => step.action === PUT_IT_RIGHT_STEP)) {
+      useCondensatePreviewStore.getState().setMessage('Routes discarded. The fix stays, under your later edit: press Undo until it is gone to take it back.');
+    }
+    return;
+  }
   state.undo();
   useSmartDrawingStore.setState((current) => ({ history: current.history.slice(0, current.historyIndex + 1), canRedo: false }));
-  useCondensatePreviewStore.getState().setMessage('Put it right discarded: the drawing is as it was.');
+  useCondensatePreviewStore.getState().setMessage('The fix is taken back: the drawing is as it was.');
 }
 
 onAutoRouteDiscard(takeBackChanges);
+// Ducts a fix took out are never left out with no routes in their place: a run over them that ends with none
+// (cancelled, failed) takes the fix back, as Discard does.
+useCondensatePreviewStore.subscribe((state, previous) => {
+  if (!previous.running || state.running || state.unified) return;
+  const { running, outcome } = usePutRightStore.getState();
+  if (!running && outcome?.changes.some((change) => change.kind === 'rebuild')) takeBackChanges();
+});
 // An Apply keeps the changes (its step holds them with the services): nothing left to take back.
 useCondensatePreviewStore.subscribe((state, previous) => {
   if (state.applied && state.applied !== previous.applied) usePutRightStore.getState().clear();

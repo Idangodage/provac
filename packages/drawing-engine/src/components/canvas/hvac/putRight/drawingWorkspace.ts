@@ -5,7 +5,8 @@
  * copy was and the routes laid on the copy fit it.
  *
  * A copy changes as the drawing would: its HVAC elements and building parts through the store's own pure functions
- * (hvacElementsAfterCommand, buildingAfterCommand), its walls' heights merged as a building command sets them.
+ * (hvacElementsAfterCommand, buildingAfterCommand), its walls' heights merged as a building command sets them, its duct
+ * settings as the store resolves them (a fix that allows the search more time).
  */
 import type { BuildingCommand } from '../../../../building/buildingCommands';
 import {
@@ -17,15 +18,21 @@ import {
   type HvacElementCommand,
 } from '../../../../store';
 import type { Wall } from '../../../../types';
+import { resolveDuctSettings, type DuctDesignSettings } from '../duct/ductSettings';
 
 /** A command made in a workspace, as it is made again on the drawing. */
 export type WorkspaceCommand =
   | { kind: 'hvac'; action: string; command: HvacElementCommand }
-  | { kind: 'building'; action: string; command: BuildingCommand };
+  | { kind: 'building'; action: string; command: BuildingCommand }
+  | { kind: 'duct-settings'; action: string; updates: Partial<DuctDesignSettings> };
 
-/** The drawing as a workspace holds it at one moment, and how many commands it had made by then. */
+/** What a run of a workspace is made on: its drawing, and its duct settings (a copy's may differ from the drawing's). */
+export type WorkspaceDrawing = HvacDrawingSnapshot & { ductSettings: DuctDesignSettings };
+
+/** The drawing as a workspace holds it at one moment, its duct settings, and how many commands it had made by then. */
 export interface WorkspaceMark {
   drawing: HvacDrawingSnapshot;
+  ductSettings: DuctDesignSettings;
   commands: number;
 }
 
@@ -34,10 +41,12 @@ export interface DrawingWorkspace {
   readonly live: boolean;
   /** The store's state with this workspace's drawing: its settings are the drawing's, its elements and building its own. */
   state(): DrawingState;
-  /** Its drawing alone (a run on a copy routes it). */
-  drawing(): HvacDrawingSnapshot;
+  /** Its drawing, with its duct settings (a run on a copy routes it). */
+  drawing(): WorkspaceDrawing;
   commitHvac(action: string, command: HvacElementCommand): void;
   commitBuilding(action: string, command: BuildingCommand): void;
+  /** Its duct settings changed (the store's own way: merged and resolved). */
+  commitDuctSettings(action: string, updates: Partial<DuctDesignSettings>): void;
   /** Where it is now, to come back to (a round that laid no more is taken back). */
   mark(): WorkspaceMark;
   restore(mark: WorkspaceMark): void;
@@ -45,10 +54,13 @@ export interface DrawingWorkspace {
   commands(): WorkspaceCommand[];
 }
 
-function storeDrawing(): HvacDrawingSnapshot {
+function storeDrawing(): WorkspaceDrawing {
   const state = useSmartDrawingStore.getState();
-  return { hvacElements: state.hvacElements, buildingParts: state.buildingParts, walls: state.walls, rooms: state.rooms };
+  return { hvacElements: state.hvacElements, buildingParts: state.buildingParts, walls: state.walls, rooms: state.rooms, ductSettings: state.ductSettings };
 }
+
+/** The drawing alone (what restoreDrawing takes back). */
+const drawingPart = ({ hvacElements, buildingParts, walls, rooms }: HvacDrawingSnapshot): HvacDrawingSnapshot => ({ hvacElements, buildingParts, walls, rooms });
 
 /** The drawing itself: commands go to the store without undo steps (the caller makes the one step, or restores). */
 export function liveWorkspace(): DrawingWorkspace {
@@ -65,9 +77,14 @@ export function liveWorkspace(): DrawingWorkspace {
       useSmartDrawingStore.getState().commitBuildingCommand(action, command, { skipHistory: true });
       log.push({ kind: 'building', action, command });
     },
-    mark: () => ({ drawing: storeDrawing(), commands: log.length }),
+    commitDuctSettings(action, updates) {
+      useSmartDrawingStore.getState().setDuctSettings(updates);
+      log.push({ kind: 'duct-settings', action, updates });
+    },
+    mark: () => { const now = storeDrawing(); return { drawing: drawingPart(now), ductSettings: now.ductSettings, commands: log.length }; },
     restore(mark) {
       useSmartDrawingStore.getState().restoreDrawing(mark.drawing);
+      if (useSmartDrawingStore.getState().ductSettings !== mark.ductSettings) useSmartDrawingStore.setState({ ductSettings: mark.ductSettings });
       log.length = mark.commands;
     },
     commands: () => [...log],
@@ -84,17 +101,18 @@ function wallsAfter(walls: readonly Wall[], updates: BuildingCommand['wallUpdate
   });
 }
 
-/** A copy of `from` (the drawing as it is now, by default): nothing the user sees changes. */
+/** A copy of `from` (the drawing as it is now, by default; its duct settings the drawing's): nothing the user sees changes. */
 export function copyWorkspace(from: HvacDrawingSnapshot = storeDrawing()): DrawingWorkspace {
-  let drawing: HvacDrawingSnapshot = { ...from };
+  let drawing: HvacDrawingSnapshot = drawingPart(from);
+  let ductSettings: DuctDesignSettings = (from as Partial<WorkspaceDrawing>).ductSettings ?? useSmartDrawingStore.getState().ductSettings;
   const log: WorkspaceCommand[] = [];
   const applyHvac = (command: HvacElementCommand) => {
     drawing = { ...drawing, hvacElements: hvacElementsAfterCommand(drawing.hvacElements, command).elements };
   };
   return {
     live: false,
-    state: () => ({ ...useSmartDrawingStore.getState(), ...drawing }),
-    drawing: () => drawing,
+    state: () => ({ ...useSmartDrawingStore.getState(), ...drawing, ductSettings }),
+    drawing: () => ({ ...drawing, ductSettings }),
     commitHvac(action, command) {
       applyHvac(command);
       log.push({ kind: 'hvac', action, command });
@@ -105,9 +123,14 @@ export function copyWorkspace(from: HvacDrawingSnapshot = storeDrawing()): Drawi
       if (command.hvac && (command.hvac.add?.length || command.hvac.removeIds?.length || command.hvac.updates?.length)) applyHvac(command.hvac);
       log.push({ kind: 'building', action, command });
     },
-    mark: () => ({ drawing, commands: log.length }),
+    commitDuctSettings(action, updates) {
+      ductSettings = resolveDuctSettings({ ...ductSettings, ...updates });
+      log.push({ kind: 'duct-settings', action, updates });
+    },
+    mark: () => ({ drawing, ductSettings, commands: log.length }),
     restore(mark) {
       drawing = mark.drawing;
+      ductSettings = mark.ductSettings;
       log.length = mark.commands;
     },
     commands: () => [...log],
@@ -119,6 +142,7 @@ export function replayOnDrawing(commands: readonly WorkspaceCommand[]): void {
   const store = useSmartDrawingStore.getState();
   for (const entry of commands) {
     if (entry.kind === 'hvac') store.commitHvacElementCommand(entry.action, entry.command, { skipHistory: true });
-    else store.commitBuildingCommand(entry.action, entry.command, { skipHistory: true });
+    else if (entry.kind === 'building') store.commitBuildingCommand(entry.action, entry.command, { skipHistory: true });
+    else store.setDuctSettings(entry.updates);
   }
 }

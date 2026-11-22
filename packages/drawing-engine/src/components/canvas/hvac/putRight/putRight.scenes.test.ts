@@ -9,7 +9,7 @@
  *   too few terminals everywhere. One click turns it, adds the terminals the advice asks for, and every service is
  *   laid, as the building they put right by hand.
  */
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { useSmartDrawingStore } from '../../../../store';
 import type { BuildingPart, SlabPart } from '../../../../types';
@@ -46,9 +46,15 @@ const reachedTerminals = (result: UnifiedAutoRouteResult) => result.ducts!.eleme
 });
 
 describe.runIf(ENABLED)("Put it right on the user's drawings", () => {
-  it('their open space over a 150 mm void: the roof slab raised, the diffusers seated, the room laid', { timeout: 1_800_000 }, async () => {
+  // Each drawing from an empty store: drawUsersBuilding sets only equipment, walls and rooms, so without this the
+  // building is routed under room 3's roof slab and ceiling, with that room's duct settings.
+  beforeEach(() => {
     discardAutoRoutePreview();
     usePutRightStore.getState().clear();
+    useSmartDrawingStore.setState(useSmartDrawingStore.getInitialState(), true);
+  });
+
+  it('their open space over a 150 mm void: the roof slab raised, the diffusers seated, the room laid', { timeout: 1_800_000 }, async () => {
     useSmartDrawingStore.setState({ ...(scene as unknown as Record<string, unknown>), selectedIds: [] } as never);
     useSmartDrawingStore.getState().saveToHistory('Load the room');
     const drawn = useSmartDrawingStore.getState();
@@ -80,8 +86,6 @@ describe.runIf(ENABLED)("Put it right on the user's drawings", () => {
   });
 
   it('their building as drawn: the FDU224 turned, the terminals added, every service laid', { timeout: 3_600_000 }, async () => {
-    discardAutoRoutePreview();
-    usePutRightStore.getState().clear();
     drawUsersBuilding('as-drawn');
     useSmartDrawingStore.getState().saveToHistory('Draw the building');
     await withTaskRunner(inlineTaskRunner, async () => {

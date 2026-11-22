@@ -71,7 +71,7 @@ const WHY: Record<PutRightProblem['kind'], string> = {
   ducts: 'no duct layout cleared it where it stood',
   refrigerant: 'no refrigerant route reached it where it stood',
   drain: 'no drain could be laid from it where it stood',
-  terminals: '', blocked: '', fit: '',
+  terminals: '', occupied: '', blocked: '', fit: '',
 };
 
 /**

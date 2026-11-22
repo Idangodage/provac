@@ -1145,6 +1145,9 @@ function score(ctx: ServiceCtx, candidate: Candidate): Scored {
 
 // ---- Entry point ----
 
+/** How the ids of the runs a design makes begin (a run with another was drawn or cut by hand). */
+export const AUTO_DUCT_ID_PREFIX = 'duct-auto-';
+
 /** A run and every branch hanging off it (what replacing the run removes). */
 export function removalTree(runId: string, scene: readonly HvacElement[]): string[] {
   const out = [runId];
@@ -1877,7 +1880,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
   let counter = 0;
   // Unique across calls in the same millisecond (Auto route designs several units in a row).
   const stamp = `${Date.now().toString(36)}${(generation += 1).toString(36)}`;
-  const ids = () => `duct-auto-${stamp}-${(counter += 1)}`;
+  const ids = () => `${AUTO_DUCT_ID_PREFIX}${stamp}-${(counter += 1)}`;
   const shape: AutoDuctShape = request.shape ?? DEFAULT_AUTO_DUCT_SHAPE;
   const result: AutoDuctResult = {
     unitId: request.unitId, unitLabel: unit?.label || unit?.modelLabel || 'Unit', fanSpeed: request.fanSpeed,
@@ -2512,7 +2515,13 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       // why no crossover fits past it ("the void is 450 mm at the crossing; the two ducts need 620").
       const why = explainNoLayout(ctx, routers.map((router) => router.graph), failures);
       const crossingWhy = noCrossoverReason(ctx);
-      serviceResult.issues.push(...why.issues, {
+      // A search its time allowed stopped says so: with more time it may yet find a layout (Put it right allows it).
+      const outOfTime = timeLimited || zonedReasons.some((reason) => /time allowed ran out$/i.test(reason));
+      const stopped: AutoDuctIssue[] = outOfTime ? [{
+        code: 'DU_AUTO_WHY', severity: 'warning', service,
+        message: `The time allowed ran out (${Math.round(settings.autoTimeBudgetMs / 1000)} s a unit) before the search found a layout. Allow it more time (Route defaults, Time per unit).`,
+      }] : [];
+      serviceResult.issues.push(...stopped, ...why.issues, {
         code: 'DU_AUTO_NO_LAYOUT', severity: 'error', service, message: noLayoutMessage(shape, why.reason, zonedReasons, crossingWhy),
       });
       const named = (list: readonly string[]) => [...new Set(list)];

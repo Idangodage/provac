@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { autoRouteDuctFeedback } from './autoRouteDuctFeedback';
+import { autoRouteDuctFeedback, ductCoverage } from './autoRouteDuctFeedback';
 import type { AutoRouteDuctResult, AutoRouteDuctUnit } from './duct/ductAutoRoute';
 
 function unit(status: AutoRouteDuctUnit['status'], notes: string[] = []): AutoRouteDuctUnit {
@@ -44,6 +44,14 @@ describe('duct routing feedback', () => {
       ...notes.map((note) => `Unit 2: ${note}`), scopeIssue, scopeIssue,
     ]));
     expect(feedback?.additionalIssues).toEqual([scopeIssue]);
+  });
+
+  it('counts a unit whose collar already has a duct as one not laid, never 0 of 0', () => {
+    const busy = { unitId: 'busy', service: 'supply' as const, portId: 'supply', terminalIds: ['more'] };
+    expect(ductCoverage({ ...result([]), busyCollars: [busy] })).toEqual({ done: 0, total: 1 });
+    expect(autoRouteDuctFeedback({ ...result([unit('designed')]), busyCollars: [busy] }))
+      .toMatchObject({ summary: 'Ducts 1/2 · 1 unit needs review', needsAttention: true });
+    expect(ductCoverage({ ...result([unit('designed')]), busyCollars: [{ ...busy, unitId: 'unit' }] })).toEqual({ done: 0, total: 1 });
   });
 
   it('leaves successful designs and pipe-only routing without a failure notice', () => {

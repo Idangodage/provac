@@ -7,13 +7,13 @@
  *  - while it is tried: a thin bar, how long is left, what it is doing;
  *  - tried: the changes it makes and what the test showed ("Tested: everything routes"), one button to accept it
  *    (the drawing changes and the routes laid on the copy appear at once; Apply keeps both as one undo step), and the
- *    other way where there is one (the ceiling lowered instead of the slab raised), or why there is none;
+ *    other option with its own changes and test (a ceiling lowered instead of the slab raised, a unit moved instead
+ *    of turned), or that there is none;
  *  - nothing found: what the user can do, problem by problem.
  * The engine's full text is in Details, closed.
  */
 import {
   AlertTriangle,
-  ArrowDownToLine,
   Check,
   ChevronRight,
   CircleCheck,
@@ -40,6 +40,7 @@ import { CHANGE_ICONS } from './PutRightPanel';
 import { lowerOption } from './ceilingOptions';
 import { acceptFix, routesEverything, startFixTesting, useFixTesterStore } from './fixTester';
 import type { PlainProblem } from './plainReasons';
+import type { TestedFixes } from './putRightController';
 import { putRightProblems } from './putRightProblems';
 
 const highlight = (id: string | null) => useCondensatePreviewStore.getState().setHighlightUnit(id);
@@ -51,7 +52,8 @@ function showOnPlan(id: string | null): void {
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** A change as a proposal ("Raise the roof slab..."): its title says what was done on the copy. */
 const PROPOSED: ReadonlyArray<[RegExp, string]> = [[/^Raised /, 'Raise '], [/^Lowered /, 'Lower '], [/^Seated /, 'Seat '], [/^Gave /, 'Give '],
-  [/^Turned /, 'Turn '], [/^Added /, 'Add '], [/^Made /, 'Make '], [/^Moved /, 'Move '], [/^Laid /, 'Lay '], [/^Fitted /, 'Fit ']];
+  [/^Turned /, 'Turn '], [/^Added /, 'Add '], [/^Made /, 'Make '], [/^Moved /, 'Move '], [/^Laid /, 'Lay '], [/^Fitted /, 'Fit '],
+  [/^Replaced /, 'Replace '], [/^Allowed /, 'Allow ']];
 const asProposal = (title: string) => PROPOSED.reduce((text, [past, now]) => text.replace(past, now), title);
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
@@ -123,6 +125,37 @@ const primaryButton = 'inline-flex h-8 items-center gap-1.5 rounded-lg bg-teal-7
 const quietButton = 'inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-[11.5px] font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 disabled:opacity-50';
 const label = 'text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500';
 
+/** The changes a tested fix makes, as proposals. */
+function FixChanges({ tested, testId }: { tested: TestedFixes; testId: string }) {
+  const units = useHvacUnits();
+  return (
+    <ul className="mt-1.5 space-y-1">
+      {tested.kept.map((change) => {
+        const Icon = CHANGE_ICONS[change.kind];
+        return (
+          <li key={change.key} className="flex items-start gap-2 text-[12.5px] leading-[17px] text-slate-900" data-testid={testId}
+            onPointerEnter={() => highlight(change.elementIds[0] ?? null)} onPointerLeave={() => highlight(null)}>
+            <Icon size={14} className="mt-[2px] shrink-0 text-teal-700" aria-hidden="true" />
+            <span className="min-w-0" title={units.text(change.why)}>{units.text(asProposal(change.title))}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** What the test of a fix showed. */
+function TestedBadge({ tested, before, testId }: { tested: TestedFixes; before: number; testId: string }) {
+  const all = routesEverything(tested);
+  return (
+    <p className={`mt-2 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${all ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200' : 'bg-amber-50 text-amber-900 ring-1 ring-amber-200'}`}
+      data-testid={testId}>
+      {all ? <CircleCheck size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
+      {all ? 'Tested: everything routes' : `Tested: ${Math.max(0, before - putRightProblems(tested.best).length)} of ${before} fixed`}
+    </p>
+  );
+}
+
 /** The fix: tried, offered, accepted (see above). */
 function FixPanel({ result, problems, onRouteAgain }: { result: UnifiedAutoRouteResult; problems: readonly PlainProblem[]; onRouteAgain?: () => void }) {
   const units = useHvacUnits();
@@ -189,36 +222,15 @@ function FixPanel({ result, problems, onRouteAgain }: { result: UnifiedAutoRoute
   return (
     <div className="border-t border-slate-100 bg-slate-50/70 px-3.5 py-3" data-testid="route-assistant-fix">
       <p className={label}>Recommended fix</p>
-      <ul className="mt-1.5 space-y-1">
-        {recommended.kept.map((change) => {
-          const Icon = CHANGE_ICONS[change.kind];
-          return (
-            <li key={change.key} className="flex items-start gap-2 text-[12.5px] leading-[17px] text-slate-900" data-testid="route-assistant-change"
-              onPointerEnter={() => highlight(change.elementIds[0] ?? null)} onPointerLeave={() => highlight(null)}>
-              <Icon size={14} className="mt-[2px] shrink-0 text-teal-700" aria-hidden="true" />
-              <span className="min-w-0" title={units.text(change.why)}>{units.text(asProposal(change.title))}</span>
-            </li>
-          );
-        })}
-      </ul>
-      <p className={`mt-2 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${all ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200' : 'bg-amber-50 text-amber-900 ring-1 ring-amber-200'}`}
-        data-testid="route-assistant-tested">
-        {all ? <CircleCheck size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
-        {all ? 'Tested: everything routes' : `Tested: ${Math.max(0, before - left.length)} of ${before} fixed`}
-      </p>
+      <FixChanges tested={recommended} testId="route-assistant-change" />
+      <TestedBadge tested={recommended} before={before} testId="route-assistant-tested" />
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         <button type="button" className={primaryButton} disabled={tester.accepting} data-testid="route-assistant-accept"
           onClick={() => { void acceptFix('recommended'); }}
           title="The drawing changes as tested, and the routes laid on the copy appear at once. Apply keeps both as one undo step">
           {tester.accepting ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Check size={14} aria-hidden="true" />} Accept and route
         </button>
-        {alternative ? (
-          <button type="button" className={quietButton} disabled={tester.accepting} data-testid="route-assistant-accept-alternative"
-            onClick={() => { void acceptFix('alternative'); }} title={units.text(alternative.kept.map((change) => change.title).join('; '))}>
-            <ArrowDownToLine size={12} aria-hidden="true" /> {units.text(asProposal(alternative.kept[0]!.title.replace(/ \(from .*$/, '').replace(/ for .*$/, '')))}
-            {routesEverything(alternative) ? <CircleCheck size={12} className="text-emerald-600" aria-label="tested: everything routes" /> : null}
-          </button>
-        ) : tester.testingAlternative ? (
+        {tester.testingAlternative ? (
           <span className="inline-flex items-center gap-1 text-[11px] text-slate-500"><Loader2 size={11} className="animate-spin" aria-hidden="true" /> Testing the other option…</span>
         ) : null}
       </div>
@@ -229,6 +241,21 @@ function FixPanel({ result, problems, onRouteAgain }: { result: UnifiedAutoRoute
         <p className="mt-2 text-[11px] leading-4 text-amber-900" data-testid="route-assistant-left">
           {units.text(recommended.stoppedBecause ? `Still open after it: ${plural(left.length, 'problem')} (${recommended.stoppedBecause}).` : `Still open after it: ${plural(left.length, 'problem')}.`)}
         </p>
+      ) : null}
+      {alternative ? (
+        <div className="mt-3 border-t border-slate-200 pt-2.5" data-testid="route-assistant-other">
+          <p className={label}>Other option</p>
+          <FixChanges tested={alternative} testId="route-assistant-other-change" />
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
+            <TestedBadge tested={alternative} before={before} testId="route-assistant-other-tested" />
+            <button type="button" className={`${quietButton} mt-2`} disabled={tester.accepting} data-testid="route-assistant-accept-alternative"
+              onClick={() => { void acceptFix('alternative'); }} title="The drawing changes as this option was tested, and its routes appear at once">
+              Use this instead
+            </button>
+          </div>
+        </div>
+      ) : tester.noAlternative && !lowerWhyNot ? (
+        <p className="mt-2 text-[11px] leading-4 text-slate-500" data-testid="route-assistant-alternative-none">No other option found that routes as much.</p>
       ) : null}
     </div>
   );

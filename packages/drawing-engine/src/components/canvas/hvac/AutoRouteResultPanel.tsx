@@ -13,7 +13,7 @@ import { raiseSoffitCommand, soffitWithSeatedTerminals } from '../../../building
 import { useSmartDrawingStore } from '../../../store';
 import { generateId } from '../../../utils/geometry';
 
-import { autoRouteDuctFeedback } from './autoRouteDuctFeedback';
+import { autoRouteDuctFeedback, ductCoverage } from './autoRouteDuctFeedback';
 import { buildAutoRouteReview, ductUnitReview } from './autoRouteReviewModel';
 import { goToElement } from './checks/designCheckUiStore';
 import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
@@ -300,7 +300,7 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
   const attentionCount = review.capacityWarnings.length + squeezed.length + (problems.length ? 0 : review.issues.length + (feedback?.additionalIssues.length ? 1 : 0));
   const turns = result.orientation?.turns ?? [];
   const kept = result.orientation?.kept ?? [];
-  const designed = ducts?.units.filter(unit => unit.status === 'designed').length ?? 0;
+  const coverage = ducts ? ductCoverage(ducts) : null;
   const headline = review.state === 'blocked' ? 'Resolve before applying'
     : review.state === 'ready' ? (attentionCount ? `Ready · ${attentionCount} thing${attentionCount === 1 ? '' : 's'} to look at` : 'Ready to apply')
       : 'No changes proposed';
@@ -320,9 +320,9 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
     <PutRightChanges result={result} />
 
     <div className="grid grid-cols-3 gap-2" aria-label="Proposed service coverage">
-      {ducts ? <ServiceTile label="Ducts" icon={Wind} done={designed} total={ducts.units.length} color={HVAC_SERVICE_COLORS.supply.stroke}
+      {ducts && coverage ? <ServiceTile label="Ducts" icon={Wind} done={coverage.done} total={coverage.total} color={HVAC_SERVICE_COLORS.supply.stroke}
         detail={ducts.unservedTerminalIds?.length ? `${ducts.unservedTerminalIds.length} terminals unserved` : 'units laid out'}
-        blocked={review.failedDuctUnits.length > 0 || Boolean(ducts.unservedTerminalIds?.length)} /> : null}
+        blocked={review.failedDuctUnits.length > 0 || Boolean(ducts.unservedTerminalIds?.length) || Boolean(ducts.busyCollars?.length)} /> : null}
       {refrigerant ? <ServiceTile label="Refrigerant" icon={Network} done={refrigerant.connectedIndoorIds.length}
         total={refrigerant.connectedIndoorIds.length + refrigerant.unconnectedIndoorIds.length} color={HVAC_SERVICE_COLORS.gas.core}
         detail="units connected" blocked={refrigerant.unconnectedIndoorIds.length > 0} /> : null}

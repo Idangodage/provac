@@ -1,9 +1,9 @@
 /**
  * The review's fixes, tried before they are offered: as soon as an Auto route leaves something undone, Put it right's
  * rounds run on a copy of the drawing (tryFixesOnCopy), quietly, while the review shows what is wrong; the card then
- * offers what they found as the recommended fix ("Tested: everything routed"), and Accept makes it so at once. Where a
- * void too shallow was put right by raising the slab or roof, lowering the ceiling instead is tried next and offered
- * as the other option.
+ * offers what they found as the recommended fix ("Tested: everything routed"), and Accept makes it so at once. Then the
+ * other way is tried and offered beside it where it lays as much: the ceiling lowered where the slab or roof was
+ * raised, else the rounds again without the recommended fix's main change (otherWay).
  *
  * The test stops when the drawing changes, when the user runs anything, or when the preview goes; a test the drawing
  * has moved on from is stale (the card says to route again).
@@ -16,8 +16,9 @@ import { useCondensatePreviewStore, type AutoRouteSignatures } from '../condensa
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 
 import { lowerOption } from './ceilingOptions';
-import { acceptTestedFixes, canPutRight, CEILING_KINDS, tryFixesOnCopy, type TestedFixes } from './putRightController';
-import { putRightProblems } from './putRightProblems';
+import { acceptTestedFixes, ALL_CHANGE_KINDS, canPutRight, tryFixesOnCopy, type TestedFixes } from './putRightController';
+import type { CeilingChoice, PutRightChange, PutRightChangeKind } from './putRightFixes';
+import { putRightProblems, putRightScore, scoreImproves } from './putRightProblems';
 import { usePutRightStore } from './putRightStore';
 
 export type FixTestStatus = 'idle' | 'testing' | 'done' | 'stale';
@@ -35,18 +36,42 @@ interface FixTesterState {
   progress: FixTestProgress | null;
   /** What testing found first (Put it right's own way): the recommended fix. */
   recommended: TestedFixes | null;
-  /** The other way, where there is one (the ceiling lowered instead of the slab raised). */
+  /** The other way, where one lays as much (the ceiling lowered instead of the slab raised, a unit moved instead of turned). */
   alternative: TestedFixes | null;
   /** Testing the other way now. */
   testingAlternative: boolean;
+  /** The other way was tested, and none lays as much. */
+  noAlternative: boolean;
   accepting: boolean;
   set: (patch: Partial<Omit<FixTesterState, 'set'>>) => void;
 }
 
 export const useFixTesterStore = create<FixTesterState>()((set) => ({
-  status: 'idle', forResult: null, progress: null, recommended: null, alternative: null, testingAlternative: false, accepting: false,
+  status: 'idle', forResult: null, progress: null, recommended: null, alternative: null, testingAlternative: false, noAlternative: false, accepting: false,
   set: (patch) => set(patch),
 }));
+
+/** Changes nothing else can stand in for: what the drawing lacks, and time. */
+const NO_OTHER_WAY: ReadonlySet<PutRightChangeKind> = new Set(['add-outdoor', 'add-drain', 'more-time']);
+
+/**
+ * The other way to try beside `kept` (the recommended fix), null where there is none: the ceiling lowered for a slab
+ * or roof raised (`lowerable`: it can come down that far), else the rounds without its main change (the first that is
+ * more than seating; moving terminals and laying them out again count as one). It has the time the recommended fix had:
+ * less, and whether another option is found would hang on how fast the computer is.
+ */
+export function otherWay(kept: readonly PutRightChange[], lowerable: boolean): { kinds: ReadonlySet<PutRightChangeKind>; ceiling?: CeilingChoice } | null {
+  const raised = kept.some((change) => change.kind === 'raise');
+  const main = raised ? 'raise' : (kept.find((change) => change.kind !== 'seat') ?? kept[0])?.kind;
+  if (!main || NO_OTHER_WAY.has(main) || (raised && !lowerable)) return null;
+  const kinds = new Set(ALL_CHANGE_KINDS);
+  kinds.delete(main);
+  if (main === 'move-terminal' || main === 'relay-terminals') {
+    kinds.delete('move-terminal');
+    kinds.delete('relay-terminals');
+  }
+  return raised ? { kinds, ceiling: 'lower' } : { kinds };
+}
 
 /** Counts tests: a test's answer is kept only while it is the newest. */
 let testSerial = 0;
@@ -63,7 +88,7 @@ const sameDrawing = (a: HvacDrawingSnapshot, b: HvacDrawingSnapshot) => a.hvacEl
 export function stopFixTesting(): void {
   testSerial += 1;
   cancelQuietAutoRoute();
-  useFixTesterStore.getState().set({ status: 'idle', forResult: null, progress: null, recommended: null, alternative: null, testingAlternative: false, accepting: false });
+  useFixTesterStore.getState().set({ status: 'idle', forResult: null, progress: null, recommended: null, alternative: null, testingAlternative: false, noAlternative: false, accepting: false });
 }
 
 /** Whether a test of `tested`'s kind lays everything. */
@@ -76,7 +101,7 @@ export async function startFixTesting(result: UnifiedAutoRouteResult, signatures
   const serial = testSerial;
   testedResults.add(result);
   const store = useFixTesterStore.getState();
-  store.set({ status: 'testing', forResult: result, progress: { fraction: 0, timeLeftMs: null, stage: 'Looking for a fix' }, recommended: null, alternative: null, testingAlternative: false, accepting: false });
+  store.set({ status: 'testing', forResult: result, progress: { fraction: 0, timeLeftMs: null, stage: 'Looking for a fix' }, recommended: null, alternative: null, testingAlternative: false, noAlternative: false, accepting: false });
   const from = drawingNow();
   const current = () => serial === testSerial;
   const stale = () => !current() || !sameDrawing(drawingNow(), from);
@@ -90,19 +115,20 @@ export async function startFixTesting(result: UnifiedAutoRouteResult, signatures
     return;
   }
   useFixTesterStore.getState().set({ status: 'done', progress: null, recommended });
-  // The other way for a void too shallow: the ceiling lowered instead, where it can come down that far.
-  const raised = recommended.kept.find((change) => change.kind === 'raise');
-  if (!raised) return;
+  // The other way. For a void too shallow: the ceiling lowered instead, where it can come down that far.
   const ceilingUnits = (result.ducts?.units ?? []).filter((unit) => unit.ceiling && unit.status !== 'designed');
   const lowerable = ceilingUnits.some((unit) => lowerOption(useSmartDrawingStore.getState(), {
     unitId: unit.unitId, terminalIds: unit.terminalIds ?? [], soffitMm: unit.ceiling!.soffitMm, neededSoffitMm: unit.ceiling!.neededSoffitMm ?? unit.ceiling!.soffitMm,
     floorAtTerminals: unit.ceiling!.floorAtTerminals,
   }).option);
-  if (!lowerable) return;
+  const other = otherWay(recommended.kept, lowerable);
+  if (!other) return;
   useFixTesterStore.getState().set({ testingAlternative: true });
-  const alternative = await tryFixesOnCopy(result, signatures, { progress: () => undefined, stale, ceiling: 'lower', kinds: CEILING_KINDS });
+  const tried = await tryFixesOnCopy(result, signatures, { progress: () => undefined, stale, ...other });
   if (!current()) return;
-  useFixTesterStore.getState().set({ testingAlternative: false, alternative: alternative && !alternative.cancelled && alternative.kept.length ? alternative : null });
+  const finished = tried !== null && !tried.cancelled;
+  const offered = finished && tried.kept.length > 0 && !scoreImproves(putRightScore(recommended.best), putRightScore(tried.best));
+  useFixTesterStore.getState().set({ testingAlternative: false, alternative: offered ? tried : null, noAlternative: finished && !offered });
 }
 
 /** Accepts a tested fix (the recommended one, or the other): the drawing changed as on the copy, its routes the preview. */

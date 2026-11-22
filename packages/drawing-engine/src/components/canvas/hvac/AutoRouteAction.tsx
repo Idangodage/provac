@@ -18,7 +18,7 @@ import type { ManufacturerRuleProfile } from '../../../vrf/rules';
 import { AutoRouteBuildingRow } from './AutoRouteBuildingRow';
 import { AUTO_ROUTE_AGAIN_EVENT, openAutoRouteReview, useAutoRouteReviewHostStore } from './AutoRouteReviewPanel';
 import { applyAutoRoutePreview, cancelAutoRoute, discardAutoRoutePreview, runAutoRoute } from './autoRouteController';
-import { autoRouteDuctFeedback } from './autoRouteDuctFeedback';
+import { autoRouteDuctFeedback, ductCoverage } from './autoRouteDuctFeedback';
 import type { AutoRouteCostRates } from './autoRouteEvaluation';
 import { formatAutoRouteTimeLeft } from './autoRouteProgress';
 import { buildAutoRouteReview } from './autoRouteReviewModel';
@@ -232,7 +232,7 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
   // The review shows in the editor's side panel (AutoRouteReviewPanel.tsx), opened as the preview is ready.
   const refrigerantShown = refrigerant ? (refrigerantChanges ? `${refrigerant.connectedIndoorIds.length}/${refrigerant.connectedIndoorIds.length + refrigerant.unconnectedIndoorIds.length}` : 'unchanged') : null;
   const chips = unified && !running && !message ? [
-    ducts ? { key: 'ducts', label: 'Ducts', value: `${ducts.units.filter((unit) => unit.status === 'designed').length}/${ducts.units.length}`, warn: ductsNeedAttention } : null,
+    ducts ? { key: 'ducts', label: 'Ducts', value: `${ductCoverage(ducts).done}/${ductCoverage(ducts).total}`, warn: ductsNeedAttention } : null,
     refrigerantShown ? { key: 'refrigerant', label: 'Refrigerant', value: refrigerantShown, warn: Boolean(refrigerant?.unconnectedIndoorIds.length) } : null,
     condensate ? { key: 'drains', label: 'Drains', value: `${condensate.metrics.unitsConnected}/${condensate.metrics.unitsTotal}`, warn: condensate.metrics.unitsConnected < condensate.metrics.unitsTotal } : null,
     pendingHops ? { key: 'hops', label: 'Hops to approve', value: String(pendingHops), warn: true } : null,

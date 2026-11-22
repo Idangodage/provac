@@ -10,7 +10,10 @@ import { allRuns, servedTerminals, stationOf, type RunDesign } from './designTre
 import type { ServiceOption, TreeFailure } from './ductOptimizer';
 import type { RoutingGraph } from './routingGraph';
 
-type Cause = 'collar' | 'runout' | 'take-off' | 'end' | 'split' | 'clash' | 'wall' | 'penetration' | 'approach';
+export type NoLayoutCause = 'collar' | 'runout' | 'take-off' | 'end' | 'split' | 'clash' | 'wall' | 'penetration' | 'approach';
+type Cause = NoLayoutCause;
+/** Every cause a failed search can name (the review's words are tested against each). */
+export const NO_LAYOUT_CAUSES: readonly NoLayoutCause[] = ['collar', 'runout', 'take-off', 'end', 'split', 'clash', 'wall', 'penetration', 'approach'];
 
 const CAUSE_OF_REASON: Record<string, Cause> = {
   collar: 'collar',
@@ -55,7 +58,8 @@ function concerned(run: RunDesign | undefined, tap: number | undefined): Termina
   return servedTerminals(child ?? run).slice(0, 2);
 }
 
-function sentence(cause: Cause, names: string): string {
+/** A cause in a designer's terms, for the terminals `names` ("SAD-7 and SAD-8"). */
+export function sentence(cause: Cause, names: string): string {
   switch (cause) {
     case 'collar':
       return 'The straight off the unit\'s collar is too short for its connector, transition and first turn: move the nearest terminal further from the unit, or turn the unit.';

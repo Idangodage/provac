@@ -4,8 +4,8 @@
  * What an Auto route left undone, on the plan, while its review is open: an amber ring round each unit not laid and
  * round each terminal its run names as the cause (in the drawing's own frame, inside the plan's label layer). Where
  * everything is laid, an amber glow along the straights a shallow ceiling void squeezed (a main faster than its limit).
- * While the card offers a tested fix, what it would add (an outdoor unit, a drain point) and where it would move a
- * unit or a terminal, as dashed teal ghosts. Nothing else: the review's card says why.
+ * While the card offers a tested fix, what it would add (an outdoor unit, a drain point, diffusers) and where it would
+ * move a unit or a terminal, as dashed teal ghosts (fixGhosts.ts). Nothing else: the review's card says why.
  */
 import { useMemo } from 'react';
 
@@ -14,6 +14,7 @@ import { footprintOf } from '../duct/ductCollarReroute';
 import { readDuctRunSpec } from '../duct/ductTypes';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 
+import { fixGhosts, ghostLabels } from './fixGhosts';
 import { useFixTesterStore } from './fixTester';
 import { plainProblems, squeezedMains } from './plainReasons';
 
@@ -49,34 +50,21 @@ export function ProblemPlanMarks({ unified, hvacElements, hpx }: {
   }, [unified, hvacElements]);
   // The tested fix the card offers: what it adds, and where it moves things (from its commands on the copy).
   const recommended = useFixTesterStore((state) => (state.status === 'done' && state.forResult === unified ? state.recommended : null));
-  const ghosts = useMemo(() => {
-    if (!recommended) return [];
-    const byId = new Map(hvacElements.map((element) => [element.id, element]));
-    const moved = new Set(recommended.kept.filter((change) => change.kind === 'move-terminal' || change.kind === 'move-unit' || change.kind === 'relay-terminals').flatMap((change) => change.elementIds));
-    const out: Array<{ element: HvacElement; added: boolean }> = [];
-    for (const entry of recommended.commands) {
-      const command = entry.kind === 'hvac' ? entry.command : entry.command.hvac;
-      if (!command) continue;
-      for (const element of command.add ?? []) if (element.properties?.suggestedBy === 'auto-route') out.push({ element, added: true });
-      for (const update of command.updates ?? []) {
-        const was = byId.get(update.id);
-        if (!was || !moved.has(update.id) || !update.updates.position) continue;
-        out.push({ element: { ...was, ...update.updates } as HvacElement, added: false });
-      }
-    }
-    return out;
-  }, [recommended, hvacElements]);
+  const ghosts = useMemo(() => (recommended ? fixGhosts(recommended, hvacElements) : []), [recommended, hvacElements]);
   if (!marked.length && !squeezed.length && !ghosts.length) return null;
   return (
     <g data-testid="auto-route-problem-marks" style={{ pointerEvents: 'none' }}>
       {ghosts.map(({ element, added }) => (
-        <g key={`ghost:${element.id}`} data-fix-ghost={element.id}>
+        <g key={`ghost:${element.id}`} data-fix-ghost={element.id} data-ghost-kind={added ? 'suggested' : 'moves here'}>
           <polygon points={grownFootprint(element, hpx(4))} fill={added ? 'rgba(15,118,110,0.10)' : 'rgba(15,118,110,0.06)'} stroke={TEAL}
             strokeWidth={hpx(1.8)} strokeDasharray={`${hpx(6)} ${hpx(4)}`} strokeLinejoin="round" />
-          <text x={element.position.x + element.width / 2} y={element.position.y - hpx(8)} textAnchor="middle" fontSize={hpx(11)} fontWeight={600} fill={TEAL}>
-            {added ? 'suggested' : 'moves here'}
-          </text>
         </g>
+      ))}
+      {ghostLabels(ghosts, hpx(1)).map((label) => (
+        <text key={`ghost-label:${label.x}:${label.y}`} x={label.x} y={label.y} textAnchor="middle" fontSize={hpx(11)} fontWeight={600} fill={TEAL}
+          stroke="#ffffff" strokeWidth={hpx(3)} strokeLinejoin="round" paintOrder="stroke" data-fix-ghost-label="">
+          {label.text}
+        </text>
       ))}
       {squeezed.map((run) => <polyline key={run.id} points={run.points} fill="none" stroke="rgba(245,158,11,0.45)" strokeWidth={hpx(14)}
         strokeLinecap="round" strokeLinejoin="round" data-squeezed-run={run.id} />)}

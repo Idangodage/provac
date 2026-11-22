@@ -249,8 +249,8 @@ export interface DuctDesignSettings {
 export const DEFAULT_SHEET_STOCK_MM: readonly number[] = [0.5, 0.6, 0.7, 0.75, 1.0, 1.25, 1.5];
 
 /** The optimiser's safety net per unit: far above what a design takes, even on a slow computer (ms). */
-const DEFAULT_TIME_BUDGET_MS = 300_000;
-const MAX_TIME_BUDGET_MS = 600_000;
+export const DEFAULT_TIME_BUDGET_MS = 300_000;
+export const MAX_TIME_BUDGET_MS = 600_000;
 
 export const DEFAULT_DUCT_SETTINGS: DuctDesignSettings = {
   gaugeMode: 'smacna',

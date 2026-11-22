@@ -18,6 +18,8 @@ import { legLabel } from '../duct/optimizer/sizingModel';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 
 import type { CeilingShortage } from './ceilingOptions';
+import { ductsOffCollar, isLockedElement } from './locks';
+import { unassignedTerminals } from './putRightProblems';
 
 export interface PlainProblem {
   key: string;
@@ -50,8 +52,8 @@ const mm = (value: number) => `${Math.round(value).toLocaleString('en-GB')} mm`;
 const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** "45 diffusers", "2 grilles", "3 terminals": what the elements are, counted. */
-function terminalsCounted(elements: readonly HvacElement[]): string {
+/** "45 diffusers", "2 grilles", "3 terminals": what the elements are, counted (the fixes name them alike). */
+export function terminalsCounted(elements: readonly HvacElement[]): string {
   const kinds = new Set(elements.map((element) => element.type));
   const noun = kinds.size === 1 && kinds.has('diffuser') ? 'diffuser' : kinds.size === 1 && kinds.has('return-grille') ? 'grille' : 'terminal';
   return counted(elements.length, noun);
@@ -117,7 +119,10 @@ function fitRow(fits: readonly UnitFit[], byId: ReadonlyMap<string, HvacElement>
 }
 
 /** Words that start what a sentence tells the user to do. */
-const IMPERATIVE = /^(move|space|turn|give|allow|raise|lower|tick|add|choose|enter|share|try|route|delete|use|split|put|fit|open|assign|hang|re-route)\b/i;
+const IMPERATIVE_WORDS = 'move|space|turn|give|allow|raise|lower|tick|untick|add|choose|enter|share|try|route|delete|use|split|put|fit|open|assign|hang|re-route|select|dedicate|connect|remove|reduce|set|keep|replace|check|place|enlarge';
+const IMPERATIVE = new RegExp(`^(${IMPERATIVE_WORDS})\\b`, 'i');
+/** Where one sentence says why and then, after a colon or a dash, what to do ("...first turn: move the nearest terminal..."). */
+const THEN_DO = new RegExp(`(?::|\\s[\u2014-])\\s+(?=(${IMPERATIVE_WORDS})\\b)`, 'i');
 
 /**
  * The engine's own sentence, in its two parts: why (its first sentence, the "no buildable layout" opening dropped) and
@@ -127,14 +132,45 @@ const IMPERATIVE = /^(move|space|turn|give|allow|raise|lower|tick|add|choose|ent
 export function engineWords(message: string): { reason: string; todo: string | null } {
   const text = message.replace(/^No buildable (?:round )?layout for these terminals[:.;]?\s*/i, '').trim();
   if (!text) return { reason: '', todo: null };
-  const sentences = text.split(/(?<=[.;])\s+(?=[A-Z])/).map((sentence) => sentence.trim().replace(/[.;]$/, '')).filter(Boolean);
-  const [first = text, ...rest] = sentences;
-  const todo = rest.find((sentence) => IMPERATIVE.test(sentence)) ?? null;
+  // (Its sentences and the clauses after a semicolon: "...within about 4 m); try Trunk.")
+  const sentences = text.split(/(?<=[.;])\s+/).map((sentence) => sentence.trim().replace(/[.;]$/, '')).filter(Boolean);
+  const [head = text, ...rest] = sentences;
+  let first = head;
+  let todo = rest.find((sentence) => IMPERATIVE.test(sentence)) ?? null;
+  if (!todo) {
+    // Why and what to do in one sentence: split where it turns to telling the user.
+    const at = first.search(THEN_DO);
+    if (at > 0) {
+      todo = first.slice(at).replace(/^(?::|\s[\u2014-])\s+/, '');
+      first = first.slice(0, at);
+    }
+  }
+  if (todo) todo = todo.charAt(0).toUpperCase() + todo.slice(1);
   const short = (sentence: string, limit: number) => (sentence.length > limit ? `${sentence.slice(0, limit - 1).replace(/[\s,;:]+\S*$/, '')}…` : sentence);
   const lead = first.replace(/^([A-Z][\w-]*(?:, [A-Z][\w-]*)*): /, '$1 · ');
   // (A sentence opening with a word, not a tag or a model, goes on after the label: its first letter small.)
   const reason = /^[A-Z][a-z]/.test(lead) ? lead.charAt(0).toLowerCase() + lead.slice(1) : lead;
   return { reason: short(reason, 110), todo: todo ? `${short(todo, 120)}.` : null };
+}
+
+/** What to do about what the engine says without saying what to do. */
+const WHAT_TO_DO: ReadonlyArray<[RegExp, string]> = [
+  [/no crossover fits/i, 'Deepen the void, or move the duct in its way.'],
+  [/no runout position|no branch from the main reaches|side of the split serves nothing/i, 'Move those diffusers clear of what is round them, or nearer the main.'],
+  [/cannot be run in this void/i, 'Raise the slab or roof, or lower the ceiling.'],
+];
+
+/** Why a drain is not laid, and what to do: the causes known by name, else the planner's own sentence. */
+function drainReason(text: string, pumpWouldHelp: boolean): { reason: string; todo: string } {
+  const short = "its drain can't fall far enough";
+  if (pumpWouldHelp) return { reason: short, todo: 'Fit a drain pump, or put a gully nearer.' };
+  if (/unobstructed connection/i.test(text)) return { reason: 'something blocks its drain outlet', todo: 'Move what is under its drain outlet, or the unit.' };
+  if (/riser position/i.test(text)) return { reason: 'no room beside it for its drain to drop', todo: 'Move the unit away from what is round it.' };
+  if (/mm of fall|not enough fall|cannot fall/i.test(text)) return { reason: short, todo: 'Put a gully nearer, or raise the unit.' };
+  if (/capacity limit/i.test(text)) return { reason: 'its drain point takes no more drains', todo: 'Add another floor gully.' };
+  if (!text || /no plan route|network infeasible/i.test(text)) return { reason: 'no drain route reaches a gully', todo: 'Add a floor gully nearer it.' };
+  const said = engineWords(text);
+  return { reason: said.reason, todo: said.todo ?? 'Add a floor gully nearer it.' };
 }
 
 /** Why a unit has no ducts, and what to do, from what its run says (most actionable first). */
@@ -165,20 +201,38 @@ function ductReason(unit: AutoRouteDuctUnit, labelOf: (id: string) => string): {
   if (codes.has('DU_AUTO_ESP') || errors.some((issue) => /fan|external static|pressure/i.test(issue.message))) {
     return { reason: "its fan can't push the air that far", todo: 'Move the unit nearer the middle of its diffusers, or split them between two units.', markIds: mark([]) };
   }
-  if (errors.some((issue) => /time allowed ran out/i.test(issue.message))) {
-    return { reason: 'the search ran out of time', todo: 'Route again, or allow more time in Route defaults.', markIds: mark([]) };
+  if ((unit.diagnostics ?? []).some((issue) => /time allowed ran out/i.test(issue.message))) {
+    return { reason: 'the search ran out of time', todo: 'Allow it more time (Route defaults, Time per unit), then route again.', markIds: mark([]) };
   }
   if (codes.has('DU_AUTO_WALL')) return { reason: 'its ducts would have to cross a wall', todo: 'Move the unit into the room its diffusers are in.', markIds: mark([]) };
   if (codes.has('DU_CLASH')) return { reason: 'its ducts would run into something', todo: 'Move what is in the way, or the unit.', markIds: mark([]) };
   if (codes.has('DU_AUTO_DOUBLE_BACK')) return { reason: 'its ducts would loop back to a diffuser', todo: 'Turn the unit, or move that diffuser.', markIds: mark([]) };
   if (codes.has('DU_AUTO_NO_DATA')) return { reason: 'the unit has no fan data', todo: "Choose the unit's model in its settings.", markIds: mark([]) };
   if (codes.has('DU_AUTO_OCCUPIED')) return { reason: 'its collar already has a duct', todo: 'Tick Rebuild existing (Route defaults), or delete that duct, then route again.', markIds: mark([]) };
+  const noPort = errors.find((issue) => issue.code === 'DU_AUTO_NO_PORT');
+  const collar = noPort?.message.match(/has no (supply|return) collar/i);
+  if (collar) {
+    const service = collar[1]!.toLowerCase();
+    return { reason: engineWords(noPort!.message).reason, todo: `Untick ${service} ducts for it, or choose a model with a ${service} collar.`, markIds: mark([]) };
+  }
+  if (noPort) {
+    const words = engineWords(noPort.message);
+    const gone = /not in the drawing/i.test(noPort.message);
+    return { reason: words.reason, todo: words.todo ?? (gone ? 'Route again.' : 'Give its collar more room (a deeper void), or move the unit.'), markIds: mark([]) };
+  }
   const count = unit.terminalIds?.length ?? 0;
   if (!count) return { reason: 'no diffusers assigned to it', todo: 'Assign diffusers to it (its air system).', markIds: mark([]) };
-  // What the run itself says (its first error), in its own words: never a guess.
-  const first = errors.find((issue) => issue.code !== 'DU_TERMINAL_VELOCITY')?.message ?? unit.notes[0] ?? null;
-  const said = first ? engineWords(first) : null;
-  if (said?.reason) return { reason: said.reason, todo: said.todo ?? 'Route again; if it repeats, open Details.', markIds: mark([]) };
+  // What the run itself says, in its own words: never a guess. Its errors first; where they only say "no buildable
+  // layout", what its search found failed most often (its DU_AUTO_WHY sentences); then its notes.
+  const why = (unit.diagnostics ?? []).filter((issue) => issue.code === 'DU_AUTO_WHY').map((issue) => issue.message);
+  const messages = [...errors.filter((issue) => issue.code !== 'DU_TERMINAL_VELOCITY').map((issue) => issue.message), ...why, ...unit.notes];
+  const message = messages.find((text) => engineWords(text).reason);
+  if (message) {
+    const said = engineWords(message);
+    const todo = said.todo ?? WHAT_TO_DO.find(([known]) => known.test(message))?.[1] ?? why.map((text) => engineWords(text).todo).find(Boolean)
+      ?? 'Route again; if it repeats, open Details.';
+    return { reason: said.reason, todo, markIds: mark([]) };
+  }
   return { reason: `no duct layout found for its ${count} diffuser${count === 1 ? '' : 's'}`, todo: 'Route again; if it repeats, open Details.', markIds: mark([]) };
 }
 
@@ -196,7 +250,8 @@ const PIPE_REASONS: Record<UnitRejection, { reason: string; todo: string }> = {
 export function plainProblems(result: UnifiedAutoRouteResult, scene: readonly HvacElement[]): PlainProblem[] {
   const byId = new Map(scene.map((element) => [element.id, element]));
   const ductUnits = new Map((result.ducts?.units ?? []).map((unit) => [unit.unitId, unit]));
-  const labelOf = (id: string) => ductUnits.get(id)?.tag || byId.get(id)?.label || byId.get(id)?.modelLabel || 'a unit';
+  const tagOf = (id: string) => { const tag = byId.get(id)?.properties?.airSystemTag; return typeof tag === 'string' && tag ? tag : null; };
+  const labelOf = (id: string) => ductUnits.get(id)?.tag || tagOf(id) || byId.get(id)?.label || byId.get(id)?.modelLabel || 'a unit';
   const out: PlainProblem[] = [];
 
   for (const unit of result.ducts?.units ?? []) {
@@ -232,10 +287,7 @@ export function plainProblems(result: UnifiedAutoRouteResult, scene: readonly Hv
     for (const unit of drains) {
       if (unit.status !== 'infeasible') continue;
       const text = unit.reason ?? '';
-      const said = unit.pumpWouldHelp ? { reason: "its drain can't fall far enough", todo: 'Fit a drain pump, or put a gully nearer.' }
-        : /unobstructed connection/i.test(text) ? { reason: 'something blocks its drain outlet', todo: 'Move what is under its drain outlet, or the unit.' }
-          : /riser position/i.test(text) ? { reason: 'no room beside it for its drain to drop', todo: 'Move the unit away from what is round it.' }
-            : { reason: 'no drain route reaches a gully', todo: 'Add a floor gully nearer it.' };
+      const said = drainReason(text, Boolean(unit.pumpWouldHelp));
       out.push({ key: `drain:${unit.unitId}`, unitId: unit.unitId, label: labelOf(unit.unitId), what: 'drain', ...said, markIds: [unit.unitId], detail: text || null });
     }
   }
@@ -245,11 +297,26 @@ export function plainProblems(result: UnifiedAutoRouteResult, scene: readonly Hv
   const fits = fitRow((result.ceilingFits ?? []).filter((fit) => !said.has(fit.unitId)), byId);
   if (fits) out.push(fits);
 
-  const unserved = result.ducts?.unservedTerminalIds ?? [];
+  const unserved = unassignedTerminals(result);
   if (unserved.length) {
     out.push({ key: 'terminals:unserved', unitId: null, label: 'Diffusers', what: 'terminals',
       reason: `${unserved.length} ${unserved.length === 1 ? 'has' : 'have'} no unit to serve ${unserved.length === 1 ? 'it' : 'them'}`,
       todo: 'Assign them to a unit (its air system).', markIds: [...unserved], detail: null });
+  }
+
+  // Terminals left without because their unit's collar already has a duct (Rebuild existing off).
+  for (const entry of result.ducts?.busyCollars ?? []) {
+    const left = entry.terminalIds.flatMap((id) => { const element = byId.get(id); return element ? [element] : []; });
+    const locked = ductsOffCollar(scene, entry.unitId, entry.portId).removeIds.some((id) => isLockedElement(byId.get(id)));
+    out.push({
+      key: `occupied:${entry.unitId}:${entry.service}`, unitId: entry.unitId, label: labelOf(entry.unitId), what: 'ducts',
+      reason: locked ? `its ${entry.service} collar has a locked duct` : `its ${entry.service} collar already has a duct`,
+      facts: `${left.length ? terminalsCounted(left) : counted(entry.terminalIds.length, 'terminal')} not connected`,
+      todo: locked ? 'Connect them by hand, or unlock that duct so a fix can replace it.'
+        : 'Rebuild its ducts (tick Rebuild existing in Route defaults), or connect them by hand.',
+      markIds: [entry.unitId, ...entry.terminalIds],
+      detail: (result.ducts?.issues ?? []).find((issue) => /already ha(s|ve) a duct/.test(issue)) ?? null,
+    });
   }
 
   // Clashes left between the services (and other checks that stop Apply), each once.

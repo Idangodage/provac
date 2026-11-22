@@ -98,6 +98,8 @@ describe('equipment the drawing lacks, as a tested fix', () => {
       const tested = await tryFixesOnCopy(unified!, signatures!, { progress: () => undefined, stale: () => false });
       expect(tested!.kept.map((change) => change.kind)).toContain('add-drain');
       expect(putRightProblems(tested!.best)).toEqual([]);
+      expect(await acceptTestedFixes(tested!)).toBe(true);
+      expect(useCondensatePreviewStore.getState().unified).toBe(tested!.best);
     });
     discardAutoRoutePreview();
   });
