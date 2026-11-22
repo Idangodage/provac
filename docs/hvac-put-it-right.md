@@ -383,6 +383,69 @@ ducted room:
   place (a pitched roof or beams vary it).
 - Lowering a ceiling lowers all of it (every room under that ceiling part). The button's tooltip says what follows.
 
+## Route assistant: every failed run ends in a tested fix (22 November 2026)
+
+**Request:** "since long time i told you to make this app very user friendly way. if there is auto routing failure.
+you must detect the issue and you must clearly and shortly show the issues and need to have propose solution as well.
+after accept that auto routing should be work. this should be very professional and very modern way". The screenshot
+showed the catch-all "DU-1 · no duct route found… move the unit nearer its diffusers": a guess, wrong for a unit
+between its diffusers.
+
+**What it is now:**
+- **One card** (`putRight/RouteAssistantCard.tsx`), "Auto route can't finish yet · N problems":
+  - one row per problem: an icon, the problem in a few words, the unit's tag, its numbers as chips ("Has 300 mm",
+    "needs 800 mm", "500 mm short"), a gauge for a ceiling space, and what it affects
+  - hover lights the problem on the plan, and a click goes there
+- **The fix, tested before it is offered** (`putRight/fixTester.ts`):
+  - It starts by itself the moment a run leaves something undone, with a thin bar, the time left and what it is doing.
+  - Put it right's rounds run on a copy of the drawing (`tryFixesOnCopy`). Nobody sees the drawing change, and the
+    preview stays on screen.
+  - It stops when the user edits the drawing or runs anything. A test the drawing has moved on from says so, with
+    Route again.
+- **Recommended fix:**
+  - The changes, said as proposals ("Raise the roof slab to 3,550 mm…").
+  - What the test showed: "Tested: everything routes", or "Tested: 1 of 2 fixed" with what is still open.
+  - **Accept and route** replays the same commands on the drawing as one undo step (`acceptTestedFixes`). The routes
+    laid on the copy become the preview at once, with no second run, because the drawing is now what the copy was.
+  - The changes are then listed under "Fix applied". Apply keeps everything; Discard takes it all back.
+- **The other option:** where the slab was raised, lowering the ceiling is tested next and offered beside it, or the
+  card says why not ("below the door heads at 2,100 mm").
+- **Nothing found:** what the user can do, problem by problem.
+- **No catch-all:**
+  - Where no plain reason is known, the card says the run's own sentence, shortened, and what it tells the user to do
+    (`engineWords`).
+  - A collar that already has a duct says so, with Rebuild existing.
+  - "Move the unit nearer its diffusers" is never a guess again.
+- **Equipment the drawing lacks** (`putRight/equipmentSuggestions.ts`), as fixes tested like any other:
+  - **No outdoor unit:** the smallest the library has that takes the indoor units within 130 %, outside the nearest
+    outside wall, its back to it with 500 mm behind.
+  - **No drain point:** a floor drain against the wall nearest the undrained units.
+  - Both are shown on the plan as dashed teal ghosts ("suggested"), and moved units or diffusers as "moves here".
+- **The Building panel tells the whole truth** (`building/UnitFitList.tsx`):
+  - Terminals missing the void by the same figures are one line ("52 diffusers need 460 mm…").
+  - The level the ducts need is said where Auto route measured it ("The ducts need more: DU-1's 2700×700 main needs
+    the slab or roof's underside at 3,850 mm").
+  - Otherwise the boxes' figure is said to be theirs alone.
+
+**How:**
+- `putRight/drawingWorkspace.ts`: the drawing itself, or a copy. A copy changes through the store's own pure functions
+  (`hvacElementsAfterCommand`, `buildingAfterCommand`, now used by `commitHvacElementCommand` and
+  `commitBuildingCommand` themselves), and keeps its commands for Accept.
+- Put it right's fixes and moves take a workspace. Its rounds are one routine (`fixRounds`) for the drawing
+  (`putItRight`) and for a copy (`tryFixesOnCopy`).
+- `autoRouteController.ts`:
+  - runs on a drawing copy (`runAutoRouteOnCopy`, and trials with a copy)
+  - quiet runs: their progress goes to a listener, not the bar; the preview and the run count are left alone; any run
+    of the user's stops them (`cancelQuietAutoRoute`)
+  - signatures to compare the drawing with a copy (`currentAutoRouteSignatures`, `sameAutoRouteSignatures`)
+
+**Tests:**
+- `putRight/testedFixes.test.ts`: the hall's case. The drawing stays untouched while the fix is tried; Accept makes
+  one undo step and the copy's routes are the preview at once.
+- `putRight/equipmentFixes.test.ts`: where an outdoor unit and a drain point go. No outdoor unit: added on the copy,
+  the refrigerant laid to it, accepted. No drain point: added, the drain laid.
+- `putRight/plainReasons.test.ts`: the run's own words where no plain reason is known; the occupied collar.
+
 ## Still open
 
 - Rooftop and packaged units are never moved: their curb and roof opening would go with them.

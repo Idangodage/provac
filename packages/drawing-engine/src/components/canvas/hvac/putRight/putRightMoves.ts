@@ -6,7 +6,6 @@
  * background worker first, the unit's ducts designed alone around the other units' proposed ducts: the smallest move
  * that lays it goes into the drawing (anything attached follows, as a hand move does).
  */
-import { useSmartDrawingStore } from '../../../../store';
 import type { HvacElement, Point2D } from '../../../../types';
 import { condensateEditContext } from '../condensate/condensateEditController';
 import { airDistribution, typicalThrowM } from '../duct/ductAirDistribution';
@@ -21,6 +20,7 @@ import {
 import { hvacMoveCommand, planHvacMove } from '../move/hvacMoveModel';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 
+import { liveWorkspace, type DrawingWorkspace } from './drawingWorkspace';
 import type { PutRightChange, PutRightPlace } from './putRightFixes';
 
 /** How far a terminal may move (mm). */
@@ -193,7 +193,11 @@ function withPlaces(scene: readonly HvacElement[], places: ReadonlyMap<string, P
  */
 export async function moveTerminalsForDucts(best: UnifiedAutoRouteResult, tried: Set<string>, context: {
   say: (stage: string) => void; trial: DuctTrial; deadline: number;
+  /** Where the moves go: the drawing (default), or a copy (a fix tried before it is offered). */
+  workspace?: DrawingWorkspace;
 }): Promise<PutRightChange[] | 'stop'> {
+  const ws = context.workspace ?? liveWorkspace();
+  const movePlaces = (places: ReadonlyMap<string, Point2D>) => movePlacesIn(ws, places);
   const changes: PutRightChange[] = [];
   const proposed = best.ducts?.elementsToAdd ?? [];
   for (const unitResult of best.ducts?.units ?? []) {
@@ -201,7 +205,7 @@ export async function moveTerminalsForDucts(best: UnifiedAutoRouteResult, tried:
     const key = `move-terminals:${unitResult.unitId}`;
     if (tried.has(key)) continue;
     tried.add(key);
-    const state = useSmartDrawingStore.getState();
+    const state = ws.state();
     const unit = state.hvacElements.find((element) => element.id === unitResult.unitId);
     if (!unit) continue;
     const own = state.hvacElements.filter((element) => (unitResult.terminalIds ?? []).includes(element.id));
@@ -275,18 +279,18 @@ export async function moveTerminalsForDucts(best: UnifiedAutoRouteResult, tried:
  * Each terminal to its place through the move model, as a hand move (what is attached follows), committed without an
  * undo step of its own; returns where each stood before.
  */
-function movePlaces(places: ReadonlyMap<string, Point2D>): Map<string, PutRightPlace> {
+function movePlacesIn(ws: DrawingWorkspace, places: ReadonlyMap<string, Point2D>): Map<string, PutRightPlace> {
   const before = new Map<string, PutRightPlace>();
   for (const [id, to] of places) {
-    const latest = useSmartDrawingStore.getState();
+    const latest = ws.state();
     const element = latest.hvacElements.find((candidate) => candidate.id === id);
     if (!element) continue;
     const from = centreOf(element);
     before.set(id, { id, x: element.position.x, y: element.position.y, width: element.width, depth: element.depth, rotation: element.rotation ?? 0 });
     if (Math.hypot(to.x - from.x, to.y - from.y) < 1) continue;
     const plan = planHvacMove(latest.hvacElements, { ids: [id], delta: { x: to.x - from.x, y: to.y - from.y, z: 0 } },
-      { ductSettings: latest.ductSettings, condensate: condensateEditContext(), ceilingVoid: null });
-    latest.commitHvacElementCommand('Move a terminal', hvacMoveCommand(plan), { skipHistory: true });
+      { ductSettings: latest.ductSettings, condensate: condensateEditContext(latest), ceilingVoid: null });
+    ws.commitHvac('Move a terminal', hvacMoveCommand(plan));
   }
   return before;
 }

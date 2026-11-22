@@ -7,7 +7,7 @@
 
 import { resolveBuilding } from '../../../building/buildingModel';
 import { unitFits, type UnitFit } from '../../../building/unitFit';
-import { useSmartDrawingStore } from '../../../store';
+import { useSmartDrawingStore, type DrawingState, type HvacDrawingSnapshot } from '../../../store';
 import type { HvacElement } from '../../../types';
 import type { ManufacturerRuleProfile } from '../../../vrf/rules';
 
@@ -65,6 +65,8 @@ export interface AutoRouteRunOptions {
 }
 
 let activeWorker: Worker | null = null;
+/** The run in that worker is a quiet one (a fix tried on a copy of the drawing): the user's runs stop it, and the toolbar is not busy. */
+let activeQuiet = false;
 /** The run waiting for its answer, told when it is cancelled (its worker stops and answers nothing). */
 let pendingCancel: (() => void) | null = null;
 /** The last run's steps: the next run takes from them whatever has not changed. */
@@ -120,8 +122,7 @@ function keepAutoRoutePace(pace: { speed: number; weightMs: number } | null): vo
   }
 }
 
-function condensateSource(): CondensateCommandSource {
-  const state = useSmartDrawingStore.getState();
+function condensateSource(state: DrawingState = useSmartDrawingStore.getState()): CondensateCommandSource {
   return {
     scene: state.hvacElements,
     settings: state.condensateSettings,
@@ -131,16 +132,28 @@ function condensateSource(): CondensateCommandSource {
   };
 }
 
-function refrigerantSource(profile: ManufacturerRuleProfile | undefined) {
-  const state = useSmartDrawingStore.getState();
+function refrigerantSource(profile: ManufacturerRuleProfile | undefined, state: DrawingState = useSmartDrawingStore.getState()) {
   return { scene: state.hvacElements, settings: state.pipeRoutingSettings, profile, walls: state.walls };
 }
 
+/** Whether a run the user can see is working (a quiet run, a fix tried on a copy, is not one: any run of theirs stops it). */
 export function isAutoRouteRunning(): boolean {
-  return activeWorker !== null || useCondensatePreviewStore.getState().running;
+  return (activeWorker !== null && !activeQuiet) || useCondensatePreviewStore.getState().running;
+}
+
+/** Stops a quiet run (a fix being tried on a copy), the preview and the bar left as they are. */
+export function cancelQuietAutoRoute(): void {
+  if (!activeQuiet) return;
+  activeWorker?.terminate();
+  activeWorker = null;
+  activeQuiet = false;
+  const cancelled = pendingCancel;
+  pendingCancel = null;
+  cancelled?.();
 }
 
 export function cancelAutoRoute(): void {
+  cancelQuietAutoRoute();
   stopProgressTimer();
   runSerial += 1;
   activeWorker?.terminate();
@@ -212,6 +225,8 @@ function settleForRun(): void {
 
 export function runAutoRoute(options: AutoRouteRunOptions): void {
   const preview = useCondensatePreviewStore.getState();
+  // (A fix being tried on a copy gives way to the user's run.)
+  cancelQuietAutoRoute();
   if (activeWorker) return;
   const prepared = prepareAutoRoute(options);
   if ('refused' in prepared) {
@@ -245,6 +260,33 @@ export function runAutoRoute(options: AutoRouteRunOptions): void {
   });
 }
 
+/** How a quiet run tells its progress (the share of its time gone, about how long is left, and what it is doing). */
+export type QuietProgress = (reading: { fraction: number; timeLeftMs: number | null; stage: string }) => void;
+
+/**
+ * One whole run of `drawing` (a copy: a fix tried before it is offered) with the last run's options, quietly: the
+ * preview, the bar and the drawing are left alone; `progress` hears how far it is.
+ */
+export function runAutoRouteOnCopy(drawing: HvacDrawingSnapshot, stage: string, progress: QuietProgress): Promise<AutoRouteRunOutcome> {
+  if (activeWorker) return Promise.resolve({ error: 'Auto route is already running.' });
+  if (!lastRunOptions) return Promise.resolve({ error: 'Run Auto route first.' });
+  const prepared = prepareAutoRoute(lastRunOptions, lastRunSelectionIds, null, drawing);
+  if ('refused' in prepared) return Promise.resolve({ error: prepared.refused });
+  return executeAutoRoute(prepared, { partial: false, stage, quiet: progress });
+}
+
+/** What a run of the drawing as it is now would be made on (its signatures), with the last run's options; null: none run. */
+export function currentAutoRouteSignatures(): AutoRouteSignatures | null {
+  if (!lastRunOptions) return null;
+  const prepared = prepareAutoRoute(lastRunOptions, lastRunSelectionIds);
+  return 'refused' in prepared ? null : prepared.signatures;
+}
+
+/** Whether two runs were made on the same drawing (a fix tried on a copy, and the drawing once it is accepted). */
+export function sameAutoRouteSignatures(a: AutoRouteSignatures | null, b: AutoRouteSignatures | null): boolean {
+  return Boolean(a && b) && a!.refrigerant === b!.refrigerant && a!.condensate === b!.condensate && a!.ducts === b!.ducts && a!.building === b!.building;
+}
+
 /**
  * One whole run of the drawing as it is now, with the options of the last (Put it right's rounds): the progress bar
  * follows it, its words after `stage`; the preview is left alone (the caller shows the answer it chooses).
@@ -263,25 +305,30 @@ export function runAutoRouteRound(stage: string): Promise<AutoRouteRunOutcome> {
  * candidate change, and the other units' proposed ducts in it), with the last run's duct options; the progress bar
  * follows it, its words after `stage`.
  */
-export function runAutoRouteTrial(scene: HvacElement[], unitId: string, terminalIds: readonly string[], stage: string): Promise<AutoRouteRunOutcome> {
+export function runAutoRouteTrial(scene: HvacElement[], unitId: string, terminalIds: readonly string[], stage: string,
+  copy: { drawing: HvacDrawingSnapshot; progress: QuietProgress } | null = null): Promise<AutoRouteRunOutcome> {
   if (activeWorker) return Promise.resolve({ error: 'Auto route is already running.' });
   if (!lastRunOptions) return Promise.resolve({ error: 'Run Auto route first.' });
   const services: AutoRouteServices = {
     gas: false, liquid: false, condensate: false,
     supplyDuct: lastRunOptions.services.supplyDuct ?? false, returnDuct: lastRunOptions.services.returnDuct ?? false,
   };
-  const prepared = prepareAutoRoute({ ...lastRunOptions, services, scope: 'selection' }, [unitId, ...terminalIds], scene);
+  const prepared = prepareAutoRoute({ ...lastRunOptions, services, scope: 'selection' }, [unitId, ...terminalIds], scene, copy?.drawing ?? null);
   if ('refused' in prepared) return Promise.resolve({ error: prepared.refused });
-  return executeAutoRoute(prepared, { partial: false, stage });
+  return executeAutoRoute(prepared, { partial: false, stage, ...(copy ? { quiet: copy.progress } : {}) });
 }
 
-/** A try of the whole drawing as `scene` would make it (the last run's options and scope), the drawing left as it is. */
-export function runAutoRouteWholeTrial(scene: HvacElement[], stage: string): Promise<AutoRouteRunOutcome> {
+/**
+ * A try of the whole drawing as `scene` would make it (the last run's options and scope), the drawing left as it is;
+ * `copy`: on a copy of the drawing (its building, walls and rooms), quietly.
+ */
+export function runAutoRouteWholeTrial(scene: HvacElement[], stage: string,
+  copy: { drawing: HvacDrawingSnapshot; progress: QuietProgress } | null = null): Promise<AutoRouteRunOutcome> {
   if (activeWorker) return Promise.resolve({ error: 'Auto route is already running.' });
   if (!lastRunOptions) return Promise.resolve({ error: 'Run Auto route first.' });
-  const prepared = prepareAutoRoute(lastRunOptions, lastRunSelectionIds, scene);
+  const prepared = prepareAutoRoute(lastRunOptions, lastRunSelectionIds, scene, copy?.drawing ?? null);
   if ('refused' in prepared) return Promise.resolve({ error: prepared.refused });
-  return executeAutoRoute(prepared, { partial: false, stage });
+  return executeAutoRoute(prepared, { partial: false, stage, ...(copy ? { quiet: copy.progress } : {}) });
 }
 
 /** Shows `result` as the preview, made on the drawing `signatures` describe (Put it right's last round). */
@@ -298,13 +345,18 @@ export function setAutoRouteStage(stage: string | null): void {
   useCondensatePreviewStore.getState().setRunning(stage === null ? null : { stage, completed: 0, total: 0 });
 }
 
-/** `sceneOverride`: a try's scene in place of the drawing's HVAC elements (its signatures are then of no use). */
-function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly string[] | null = null, sceneOverride: HvacElement[] | null = null): PreparedAutoRoute | { refused: string } {
+/**
+ * `sceneOverride`: a try's scene in place of the drawing's HVAC elements (its signatures are then of no use);
+ * `drawing`: a copy of the drawing in place of the store's (its elements, building parts, walls and rooms; the
+ * settings are the drawing's), its signatures those of the copy.
+ */
+function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly string[] | null = null, sceneOverride: HvacElement[] | null = null,
+  drawing: HvacDrawingSnapshot | null = null): PreparedAutoRoute | { refused: string } {
   const { services } = options;
   if (!services.gas && !services.liquid && !services.condensate && !wantsDucts(services)) {
     return { refused: 'Tick ducts, gas, liquid or condensate to route.' };
   }
-  const state = useSmartDrawingStore.getState();
+  const state: DrawingState = drawing ? { ...useSmartDrawingStore.getState(), ...drawing } : useSmartDrawingStore.getState();
   const selected = new Set(selectionIds ?? state.selectedIds);
   const elements = sceneOverride ?? state.hvacElements;
   const selection = options.scope === 'selection' ? elements.filter((element) => selected.has(element.id)) : [];
@@ -322,8 +374,8 @@ function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly s
     : [];
   const cannotFit = ceilingFits.map((fit) => fit.message);
   const signatures = {
-    refrigerant: services.gas || services.liquid ? autoRouteSourceSignature(refrigerantSource(options.profile)) : null,
-    condensate: services.condensate ? condensateSourceSignature(condensateSource()) : null,
+    refrigerant: services.gas || services.liquid ? autoRouteSourceSignature(refrigerantSource(options.profile, state)) : null,
+    condensate: services.condensate ? condensateSourceSignature(condensateSource(state)) : null,
     ducts: wantsDucts(services) ? ductSourceSignature(state.hvacElements, state.ductSettings, ductWallInputs(state.walls)) : null,
     building: building?.key ?? null,
   };
@@ -380,12 +432,14 @@ function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly s
  * (`stage`: words before the run's own); `partial`: the proposal so far shown as each service finishes. Resolves with
  * the result (the units that cannot fit among its issues), why there is none, or that it was cancelled.
  */
-function executeAutoRoute(prepared: PreparedAutoRoute, options: { partial: boolean; stage?: string }): Promise<AutoRouteRunOutcome> {
+function executeAutoRoute(prepared: PreparedAutoRoute, options: { partial: boolean; stage?: string; quiet?: QuietProgress }): Promise<AutoRouteRunOutcome> {
   const { request, signatures, cannotFit, ceilingFits } = prepared;
-  previewProfile = prepared.profile;
+  const quiet = options.quiet ?? null;
+  if (!quiet) previewProfile = prepared.profile;
   // The progress bar (autoRouteProgress.ts): the run's steps worked out here at once, the rest as the worker tells
-  // them; moved on with time between messages, so it never stands still while work is left.
-  runSerial += 1;
+  // them; moved on with time between messages, so it never stands still while work is left. A quiet run tells its
+  // own listener instead, and leaves the bar, the preview and the run count alone.
+  if (!quiet) runSerial += 1;
   const pace = readAutoRoutePace();
   const estimator = createAutoRouteProgress({
     outline: runWorkOutline(request.scene, request.options, request.inlineTasks ? 1 : poolSizeFor(typeof navigator === 'undefined' ? undefined : navigator.hardwareConcurrency)),
@@ -393,15 +447,25 @@ function executeAutoRoute(prepared: PreparedAutoRoute, options: { partial: boole
   });
   const prefix = options.stage ? `${options.stage} · ` : '';
   let words: UnifiedAutoRouteProgress = { stage: 'Preparing equipment, drains and routing rules', completed: 0, total: 0 };
-  const redraw = () => useCondensatePreviewStore.getState().setRunning({ ...words, stage: prefix + words.stage, ...estimator.at() });
+  const redraw = quiet
+    ? () => quiet({ ...estimator.at(), stage: prefix + words.stage })
+    : () => useCondensatePreviewStore.getState().setRunning({ ...words, stage: prefix + words.stage, ...estimator.at() });
   redraw();
-  stopProgressTimer();
-  progressTimer = setInterval(redraw, PROGRESS_REDRAW_MS);
+  let quietTimer: ReturnType<typeof setInterval> | null = null;
+  if (quiet) {
+    quietTimer = setInterval(redraw, PROGRESS_REDRAW_MS);
+  } else {
+    stopProgressTimer();
+    progressTimer = setInterval(redraw, PROGRESS_REDRAW_MS);
+  }
+  activeQuiet = Boolean(quiet);
   return new Promise<AutoRouteRunOutcome>((resolve) => {
     let settled = false;
     const settle = (outcome: AutoRouteRunOutcome) => {
       if (settled) return;
       settled = true;
+      if (quietTimer !== null) clearInterval(quietTimer);
+      if (quiet && activeWorker === null) activeQuiet = false;
       if (pendingCancel === cancel) pendingCancel = null;
       resolve(outcome);
     };
@@ -412,12 +476,13 @@ function executeAutoRoute(prepared: PreparedAutoRoute, options: { partial: boole
       if (response.type === 'progress') { words = response.progress; redraw(); return; }
       if (response.type === 'work') { estimator.hearWork(response.events); return; }
       if (response.type === 'partial') {
-        if (options.partial) useCondensatePreviewStore.getState().setPartial(response.result);
+        if (options.partial && !quiet) useCondensatePreviewStore.getState().setPartial(response.result);
         return;
       }
       activeWorker?.terminate();
       activeWorker = null;
-      stopProgressTimer();
+      activeQuiet = false;
+      if (!quiet) stopProgressTimer();
       if (response.type === 'error') {
         settle({ error: response.message });
         return;
@@ -426,7 +491,7 @@ function executeAutoRoute(prepared: PreparedAutoRoute, options: { partial: boole
       estimator.finish();
       keepAutoRoutePace(estimator.pace());
       // The answer is there: the bar full (the run is seen to finish).
-      useCondensatePreviewStore.getState().setRunning({ ...words, stage: prefix + words.stage, ...estimator.at() });
+      redraw();
       const result = cannotFit.length ? { ...response.result, issues: [...new Set([...cannotFit, ...response.result.issues])], ceilingFits } : response.result;
       settle({ result, signatures });
     };

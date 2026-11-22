@@ -1848,6 +1848,62 @@ export interface HvacElementCommand {
   selectedIds?: string[];
 }
 
+/**
+ * The HVAC elements after `command`, exactly as commitHvacElementCommand makes them (the additions normalized, each
+ * update merged into its element with its properties merged shallowly, a generated pipe's hand edit kept): pure, so a
+ * copy of the drawing changes as the drawing would (Auto route's fixes are tested on a copy before they are offered).
+ */
+export function hvacElementsAfterCommand(elements: readonly HvacElement[], command: HvacElementCommand): { elements: HvacElement[]; additions: HvacElement[] } {
+  const additions = (command.add ?? []).map((element) => normalizeHvacElement(element));
+  const additionIds = new Set(additions.map((element) => element.id));
+  const removeIds = new Set(command.removeIds ?? []);
+  const updatesById = new Map((command.updates ?? []).map((entry) => [entry.id, entry.updates]));
+  const next = elements
+    .filter((element) => !removeIds.has(element.id) && !additionIds.has(element.id))
+    .map((element) => {
+      const updates = updatesById.get(element.id);
+      if (!updates) return element;
+      return retainGeneratedPipeEdit(element, normalizeHvacElement({
+        ...element,
+        ...updates,
+        id: element.id,
+        properties: updates.properties
+          ? { ...element.properties, ...updates.properties }
+          : element.properties,
+      }));
+    });
+  next.push(...additions);
+  return { elements: next, additions };
+}
+
+/**
+ * The building parts and rooms after `command`, exactly as commitBuildingCommand makes them (its walls and the units
+ * that go with it are the caller's: wall heights merged, the HVAC part through hvacElementsAfterCommand): pure.
+ */
+export function buildingAfterCommand(parts: readonly BuildingPart[], rooms: readonly Room[], command: BuildingCommand): { buildingParts: BuildingPart[]; rooms: Room[] } {
+  const additions = (command.add ?? []).map((part) => normalizeBuildingPart(part)).filter((part): part is BuildingPart => part !== null);
+  const additionIds = new Set(additions.map((part) => part.id));
+  const removeIds = new Set(command.removeIds ?? []);
+  const updatesById = new Map((command.updates ?? []).map((entry) => [entry.id, entry.updates]));
+  const roomHeights = new Map((command.roomUpdates ?? []).map((entry) => [entry.id, entry.ceilingHeight]));
+  const nextParts = parts
+    .filter((part) => !removeIds.has(part.id) && !additionIds.has(part.id))
+    .map((part) => {
+      const updates = updatesById.get(part.id);
+      if (!updates) return part;
+      return normalizeBuildingPart({ ...part, ...updates, id: part.id, kind: part.kind }) ?? part;
+    });
+  nextParts.push(...additions);
+  const nextRooms = roomHeights.size
+    ? rooms.map((room) => {
+      const height = roomHeights.get(room.id);
+      if (height === undefined) return room;
+      return bindRoomAttributes({ ...room, properties3D: { ...room.properties3D, ceilingHeight: height } }, { ...room.properties3D, ceilingHeight: height });
+    })
+    : [...rooms];
+  return { buildingParts: nextParts, rooms: nextRooms };
+}
+
 function invalidateDocumentRuntime(): void {
   clearScheduledRoomDetection();
   if (elevationRegenTimer) {
@@ -4601,29 +4657,12 @@ export const useDrawingStore = create<DrawingState>()(
       },
 
       commitHvacElementCommand: (action, command, options) => {
-        const additions = (command.add ?? []).map((element) => normalizeHvacElement(element));
-        const additionIds = new Set(additions.map((element) => element.id));
-        const removeIds = new Set(command.removeIds ?? []);
-        const updatesById = new Map(
-          (command.updates ?? []).map((entry) => [entry.id, entry.updates]),
-        );
+        let additions: HvacElement[] = [];
         let changed = false;
         set((state) => {
-          const nextElements = state.hvacElements
-            .filter((element) => !removeIds.has(element.id) && !additionIds.has(element.id))
-            .map((element) => {
-              const updates = updatesById.get(element.id);
-              if (!updates) return element;
-              return retainGeneratedPipeEdit(element, normalizeHvacElement({
-                ...element,
-                ...updates,
-                id: element.id,
-                properties: updates.properties
-                  ? { ...element.properties, ...updates.properties }
-                  : element.properties,
-              }));
-            });
-          nextElements.push(...additions);
+          const after = hvacElementsAfterCommand(state.hvacElements, command);
+          additions = after.additions;
+          const nextElements = after.elements;
           // Same comparison as serializing both arrays, short-circuited on
           // reference equality: an element with no update is returned by the map
           // above as the SAME object, so a typical commit only has to serialize
@@ -4656,32 +4695,15 @@ export const useDrawingStore = create<DrawingState>()(
       },
 
       commitBuildingCommand: (action, command, options) => {
-        const additions = (command.add ?? []).map((part) => normalizeBuildingPart(part)).filter((part): part is BuildingPart => part !== null);
-        const additionIds = new Set(additions.map((part) => part.id));
-        const removeIds = new Set(command.removeIds ?? []);
-        const updatesById = new Map((command.updates ?? []).map((entry) => [entry.id, entry.updates]));
-        const roomHeights = new Map((command.roomUpdates ?? []).map((entry) => [entry.id, entry.ceilingHeight]));
         set((state) => {
-          const nextParts = state.buildingParts
-            .filter((part) => !removeIds.has(part.id) && !additionIds.has(part.id))
-            .map((part) => {
-              const updates = updatesById.get(part.id);
-              if (!updates) return part;
-              return normalizeBuildingPart({ ...part, ...updates, id: part.id, kind: part.kind }) ?? part;
-            });
-          nextParts.push(...additions);
-          const available = new Set(nextParts.map((part) => part.id));
+          const after = buildingAfterCommand(state.buildingParts, state.rooms, command);
+          const available = new Set(after.buildingParts.map((part) => part.id));
           const keep = (id: string) => available.has(id) || !state.buildingParts.some((part) => part.id === id);
           const selected = command.selectedIds ?? state.selectedElementIds.filter(keep);
           return {
-            buildingParts: nextParts,
-            rooms: roomHeights.size
-              ? state.rooms.map((room) => {
-                const height = roomHeights.get(room.id);
-                if (height === undefined) return room;
-                return bindRoomAttributes({ ...room, properties3D: { ...room.properties3D, ceilingHeight: height } }, { ...room.properties3D, ceilingHeight: height });
-              })
-              : state.rooms,
+            buildingParts: after.buildingParts,
+            // (The same rooms where no height changed, as before.)
+            rooms: command.roomUpdates?.length ? after.rooms : state.rooms,
             selectedElementIds: selected,
             selectedIds: selected,
           };

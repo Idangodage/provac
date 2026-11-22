@@ -3,7 +3,7 @@
  * returns the message it leaves in the status bar. The rules live in the pure
  * modules (ductAirSystems.ts, airSystemAssignment.ts).
  */
-import { useSmartDrawingStore } from '../../../../store';
+import { useSmartDrawingStore, type DrawingState } from '../../../../store';
 import type { HvacElement } from '../../../../types';
 
 import { assignmentOptions, assignmentProblemFromScene, farAssignments, solveAirSystemAssignment, type AssignmentWall } from './airSystemAssignment';
@@ -163,10 +163,10 @@ export function reassignToNearestUnits(terminalIds: readonly string[]): string {
  * the drawing as it is; `updates` null: nothing to move (the message says why). Put it right commits it in its own
  * step.
  */
-export function planReassignToNearestUnits(terminalIds: readonly string[]): {
+export function planReassignToNearestUnits(terminalIds: readonly string[],
+  state: Pick<DrawingState, 'hvacElements' | 'rooms' | 'walls' | 'ductSettings'> = useSmartDrawingStore.getState()): {
   updates: Array<{ id: string; updates: Partial<HvacElement> }> | null; action: string; message: string; moved: Array<{ terminalId: string; unitId: string }>;
 } {
-  const state = useSmartDrawingStore.getState();
   const scene = state.hvacElements;
   const serving = servingUnits(scene);
   const wanted = new Set(terminalIds.filter((id) => !serving.has(id)));

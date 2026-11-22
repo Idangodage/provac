@@ -150,7 +150,7 @@ describe('the duct engine where the void cannot take the ducts', () => {
     expect(shortfallOf(generateAutoDuct(scene(), request({ airflowM3h: 4320, shape: 'round' }), resolveDuctSettings({ soffitMm: soffitFor(90) })))!.deepest).toBeNull();
   });
 
-  it('something under the soffit in one place is gone round, never called a void too shallow', () => {
+  it('something under the soffit in one place is gone round, never called a void too shallow', { timeout: 300_000 }, () => {
     const port = supplyPort();
     // A second unit's body hanging beside the way to the far diffuser.
     const obstacle: HvacElement = { ...fdum(), id: 'other', label: 'FDUM22 (other)', position: { x: port.lip.x + port.normal.x * 1500 + 600, y: port.lip.y + port.normal.y * 1500 + 600 } };

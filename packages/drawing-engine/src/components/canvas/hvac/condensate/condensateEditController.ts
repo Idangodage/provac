@@ -3,7 +3,7 @@
  * edit result as ONE undo step, runs the edit-bar actions, and lets drains
  * follow moved units / gullies inside the move's own history step.
  */
-import { useSmartDrawingStore } from '../../../../store';
+import { useSmartDrawingStore, type DrawingState } from '../../../../store';
 import type { HvacElement } from '../../../../types';
 
 import {
@@ -18,8 +18,9 @@ import {
 import { fixedPrefixLength, insertRouteVertex } from './condensateRouteOps';
 import { getCondensateOwnership, isCondensatePipe, readCondensatePipeSpec, type CondensateNetworkOwnership } from './condensateTypes';
 
-export function condensateEditContext(): CondensateEditContext {
-  const state = useSmartDrawingStore.getState();
+export function condensateEditContext(
+  state: Pick<DrawingState, 'condensateSettings' | 'pipeRoutingSettings' | 'walls' | 'rooms'> = useSmartDrawingStore.getState(),
+): CondensateEditContext {
   return { settings: state.condensateSettings, routingSettings: state.pipeRoutingSettings, walls: state.walls, rooms: state.rooms };
 }
 

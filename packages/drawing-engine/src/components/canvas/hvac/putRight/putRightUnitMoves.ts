@@ -7,7 +7,6 @@
  * drains the whole drawing): the first that lays it goes into the drawing. Never a unit locked, a rooftop unit, or one
  * with ducts, pipes or drains of its own (they would be left behind).
  */
-import { useSmartDrawingStore } from '../../../../store';
 import type { HvacElement } from '../../../../types';
 import { isCondensateGully } from '../condensate/condensateTypes';
 import { isPackagedUnit } from '../duct/airSystemUnits';
@@ -20,6 +19,7 @@ import { unitBandObstacles, unitPoseClearance, unitPoseFits } from '../move/unit
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 import { ORIENTATION_SET_BY, unitRuns } from '../unitOrientation';
 
+import { liveWorkspace, type DrawingWorkspace } from './drawingWorkspace';
 import type { PutRightChange } from './putRightFixes';
 import type { DuctTrial } from './putRightMoves';
 import { putRightProblems, putRightScore, scoreImproves, type PutRightProblem } from './putRightProblems';
@@ -80,10 +80,13 @@ const WHY: Record<PutRightProblem['kind'], string> = {
  */
 export async function moveUnitsForServices(best: UnifiedAutoRouteResult, tried: Set<string>, context: {
   say: (stage: string) => void; ductTrial: DuctTrial; wholeTrial: WholeTrial; deadline: number;
+  /** Where the moves go: the drawing (default), or a copy (a fix tried before it is offered). */
+  workspace?: DrawingWorkspace;
 }): Promise<PutRightChange[] | 'stop'> {
+  const ws = context.workspace ?? liveWorkspace();
   const changes: PutRightChange[] = [];
   const problems = putRightProblems(best);
-  const scene = useSmartDrawingStore.getState().hvacElements;
+  const scene = ws.state().hvacElements;
   // (Refrigerant with no outdoor unit, a drain with no drain point: no place of the unit's gives them.)
   const noOutdoor = !scene.some((element) => element.type === 'outdoor-unit');
   const noDrainPoint = !scene.some(isCondensateGully);
@@ -99,7 +102,7 @@ export async function moveUnitsForServices(best: UnifiedAutoRouteResult, tried: 
     const key = `move-unit:${unitId}`;
     if (tried.has(key)) continue;
     tried.add(key);
-    const state = useSmartDrawingStore.getState();
+    const state = ws.state();
     const unit = state.hvacElements.find((element) => element.id === unitId);
     if (!unit || unit.properties?.locked === true || isPackagedUnit(unit) || unitRuns(state.hvacElements, unit.id).length) continue;
     const room = roomAt(state.rooms, centreOf(unit));
@@ -158,10 +161,9 @@ export async function moveUnitsForServices(best: UnifiedAutoRouteResult, tried: 
     }
     if (!chosen) continue;
     context.say(`Moving ${label}`);
-    const latest = useSmartDrawingStore.getState();
-    latest.commitHvacElementCommand('Move a unit', {
+    ws.commitHvac('Move a unit', {
       updates: [{ id: unit.id, updates: { position: chosen.pose.position, rotation: chosen.pose.rotation, properties: chosen.pose.properties } }],
-    }, { skipHistory: true });
+    });
     const moved = Math.round(Math.hypot(chosen.dx, chosen.dy) / 10) * 10;
     const what = [moved ? `${moved} mm ${direction(chosen.dx, chosen.dy)}` : null, chosen.turn ? `turned ${chosen.turn}°` : null].filter(Boolean).join(' and ');
     changes.push({

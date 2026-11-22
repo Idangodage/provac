@@ -44,8 +44,14 @@ describe('plain reasons for a unit without ducts', () => {
       .toBe('DU-1 · no duct can reach SAD-1 and SAD-2 → Move SAD-1 and SAD-2 nearer the unit, clear of walls and other bodies.');
     expect(said(ductUnit({ diagnostics: [{ code: 'DU_AUTO_ESP', severity: 'error', message: 'The index path needs 210 Pa; the fan gives 150 Pa.' }] })))
       .toBe("DU-1 · its fan can't push the air that far → Move the unit nearer the middle of its diffusers, or split them between two units.");
+    // Where no plain reason is known: the run's own words, never a guess ("move the unit nearer").
     expect(said(ductUnit({ diagnostics: [{ code: 'DU_AUTO_NO_LAYOUT', severity: 'error', message: 'No buildable layout for these terminals.' }] })))
-      .toBe('DU-1 · no duct route found for its 2 diffusers → Move the unit nearer its diffusers, or split them between two units.');
+      .toBe('DU-1 · no duct layout found for its 2 diffusers → Route again; if it repeats, open Details.');
+    const runout = said(ductUnit({ diagnostics: [{ code: 'DU_AUTO_NO_LAYOUT', severity: 'error', message: "No buildable layout for these terminals: SAD-7: its flexible runout cannot reach the spigot within the bend-radius and length limits from anywhere a duct can pass. Move it, or allow its spigot to turn (duct settings)." }] }));
+    expect(runout).toMatch(/^DU-1 · SAD-7 · its flexible runout cannot reach the spigot within the bend-radius .*… → Move it, or allow its spigot to turn \(duct settings\)\.$/);
+    expect(runout.split(' → ')[0]!.length).toBeLessThanOrEqual('DU-1 · '.length + 110);
+    expect(said(ductUnit({ diagnostics: [{ code: 'DU_AUTO_OCCUPIED', severity: 'error', message: 'The supply collar already has a duct; tick Rebuild existing to replace it.' }] })))
+      .toBe('DU-1 · its collar already has a duct → Tick Rebuild existing (Route defaults), or delete that duct, then route again.');
   });
 
   it('rings the unit and the diffusers its run names', () => {

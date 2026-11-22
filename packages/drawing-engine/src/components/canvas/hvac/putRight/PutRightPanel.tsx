@@ -5,7 +5,7 @@
  * what it changed (each row lights its elements up on the plan, a click takes the plan there) and what it could not
  * put right.
  */
-import { ArrowDownToLine, ArrowUpToLine, Droplets, LayoutGrid, Move, RotateCw, Shuffle, Wand2, Wind } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, Box, Droplets, LayoutGrid, Move, PlusCircle, RotateCw, Shuffle, Wand2, Wind } from 'lucide-react';
 
 import { useSmartDrawingStore } from '../../../../store';
 import { goToElement } from '../checks/designCheckUiStore';
@@ -16,9 +16,10 @@ import { useHvacUnits } from '../units/useHvacUnits';
 import type { PutRightChangeKind } from './putRightFixes';
 import { usePutRightStore } from './putRightStore';
 
-const ICONS: Record<PutRightChangeKind, typeof Wand2> = {
+/** The icon each kind of change shows (the review's fix and the changes made). */
+export const CHANGE_ICONS: Record<PutRightChangeKind, typeof Wand2> = {
   raise: ArrowUpToLine, 'lower-ceiling': ArrowDownToLine, seat: ArrowDownToLine, reassign: Shuffle, turn: RotateCw, 'add-terminals': LayoutGrid, 'ceiling-return': Wind, pump: Droplets,
-  'move-terminal': Move, 'relay-terminals': LayoutGrid, 'move-unit': Move,
+  'move-terminal': Move, 'relay-terminals': LayoutGrid, 'move-unit': Move, 'add-outdoor': Box, 'add-drain': PlusCircle,
 };
 
 const highlight = (id: string | null) => useCondensatePreviewStore.getState().setHighlightUnit(id);
@@ -36,12 +37,12 @@ export function PutRightChanges({ result }: { result: UnifiedAutoRouteResult }) 
   return <section className="rounded-xl border border-teal-200 bg-teal-50/60 px-3 py-2.5 text-[11.5px] text-slate-700" data-testid="auto-route-put-right-changes" aria-label="What Put it right changed">
     <h3 className="flex items-center gap-1.5 text-[12px] font-semibold text-teal-950">
       <Wand2 size={13} className="text-teal-700" aria-hidden="true" />
-      Put it right: {changes.length} change{changes.length === 1 ? '' : 's'}
+      Fix applied: {changes.length} change{changes.length === 1 ? '' : 's'}
       <span className="ml-auto text-[10.5px] font-medium tabular-nums text-teal-800/70">{outcome.seconds} s</span>
     </h3>
     <ol className="mt-1 space-y-0.5">
       {changes.map((change) => {
-        const Icon = ICONS[change.kind];
+        const Icon = CHANGE_ICONS[change.kind];
         const first = change.elementIds[0] ?? null;
         return <li key={change.key} onPointerEnter={() => highlight(first)} onPointerLeave={() => highlight(null)}>
           <details className="group [&_summary::-webkit-details-marker]:hidden">

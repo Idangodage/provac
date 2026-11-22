@@ -179,7 +179,7 @@ describe('units and terminals the void cannot take where the ducts were laid, an
       ducts: { elementsToAdd: [], removeElementIds: [], terminalUpdates: [], issues: [], units: [unit(diagnostics)] } as never,
     }), []).map((problem) => problem.reason);
     expect(said([{ code: 'DU_AUTO_WALL', severity: 'error', message: 'Its ducts would cross a wall.' }])).toEqual(['its ducts would have to cross a wall']);
-    expect(said([{ code: 'DU_AUTO_NO_PORT', severity: 'error', message: 'FDUM22 has no supply collar.' }])).toEqual(['no duct route found for its 1 diffuser']);
+    expect(said([{ code: 'DU_AUTO_NO_PORT', severity: 'error', message: 'FDUM22 has no supply collar.' }])).toEqual(['FDUM22 has no supply collar']);
     expect(said([{ code: 'DU_AUTO_NO_LAYOUT', severity: 'error', message: 'No buildable layout for these terminals: too much air through each terminal for their necks.' }]))
       .not.toContain('ceiling space too shallow');
   });

@@ -28,8 +28,8 @@ import { proposeTerminals } from './duct/ductUnitAdvice';
 import { useTerminalProposalStore } from './duct/terminalProposalStore';
 import { HVAC_SERVICE_COLORS } from './hvacServiceColors';
 import { requestHvacRotate } from './move/hvacMoveBus';
-import { ProblemsCard } from './putRight/ProblemsCard';
 import { PutRightChanges } from './putRight/PutRightPanel';
+import { RouteAssistantCard } from './putRight/RouteAssistantCard';
 import { plainProblems, squeezedMains } from './putRight/plainReasons';
 import type { UnifiedAutoRouteResult } from './unifiedAutoRoute';
 import { unitTurnText } from './unitOrientation';
@@ -308,7 +308,7 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
     : review.state === 'ready' ? 'Clash-free. Apply keeps it as one undo step.'
       : 'The existing layout is already the best found for the units chosen.';
   return <div className="space-y-3 text-[12px] leading-[18px] text-slate-600" data-testid="auto-route-review">
-    {problems.length ? <ProblemsCard result={result} problems={problems} partialApply={review.partialApply} /> : <div className={`rounded-xl border p-3 ${review.state === 'blocked'
+    {problems.length ? <RouteAssistantCard result={result} problems={problems} partialApply={review.partialApply} onRouteAgain={onRouteAgain} /> : <div className={`rounded-xl border p-3 ${review.state === 'blocked'
       ? 'border-amber-200 bg-amber-50 text-amber-950' : review.state === 'ready'
         ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
       <div className="flex items-start gap-2" role="status">
