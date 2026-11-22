@@ -13,6 +13,7 @@ import { raiseSoffitCommand, soffitWithSeatedTerminals } from '../../../building
 import { useSmartDrawingStore } from '../../../store';
 import { generateId } from '../../../utils/geometry';
 
+import { RouteFaultsCard } from './RouteFaultsCard';
 import { autoRouteDuctFeedback, ductCoverage } from './autoRouteDuctFeedback';
 import { buildAutoRouteReview, ductUnitReview } from './autoRouteReviewModel';
 import { goToElement } from './checks/designCheckUiStore';
@@ -30,7 +31,8 @@ import { HVAC_SERVICE_COLORS } from './hvacServiceColors';
 import { requestHvacRotate } from './move/hvacMoveBus';
 import { PutRightChanges } from './putRight/PutRightPanel';
 import { RouteAssistantCard } from './putRight/RouteAssistantCard';
-import { plainProblems, squeezedMains } from './putRight/plainReasons';
+import { plainProblems } from './putRight/plainReasons';
+import { faultCount } from './routeFaults';
 import type { UnifiedAutoRouteResult } from './unifiedAutoRoute';
 import { unitTurnText } from './unitOrientation';
 import { sizesText } from './units/hvacUnits';
@@ -288,8 +290,6 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
   const existingIds = new Set(existingElements.map(element => element.id));
   // What is not laid, in plain words: one card says it all (the rest of the panel does not say it again).
   const problems = useMemo(() => plainProblems(result, existingElements), [result, existingElements]);
-  // Laid, but a shallow void makes a main run faster than its limit: a check (its straights glow amber on the plan).
-  const squeezed = useMemo(() => (problems.length ? [] : squeezedMains(result, existingElements)), [problems, result, existingElements]);
   const review = buildAutoRouteReview(result, approved, id => existingElements.find(element => element.id === id)?.label || id);
   const { ducts, refrigerant, condensate } = result;
   const equipmentToReview = refrigerant?.connectedIndoorIds.find(id => existingIds.has(id));
@@ -297,7 +297,11 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
   // Engine sentences in the display system (their SI figures with the IP ones beside them in IP).
   const units = useHvacUnits();
   const StatusIcon = review.state === 'blocked' ? AlertTriangle : review.state === 'ready' ? CheckCircle2 : Circle;
-  const attentionCount = review.capacityWarnings.length + squeezed.length + (problems.length ? 0 : review.issues.length + (feedback?.additionalIssues.length ? 1 : 0));
+  // (What the faults' card says is not said again under "Needs attention".)
+  const ratios = review.faults.some(fault => fault.code === 'CONNECTION_RATIO') ? [] : refrigerant?.connectionRatios ?? [];
+  const attentionCount = ratios.length + (problems.length ? 0 : review.issues.length + (feedback?.additionalIssues.length ? 1 : 0));
+  const unitFaults = new Map<string, number>();
+  for (const fault of review.faults) if (fault.unitId) unitFaults.set(fault.unitId, (unitFaults.get(fault.unitId) ?? 0) + 1);
   const turns = result.orientation?.turns ?? [];
   const kept = result.orientation?.kept ?? [];
   const coverage = ducts ? ductCoverage(ducts) : null;
@@ -305,10 +309,11 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
     : review.state === 'ready' ? (attentionCount ? `Ready · ${attentionCount} thing${attentionCount === 1 ? '' : 's'} to look at` : 'Ready to apply')
       : 'No changes proposed';
   const subline = review.state === 'blocked' ? 'The drawing has not changed. Fix what is listed under Needs attention.'
-    : review.state === 'ready' ? 'Clash-free. Apply keeps it as one undo step.'
+    : review.state === 'ready' ? 'No faults found by the design checks. Apply keeps it as one undo step.'
       : 'The existing layout is already the best found for the units chosen.';
   return <div className="space-y-3 text-[12px] leading-[18px] text-slate-600" data-testid="auto-route-review">
-    {problems.length ? <RouteAssistantCard result={result} problems={problems} partialApply={review.partialApply} onRouteAgain={onRouteAgain} /> : <div className={`rounded-xl border p-3 ${review.state === 'blocked'
+    {problems.length ? <RouteAssistantCard result={result} problems={problems} partialApply={review.partialApply} onRouteAgain={onRouteAgain} />
+      : review.state === 'faults' ? <RouteFaultsCard faults={review.faults} /> : <div className={`rounded-xl border p-3 ${review.state === 'blocked'
       ? 'border-amber-200 bg-amber-50 text-amber-950' : review.state === 'ready'
         ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
       <div className="flex items-start gap-2" role="status">
@@ -317,6 +322,7 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
           <p className="mt-0.5 text-[11.5px] opacity-80">{subline}</p></div>
       </div>
     </div>}
+    {review.faults.length && (problems.length || review.state === 'blocked') ? <RouteFaultsCard faults={review.faults} folded /> : null}
     <PutRightChanges result={result} />
 
     <div className="grid grid-cols-3 gap-2" aria-label="Proposed service coverage">
@@ -341,12 +347,9 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
     {attentionCount || ducts ? <section aria-label="Needs attention" className="space-y-2">
       {attentionCount ? <h3 className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-500">Needs attention
         <span className="rounded-full bg-amber-100 px-2 text-[10.5px] leading-[18px] text-amber-900">{attentionCount}</span></h3> : null}
-      {(refrigerant?.connectionRatios ?? []).map(ratio => <Attention key={ratio.outdoorId} title={ratio.percent > ratio.maxPercent ? 'Outdoor unit too small' : 'Outdoor unit too large'} testId="auto-route-capacity">
+      {ratios.map(ratio => <Attention key={ratio.outdoorId} title={ratio.percent > ratio.maxPercent ? 'Outdoor unit too small' : 'Outdoor unit too large'} testId="auto-route-capacity">
         {/* (One line: its model and the share; the whole sentence, with what to do, on hover.) */}
         <p className="break-words" title={connectionRatioMessage(ratio)}>{shortModel(ratio.outdoorLabel)}: {Math.round(ratio.percent)} % of its capacity (allowed {ratio.minPercent}–{ratio.maxPercent} %).</p>
-      </Attention>)}
-      {squeezed.map(entry => <Attention key={`squeezed:${entry.unitId}`} title={`${entry.label}: main squeezed by the ceiling space`} testId="auto-route-squeezed">
-        <p className="break-words" onPointerEnter={() => highlight(entry.unitId)} onPointerLeave={() => highlight(null)}>{units.text(entry.message)}</p>
       </Attention>)}
       {ducts && !problems.length ? <FarTerminalsBanner result={result} onRouteAgain={onRouteAgain} /> : null}
       {(problems.length ? [] : review.issues).map(issue => <Attention key={issue.key} title={issue.title}>
@@ -375,13 +378,14 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
     {ducts?.units.length ? <Fold title="Ducts by unit" count={ducts.units.length} testId="auto-route-ducts">
       {ducts.units.map(unit => {
         const isDesigned = unit.status === 'designed';
+        const faulty = isDesigned ? unitFaults.get(unit.unitId) ?? 0 : 0;
         const details = ductUnitReview(unit);
         return <div key={unit.unitId} className={`rounded-lg border p-2 ${isDesigned ? 'border-slate-200' : 'border-amber-200 bg-amber-50/40'}`}
           onPointerEnter={() => highlight(unit.unitId)} onPointerLeave={() => highlight(null)}>
           <button type="button" onClick={() => showOnPlan(unit.unitId)} className="flex w-full items-center gap-1.5 text-left" title="Show it on the plan">
             <span className="min-w-0 flex-1 truncate font-medium text-slate-800">{unit.tag ?? unit.unitLabel}</span>
             {unit.supplyTerminals !== undefined ? <span className="shrink-0 text-[11px] text-slate-500" data-testid="auto-route-unit-terminals">supply {unit.supplyTerminals} · return {unit.returnTerminals}</span> : null}
-            <span className={`shrink-0 rounded px-1.5 text-[10px] font-medium ${isDesigned ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>{isDesigned ? 'Proposed' : 'Needs layout'}</span>
+            <span className={`shrink-0 rounded px-1.5 text-[10px] font-medium ${isDesigned && !faulty ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>{!isDesigned ? 'Needs layout' : faulty ? faultCount(faulty) : 'Proposed'}</span>
           </button>
           <div className="mt-1.5 space-y-1.5">
             <UnitAdvice unit={unit} onRouteAgain={onRouteAgain} />

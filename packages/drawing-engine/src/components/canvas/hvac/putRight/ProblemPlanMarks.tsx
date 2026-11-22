@@ -10,6 +10,7 @@
 import { useMemo } from 'react';
 
 import type { HvacElement } from '../../../../types';
+import { RouteFaultMarks } from '../RouteFaultMarks';
 import { footprintOf } from '../duct/ductCollarReroute';
 import { readDuctRunSpec } from '../duct/ductTypes';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
@@ -51,7 +52,8 @@ export function ProblemPlanMarks({ unified, hvacElements, hpx }: {
   // The tested fix the card offers: what it adds, and where it moves things (from its commands on the copy).
   const recommended = useFixTesterStore((state) => (state.status === 'done' && state.forResult === unified ? state.recommended : null));
   const ghosts = useMemo(() => (recommended ? fixGhosts(recommended, hvacElements) : []), [recommended, hvacElements]);
-  if (!marked.length && !squeezed.length && !ghosts.length) return null;
+  const faults = unified?.routeFaults ?? [];
+  if (!marked.length && !squeezed.length && !ghosts.length && !faults.length) return null;
   return (
     <g data-testid="auto-route-problem-marks" style={{ pointerEvents: 'none' }}>
       {ghosts.map(({ element, added }) => (
@@ -81,6 +83,7 @@ export function ProblemPlanMarks({ unified, hvacElements, hpx }: {
         return <polygon key={element.id} points={grown.map((point) => `${point.x},${point.y}`).join(' ')} fill="rgba(245,158,11,0.10)"
           stroke={AMBER} strokeWidth={hpx(2.2)} strokeLinejoin="round" data-problem-mark={element.id} />;
       })}
+      {faults.length ? <RouteFaultMarks faults={faults} quiet={marked.length > 0} hpx={hpx} /> : null}
     </g>
   );
 }

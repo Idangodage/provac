@@ -20,6 +20,16 @@ const drain = (overrides: Partial<CondensateGenerationResult> = {}): CondensateG
 });
 
 describe('coordinated route review', () => {
+  it('never says Ready of a route with faults, which is still applied on request', () => {
+    const ducts = { units: [unit({ status: 'designed', runIds: ['run'] })], elementsToAdd: [{ id: 'run' } as never], removeElementIds: [], terminalUpdates: [], issues: [] };
+    expect(buildAutoRouteReview(result({ ducts }), []).state).toBe('ready');
+    const review = buildAutoRouteReview(result({ ducts, routeFaults: [
+      { code: 'DU_DOUBLE_BACK', level: 'warning', message: 'It doubles back.', unitId: 'fdum', entityId: 'run', point: null },
+    ] }), []);
+    expect(review.state).toBe('faults');
+    expect(review.applyReason).toBeNull();
+  });
+
   it('never presents five connected drains as ready when final solid checks fail', () => {
     const message = 'Cassette intersects CD 32; reroute or provide clearance before applying.';
     const review = buildAutoRouteReview(result({ condensate: drain(), blockingIssues: [message],

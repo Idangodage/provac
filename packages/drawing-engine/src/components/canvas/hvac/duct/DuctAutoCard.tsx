@@ -48,6 +48,7 @@ import { isAutoDuctPreviewCurrent, useDuctAutoPreviewStore } from './ductAutoPre
 import { sameAutoDuctInputs } from './ductAutoWorkflow';
 import { formatCost, type DuctCostBreakdown } from './ductEconomics';
 import { parseDuctNumber } from './ductNumericValue';
+import { sectionsOffRule } from './ductRuleBreaks';
 import { neckVelocityMs, readUnitAirData, shareAirflow, type FanSpeed } from './ductSizing';
 import { useDuctSizingDraft, useDuctSizingDraftStore, type DuctSizingDraft } from './ductSizingDraft';
 import { basisAirflowM3h, initialSizingBasis, linkSizingBasis, sizingOutcomeLine } from './ductSystemSizing';
@@ -167,6 +168,7 @@ function ShapeNote({ result }: { result: AutoDuctResult }) {
 function Summary({ result }: { result: AutoDuctResult }) {
   const units = useHvacUnits();
   const issues = [...result.issues, ...result.services.flatMap((service) => service.issues)];
+  const offRule = result.services.flatMap((service) => sectionsOffRule(service.sizingReport, service.runs));
   const errors = issues.filter((issue) => issue.severity === 'error');
   const warnings = issues.filter((issue) => issue.severity === 'warning');
   const turned = issues.filter((issue) => issue.code === 'DU_AUTO_SPIGOT');
@@ -223,11 +225,16 @@ function Summary({ result }: { result: AutoDuctResult }) {
           {turned.map((issue, index) => <li key={index}>{units.text(issue.message)}</li>)}
         </ul>
       ) : null}
-      {[...errors, ...warnings].length ? (
+      {errors.length || warnings.length || offRule.length ? (
         <ul className="space-y-0.5 text-[10px]" data-testid="duct-auto-issues">
           {[...errors, ...warnings].map((issue, index) => (
             <li key={index} className={issue.severity === 'error' ? 'text-red-600' : 'text-amber-700'}>
               {issue.code}: {units.text(issue.message)}
+            </li>
+          ))}
+          {offRule.map((broken, index) => (
+            <li key={`rule:${index}`} className="text-amber-700" data-testid="duct-auto-off-rule">
+              Duct narrower than the sizing rule: {units.text(broken.message)}
             </li>
           ))}
         </ul>

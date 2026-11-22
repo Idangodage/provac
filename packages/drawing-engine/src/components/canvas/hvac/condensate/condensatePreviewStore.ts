@@ -37,6 +37,8 @@ export interface AutoRouteApplied {
   parts: string[];
   /** The parts left out, in words, when only the complete ones were applied. */
   leftOut: string | null;
+  /** The faults it took with it (routeFaults.ts). */
+  faults?: number;
 }
 
 export interface CondensatePreviewState {

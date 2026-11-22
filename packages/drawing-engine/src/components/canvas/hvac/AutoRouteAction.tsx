@@ -35,6 +35,7 @@ import { FAN_SPEED_LABELS, FAN_SPEEDS, type FanSpeed } from './duct/ductSizing';
 import { HVAC_SERVICE_COLORS, type HvacService } from './hvacServiceColors';
 import { requestSeatUnits } from './move/hvacMoveBus';
 import { canPutRight, putItRight } from './putRight/putRightController';
+import { faultCount } from './routeFaults';
 import { wantsDucts, type AutoRouteServices } from './unifiedAutoRoute';
 import { fromDisplay, toDisplay } from './units/hvacUnits';
 import { useHvacUnits } from './units/useHvacUnits';
@@ -219,7 +220,8 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
   const review = unified ? buildAutoRouteReview(unified, approved) : null;
   const applyReason = review?.applyReason ?? null;
   const summary = unified ? [
-    review?.state === 'blocked' ? 'Needs review' : review?.state === 'ready' ? 'Preview ready' : 'No new routes',
+    review?.state === 'blocked' ? 'Needs review' : review?.state === 'ready' ? 'Preview ready'
+      : review?.state === 'faults' ? `Routed with ${faultCount(review.faults.length)}` : 'No new routes',
     ductFeedback?.summary,
     refrigerant && !refrigerantChanges ? 'refrigerant unchanged' : null,
     refrigerant && refrigerantChanges ? `refrigerant ${refrigerant.connectedIndoorIds.length}/${refrigerant.connectedIndoorIds.length + refrigerant.unconnectedIndoorIds.length}` : null,
@@ -272,8 +274,9 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
         <>
           <button type="button" onClick={() => applyAutoRoutePreview()} disabled={!hasChanges || Boolean(applyReason)}
             title={applyReason ?? (hasChanges ? 'Commit every ticked service (and the approved hops) as one undo step' : 'Nothing to apply — open the status for the reason')}
-            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-sky-700 px-2.5 text-xs font-medium text-white hover:bg-sky-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 focus-visible:ring-offset-1 disabled:opacity-40">
-            <Check size={13} /> Apply
+            className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 disabled:opacity-40 ${review?.state === 'faults'
+              ? 'bg-amber-600 hover:bg-amber-700 focus-visible:ring-amber-600' : 'bg-sky-700 hover:bg-sky-800 focus-visible:ring-sky-600'}`}>
+            <Check size={13} /> {review?.state === 'faults' ? `Apply with ${faultCount(review.faults.length)}` : 'Apply'}
           </button>
           <button type="button" onClick={discardAutoRoutePreview}
             className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
@@ -290,10 +293,10 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
         // The preview at a glance; Review opens the side panel (AutoRouteReviewPanel.tsx).
         <span role="status" aria-live="polite" aria-label={status ?? undefined} data-testid="auto-route-status-chips"
           className={`flex min-w-0 flex-wrap items-center gap-1 ${docked ? 'flex-1 basis-8' : 'max-w-[32rem]'}`}>
-          <span className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold ${applyReason
+          <span className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold ${applyReason || review?.state === 'faults'
             ? 'bg-amber-100 text-amber-900' : review?.state === 'ready' ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
-            {applyReason ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
-            {applyReason ? 'Needs review' : review?.state === 'ready' ? 'Ready' : 'No new routes'}
+            {applyReason || review?.state === 'faults' ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
+            {applyReason ? 'Needs review' : review?.state === 'ready' ? 'Ready' : review?.state === 'faults' ? faultCount(review.faults.length) : 'No new routes'}
           </span>
           {chips.map((chip) => (
             <span key={chip.key} className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] ${chip.warn

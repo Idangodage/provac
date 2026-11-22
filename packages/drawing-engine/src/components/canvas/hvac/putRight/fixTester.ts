@@ -1,7 +1,8 @@
 /**
  * The review's fixes, tried before they are offered: as soon as an Auto route leaves something undone, Put it right's
  * rounds run on a copy of the drawing (tryFixesOnCopy), quietly, while the review shows what is wrong; the card then
- * offers what they found as the recommended fix ("Tested: everything routed"), and Accept makes it so at once. Then the
+ * offers what they found as the recommended fix, with what its test showed (testedVerdict: all routed and no faults,
+ * all routed with faults left, or some still open), and Accept makes it so at once. Then the
  * other way is tried and offered beside it where it lays as much: the ceiling lowered where the slab or roof was
  * raised, else the rounds again without the recommended fix's main change (otherWay).
  *
@@ -93,6 +94,12 @@ export function stopFixTesting(): void {
 
 /** Whether a test of `tested`'s kind lays everything. */
 export const routesEverything = (tested: TestedFixes | null) => Boolean(tested && tested.kept.length && !putRightProblems(tested.best).length);
+
+/** What a test showed: all routed and no fault ('clean'), all routed but with faults, or something still open. */
+export function testedVerdict(tested: TestedFixes | null): 'clean' | 'faults' | 'open' {
+  if (!tested || !routesEverything(tested)) return 'open';
+  return tested.best.routeFaults?.length ? 'faults' : 'clean';
+}
 
 /** Tries the fixes for `result` on a copy of the drawing (see above). */
 export async function startFixTesting(result: UnifiedAutoRouteResult, signatures: AutoRouteSignatures): Promise<void> {

@@ -61,6 +61,7 @@ import { getActivePipeRoutingSettings, setActivePipeRoutingSettings } from './pi
 import { isRefrigerantBranchKitElement, resolveRefrigerantBranchKitLineSelection } from './refrigerantBranchKitModel';
 import { refrigerantBelowCeiling } from './refrigerantCeilingCheck';
 import { getRefrigerantPipeBundleSnapTargets, resolveRefrigerantPipeSpec } from './refrigerantPipePairModel';
+import type { RouteFault } from './routeFaults';
 import { inRoutingSession } from './routingSession';
 import { rankServiceRouteCandidates, type ServiceRouteCandidate, type ServiceRouteObjective } from './serviceRouteObjective';
 import { applyServiceRouteCommand, serviceRouteCommitDiagnostics, type ServiceRouteCommand, type ServiceRouteIssue } from './serviceRouteValidation';
@@ -176,6 +177,11 @@ export interface UnifiedAutoRouteResult {
   issues: string[];
   /** Hard failures after auditing the assembled services and every proposed hop. */
   blockingIssues?: string[];
+  /**
+   * What is wrong with what it would lay, short of what stops Apply (routeFaultAudit.ts, worked out with the run on the
+   * drawing's own checks): "Ready" is said only with none. Kept out of the golden master, as a run's timings are.
+   */
+  routeFaults?: RouteFault[];
   /** Entity references retained for focusing conflicts from the review. */
   blockingDetails?: ServiceRouteIssue[];
   coordination?: { strategy: 'refrigerant-first' | 'drainage-first'; candidatesEvaluated: number };
@@ -421,12 +427,7 @@ function auditUnifiedCandidate(originalScene: HvacElement[], result: UnifiedAuto
 }
 
 function auditCandidateWithSettings(originalScene: HvacElement[], result: UnifiedAutoRouteResult, options: UnifiedAutoRouteOptions): UnifiedAutoRouteResult {
-  const command = unifiedRouteCommand(result);
-  const assembled = applyServiceRouteCommand(originalScene, command);
-  const hops = buildRefrigerantHopUpdates(assembled, result.condensate?.hopProposals ?? [], options.condensate.settings, options.refrigerant.settings);
-  const folded = foldRefrigerantHopUpdates([...(command.add ?? [])], [...(command.updates ?? [])], hops.updates);
-  const withHops = { ...command, add: folded.add, updates: [...folded.updates, ...folded.existing] };
-  const hoppedScene = applyServiceRouteCommand(originalScene, withHops);
+  const { hops, withHops, hoppedScene } = assembleWithHops(originalScene, result, options);
   const blockingDetails = serviceRouteCommitDiagnostics(originalScene, withHops, { condensate: options.condensate.settings, routing: options.refrigerant.settings,
     ducts: options.duct?.settings, profile: options.refrigerant.profile, walls: options.refrigerant.walls });
   const blockingIssues = [...new Set([
@@ -465,6 +466,29 @@ function auditCandidateWithSettings(originalScene: HvacElement[], result: Unifie
     : [];
   return { ...result, refrigerant, clashes, blockingIssues, blockingDetails, refrigerantBelowCeilingMm: below,
     issues: [...new Set([...belowNote, ...result.issues, ...blockingIssues])] };
+}
+
+/** A result's whole proposal on the drawing it was made on, every proposed hop made. */
+function assembleWithHops(originalScene: readonly HvacElement[], result: UnifiedAutoRouteResult, options: UnifiedAutoRouteOptions) {
+  const command = unifiedRouteCommand(result);
+  const assembled = applyServiceRouteCommand(originalScene, command);
+  const hops = buildRefrigerantHopUpdates(assembled, result.condensate?.hopProposals ?? [], options.condensate.settings, options.refrigerant.settings);
+  const folded = foldRefrigerantHopUpdates([...(command.add ?? [])], [...(command.updates ?? [])], hops.updates);
+  const withHops = { ...command, add: folded.add, updates: [...folded.updates, ...folded.existing] };
+  return { hops, withHops, hoppedScene: applyServiceRouteCommand(originalScene, withHops) };
+}
+
+/** The drawing as Apply would leave it (every hop approved), assembled with the settings the final audit assembles with. */
+export function proposedDrawing(drawnScene: readonly HvacElement[], result: UnifiedAutoRouteResult, options: UnifiedAutoRouteOptions): HvacElement[] {
+  const previous = getActivePipeRoutingSettings();
+  const settings = effectiveAutoRouteSettings(options.refrigerant.profile, options.refrigerant.settings,
+    applyServiceRouteCommand(drawnScene, unifiedRouteCommand(result)));
+  setActivePipeRoutingSettings(settings);
+  try {
+    return assembleWithHops(drawnScene, result, { ...options, refrigerant: { ...options.refrigerant, settings } }).hoppedScene;
+  } finally {
+    setActivePipeRoutingSettings(previous);
+  }
 }
 
 /** One Auto route run, in a routing session (routingSession.ts): what each step works out is reused by the next. */

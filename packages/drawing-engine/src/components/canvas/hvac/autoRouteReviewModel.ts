@@ -134,6 +134,8 @@ export function buildAutoRouteReview(result: UnifiedAutoRouteResult, approvedHop
     leftOut: leftOut.map(describeLeftOut),
     reason: otherIssues[0]?.message ?? hopsReason,
   } : null;
-  return { issues, failedDuctUnits, pendingHops, hasChanges, applyReason, partialApply, capacityWarnings, manufacturerNotes, installationNotes,
-    state: applyReason ? 'blocked' as const : hasChanges ? 'ready' as const : 'unchanged' as const };
+  // "Ready" only without faults: with them it is routed, and the user's to apply.
+  const faults = result.routeFaults ?? [];
+  return { issues, failedDuctUnits, pendingHops, hasChanges, applyReason, partialApply, capacityWarnings, manufacturerNotes, installationNotes, faults,
+    state: applyReason ? 'blocked' as const : !hasChanges ? 'unchanged' as const : faults.length ? 'faults' as const : 'ready' as const };
 }

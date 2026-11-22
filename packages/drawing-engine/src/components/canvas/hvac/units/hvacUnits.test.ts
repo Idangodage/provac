@@ -7,6 +7,15 @@ import {
 } from './hvacUnits';
 
 describe('HVAC units', () => {
+  it('reads a figure written with thousands separators as one number', () => {
+    // ("9,006 m³/h" read as 6 m³/h, "3,550 mm" as 550 mm: only the last group was taken.)
+    expect(toDisplayText('Main: 600×400 at 9,006 m³/h', 'ip')).toBe('Main: 600×400 (23.6×15.7 in) at 9,006 m³/h (5301 CFM)');
+    expect(toDisplayText('Raised the roof slab to 3,550 mm', 'ip')).toBe('Raised the roof slab to 3,550 mm (11.6 ft)');
+    expect(toDisplayText('a duct of 1,234.5 m', 'ip')).toBe('a duct of 1,234.5 m (4050.2 ft)');
+    // A list is not one number.
+    expect(toDisplayText('heights 600, 800 mm', 'ip')).toBe('heights 600, 800 mm (31.5 in)');
+  });
+
   it('converts the air-side quantities to IP by their definitions', () => {
     expect(toDisplay('airflow', 4320, 'ip')).toBeCloseTo(2542.65, 1); // 1 CFM = 1.699011 m³/h
     expect(toDisplay('velocity', 5.08, 'ip')).toBeCloseTo(1000, 6); // 1 fpm = 0.00508 m/s

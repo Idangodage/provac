@@ -5,7 +5,8 @@
  * numbers as chips, a gauge where the ceiling space is short; hover lights it on the plan, a click goes there), and
  * the fix, tried on a copy of the drawing before it is offered (fixTester.ts):
  *  - while it is tried: a thin bar, how long is left, what it is doing;
- *  - tried: the changes it makes and what the test showed ("Tested: everything routes"), one button to accept it
+ *  - tried: the changes it makes and what the test showed ("Tested: everything routes, no faults", or how many faults
+ *    it leaves), one button to accept it
  *    (the drawing changes and the routes laid on the copy appear at once; Apply keeps both as one undo step), and the
  *    other option with its own changes and test (a ceiling lowered instead of the slab raised, a unit moved instead
  *    of turned), or that there is none;
@@ -33,12 +34,13 @@ import { useSmartDrawingStore } from '../../../../store';
 import { applyAutoRoutePreview } from '../autoRouteController';
 import { goToElement } from '../checks/designCheckUiStore';
 import { useCondensatePreviewStore } from '../condensate/condensatePreviewStore';
+import { faultCount } from '../routeFaults';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 import { useHvacUnits } from '../units/useHvacUnits';
 
 import { CHANGE_ICONS } from './PutRightPanel';
 import { lowerOption } from './ceilingOptions';
-import { acceptFix, routesEverything, startFixTesting, useFixTesterStore } from './fixTester';
+import { acceptFix, routesEverything, startFixTesting, testedVerdict, useFixTesterStore } from './fixTester';
 import type { PlainProblem } from './plainReasons';
 import type { TestedFixes } from './putRightController';
 import { putRightProblems } from './putRightProblems';
@@ -146,12 +148,15 @@ function FixChanges({ tested, testId }: { tested: TestedFixes; testId: string })
 
 /** What the test of a fix showed. */
 function TestedBadge({ tested, before, testId }: { tested: TestedFixes; before: number; testId: string }) {
-  const all = routesEverything(tested);
+  const verdict = testedVerdict(tested);
+  const clean = verdict === 'clean';
   return (
-    <p className={`mt-2 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${all ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200' : 'bg-amber-50 text-amber-900 ring-1 ring-amber-200'}`}
-      data-testid={testId}>
-      {all ? <CircleCheck size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
-      {all ? 'Tested: everything routes' : `Tested: ${Math.max(0, before - putRightProblems(tested.best).length)} of ${before} fixed`}
+    <p className={`mt-2 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${clean ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200' : 'bg-amber-50 text-amber-900 ring-1 ring-amber-200'}`}
+      data-testid={testId} data-verdict={verdict}>
+      {clean ? <CircleCheck size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
+      {clean ? 'Tested: everything routes, no faults'
+        : verdict === 'faults' ? `Tested: everything routes, but ${faultCount(tested.best.routeFaults?.length ?? 0)} left`
+          : `Tested: ${Math.max(0, before - putRightProblems(tested.best).length)} of ${before} fixed`}
     </p>
   );
 }

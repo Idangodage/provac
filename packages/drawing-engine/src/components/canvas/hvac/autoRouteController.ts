@@ -30,6 +30,8 @@ import { stampDesignedAt } from './duct/ductSizingRecord';
 import { isDuctTerminalElement } from './duct/ductTerminals';
 import { useTerminalProposalStore } from './duct/terminalProposalStore';
 import { poolSizeFor } from './parallel/workerPool';
+import { withRouteFaults } from './routeFaultAudit';
+import { faultCount } from './routeFaults';
 import { applyServiceRouteCommand, serviceRouteCommitIssues } from './serviceRouteValidation';
 import {
   foldRefrigerantHopUpdates,
@@ -387,6 +389,12 @@ function prepareAutoRoute(options: AutoRouteRunOptions, selectionIds: readonly s
   const request: UnifiedAutoRouteRequest = {
     type: 'route',
     scene: [...elements],
+    // The drawing as its design checks read it, for the run to say its faults ("Ready" only without).
+    checks: {
+      walls: [...state.walls], rooms: [...state.rooms], buildingParts: [...state.buildingParts],
+      routeInsideVoid: state.buildingSettings.routeInsideVoid, pipeRoutingSettings: state.pipeRoutingSettings,
+      condensateSettings: state.condensateSettings, ductSettings: state.ductSettings, profile: options.profile,
+    },
     ...(options.inlineTasks ? { inlineTasks: true } : {}),
     options: {
       services,
@@ -520,7 +528,7 @@ function executeAutoRoute(prepared: PreparedAutoRoute, options: { partial: boole
         onProgress: (progress) => finish({ type: 'progress', progress }),
         onWork: (events) => finish({ type: 'work', events }),
       }).then(
-        (result) => finish({ type: 'result', result }),
+        (result) => finish({ type: 'result', result: withRouteFaults(request.scene, result, request.options, request.checks) }),
         (error: unknown) => finish({ type: 'error', message: error instanceof Error ? error.message : 'Unable to calculate the network.' }),
       );
     }
@@ -636,10 +644,11 @@ export function applyAutoRoutePreview(options: { completeOnly?: boolean } = {}):
     ...leftOut.filter((part) => part.service !== 'ducts').map((part) => `${part.label} (${part.service === 'refrigerant' ? 'no refrigerant route'
       : part.service === 'drains' ? 'no drain route' : 'no duct reaches it'})`),
   ].filter(Boolean).join(', ')}` : '';
-  const message = `Auto route applied${without}: ${parts.join(', ')}. One undo reverts it.${hopMessage}`;
+  const faults = unified.routeFaults?.length ?? 0;
+  const message = `Auto route applied${faults ? ` with ${faultCount(faults)}` : ''}${without}: ${parts.join(', ')}. One undo reverts it.${hopMessage}`;
   previewProfile = undefined;
   preview.clear();
   preview.setMessage(message);
-  preview.setApplied({ at: Date.now(), parts: parts as string[], leftOut: without ? without.replace(/^ without /, '') : null });
+  preview.setApplied({ at: Date.now(), parts: parts as string[], leftOut: without ? without.replace(/^ without /, '') : null, faults });
   return message;
 }

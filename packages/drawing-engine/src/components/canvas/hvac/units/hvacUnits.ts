@@ -195,9 +195,10 @@ export function formatSection(section: { widthMm: number; heightMm: number; diam
 /**
  * One pass over a message: a figure with its SI unit (or a duct size, written
  * without one, or a percentage), longest units first so "Pa/m" is not read as
- * "Pa".
+ * "Pa". A figure may have thousands separators ("9,006 m³/h": engine sentences
+ * write them), no space after the comma, so a list is not read as one.
  */
-const MESSAGE_FIGURE = /(\d+(?:\.\d+)?) ?(m³\/h|Pa\/m|m\/s|L\/h|kg\/m|kg|m²|Pa|kW|mm|m)(?![\w/²³])|Ø(\d+(?:\.\d+)?)|\b(\d{2,4})×(\d{2,4})\b|(\d+(?:\.\d+)?) ?%/g;
+const MESSAGE_FIGURE = /((?<![\d.])\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?) ?(m³\/h|Pa\/m|m\/s|L\/h|kg\/m|kg|m²|Pa|kW|mm|m)(?![\w/²³])|Ø(\d+(?:\.\d+)?)|\b(\d{2,4})×(\d{2,4})\b|(\d+(?:\.\d+)?) ?%/g;
 
 /** A sentence about a fall: its percentages are falls. */
 const FALL_WORDS = /\b(?:slopes?|falls?|gradient)\b/i;
@@ -239,7 +240,7 @@ export function toDisplayText(text: string, system: HvacUnitSystem): string {
   if (system === 'si' || !text) return text;
   return text.replace(MESSAGE_FIGURE, (match: string, value: string | undefined, unit: string | undefined, diameter: string | undefined,
     width: string | undefined, height: string | undefined, percent: string | undefined, offset: number, whole: string) => {
-    if (value !== undefined && unit !== undefined) return `${match} (${IP_OF_UNIT[unit]!(Number(value), value)})`;
+    if (value !== undefined && unit !== undefined) return `${match} (${IP_OF_UNIT[unit]!(Number(value.replace(/,/g, '')), value)})`;
     if (diameter !== undefined) return `${match} (Ø${inchesText(Number(diameter))} in)`;
     if (percent !== undefined) {
       const sentence = whole.slice(0, offset).split(/[.;!?]\s/).pop() ?? '';

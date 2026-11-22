@@ -77,3 +77,8 @@ export function goToElement(element: HvacElement, minSpanMm = 2500, insetRightPx
   requestFrameModel({ ...grownBounds(elementBounds(element), minSpanMm), insetRightPx });
   useDesignCheckUiStore.getState().requestPulse(element.id);
 }
+
+/** Takes the plan to a point (a proposed route's fault: nothing is in the drawing there yet to pulse). */
+export function goToPoint(point: { x: number; y: number }, spanMm = 4000): void {
+  requestFrameModel({ ...grownBounds({ minX: point.x, minY: point.y, maxX: point.x, maxY: point.y }, spanMm), insetRightPx: 0 });
+}

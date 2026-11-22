@@ -1,5 +1,6 @@
 import { inlineTaskRunner, withTaskRunner } from './parallel/taskRunner';
 import { poolSizeFor, WorkerPool } from './parallel/workerPool';
+import { withRouteFaults } from './routeFaultAudit';
 import { planUnifiedAutoRoute, type AutoRouteStepMemo } from './unifiedAutoRoute';
 import type { UnifiedAutoRouteRequest, UnifiedAutoRouteResponse } from './unifiedAutoRouteProtocol';
 
@@ -15,13 +16,14 @@ scope.onmessage = async ({ data }) => {
     () => new Worker(new URL('./parallel/autoRoutePool.worker.ts', import.meta.url), { type: 'module' }));
   try {
     let memo: AutoRouteStepMemo | undefined;
-    const result = await withTaskRunner(pool ?? inlineTaskRunner, () => planUnifiedAutoRoute(data.scene, {
+    const planned = await withTaskRunner(pool ?? inlineTaskRunner, () => planUnifiedAutoRoute(data.scene, {
       ...data.options,
       onProgress: (progress) => scope.postMessage({ type: 'progress', progress }),
       onWork: (events) => scope.postMessage({ type: 'work', events }),
       onPartial: (partial) => scope.postMessage({ type: 'partial', result: partial }),
       onMemo: (steps) => { memo = steps; },
     }));
+    const result = withRouteFaults(data.scene, planned, data.options, data.checks);
     scope.postMessage({ type: 'result', result: pool && result.timings ? { ...result, timings: { ...result.timings, pool: pool.report() } } : result, ...(memo ? { memo } : {}) });
   } catch (error) {
     scope.postMessage({ type: 'error', message: error instanceof Error ? error.message : 'Unable to calculate the network.' });

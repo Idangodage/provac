@@ -6,13 +6,14 @@
  * (the Design checks panel, now that the checks describe the routed drawing). It goes after ten seconds, or when the
  * next run starts; hovering keeps it.
  */
-import { CheckCircle2, ListChecks, Undo2, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ListChecks, Undo2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { useSmartDrawingStore } from '../../../store';
 
 import { useDesignCheckUiStore } from './checks/designCheckUiStore';
 import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
+import { faultCount } from './routeFaults';
 
 const SHOW_MS = 10_000;
 
@@ -48,9 +49,10 @@ export function AutoRouteAppliedToast() {
       className="pointer-events-auto absolute bottom-[76px] left-1/2 z-[26] flex max-w-[min(680px,calc(100%-32px))] -translate-x-1/2 items-center gap-3 rounded-xl border border-slate-200 bg-white/95 py-2 pl-3 pr-2 text-[12px] text-slate-700 shadow-lg backdrop-blur"
       onPointerDown={(event) => event.stopPropagation()}
       onPointerEnter={stopTimer} onPointerLeave={() => startTimer(applied.at)}>
-      <CheckCircle2 size={18} className="shrink-0 text-emerald-600" aria-hidden="true" />
+      {applied.faults ? <AlertTriangle size={18} className="shrink-0 text-amber-600" aria-hidden="true" />
+        : <CheckCircle2 size={18} className="shrink-0 text-emerald-600" aria-hidden="true" />}
       <div className="min-w-0">
-        <p className="font-semibold text-slate-900">Auto route applied</p>
+        <p className="whitespace-nowrap font-semibold text-slate-900">Auto route applied{applied.faults ? `, with ${faultCount(applied.faults)}` : ''}</p>
         <p className="truncate text-[11px] text-slate-500" title={applied.parts.join(' · ')}>
           {applied.parts.join(' · ')}{applied.leftOut ? ` · left out: ${applied.leftOut}` : ''}
         </p>

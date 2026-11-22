@@ -1,12 +1,15 @@
 import type { HvacElement } from '../../../types';
 
 import type { WorkEvent } from './autoRouteWork';
+import type { DesignCheckSetting } from './checks/drawingDesignChecks';
 import type { AutoRouteStepMemo, UnifiedAutoRouteOptions, UnifiedAutoRouteProgress, UnifiedAutoRouteResult } from './unifiedAutoRoute';
 
 export interface UnifiedAutoRouteRequest {
   type: 'route';
   scene: HvacElement[];
   options: Omit<UnifiedAutoRouteOptions, 'onProgress' | 'onWork' | 'onPartial' | 'onMemo'>;
+  /** The drawing as its design checks read it: the result then says its faults (routeFaultAudit.ts). */
+  checks?: DesignCheckSetting;
   /** Everything in the run's own worker, one task after another (scripted checks compare the two; the answers are the same). */
   inlineTasks?: boolean;
   /** Scripted checks: this many pool workers, whatever the machine has. */

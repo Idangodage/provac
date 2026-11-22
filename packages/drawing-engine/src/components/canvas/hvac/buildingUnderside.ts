@@ -28,6 +28,19 @@ export function syncActiveBuildingUnderside(parts: readonly BuildingPart[], wall
   return active?.revision ?? null;
 }
 
+/** Runs `work` under another drawing's underside, then puts back the one before (a check of what a run would lay). */
+export function withActiveBuildingUnderside<T>(parts: readonly BuildingPart[], walls: readonly Wall[], rooms: readonly Room[], work: () => T): T {
+  const before = active;
+  const beforeSource = lastSource;
+  syncActiveBuildingUnderside(parts, walls, rooms);
+  try {
+    return work();
+  } finally {
+    active = before;
+    lastSource = beforeSource;
+  }
+}
+
 /** Changes whenever a rod's anchor may have (null without a slab or roof): meshes and cached supports depend on it. */
 export function buildingUndersideRevision(): number | null {
   return active?.revision ?? null;

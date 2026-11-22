@@ -26,9 +26,10 @@ const TOKEN = /[A-Za-z0-9_.:-]+/g;
 
 /**
  * Fields that measure the run, not its answer (`timings`), or say why there is none in a form Put it right acts on
- * (`diagnosis`: a duct unit left without a layout, the terminals its run names; added after the golden master).
+ * (`diagnosis`: a duct unit left without a layout, the terminals its run names; added after the golden master), or
+ * judge the answer (`routeFaults`: added after it too).
  */
-const VOLATILE_KEYS = new Set(['timings', 'diagnosis']);
+const VOLATILE_KEYS = new Set(['timings', 'diagnosis', 'routeFaults']);
 
 type Plain = null | boolean | number | string | Plain[] | { [key: string]: Plain };
 

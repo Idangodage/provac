@@ -109,6 +109,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   DU_AUTO_RUNOUT: D('Runout kept at the neck size'),
   DU_AUTO_SHAPE: D('Duct shape'),
   DU_AUTO_SPIGOT: D('Spigot turned'),
+  DU_AUTO_TRUNK_VELOCITY: D('Main faster than its limit'),
   DU_AUTO_VOID: D('Little room under the soffit'),
   DU_AUTO_WALL: D('Wall in the way'),
   DU_AUTO_WHY: D('Why a terminal was not reached'),
@@ -146,6 +147,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   DU_SIZE_NECK: D('No straight for the neck step'),
   DU_SIZE_NECK_GROWN: D('Terminal neck enlarged'),
   DU_SIZE_NECK_KEPT: D('Terminal neck too small'),
+  DU_SIZE_OFF_RULE: D('Duct narrower than the sizing rule'),
   DU_SIZE_SYSTEM: D('System sizing failed'),
   DU_SIZE_TAKEOFF: D('Take-off becomes a spin-in'),
   DU_SIZE_VELOCITY: D('Velocity limit sizes the main'),
@@ -185,6 +187,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   BUILDING_PITCH_LOW: { title: 'Roof pitched under its covering\'s minimum', service: 'building', scope: 'project' },
   BUILDING_CEILING_HIGH: { title: 'Ceiling at or above the slab or roof', service: 'building', scope: 'project' },
   'solid-clash': { title: 'Services clash', service: 'general' },
+  ROUTE_UNCHECKED: { title: 'Route could not be checked', service: 'general' },
 
   // Packaged, rooftop and split units (packaged/packagedChecks.ts).
   PK_ISOLATOR_LOAD: E('Isolators over their rating'),

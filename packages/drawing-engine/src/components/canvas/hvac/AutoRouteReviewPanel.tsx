@@ -16,6 +16,7 @@ import { AutoRouteResultPanel } from './AutoRouteResultPanel';
 import { applyAutoRoutePreview, discardAutoRoutePreview } from './autoRouteController';
 import { buildAutoRouteReview } from './autoRouteReviewModel';
 import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
+import { faultCount } from './routeFaults';
 
 /** Asks the Auto route toolbar to run again with its options. */
 export const AUTO_ROUTE_AGAIN_EVENT = 'smart-drawing:auto-route-again';
@@ -64,8 +65,9 @@ export function AutoRouteReview() {
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => applyAutoRoutePreview()} disabled={!review.hasChanges || Boolean(applyReason)} data-testid="auto-route-review-apply"
             title={applyReason ?? (review.hasChanges ? 'Commit every ticked service (and the approved hops) as one undo step' : 'Nothing to apply')}
-            className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-sky-700 px-3 text-[13px] font-semibold text-white shadow-sm hover:bg-sky-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 focus-visible:ring-offset-1 disabled:opacity-40">
-            <Check size={15} aria-hidden="true" /> Apply
+            className={`inline-flex h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-semibold text-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 disabled:opacity-40 ${review.state === 'faults'
+              ? 'bg-amber-600 hover:bg-amber-700 focus-visible:ring-amber-600' : 'bg-sky-700 hover:bg-sky-800 focus-visible:ring-sky-600'}`}>
+            <Check size={15} aria-hidden="true" /> {review.state === 'faults' ? `Apply with ${faultCount(review.faults.length)}` : 'Apply'}
           </button>
           <button type="button" onClick={discardAutoRoutePreview}
             className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-[12.5px] font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">

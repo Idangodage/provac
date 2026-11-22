@@ -2,21 +2,14 @@ import { useEffect, useState } from 'react';
 
 import type { HvacElement, Room } from '../../../types';
 import type { VrfValidationReport } from '../../../vrf/rules';
-import { checkWallsReachSoffit } from '../hvac/buildingSection';
-import { isCondensatePipe } from '../hvac/condensate/condensateTypes';
-import { checkAirSystems } from '../hvac/duct/ductAirSystemChecks';
 import type { DuctBuilding } from '../hvac/duct/ductBuilding';
+import { ductDesignChecks, hasDuctCheckSubjects } from '../hvac/duct/ductDesignChecks';
 import type { DuctDesignSettings } from '../hvac/duct/ductSettings';
-import { resolveSoffitZ } from '../hvac/duct/ductSupports';
-import { isDuctTerminalElement } from '../hvac/duct/ductTerminals';
-import { isDuctElement } from '../hvac/duct/ductTypes';
-import { validateDuctRuns } from '../hvac/duct/ductValidation';
-import { checkRefrigerantAboveCeiling } from '../hvac/refrigerantCeilingCheck';
 
 export const DUCT_VALIDATION_DEBOUNCE_MS = 125;
 
 const EMPTY: VrfValidationReport = { issues: [], commitBlocked: false, counts: { error: 0, warning: 0, advisory: 0, information: 0 } };
-const NO_ROOMS: ReadonlyArray<Pick<Room, 'id' | 'vertices' | 'name'>> = [];
+const NO_ROOMS: ReadonlyArray<Pick<Room, 'id' | 'vertices' | 'name' | 'designCriteria'>> = [];
 
 /**
  * Debounced duct design checks (DU_*) with the air-system checks and whether
@@ -30,23 +23,19 @@ const NO_ROOMS: ReadonlyArray<Pick<Room, 'id' | 'vertices' | 'name'>> = [];
 export function useDuctLiveValidation(
   elements: readonly HvacElement[],
   settings: DuctDesignSettings,
-  rooms: ReadonlyArray<Pick<Room, 'id' | 'vertices' | 'name'>> = NO_ROOMS,
+  rooms: ReadonlyArray<Pick<Room, 'id' | 'vertices' | 'name' | 'designCriteria'>> = NO_ROOMS,
   building?: Pick<DuctBuilding, 'walls'>,
   coveredBuilding = false,
 ): VrfValidationReport {
   const [report, setReport] = useState<VrfValidationReport>(EMPTY);
   useEffect(() => {
-    if (!elements.some((element) => isDuctElement(element) || isDuctTerminalElement(element) || isCondensatePipe(element) || element.type === 'refrigerant-pipe')) {
+    if (!hasDuctCheckSubjects(elements)) {
       setReport((current) => (current.issues.length ? EMPTY : current));
       return undefined;
     }
     const timer = setTimeout(() => {
       try {
-        setReport(validateDuctRuns(elements, settings, [
-          ...checkAirSystems(elements, settings, rooms, building?.walls),
-          ...(coveredBuilding ? [] : checkWallsReachSoffit(building?.walls ?? [], resolveSoffitZ(settings))),
-          ...checkRefrigerantAboveCeiling(elements, rooms),
-        ]));
+        setReport(ductDesignChecks(elements, settings, rooms, building, coveredBuilding));
       } catch (error) {
         setReport({
           issues: [{
