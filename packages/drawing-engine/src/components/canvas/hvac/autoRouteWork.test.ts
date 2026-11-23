@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { drawSyntheticBuilding } from './__fixtures__/autoRouteCorpus';
 import { canonicalAutoRouteResult, FROZEN_NOW } from './__fixtures__/autoRouteFingerprint';
 import { cancelAutoRoute, runAutoRoute } from './autoRouteController';
-import { beginWork, cutWork, declareWork, endWork, factWork, inWork, skipWork, taskWork, tickWork, withWorkLog, WORK_CUT_MARK, workHeard, workRange, type WorkEvent } from './autoRouteWork';
+import { beginWork, cutWork, declareWork, endWork, factWork, inWork, skipWork, taskWork, tickWork, widenWorkRange, withWorkLog, WORK_CUT_MARK, workHeard, workRange, type WorkEvent } from './autoRouteWork';
 import { planUnifiedAutoRoute, type AutoRouteStepMemo, type UnifiedAutoRouteResult } from './unifiedAutoRoute';
 import type { UnifiedAutoRouteRequest } from './unifiedAutoRouteProtocol';
 
@@ -129,6 +129,36 @@ describe('The work an Auto route run tells the progress bar', () => {
       endWork('ducts');
     });
     expect(events.find((event) => event.e === 'tick' && event.mark === WORK_CUT_MARK)).toMatchObject({ id: 'ducts' });
+  });
+
+  it('a part widened once its work to come will not be done: no jump, its ticks up to the new end, what follows after it', async () => {
+    const { events, sink } = listener();
+    const said: number[] = [];
+    // (A clock that moves on: no tick is held back.)
+    let clock = 0;
+    const timer = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 100));
+    await withWorkLog(sink, async () => {
+      beginWork(declareWork('unit', 'duct-unit'));
+      const mark = (done: number) => {
+        tickWork(done);
+        said.push(events.filter((event): event is Extract<WorkEvent, { e: 'tick' }> => event.e === 'tick').at(-1)!.done);
+      };
+      workRange(0, 0.5, () => {
+        mark(0.4);
+        widenWorkRange(0.9);
+        mark(0.4);
+        mark(0.7);
+        mark(1);
+      });
+      workRange(0.5, 1, () => {
+        mark(0);
+        mark(1);
+      });
+      endWork('unit');
+    });
+    timer.mockRestore();
+    expectWellFormed(events);
+    [0.2, 0.2, 0.55, 0.9, 0.9, 1].forEach((done, index) => expect(said[index]).toBeCloseTo(done, 3));
   });
 
   it('a run inside a heard run is a part of it', async () => {

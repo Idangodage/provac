@@ -610,8 +610,13 @@ export function planAutoRouteDucts(
   return result;
 }
 
-/** A service's layout as the result names it: a zoned design by its mains and zones ("Zoned split main + branches (17 zones)"). */
+/**
+ * A service's layout as the result names it: a zoned design by its mains and zones ("Zoned split main + branches (17
+ * zones)"), one the whole-layout search laid by its main and branches ("Whole layout: straight main, 7 branches").
+ */
 function layoutText(service: { layout: AutoDuctLayoutKind | null; label?: string }): string {
+  const whole = /^(Whole layout: .+? branch(?:es)?)\b/.exec(service.label ?? '');
+  if (whole) return whole[1]!;
   const zoned = /^(Zoned [^(]+?)\s*\((\d+) zones?/.exec(service.label ?? '');
   if (zoned) return `${zoned[1]} (${zoned[2]} zone${zoned[2] === '1' ? '' : 's'})`;
   return service.layout ? AUTO_DUCT_LAYOUT_LABELS[service.layout] : '—';

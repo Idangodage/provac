@@ -183,7 +183,9 @@ export function workRange<T>(from: number, to: number, run: () => T): T {
   if (!log || !piece) return run();
   const [outerFrom, outerTo] = piece.ranges[piece.ranges.length - 1]!;
   const span = outerTo - outerFrom;
-  piece.ranges.push([outerFrom + from * span, outerFrom + to * span]);
+  const end = outerFrom + to * span;
+  // (From no earlier than what the piece has said: the part before this one may have been widened into it.)
+  piece.ranges.push([Math.min(end, Math.max(outerFrom + from * span, piece.done)), end]);
   try {
     return run();
   } finally {
@@ -191,6 +193,25 @@ export function workRange<T>(from: number, to: number, run: () => T): T {
     if (log && innermost() === piece) tickWork(1);
     piece.ranges.pop();
   }
+}
+
+/**
+ * The part this code was given reaches further, to `to` of what that part was given out of: what was to follow it will
+ * most likely not be done (a unit's second duct design, once its supply is laid whole). What is done stays where it is
+ * and the ticks still to come take what the part now has left. Nothing where it reaches that far already, or where
+ * this code was given no part.
+ */
+export function widenWorkRange(to: number): void {
+  const piece = innermost();
+  if (!log || !piece || piece.ranges.length < 2) return;
+  const [from, until] = piece.ranges[piece.ranges.length - 1]!;
+  const [outerFrom, outerTo] = piece.ranges[piece.ranges.length - 2]!;
+  const wider = outerFrom + to * (outerTo - outerFrom);
+  const at = Math.max(from, Math.min(until, piece.done));
+  if (wider <= until || at >= until) return;
+  // (The same share of the part done, at the same place: its start moves back as its end moves on.)
+  const share = (at - from) / (until - from);
+  piece.ranges[piece.ranges.length - 1] = [(at - share * wider) / (1 - share), wider];
 }
 
 /** How far one of a piece's tasks has got (tasks run at once: refrigerant starts). */

@@ -246,7 +246,7 @@ export interface DuctRouteVolume {
 }
 
 /** A box's eight corners in plan. */
-function planCorners(body: DuctBox): Point2D[] {
+export function planCorners(body: DuctBox): Point2D[] {
   const out: Point2D[] = [];
   for (const t of [-1, 1]) for (const n of [-1, 1]) for (const u of [-1, 1]) {
     out.push({
@@ -610,12 +610,12 @@ export function findDuctClashes(
       const b = ducts.find((duct) => duct.id === runs[j])!;
       search: for (const boxA of boxesByRun.get(a.id)!) {
         for (const boxB of boxesByRun.get(b.id)!) {
+          // (Whether they meet at all first: their bounds nearly always say no, and the contacts below only excuse one.)
+          if (!boxesOverlap(boxA, boxB)) continue;
           if (attachmentContact(plansByRun.get(a.id)!, boxA, b.id) || attachmentContact(plansByRun.get(b.id)!, boxB, a.id)) continue;
           if (splitContact(plansByRun.get(a.id)!, boxA, plansByRun.get(b.id)!, boxB) || splitContact(plansByRun.get(b.id)!, boxB, plansByRun.get(a.id)!, boxA)) continue;
-          if (boxesOverlap(boxA, boxB)) {
-            clashes.push({ ductId: a.id, mark: boxA.mark, otherId: b.id, otherMark: boxB.mark, kind: 'duct', point: scale(add(boxA.centre, boxB.centre), 0.5) });
-            break search;
-          }
+          clashes.push({ ductId: a.id, mark: boxA.mark, otherId: b.id, otherMark: boxB.mark, kind: 'duct', point: scale(add(boxA.centre, boxB.centre), 0.5) });
+          break search;
         }
       }
     }

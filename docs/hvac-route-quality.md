@@ -107,10 +107,106 @@ round the supply's new place. The golden master is recorded again only for the c
 more than 2 %. Every saved drawing: never more faults. Cancel and the time allowed still hold. The Python prototype
 (D:/claude-perf/route-study) stays the independent benchmark.
 
+### As built, and where it differs from that design
+
+**How exact it is:** both dynamic programmes are exact for what they are given (proven against every possibility
+counted out, `layoutProgramme.test.ts`). What they are given is pruned: up to 11 mains a height, two heights, a 100 mm
+lattice, a few ways for each diffuser on a branch. So a layout is the best of those, never "the best possible".
+
+**It learns from what it builds**, as the tree router's feasibility rounds do. The model can't foresee all the builder
+does (final widths, fittings' room, neighbouring runouts), so the cheapest is built first. Where a fault is found at
+a diffuser, that main is solved again without that place and takes its turn at its new price. The limit is 12 builds a
+service, 8 of one kind of main. Once one may stand in, only those that could still come out cheaper are built. Each is
+planned, checked and priced once, after its final sizing (`uncheckedSizes`).
+
+**Doubling back that no layout avoids is no layout's fault** (`forcedDoublingBack`). A side-discharge packaged unit's
+connection leaves its collar, runs back to its drop and turns back under the unit (850 mm on the second room of
+18 November). Every path starts with it, and a path's most-away only grows as it goes on. So where the connection
+alone goes over the drawing's 600 mm, whichever side the spigot is turned to, every layout has that fault. The
+drawing's checks still show it, and the review still counts it.
+
+**Inside the room** (`layoutBounds.ts`): found in the app's picture on 22 November, after every number had passed. A
+wall stops a duct only up to its top, and the second room's walls are 2,700 high under ducts at 2,905. Today's route
+ran 900 mm outside the building there, the first searched layout 646 mm, and no check said so. So:
+- every searched duct, fitting and runout stays inside the one room that holds the service's terminals and entry;
+- a layout as built that leaves it has a fault, and so has today's, for the choice;
+- a service that spans rooms, or has walls and no room round it, isn't searched. It keeps today's route.
+
+**The fan:** a layout stands in only within what the fan has left. Where the return is still to be laid on the same
+fan, it may draw no more than today's.
+
+**One design instead of two:** rectangular throughout is not also designed as a rectangular main with round branches
+where the search laid every service of it. What that comparison guards against (branches winding round to their
+spigots) the search doesn't make, and winding is a fault it refuses.
+
+**The same answer, sooner:** the duct clash check (`findDuctClashes`) asks whether two pieces meet before whether their
+contact is allowed.
+
+**The progress bar** is told where a unit's second design will most likely not be made (`widenWorkRange`), and a piece
+that skipped it teaches no pace.
+
+**Files:** the design's two, with `duct/optimizer/layoutProgramme.ts` and `duct/optimizer/layoutBounds.ts`. Changed besides: `duct/ductAutoLayout.ts`,
+`duct/optimizer/ductOptimizer.ts`, `duct/ductVolumes.ts`, `duct/ductAutoRoute.ts` (the layout's name in the review),
+`autoRouteWork.ts`, and the check catalogue.
+
+### Measured
+
+The seven saved drawings with a service over 16 terminals (the only ones the search can change), ducts only, each
+through Auto route as it was at 700346c and as built. Costs are at the placeholder rates; times are one run each.
+
+| Drawing | Faults | First cost | Sheet | Fan | Time |
+|---|---|---|---|---|---|
+| The hall of 22 November | 31 → 0 | 14,476 → 10,167 | 280 → 198 m² | 143 → 92 Pa | 12 → 14 s |
+| Second room of 18 November | 120 → 46 | 16,185 → 13,200 | 288 → 236 m² | 234 → 146 Pa | 131 → 82 s |
+| TJM room | 56, as before | as before | as before | as before | 89 → 87 s |
+| Open Space | 54, as before | as before | as before | as before | 67 → 63 s |
+| RTU-50 | 54, as before | as before | as before | as before | 67 → 62 s |
+| IntelliPak hall | blocked, as before | as before | not laid | as before | 39 → 34 s |
+| Third room (void too shallow) | blocked, as before | not laid | not laid | not laid | 0.6 s |
+
+No fault code went up in any of them. The second room's 46 left are 38 necks over their limit (what was placed) and
+the 8 doublings back its connection forces. Outside the building: that room's 8 runs by up to 900 mm → none; none in
+the other six, before or after.
+
+The zoned designs' test hall of 24 diffusers was "verified clean" and broke the drawing's own checks 39 times. The
+search lays it with none, for 3,386 in place of 6,280 and 53 m² of sheet in place of 97.
+
+The progress bar, replayed over those runs but the third room's 0.6 seconds (points off the true share of the time,
+averaged over the six, in the last measurement): 20.4 → 20.5 at worst, 8.8 → 8.9 on average, so as near as before. The
+hall's is much nearer (worst 18 → 10). The IntelliPak hall's is further off, by 4 and by 9 points in two measurements:
+the faster clash check moved its time between the stages the bar knows.
+
+The golden master's nine answers are unchanged, so it was not recorded again.
+
+**Tests:** `duct/optimizer/layoutProgramme.test.ts` (against every possibility counted out), `layoutChoice.test.ts`
+(what may stand in, and forced doubling back), `layoutSearch.test.ts` (the hall; the time running out while searching
+and while building), `layoutBounds.test.ts` (the room limit), `zonedDesign.test.ts` (the hall of 24, with the search
+and without, and inside low walls: 485 mm outside before the limit), `routeFaults.test.ts` (the faulty route kept by
+finding no layout), `autoRouteWork.test.ts` (the widened part).
+
 ## Still open
 
-- On the user's saved drawings every large room has faults: doubling back, fed from behind, hanger positions, necks.
-  Saying so is step 1. Fewer of them is step 2.
+- **Rooms with diffusers round the unit keep today's route.** In TJM, Open Space and RTU-50 no searched layout reaches
+  every diffuser without doubling back, so none may stand in (the approved rule: no fault). Tried on 23 November with
+  that one rule lifted (the room limit in), the search's supply layouts with the fewest faults were cheaper and had far
+  fewer layout faults, though not none:
+
+  | Room | Today: first cost, layout's faults | Rule lifted |
+  |---|---|---|
+  | TJM, 24 diffusers | 11,756, 32 | 8,763, 12 |
+  | Open Space, 60 diffusers | 34,473, 54 | 21,995, 8 |
+  | RTU-50, 48 diffusers | 32,000, 54 | 25,426, 21 |
+
+  Offering "fewer faults and cheaper" in place of "no fault" is the user's decision, and is not made. With the rule
+  lifted the search alone took 21 seconds on Open Space and 11 on RTU-50, so that would need bounding too.
+- **The engine's other layouts may leave the building** where its walls end below the ducts (a duct in the void passes
+  over a wall, an outside wall too), and no design check says so. Only the searched layouts are kept inside.
+- The review's advice for a doubling back that a connection forces ("move the diffuser, or let its duct come from the
+  side it faces") cannot mend it: only the unit's place or way round can.
+- The search lays one service after the other, the supply first. "Never more faults" holds for each service by the
+  rule; for a whole unit it is measured on the saved drawings, not proven.
+- A searched layout resized in the Auto duct card can grow a sliver of straight on an all-flexible stub again
+  (`withStubsAtCollars` runs in the search only). The other layouts do so already.
 - The hanger rule finds no seat on many short branches, even in a system of three diffusers. Whether the rule is
   stricter than SMACNA S4.1 (a branch's intersection may be held by the main's hanger) is not judged here.
 - A single indoor unit on a larger outdoor unit needs reducers at its connection. Auto route neither makes nor counts

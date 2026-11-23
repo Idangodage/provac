@@ -1,0 +1,144 @@
+/**
+ * What may stand in for today's layout (docs/hvac-route-quality.md, step 2): never one with a fault of the layout's,
+ * never more pressure than the fan has, and dearer only in the place of a faulty one.
+ */
+import { describe, expect, it } from 'vitest';
+
+import type { HvacElement, Point2D } from '../../../../../types';
+import type { DuctAirPort } from '../ductAirPorts';
+import type { AutoDuctIssue, ServiceCtx } from '../ductAutoContext';
+import { buildDuctRunDraftElement } from '../ductDraft';
+import { doublingBacks } from '../ductRouteShape';
+import { resolveDuctSettings } from '../ductSettings';
+import { readDuctRunSpec, roundLeg, type DuctRunSpec } from '../ductTypes';
+
+import { DOUBLE_BACK_TERMINAL, type ServiceOption } from './ductOptimizer';
+import { forcedDoublingBack, layoutCulprits, layoutFaults, standInRule, withForcedDoublingBack } from './layoutChoice';
+
+const ctx = { terminals: [], baseScene: [], settings: resolveDuctSettings({}) } as unknown as ServiceCtx;
+
+const layout = (cost: number, espPa: number, issues: Array<Pick<AutoDuctIssue, 'code' | 'severity'>> = []): ServiceOption => ({
+  cost: { total: cost }, espPa, runs: [], plans: [], terminalUpdates: [], sizingReport: undefined,
+  issues: issues.map((issue) => ({ ...issue, message: issue.code })),
+  errors: issues.filter((issue) => issue.severity === 'error').length,
+}) as unknown as ServiceOption;
+
+const BEND = { code: 'DU_FLEX_BEND', severity: 'warning' } as const;
+const CLASH = { code: 'DU_CLASH', severity: 'error' } as const;
+const NECK = { code: 'DU_TERMINAL_VELOCITY', severity: 'warning' } as const;
+const NOTE = { code: 'DU_AUTO_LAYOUT', severity: 'info' } as const;
+const PRICE_PER_PA = 10;
+
+describe("what may stand in for today's layout", () => {
+  it('never one with a fault of the layout, however much cheaper', () => {
+    const mayStand = standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, 400);
+    expect(mayStand(layout(1000, 10, [BEND]))).toBe(false);
+    expect(mayStand(layout(1000, 10, [CLASH]))).toBe(false);
+    expect(mayStand(layout(1000, 10, [NOTE]))).toBe(true);
+  });
+
+  it("in the place of a faulty one it may be dearer; of a faultless one, only cheaper over the plant's life", () => {
+    const dearer = layout(12_000, 100);
+    expect(standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, 400)(dearer)).toBe(true);
+    const faultless = standInRule(ctx, layout(10_000, 100), PRICE_PER_PA, 400);
+    expect(faultless(dearer)).toBe(false);
+    expect(faultless(layout(10_500, 20))).toBe(true);
+    expect(faultless(layout(10_000, 100))).toBe(false);
+  });
+
+  it('what was placed does not decide: a neck too fast is neither its fault nor today\'s', () => {
+    const today = standInRule(ctx, layout(10_000, 100, [NECK]), PRICE_PER_PA, 400);
+    expect(today(layout(9000, 100, [NECK]))).toBe(true);
+    expect(today(layout(12_000, 100, [NECK]))).toBe(false);
+  });
+
+  it('within what the fan has left', () => {
+    expect(standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, 150)(layout(9000, 160))).toBe(false);
+    expect(standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, 150)(layout(9000, 140))).toBe(true);
+    // Today's already past it: one drawing no more than today's is no worse.
+    expect(standInRule(ctx, layout(10_000, 200, [BEND]), PRICE_PER_PA, 150)(layout(9000, 190))).toBe(true);
+    // No fan known: no limit.
+    expect(standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, Infinity)(layout(9000, 900))).toBe(true);
+  });
+
+  it("no more than today's where the return is still to be laid on the same fan", () => {
+    const mayStand = standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, null);
+    expect(mayStand(layout(9000, 101))).toBe(false);
+    expect(mayStand(layout(9000, 99))).toBe(true);
+  });
+
+  it('where nothing is laid today, any without a fault within the fan', () => {
+    for (const today of [null, layout(8000, 50, [CLASH])]) {
+      expect(standInRule(ctx, today, PRICE_PER_PA, 150)(layout(20_000, 149))).toBe(true);
+      expect(standInRule(ctx, today, PRICE_PER_PA, 150)(layout(20_000, 151))).toBe(false);
+    }
+  });
+});
+
+/**
+ * The user's second room of 18 November: its packaged unit's supply leaves the side collar, runs 850 mm back to its
+ * drop, and turns in the void back under the unit. The drawing's rule flags that 850 mm for every diffuser ahead,
+ * whatever is laid after it.
+ */
+describe("a packaged unit's connection that goes away from a diffuser first", () => {
+  const collar = { widthMm: 700, heightMm: 500 };
+  const bottom = 2905;
+  const port = {
+    unitId: 'unit', portId: 'supply', kind: 'supply', lip: { x: 0, y: 0, z: bottom + collar.heightMm / 2 }, normal: { x: 1, y: 0 },
+    ...collar, collarDepthMm: 30, edgeA: { x: 0, y: -350 }, edgeB: { x: 0, y: 350 }, source: 'procedural', provenance: { sourceId: 'practice', verified: false },
+    lead: { path: [{ x: 850, y: 0, z: 5473 }, { x: 0, y: 0, z: 5473 }, { x: 0, y: 0, z: bottom }], legs: [collar, collar] },
+  } as unknown as DuctAirPort;
+  const terminal = (id: string, lip: Point2D, others: Point2D[] = []) => {
+    const at = (point: Point2D) => ({ element: { id, label: id.toUpperCase() }, port: { lip: { ...point, z: 2480 } } });
+    return { ...at(lip), ...(others.length ? { variants: [at(lip), ...others.map(at)] } : {}) };
+  };
+  const serviceOf = (terminals: unknown[]) => ({ port, terminals, baseScene: [], settings: resolveDuctSettings({}) }) as unknown as ServiceCtx;
+
+  /** A trunk off the connection to `farX`, and a branch off it at `atX`, up and across into the spigot of `ahead`. */
+  const laid = (farX: number, atX: number): HvacElement[] => {
+    const trunk = buildDuctRunDraftElement({ port, points: [{ x: farX, y: 0, z: bottom }], legSizes: [collar] }, 'trunk');
+    const drawn = buildDuctRunDraftElement({
+      port, points: [{ x: 7000, y: 1500, z: bottom }], legSizes: [roundLeg(250)],
+      end: { kind: 'terminal', terminalId: 'ahead', portId: 'spigot', flex: true },
+    }, 'branch');
+    const spec = readDuctRunSpec(drawn)!;
+    const path = [{ x: atX, y: 0, z: bottom }, { x: atX, y: 1500, z: bottom }, { x: 7000, y: 1500, z: bottom }];
+    const start: DuctRunSpec['start'] = { kind: 'tap', parentRunId: 'trunk', legIndex: 2, stationMm: atX, side: 1, style: 'spin-in', vcd: true };
+    const ductRun = { ...spec, start, path, legs: [roundLeg(250), roundLeg(250)], leadLegs: undefined };
+    return [trunk, { ...drawn, properties: { ...drawn.properties, ductRun } }];
+  };
+  const builtWithItsIssue = (runs: HvacElement[]): ServiceOption => {
+    const issue: AutoDuctIssue = { code: 'DU_AUTO_DOUBLE_BACK', severity: 'error', message: 'AHEAD doubles back.', runId: 'branch' };
+    DOUBLE_BACK_TERMINAL.set(issue, 'ahead');
+    return { cost: { total: 5000 }, espPa: 60, runs, plans: [], terminalUpdates: [], issues: [issue], errors: 1, warnings: 0 } as unknown as ServiceOption;
+  };
+
+  it('forced only where the connection alone goes away by more than the rule, whichever side the spigot is turned to', () => {
+    const forced = forcedDoublingBack(serviceOf([
+      terminal('ahead', { x: 7000, y: 1500 }),
+      terminal('abeam', { x: 100, y: 6000 }),
+      terminal('turns', { x: 7000, y: 1500 }, [{ x: 300, y: 3000 }]),
+    ]));
+    expect([...forced]).toEqual(['ahead']);
+    expect(forcedDoublingBack({ ...serviceOf([terminal('ahead', { x: 7000, y: 1500 })]), port: { ...port, lead: undefined } }).size).toBe(0);
+  });
+
+  it("is no layout's fault: kept as a warning, saying so", () => {
+    const ctxHere = serviceOf([terminal('ahead', { x: 7000, y: 1500 })]);
+    const runs = laid(8000, 6000);
+    expect(doublingBacks(runs).map((back) => back.terminalId)).toEqual(['ahead']);
+    const built = builtWithItsIssue(runs);
+    expect(layoutFaults(ctxHere, built).byCode.DU_DOUBLE_BACK).toBeUndefined();
+    const kept = withForcedDoublingBack(ctxHere, built);
+    expect(kept).toMatchObject({ errors: 0, warnings: 1 });
+    expect(kept.issues[0]).toMatchObject({ severity: 'warning', message: expect.stringMatching(/no layout reaches it straight/) });
+  });
+
+  it('but a layout carried past it and back adds its own: still an error, and that diffuser the one to hang otherwise', () => {
+    const ctxHere = serviceOf([terminal('ahead', { x: 7000, y: 1500 })]);
+    const built = builtWithItsIssue(laid(10_000, 9000));
+    expect(layoutFaults(ctxHere, built).byCode.DU_DOUBLE_BACK).toBe(1);
+    expect(withForcedDoublingBack(ctxHere, built)).toBe(built);
+    expect(layoutCulprits(ctxHere, built)).toEqual(['ahead']);
+  });
+});

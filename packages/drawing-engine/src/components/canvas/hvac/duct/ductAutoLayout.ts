@@ -19,7 +19,7 @@
  * the design values are project settings labelled practice.
  */
 import type { HvacElement, Point2D } from '../../../../types';
-import { cutWork, tickWork, workRange } from '../autoRouteWork';
+import { cutWork, tickWork, widenWorkRange, workRange } from '../autoRouteWork';
 import { getActiveRoutingBuilding } from '../buildingRoutingState';
 import { isCondensatePipe } from '../condensate/condensateTypes';
 import { listNetworkPipeLanes } from '../networkPipeClearance';
@@ -112,8 +112,10 @@ import {
 import { unitTurnToFaceTerminals } from './ductUnitAdvice';
 import { boxesOverlap, clashMessage, ductBoxesOf, ductRouteVolumes, findDuctClashes, terminalBoxOf } from './ductVolumes';
 import { allRuns, designFromRuns, withReplaced, type ServiceDesign } from './optimizer/designTree';
-import { DOUBLE_BACK_TERMINAL, optimiseService, verifyRuns, type ServiceOption, type TreeFailure } from './optimizer/ductOptimizer';
+import { DOUBLE_BACK_TERMINAL, optimiseService, uncheckedSizes, verifyRuns, type ServiceOption, type TreeFailure } from './optimizer/ductOptimizer';
 import { explainBlockedCollar, explainNoCleanDesign, explainNoLayout } from './optimizer/failureMessages';
+import { buildCulprits, layoutCulprits, standInRule, withForcedDoublingBack, withStubsAtCollars } from './optimizer/layoutChoice';
+import { searchLayouts, type SearchedLayout } from './optimizer/layoutSearch';
 import { cutsFromErrors, cutsFromFailures } from './optimizer/routerCuts';
 import { buildRoutingGraph, ROUTE_CLEARANCE_MM } from './optimizer/routingGraph';
 import { legLabel, MAX_RECT_HEIGHT_MM, SizingModel, type ShapeMode } from './optimizer/sizingModel';
@@ -1589,6 +1591,104 @@ export function pickAutoDuctDesigns(designs: readonly AutoDuctDesign[], maxEspPa
   };
 }
 
+/**
+ * How much dearer on the model a layout may be than one built that may stand in, and still come out cheaper, until
+ * one of its kind of main is built: the model is out by up to a seventh, and not alike for each kind (the user's hall
+ * of 22 November: built at 1.13 times the model off a straight main, at 1.00–1.03 across the collar).
+ */
+const SEARCHED_MODEL_SLACK = 1.15;
+/** ... and once one is: the model's error for another of that kind may be this much smaller than the least seen. */
+const SEARCHED_KIND_SLACK = 0.97;
+/** The searched layouts built for a service at most, those solved again from a build's findings included ... */
+const SEARCHED_BUILDS = 12;
+/** ... and of one kind of main, so that learning on one kind doesn't take the other's turns. */
+const SEARCHED_KIND_BUILDS = 8;
+/** Of the whole-layout search's time, the search itself; the rest is building and checking what it found (progress). */
+const SEARCH_OF_WHOLE_LAYOUT_SHARE = 0.5;
+
+/**
+ * A large service's whole layouts searched at once (optimizer/layoutSearch.ts), each built, sized and verified as any
+ * design is (no turn of it counted as designed, and nothing tolerated but the doubling back no layout avoids:
+ * withForcedDoublingBack): those that may stand in for today's (`mayStand`, layoutChoice.ts), the cheapest over its
+ * life first.
+ *
+ * As the tree router's feasibility rounds do, it learns from what is built: the cheapest on the model is built first,
+ * and where a fault is found at a terminal that main is solved again without that place and takes its turn at its new
+ * price (SEARCHED_BUILDS at most in all, SEARCHED_KIND_BUILDS of a kind of main), until one may stand in; after that,
+ * one that can't come out cheaper than the best found is not built. Each is checked once, sized finally: its sizes are
+ * tried in the optimiser's order (uncheckedSizes) up to the first that may stand in, for constant friction doesn't
+ * bring them to one (the hall's chosen layout has an error at its first size until then, and gains one at its other).
+ * None where the time ran out.
+ */
+function searchedLayoutOptions(
+  ctx: ServiceCtx, shape: AutoDuctShape, basis: DuctSystemSizing, terminalAirflows: AutoDuctRequest['terminalAirflows'],
+  run: {
+    unitAirflowM3h: number; budgetPa: number; pricePerPa: number; fanOutletMm: number; shortOutletPenaltyPa: number; deadline: number;
+    mayStand: (option: ServiceOption) => boolean; onProgress: (done: number) => void;
+  },
+): ServiceOption[] {
+  const routed = shape === 'optimal' ? 'rect' : shape;
+  const { layouts, timeLimited } = searchLayouts(ctx, {
+    shape: routed, basis, unitAirflowM3h: run.unitAirflowM3h, fanOutletMm: run.fanOutletMm, shortOutletPenaltyPa: run.shortOutletPenaltyPa,
+    deadline: run.deadline, onProgress: (done) => run.onProgress(done * SEARCH_OF_WHOLE_LAYOUT_SHARE),
+  });
+  if (timeLimited) return [];
+  const lifeCycle = (option: ServiceOption) => option.cost.total + run.pricePerPa * option.espPa;
+  const found: ServiceOption[] = [];
+  let best = Infinity;
+  let bestModel = Infinity;
+  /** How far over the model each kind of main has come out at least (over its life). */
+  const overModel = new Map<SearchedLayout['main'], number>();
+  const waiting = [...layouts];
+  const model = new SizingModel(ctx, shape, run.unitAirflowM3h);
+  let builds = 0;
+  const buildsOf = new Map<SearchedLayout['main'], number>();
+  while (waiting.length && builds < SEARCHED_BUILDS) {
+    if (Date.now() > run.deadline) return [];
+    const layout = waiting.shift()!;
+    const ofKind = buildsOf.get(layout.main) ?? 0;
+    if (ofKind >= SEARCHED_KIND_BUILDS) continue;
+    if (found.length) {
+      const over = overModel.get(layout.main);
+      if (over === undefined ? layout.modelCost > bestModel * SEARCHED_MODEL_SLACK : layout.modelCost * over * SEARCHED_KIND_SLACK >= best) continue;
+    }
+    builds += 1;
+    buildsOf.set(layout.main, ofKind + 1);
+    const failures: TreeFailure[] = [];
+    let culprits: string[] = [];
+    let order = -1;
+    for (const sized of uncheckedSizes(ctx, layout.design, model, run.budgetPa, failures)) {
+      order += 1;
+      if (Date.now() > run.deadline) return [];
+      const settled = withForcedDoublingBack(ctx, withStubsAtCollars(ctx,
+        angledOffsetOption(ctx, constantFrictionOption(ctx, sized, basis, terminalAirflows, true), basis, terminalAirflows)));
+      const price = lifeCycle(settled);
+      overModel.set(layout.main, Math.min(overModel.get(layout.main) ?? Infinity, price / layout.modelCost));
+      // (Its other sizes come out within a little of this one: none of them cheaper than the best found.)
+      if (price >= best) break;
+      if (run.mayStand(settled)) {
+        found.push(settled);
+        best = price;
+        bestModel = layout.modelCost;
+        culprits = [];
+        break;
+      }
+      if (!order) culprits = layoutCulprits(ctx, settled);
+      // (Where it is known who is at fault, that main is solved again rather than sized again.)
+      if (culprits.length) break;
+    }
+    if (order < 0) culprits = buildCulprits(layout.design, failures);
+    const again = culprits.length && !found.length && builds < SEARCHED_BUILDS && ofKind + 1 < SEARCHED_KIND_BUILDS ? layout.again(culprits) : null;
+    if (again) {
+      const before = waiting.findIndex((other) => other.modelCost > again.modelCost);
+      waiting.splice(before < 0 ? waiting.length : before, 0, again);
+    }
+    // (How many it takes isn't known: each build takes a share of what is left.)
+    run.onProgress(1 - (1 - SEARCH_OF_WHOLE_LAYOUT_SHARE) * 0.7 ** builds);
+  }
+  return found.sort((a, b) => lifeCycle(a) - lifeCycle(b));
+}
+
 /** Issues a constant-friction report finds again (the rest of a service's issues stay). */
 const REPORTED_AGAIN = new Set(['DU_AUTO_AIRFLOW', 'DU_TERMINAL_VELOCITY', 'DU_AUTO_ESP', 'DU_AUTO_NO_DATA']);
 
@@ -1718,11 +1818,20 @@ export function chooseRectangularDesign(rectangular: AutoDuctResult, alternative
   return instead(`Rectangular throughout would cost ${formatCost(own, rectangular.currency)} here, ${ratio.toFixed(1)} times a rectangular main with round branches (${formatCost(other, alternative.currency)}): its branches would wind round to reach the terminals' spigots straight. Designed with a rectangular main and round branches instead.`);
 }
 
+/** Whether every service of the clean design shown was laid by the whole-layout search, which takes none with a fault. */
+function laidWhole(result: AutoDuctResult): boolean {
+  return cleanAutoDuct(result)
+    && result.designs[result.selected]!.services.every((service) => service.issues.some((issue) => issue.code === 'DU_AUTO_LAYOUT'));
+}
+
 /**
  * Auto duct in the shape asked. Rectangular throughout is designed alongside
  * a rectangular main with round branches, and kept where it fits cleanly at a
  * sensible cost (chooseRectangularDesign); else the other, and the result says
- * why.
+ * why. Not alongside where the search laid all of it (laidWhole): that fits
+ * cleanly with no doubling back of its own, and its branches are straight,
+ * where what the cost is compared for is branches winding round to their
+ * spigots.
  */
 export function generateAutoDuctInShape(scene: readonly HvacElement[], request: AutoDuctRequest, settings: DuctDesignSettings): AutoDuctResult {
   const rectangular = (request.shape ?? DEFAULT_AUTO_DUCT_SHAPE) === 'rectangular';
@@ -1743,6 +1852,11 @@ export function generateAutoDuctInShape(scene: readonly HvacElement[], request: 
   }
   const result = workRange(0, rectangular ? share : 1, () => generateAutoDuct(scene, request, settings));
   if (!rectangular) return result;
+  if (laidWhole(result)) {
+    // (Its second design is not made: this unit's time says nothing of the computer's pace to the progress bar.)
+    cutWork();
+    return result;
+  }
   return chooseRectangularDesign(result, workRange(share, 1, () => generateAutoDuct(scene, { ...request, shape: 'rect' }, settings)));
 }
 
@@ -1820,6 +1934,17 @@ const SERVICE_ROUTERS_SHARE = 0.75;
  * laid (zonedDesign's onProgress); the rest its zoned designs' sizing and feasibility rounds.
  */
 const ZONES_OF_ROUTERS_SHARE = 0.8;
+/**
+ * Of a large service, where its whole-layout search's ticks start (for the progress bar): past its zones' and their
+ * sizing's. (Squeezing those to make it room put the bar up to 16 points further off on the saved big rooms, where
+ * the search is mostly a few percent of the time: replayed.)
+ */
+const WHOLE_LAYOUT_FROM = SERVICE_SEEDS_SHARE + SERVICE_ROUTERS_SHARE;
+/**
+ * Of a rectangular-throughout unit, what its first design takes once its supply is laid whole and its return is as
+ * large: most likely that is laid whole too, and no second design is made (laidWhole).
+ */
+const LAID_WHOLE_FIRST_SHARE = 0.9;
 
 /** The result with some designs replaced (by index), its picks found again and the shown one kept. */
 export function withAutoDuctDesigns(result: AutoDuctResult, replaced: ReadonlyMap<number, AutoDuctDesign>, sizing: AutoDuctSizingBases, terminalAirflowUpdates: HvacElement[]): AutoDuctResult {
@@ -2502,6 +2627,24 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     options = options.map((option) => (offered.has(option) ? angledOffsetOption(ctx, option, basis, airflows) : option));
     // Doubling back is kept only where no design does without it: then it is buildable, and said as a warning.
     options = withUnavoidableDoublingBack(large ? withZonedTolerances(options) : options);
+    // A large service's whole layout searched at once, offered only where it beats what that leaves (layoutChoice.ts:
+    // no fault of the layout's, and cheaper over its life or in the place of one with faults); else that stands as it is.
+    if (large && basis && request.layout !== 'plenum' && Date.now() < started + settings.autoTimeBudgetMs) {
+      // (The return still to be laid on the same fan: what the fan has left for the supply is not known yet.)
+      const returnToCome = service === 'supply' && request.services.return && requested.some((element) => readDuctTerminalSpec(element)?.service === 'return');
+      const laidPa = work.reduce((sum, entry) => sum + (shortlist(entry.options, result.pricePerPa, 1)[0]?.espPa ?? 0), 0);
+      const fanLeftPa = result.maxEspPa === null ? Infinity : returnToCome ? null : result.maxEspPa - (result.outsideEspPa ?? 0) - laidPa;
+      const searched = searchedLayoutOptions(ctx, shape, basis, airflows, {
+        unitAirflowM3h: airflow, budgetPa: result.maxEspPa ?? 150, pricePerPa: result.pricePerPa, fanOutletMm: exitLengthMm(port),
+        shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total), deadline: started + settings.autoTimeBudgetMs,
+        mayStand: standInRule(ctx, shortlist(options, result.pricePerPa, 1)[0] ?? null, result.pricePerPa, fanLeftPa),
+        onProgress: (done) => tickService(service, WHOLE_LAYOUT_FROM + (1 - WHOLE_LAYOUT_FROM) * done, `${service} whole layout`),
+      });
+      if (searched.length) {
+        options = searched;
+        if (returnToCome && shape === 'rectangular' && serviceTerminals.return > GROUPED_MAX_TERMINALS) widenWorkRange(LAID_WHOLE_FIRST_SHARE);
+      }
+    }
     // Nothing clean: why, from what failed most often across the trees tried.
     if (options.length && Math.min(...options.map((option) => option.errors)) > 0) {
       // No tree at all: first, whether something in front of the collar is why.

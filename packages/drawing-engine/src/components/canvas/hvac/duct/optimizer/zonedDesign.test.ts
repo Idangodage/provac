@@ -1,10 +1,13 @@
 // Zoned designs (17 November 2026, the user's IntelliPak-50 hall): a service with more terminals than the tree router
 // takes in one search is designed as mains with zones off them, each zone's tree the router's. The zones, their
-// take-offs, the re-framing at each take-off and the stitched tree.
-import { describe, expect, it } from 'vitest';
+// take-offs, the re-framing at each take-off and the stitched tree. (The whole-layout search stands in for them where
+// it lays a room without a fault: docs/hvac-route-quality.md, step 2.)
+import { describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_AC_EQUIPMENT_LIBRARY } from '../../../../../data/ac-equipment-library';
+import { useSmartDrawingStore } from '../../../../../store';
 import type { HvacElement, Point2D } from '../../../../../types';
+import { drawingDesignChecks } from '../../checks/drawingDesignChecks';
 import { resolveUnitAirPorts } from '../ductAirPorts';
 import { toLocal, type ServiceCtx } from '../ductAutoContext';
 import { generateAutoDuct, inspectAutoDuctContexts, inspectAutoDuctOptions, noLayoutMessage, type AutoDuctRequest } from '../ductAutoLayout';
@@ -14,10 +17,22 @@ import { resolveDuctSettings, type DuctDesignSettings } from '../ductSettings';
 import { velocityMs } from '../ductSizing';
 import { terminalEnvelope, typicalTerminalSpec, type DuctTerminalKind } from '../ductTerminals';
 import { readDuctRunSpec } from '../ductTypes';
+import { ductRouteVolumes } from '../ductVolumes';
 
 import { allRuns, runLengthMm, servedTerminals, type RunDesign, type ServiceDesign } from './designTree';
+import type * as LayoutSearch from './layoutSearch';
 import { MAX_RECT_HEIGHT_MM, SizingModel } from './sizingModel';
 import { zonedDesigns } from './zonedDesign';
+
+/** The whole-layout search finds nothing while set: what is then offered is the zoned designs' own. */
+const search = vi.hoisted(() => ({ findsNothing: false }));
+vi.mock('./layoutSearch', async (importOriginal) => {
+  const real = await importOriginal<typeof LayoutSearch>();
+  return {
+    ...real,
+    searchLayouts: (...args: Parameters<typeof real.searchLayouts>) => (search.findsNothing ? { layouts: [], timeLimited: false } : real.searchLayouts(...args)),
+  };
+});
 
 function libraryUnit(modelCode: string, id: string, centre: Point2D, elevation: number, extra: Partial<HvacElement> = {}): HvacElement {
   const definition = DEFAULT_AC_EQUIPMENT_LIBRARY.find((entry) => entry.defaultProperties?.modelCode === modelCode)!;
@@ -127,16 +142,21 @@ describe('zoned designs', () => {
     expect(design.notes.map((note) => note.code)).toContain('DU_AUTO_ZONED');
   });
 
-  it('more terminals than the tree router takes: Auto route designs them zoned, sized, built, verified clean, and says so', { timeout: 600_000 }, () => {
+  const assigned = grid.map((element) => ({ ...element, properties: { ...element.properties, airSystem: { unitId: 'fdu' } } }));
+  const routeTheGrid = () => planAutoRouteDucts([unit, ...assigned], { supply: true, return: false },
+    { settings, shape: 'rectangular', fanSpeed: 'hi', rebuildExisting: false, scope: 'drawing' });
+
+  it('more terminals than the tree router takes, and no whole layout found: Auto route designs them zoned, sized, built, verified clean, and says so', { timeout: 600_000 }, () => {
     const zonedClean: string[] = [];
     inspectAutoDuctOptions((_ctx, found) => {
       for (const option of found) if (option.label.startsWith('Zoned') && option.errors === 0) zonedClean.push(option.label);
     });
     let result: ReturnType<typeof planAutoRouteDucts>;
+    search.findsNothing = true;
     try {
-      const assigned = grid.map((element) => ({ ...element, properties: { ...element.properties, airSystem: { unitId: 'fdu' } } }));
-      result = planAutoRouteDucts([unit, ...assigned], { supply: true, return: false }, { settings, shape: 'rectangular', fanSpeed: 'hi', rebuildExisting: false, scope: 'drawing' });
+      result = routeTheGrid();
     } finally {
+      search.findsNothing = false;
       inspectAutoDuctOptions(null);
     }
     // A zoned design among the verified options with no error at all (its sizes, fittings, clashes, approaches).
@@ -149,6 +169,53 @@ describe('zoned designs', () => {
     // Its card names the zoned layout and its zones; its notes say how many zones, off which mains.
     expect(entry.services[0]!.layout).toMatch(/^Zoned (split )?main \+ branches \(\d+ zones\)/);
     expect(entry.notes.some((note) => /^24 terminals in \d+ zones off (one main|2 mains split at the collar), each zone's branch designed by the tree router/.test(note))).toBe(true);
+  });
+
+  // Those clean zoned designs cost 6,280 (placeholder rates), and the drawing's own checks found 39 faults in the one
+  // laid: 22 hangers with no seat, 10 doublings back, 4 fed from behind, 3 winding round.
+  it("the whole layout stands in for them here: none of the drawing's duct checks, at no more than 0.6 of their cost", { timeout: 600_000 }, () => {
+    const result = routeTheGrid();
+    const entry = result.units[0]!;
+    expect(entry.status, entry.notes.join(' | ')).toBe('designed');
+    expect(entry.services[0]!.layout).toMatch(/^Whole layout: straight main, \d+ branches/);
+    expect(entry.firstCost!).toBeLessThanOrEqual(0.6 * 6280);
+    const turned = new Map(result.terminalUpdates.map((element) => [element.id, element]));
+    const drawn = [unit, ...assigned.map((element) => turned.get(element.id) ?? element), ...result.elementsToAdd] as HvacElement[];
+    const project = useSmartDrawingStore.getInitialState();
+    const said = drawingDesignChecks(drawn, {
+      walls: [], rooms: [], buildingParts: [], routeInsideVoid: false,
+      pipeRoutingSettings: project.pipeRoutingSettings, condensateSettings: project.condensateSettings, ductSettings: settings,
+    }).filter((issue) => issue.code.startsWith('DU_') && (issue.level === 'error' || issue.level === 'warning'));
+    expect(said.map((issue) => `${issue.code}: ${issue.message}`)).toEqual([]);
+    const served = new Set(result.elementsToAdd.flatMap((run) => { const end = readDuctRunSpec(run)?.end; return end?.kind === 'terminal' ? [end.terminalId] : []; }));
+    expect(grid.every((element) => served.has(element.id))).toBe(true);
+  });
+
+  // The user's second room of 18 November: walls 2,700 high and ducts at 2,905. Over a wall's top the engine lets a
+  // duct pass, so a main's capped end stood 646 mm outside the building, and no check said so.
+  it('a whole layout stays inside its room, though the walls end below its ducts', { timeout: 600_000 }, () => {
+    const inner = { from: -2500, to: 10_100, half: 6300 };
+    const corners = [at(inner.from, -inner.half), at(inner.to, -inner.half), at(inner.to, inner.half), at(inner.from, inner.half)];
+    const thick = 150;
+    const outer = [
+      at(inner.from - thick / 2, -inner.half - thick / 2), at(inner.to + thick / 2, -inner.half - thick / 2),
+      at(inner.to + thick / 2, inner.half + thick / 2), at(inner.from - thick / 2, inner.half + thick / 2),
+    ];
+    const walls = outer.map((point, index) => ({ id: `w${index}`, startPoint: point, endPoint: outer[(index + 1) % 4]!, thickness: thick, baseZ: 0, topZ: 2700 }));
+    const rooms = [{ id: 'hall', name: 'Hall', vertices: corners }];
+    const result = planAutoRouteDucts([unit, ...assigned], { supply: true, return: false },
+      { settings, shape: 'rectangular', fanSpeed: 'hi', rebuildExisting: false, scope: 'drawing', walls, rooms });
+    const entry = result.units[0]!;
+    expect(entry.status, entry.notes.join(' | ')).toBe('designed');
+    expect(entry.services[0]!.layout).toMatch(/^Whole layout/);
+    const turned = new Map(result.terminalUpdates.map((element) => [element.id, element]));
+    const drawn = [unit, ...assigned.map((element) => turned.get(element.id) ?? element), ...result.elementsToAdd] as HvacElement[];
+    const past = result.elementsToAdd.flatMap((run) => ductRouteVolumes(run as HvacElement, drawn, settings).flatMap((volume) => volume.corners.map((corner) => {
+      const along = (corner.x - port.lip.x) * port.normal.x + (corner.y - port.lip.y) * port.normal.y;
+      const side = (corner.x - port.lip.x) * t.x + (corner.y - port.lip.y) * t.y;
+      return { run: run.id, pastMm: Math.round(Math.max(inner.from - along, along - inner.to, Math.abs(side) - inner.half)) };
+    }))).filter((corner) => corner.pastMm > 2);
+    expect(past.sort((a, b) => b.pastMm - a.pastMm).slice(0, 3)).toEqual([]);
   });
 
   it('a large service with no layout says why each zoned layout found none, never a bare "no layout"', () => {

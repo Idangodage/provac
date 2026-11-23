@@ -8,7 +8,7 @@
 import type { HvacElement } from '../../../../../types';
 import { listNetworkPipeLanes } from '../../networkPipeClearance';
 import { toLocal, type AutoDuctIssue, type ServiceCtx } from '../ductAutoContext';
-import { priceDuctPlans, type DuctCostBreakdown } from '../ductEconomics';
+import { EMPTY_COST, priceDuctPlans, type DuctCostBreakdown } from '../ductEconomics';
 import { planDuctRunSpec, type DuctFabricationPlan } from '../ductFabricationPlanner';
 import { crossingAllowed } from '../ductPenetrations';
 import { systemPressure, type ServicePressure } from '../ductPressure';
@@ -210,6 +210,35 @@ export function frontierPicks(frontier: DesignFrontier, pricePerPa: number, budg
   const cheapest = usable[usable.length - 1]!;
   const quietest = usable[0]!;
   return [...new Set([lifeCycle.index, cheapest.index, quietest.index])];
+}
+
+/**
+ * One design's sizes as runs, for a caller that sizes them again and only then checks them (constant friction, which
+ * plans, checks and prices what it sizes): its life-cycle size, then its cheapest, each built only when it is reached.
+ * Neither checked nor priced here, so none is clean (no end of errors, no end of cost) until that is done. What
+ * failed is added to `failures`, as optimiseService reports it.
+ */
+export function* uncheckedSizes(
+  ctx: ServiceCtx, design: ServiceDesign, model: SizingModel, budgetPa: number, failures: TreeFailure[],
+): Generator<ServiceOption> {
+  const frontier = sizeDesign(design, model, frontierGrid(budgetPa), (failure) => failures.push({ design, stage: 'sizing', failure }));
+  if (!frontier) return;
+  const picks = frontierPicks(frontier, model.pricePerPa, budgetPa);
+  if (!picks.length) return;
+  for (const index of new Set([picks[0]!, Math.max(...picks)])) {
+    const point = frontier.reconstruct(index);
+    if (!point) continue;
+    const built = realiseDesign(ctx, model, point, (failure) => failures.push({ design, stage: 'realise', failure }));
+    if (!built) continue;
+    yield {
+      key: `${design.label}#${index}`, label: design.label, source: design.source, shape: model.shape,
+      runs: built.runs, plans: [], terminalRuns: built.terminalRuns, trunkSections: built.trunkSections,
+      pressure: { service: ctx.service, terminals: [], indexTerminalId: null, indexPa: Infinity, throttlePa: {} }, espPa: Infinity,
+      cost: { ...EMPTY_COST, total: Infinity }, errors: Infinity, warnings: 0, issues: [...design.notes, ...built.notes],
+      modelCost: point.modelCost, modelPressurePa: point.modelPressurePa, exact: design.exact ?? false,
+      design, runKeys: built.runKeys, terminalUpdates: built.terminalUpdates,
+    };
+  }
 }
 
 /** Trees are built and verified in order of promise until this many verify without an error … */

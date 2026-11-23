@@ -3,8 +3,11 @@
  *
  * Their hall came out "Ready to apply" with 20 ducts doubling back, 2 diffusers fed from behind and 9 sections held
  * narrower than the project's friction rate: the first two kept as warnings among folded notes, the last said nowhere.
+ *
+ * The whole-layout search (step 2) now lays that hall without a fault (duct/optimizer/layoutSearch.test.ts), so here it
+ * finds nothing: the faulty route it replaced is what saying faults is tested on.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useSmartDrawingStore } from '../../../store';
 import type { HvacElement } from '../../../types';
@@ -22,6 +25,8 @@ import { inlineTaskRunner, withTaskRunner } from './parallel/taskRunner';
 import { testedVerdict } from './putRight/fixTester';
 import type { TestedFixes } from './putRight/putRightController';
 import type { UnifiedAutoRouteResult } from './unifiedAutoRoute';
+
+vi.mock('./duct/optimizer/layoutSearch', () => ({ searchLayouts: () => ({ layouts: [], timeLimited: false }) }));
 
 async function routeSupply(): Promise<UnifiedAutoRouteResult> {
   runAutoRoute({ services: { gas: false, liquid: false, condensate: false, supplyDuct: true, returnDuct: false }, scope: 'drawing', profile: undefined,

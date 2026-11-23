@@ -102,6 +102,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   DU_AUTO_DOUBLE_BACK: D('Duct doubles back'),
   DU_AUTO_ESP: D('Ducts need more pressure than the unit gives'),
   DU_AUTO_FAN_OUTLET: D('Short straight off the fan'),
+  DU_AUTO_LAYOUT: D('Whole layout searched at once'),
   DU_AUTO_NO_DATA: D('Unit has no airflow data'),
   DU_AUTO_NO_LAYOUT: D('No duct layout fits'),
   DU_AUTO_NO_PORT: D('Unit not in the drawing'),

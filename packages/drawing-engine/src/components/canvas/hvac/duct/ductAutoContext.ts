@@ -30,6 +30,7 @@ export type AutoDuctIssueCode =
   | 'DU_AUTO_ESP'
   | 'DU_AUTO_SPIGOT'
   | 'DU_AUTO_SHAPE'
+  | 'DU_AUTO_LAYOUT'
   | 'DU_AUTO_WINDING'
   | 'DU_AUTO_DOUBLE_BACK'
   | 'DU_TERMINAL_VELOCITY';
@@ -386,12 +387,16 @@ const obstacleIndex = lazyBoxIndex<ServiceCtx['obstacles'][number]>((box) => box
 const QUERY_SLACK_MM = 1;
 
 export function flexClear(ctx: ServiceCtx, stubEnd: Point2D, out: Point2D, stubBottomZ: number, terminal: TerminalCtx): boolean {
-  const curve = runoutCurve(ctx, stubEnd, out, stubBottomZ, terminal);
+  return runoutClear(ctx, runoutCurve(ctx, stubEnd, out, stubBottomZ, terminal).points, terminal);
+}
+
+/** flexClear of a runout already drawn (its world points, at their levels). */
+export function runoutClear(ctx: ServiceCtx, points: ReadonlyArray<{ x: number; y: number; z: number }>, terminal: TerminalCtx): boolean {
   const radius = terminal.neck / 2 + FLEX_SKIN_MM;
   const own = terminal.element.id;
   const index = obstacleIndex(ctx.obstacles);
   const reach = radius + QUERY_SLACK_MM;
-  for (const point of curve.points) {
+  for (const point of points) {
     const local = toLocal(ctx.frame, point);
     if (index.some(local.x - reach, local.y - reach, local.x + reach, local.y + reach, (box) => box.id !== own
       && !(box.zMax <= point.z - radius || box.zMin >= point.z + radius)
