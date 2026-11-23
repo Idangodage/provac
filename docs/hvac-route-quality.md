@@ -184,21 +184,41 @@ and while building), `layoutBounds.test.ts` (the room limit), `zonedDesign.test.
 and without, and inside low walls: 485 mm outside before the limit), `routeFaults.test.ts` (the faulty route kept by
 finding no layout), `autoRouteWork.test.ts` (the widened part).
 
+## Step 2b: fewer faults where none is possible (the user, 23 November)
+
+In TJM, Open Space and RTU-50 no layout reaches every diffuser without doubling back: diffusers stand behind the unit.
+The rule "no fault" left today's route there. Asked, the user chose "Allow fewer faults": a searched layout stands in
+for today's where it has fewer faults in all, none of a kind more, no error, and costs less over its life, with the
+extra search time kept to a few seconds.
+
+- **The search** (`allowDoublingBack`): only where the first search finds no layout and today's has faults. A
+  diffuser that doubles back is allowed, weighing more than any layout costs, so the fewest of them come first and the
+  cheapest of those. It is kept small by count: the deepest height only, the axis main and one main across the
+  collar, branches of 8 at most, 5 ways a diffuser. It reuses what the first search worked out (`worked`).
+- **The rule** (`standInRule`): returns the faults of a layout that may stand in, or null. A layout free of faults is
+  judged as before, and always wins over one with faults.
+- **What is built**: 2 builds at most where doubling back was searched, and 2 more once one with fewer faults is
+  found. (The first search's layouts are still built as before, until one has no fault: cutting those short too, as
+  first written, gave the second room one fault more than step 2 had, which the room's census showed.) Its doublings
+  back are warnings (`withToleratedDoublingBack`), as today's large services' are.
+- **Said:** the review names the layout as before, and the unit's card says "Not free of faults: 11, where the route it
+  replaces had 32" (`DU_AUTO_LAYOUT_FEWER`). The drawing's checks show each fault, as for any route.
+- **Not in a rectangular design's second pass** (round branches, `searchFewerFaults: false`): that is weighed only
+  where the first is no good.
+
+Measured on the saved drawings, ducts only, 700346c against this (placeholder rates): TJM 56 faults -> 35, 11,756 ->
+8,763, sheet 219 -> 165 m2; RTU-50 54 -> 21, 32,000 -> 25,457, sheet 644 -> 512 m2; Open Space 54, as before. No other
+room changes. Their extra search and builds take about 2, 9 and 7 seconds (the runs are 1-2 minutes). No duct is
+outside the building.
+
+**Tests:** `layoutChoice.test.ts` (fewer in all, none of a kind more, cheaper, no error; none where today's has no
+fault), `perimeterRoom.test.ts` (the TJM room: the zoned mains that turn with the search finding nothing, and the whole
+layout with fewer faults in its place, no clash, no error).
+
 ## Still open
 
-- **Rooms with diffusers round the unit keep today's route.** In TJM, Open Space and RTU-50 no searched layout reaches
-  every diffuser without doubling back, so none may stand in (the approved rule: no fault). Tried on 23 November with
-  that one rule lifted (the room limit in), the search's supply layouts with the fewest faults were cheaper and had far
-  fewer layout faults, though not none:
-
-  | Room | Today: first cost, layout's faults | Rule lifted |
-  |---|---|---|
-  | TJM, 24 diffusers | 11,756, 32 | 8,763, 12 |
-  | Open Space, 60 diffusers | 34,473, 54 | 21,995, 8 |
-  | RTU-50, 48 diffusers | 32,000, 54 | 25,426, 21 |
-
-  Offering "fewer faults and cheaper" in place of "no fault" is the user's decision, and is not made. With the rule
-  lifted the search alone took 21 seconds on Open Space and 11 on RTU-50, so that would need bounding too.
+- **Open Space keeps today's route.** Its search's layouts with fewer faults all had one fault of a kind today's has
+  none of (a runout bent tight), so by the rule none may stand in.
 - **The engine's other layouts may leave the building** where its walls end below the ducts (a duct in the void passes
   over a wall, an outside wall too), and no design check says so. Only the searched layouts are kept inside.
 - The review's advice for a doubling back that a connection forces ("move the diffuser, or let its duct come from the

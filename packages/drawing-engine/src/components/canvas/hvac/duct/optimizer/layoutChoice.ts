@@ -1,7 +1,8 @@
 /**
- * Whether a searched layout may stand in for today's answer (docs/hvac-route-quality.md, step 2): only one with no
- * fault of the layout's, within the fan's pressure, and either cheaper over its life or standing in for one that has
- * such faults. Anything else leaves today's options exactly as they were.
+ * Whether a searched layout may stand in for today's answer (docs/hvac-route-quality.md, step 2): one with no fault of
+ * the layout's, within the fan's pressure, and either cheaper over its life or standing in for one that has such
+ * faults; or, in the place of one with faults (the user, 23 November: "allow fewer faults"), one with fewer in all,
+ * none of a kind more, no error, and cheaper over its life. Anything else leaves today's options exactly as they were.
  *
  * A layout's faults are counted as the drawing will count them once it is applied, not as the search scores itself:
  *  - every terminal reached by doubling back, whatever a tolerance kept as a warning or counted as a designed turn;
@@ -230,19 +231,49 @@ export function buildCulprits(design: ServiceDesign, failures: readonly TreeFail
   return [...culprits];
 }
 
+/** The rule a searched layout must pass: its faults where it may stand in (0: none), null where it may not. */
+export interface StandIn {
+  (option: ServiceOption): number | null;
+  /** Today's answer is offered and has faults: one with fewer may stand in for it. */
+  readonly fewerMayDo: boolean;
+  /** Today's faults (0: none, or nothing offered). */
+  readonly todayFaults: number;
+}
+
 /**
  * The rule a searched layout, built, sized and verified as today's were, must pass to stand in for `today`: the option
  * that would be offered without the search (null: none is clean, so the service has no layout).
  * `fanLeftPa`: what the fan has left for this service; null where another service is still to be laid on it, and then
  * the layout may draw no more than today's.
  */
-export function standInRule(ctx: ServiceCtx, today: ServiceOption | null, pricePerPa: number, fanLeftPa: number | null): (option: ServiceOption) => boolean {
+export function standInRule(ctx: ServiceCtx, today: ServiceOption | null, pricePerPa: number, fanLeftPa: number | null): StandIn {
   const offered = today && today.errors === 0 ? today : null;
-  const todayFaults = offered ? layoutFaults(ctx, offered).count : 0;
+  const was = offered ? layoutFaults(ctx, offered) : null;
   const lifeCycle = (option: ServiceOption) => option.cost.total + pricePerPa * option.espPa;
+  const cheaper = (option: ServiceOption) => offered !== null && lifeCycle(option) < lifeCycle(offered) - 0.5;
   const withinFan = (option: ServiceOption) => (offered !== null && option.espPa <= offered.espPa + 0.5)
     || (fanLeftPa === null ? offered === null : option.espPa <= fanLeftPa + 1e-6);
-  return (option) => option.errors === 0 && withinFan(option)
-    && (!offered || todayFaults > 0 || lifeCycle(option) < lifeCycle(offered) - 0.5)
-    && layoutFaults(ctx, option).count === 0;
+  const judge = (option: ServiceOption): number | null => {
+    if (option.errors !== 0 || !withinFan(option)) return null;
+    const faults = layoutFaults(ctx, option);
+    if (!faults.count) return !offered || was!.count > 0 || cheaper(option) ? 0 : null;
+    if (!was || faults.count >= was.count || !cheaper(option)) return null;
+    return Object.entries(faults.byCode).every(([code, count]) => count <= (was.byCode[code] ?? 0)) ? faults.count : null;
+  };
+  return Object.assign(judge, { fewerMayDo: Boolean(was && was.count > 0), todayFaults: was?.count ?? 0 });
+}
+
+/**
+ * A searched layout whose only errors are diffusers reached by doubling back or fed from behind: those kept as
+ * warnings, as today's large services keep theirs (withZonedTolerances), so the rule weighs it by its faults.
+ */
+export function withToleratedDoublingBack(option: ServiceOption): ServiceOption {
+  const tolerated = (issue: ServiceOption['issues'][number]) => issue.severity === 'error' && (issue.code === 'DU_AUTO_DOUBLE_BACK' || issue.code === 'DU_TERMINAL_APPROACH');
+  const count = option.issues.filter(tolerated).length;
+  if (!count || count < option.errors) return option;
+  return {
+    ...option, errors: option.errors - count, warnings: option.warnings + count,
+    issues: option.issues.map((issue) => (tolerated(issue)
+      ? { ...issue, severity: 'warning' as const, message: `${issue.message} (Kept: the whole layout searched has fewer faults than the route it replaces.)` } : issue)),
+  };
 }

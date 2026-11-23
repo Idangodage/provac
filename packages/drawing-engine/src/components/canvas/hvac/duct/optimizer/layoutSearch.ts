@@ -60,6 +60,17 @@ const START_PROBE_MM = 20_000;
 /** A path's going away kept this much inside the checker's rule (the builder moves a take-off a little; mm). */
 const AWAY_OWN_MM = 290;
 const AWAY_PATH_MM = 590;
+/** Where diffusers may double back (allowDoublingBack): what each that does weighs, more than any layout costs. */
+const DOUBLE_BACK_WEIGHT = 1e6;
+/**
+ * ... and what that search is kept to (it takes seconds where the other takes tenths: the user's Open Space of 60
+ * diffusers 21 s a design without these): a branch hangs this many at most, on the deepest height only, off these mains.
+ */
+const RELAXED_BRANCH_MOST = 8;
+const RELAXED_LINES_TRIED = 0;
+const RELAXED_SPLITS_TRIED = 1;
+/** ... and keeps this many ways for a diffuser off a branch (of HOOKS_KEPT). */
+const RELAXED_HOOKS_KEPT = 5;
 /** The ways kept for one diffuser on one branch: of those off it, and of those at its end. */
 const HOOKS_KEPT = 7;
 const END_HOOKS_KEPT = 2;
@@ -93,12 +104,28 @@ export interface LayoutSearchOptions {
   deadline: number;
   /** How much of the search is done, 0 to 1. */
   onProgress?: (done: number) => void;
+  /**
+   * Where no layout reaches every diffuser without doubling back: those that double back are searched too, each
+   * weighing more than any layout costs (DOUBLE_BACK_WEIGHT: so the fewest of them first, the cheapest of those), on
+   * fewer mains and branches (RELAXED_*), which keeps that search to seconds.
+   */
+  allowDoublingBack?: boolean;
+  /** What an earlier search of the same service worked out (its result's `worked`): its runouts and ways are reused. */
+  reuse?: LayoutSearchWork;
+}
+
+/** What a search worked out that depends on the places alone, for another search of the same service. */
+export interface LayoutSearchWork {
+  readonly shared: unknown;
 }
 
 /** A layout found, to be built. */
 export interface SearchedLayout {
   design: ServiceDesign;
   modelCost: number;
+  /** Its diffusers that double back (allowDoublingBack), and what it is searched in the order of: those, then cost. */
+  doublingBack: number;
+  searchCost: number;
   /** Its main's kind: along the collar's axis (or beside it), or across it. The model is out differently for each. */
   main: 'along' | 'across';
   /**
@@ -113,6 +140,8 @@ export interface LayoutSearchResult {
   /** The best layouts found, cheapest on the model first (none where the time ran out). */
   layouts: SearchedLayout[];
   timeLimited: boolean;
+  /** What it worked out, for another search of the service (null: it stopped before any). */
+  worked: LayoutSearchWork | null;
 }
 
 const add = (a: Point2D, b: Point2D, k = 1): Point2D => ({ x: a.x + b.x * k, y: a.y + b.y * k });
@@ -178,6 +207,8 @@ interface Hook {
   windowMm: number;
   /** Past it to the branch's cap, as its last: room for that end's hanger. */
   tailMm: number;
+  /** DOUBLE_BACK_WEIGHT where its air's way doubles back (allowDoublingBack), in its cost; else 0. */
+  penalty: number;
 }
 
 /** A branch as found for the diffusers it serves. */
@@ -239,6 +270,8 @@ interface Shared {
   /** The shapes, by what they depend on (the spigot's neck, level and way in). */
   shapes: Map<string, Map<number, RunoutShape>>;
   shapesOf: Map<TerminalCtx, Map<number, RunoutShape>>;
+  /** Each height's ways (waysAt): a way depends on its place and the height the branch may take (its sections). */
+  waysByHeight: Map<number, Map<number, Way[]>>;
 }
 
 /** A section as a number (a square and a round of one width are two). */
@@ -252,7 +285,7 @@ class LayoutModel {
   readonly stubMm: number;
   /** The straight a hanger needs past a take-off before a cap: clear of the take-off and of the joint at each end. */
   readonly hangerRoomMm: number;
-  readonly ways = new Map<number, Way[]>();
+  readonly ways: Map<number, Way[]>;
   private readonly legs = new Map<number, DuctLeg | null>();
   private readonly metre = new Map<number, number>();
   private readonly changes = new Map<number, number>();
@@ -264,6 +297,9 @@ class LayoutModel {
     this.behind = ctx.behindCollar ?? new Set([ctx.unitId]);
     this.stubMm = branchStubMm(ctx.settings);
     this.hangerRoomMm = 2 * ctx.settings.hangerJointClearanceMm + 100;
+    let ways = shared.waysByHeight.get(heightMm);
+    if (!ways) shared.waysByHeight.set(heightMm, (ways = new Map()));
+    this.ways = ways;
   }
 
   /**
@@ -538,22 +574,32 @@ function hooksAt(
   const origin = dot(line.origin, u);
   const joint = add(line.origin, line.dir, station);
   const before = [...(m.shared.forced.has(m.ctx.terminals[index]!.element.id) ? [] : m.shared.lead), ...line.upstream, line.origin, joint];
-  // A few that differ in where they stand: the cheapest of each place (they come cheapest first).
+  // A few that differ in where they stand: the cheapest of each place (they come cheapest first). Where diffusers may
+  // double back, those that don't come first, however dear.
+  const relaxed = Boolean(m.options.allowDoublingBack);
+  const hooksKept = relaxed ? RELAXED_HOOKS_KEPT : HOOKS_KEPT;
+  const doubles = (way: Way) => awayMm([...before, way.centre, way.end, way.spigot.lip], way.spigot.lip) > AWAY_PATH_MM;
+  const ordered = relaxed
+    ? ways.map((way) => ({ way, penalty: doubles(way) ? DOUBLE_BACK_WEIGHT : 0 })).sort((a, b) => a.penalty - b.penalty)
+    : ways.map((way) => ({ way, penalty: 0 }));
   const kept: Hook[] = [];
   let ends = 0;
   let others = 0;
-  for (const way of ways) {
+  for (const { way, penalty } of ordered) {
     const atEnd = way.kind === 'end';
-    if (atEnd ? ends >= END_HOOKS_KEPT : others >= HOOKS_KEPT) continue;
+    if (atEnd ? ends >= END_HOOKS_KEPT : others >= hooksKept) continue;
     const out = way.outAt - origin;
     if (out - way.windowMm < clearFromMm || way.backTo - origin < mainHalfMm) continue;
     if (kept.some((other) => other.kind === way.kind && other.way === way.way && Math.abs(other.out - out) < 150)) continue;
     if (barred.size && (barred.has(placeKey(way.spigot.element.id, way.end)) || barred.has(wayKey(way.spigot.element.id, way.kind, way.way)))) continue;
-    if (awayMm([...before, way.centre, way.end, way.spigot.lip], way.spigot.lip) > AWAY_PATH_MM) continue;
-    kept.push({ terminal: way.spigot, index, kind: way.kind, way: way.way, out, end: way.end, cost: way.cost, windowMm: way.windowMm, tailMm: way.tailMm });
+    if (!relaxed && doubles(way)) continue;
+    kept.push({
+      terminal: way.spigot, index, kind: way.kind, way: way.way, out, end: way.end, cost: way.cost + penalty, windowMm: way.windowMm, tailMm: way.tailMm,
+      penalty,
+    });
     if (atEnd) ends += 1;
     else others += 1;
-    if (ends >= END_HOOKS_KEPT && others >= HOOKS_KEPT) break;
+    if (ends >= END_HOOKS_KEPT && others >= hooksKept) break;
   }
   return kept;
 }
@@ -674,7 +720,8 @@ function sideBranches(
       const found: Branch[] = [];
       // (In their order out from the main, each new neighbour put in its place.)
       const ordered: Hanging[] = [];
-      for (let to = from + 1; to <= order.length && here[to - 1]!.hooks.length; to += 1) {
+      const most = m.options.allowDoublingBack ? RELAXED_BRANCH_MOST : Infinity;
+      for (let to = from + 1; to <= order.length && to - from <= most && here[to - 1]!.hooks.length; to += 1) {
         const next = here[to - 1]!;
         let place = ordered.length;
         while (place && ordered[place - 1]!.outward > next.outward) place -= 1;
@@ -872,7 +919,7 @@ function mainsToTry(m: LayoutModel, main: DuctLeg): MainLine[][] {
   const lines: number[] = [];
   for (const { y } of stepped) {
     if (lines.every((other) => Math.abs(other - y) >= LINES_APART_MM)) lines.push(y);
-    if (lines.length >= LINES_TRIED) break;
+    if (lines.length >= (m.options.allowDoublingBack ? RELAXED_LINES_TRIED : LINES_TRIED)) break;
   }
   for (const y of lines) {
     const corner = { x: room.turn, y: 0 };
@@ -892,7 +939,7 @@ function mainsToTry(m: LayoutModel, main: DuctLeg): MainLine[][] {
   const across: number[] = [];
   for (const { x } of splits) {
     if (across.every((other) => Math.abs(other - x) >= LINES_APART_MM)) across.push(x);
-    if (across.length >= SPLITS_TRIED) break;
+    if (across.length >= (m.options.allowDoublingBack ? RELAXED_SPLITS_TRIED : SPLITS_TRIED)) break;
   }
   for (const x of across) {
     const up = members.filter((index) => centres[index]!.y >= 0);
@@ -1028,19 +1075,20 @@ function solveMains(m: LayoutModel, lines: readonly MainLine[], barred: Readonly
 const NONE_BARRED: ReadonlySet<string> = new Set();
 
 export function searchLayouts(ctx: ServiceCtx, options: LayoutSearchOptions): LayoutSearchResult {
-  const result: LayoutSearchResult = { layouts: [], timeLimited: false };
+  const result: LayoutSearchResult = { layouts: [], timeLimited: false, worked: null };
   if (ctx.terminals.length < 2) return result;
   const ground = layoutGround(ctx);
   if (ground.kind === 'none') return result;
   const total = ctx.terminals.reduce((sum, terminal) => sum + terminal.airflowM3h, 0);
   const found: Array<{ m: LayoutModel; lines: MainLine[]; parts: Found[]; cost: number }> = [];
-  const heights = heightsToTry(ctx, new SizingModel(ctx, options.shape, options.unitAirflowM3h));
+  const heights = heightsToTry(ctx, new SizingModel(ctx, options.shape, options.unitAirflowM3h)).slice(0, options.allowDoublingBack ? 1 : undefined);
   if (!heights.length) return result;
-  const shared: Shared = {
+  const shared: Shared = (options.reuse?.shared as Shared | undefined) ?? {
     room: ground.kind === 'room' ? ground.outline : null,
     lead: ctx.port.lead?.path.map((point) => toLocal(ctx.frame, point)) ?? [], forced: forcedDoublingBack(ctx),
-    branchHalfMm: 0, runouts: new Map(), shapes: new Map(), shapesOf: new Map(),
+    branchHalfMm: 0, runouts: new Map(), shapes: new Map(), shapesOf: new Map(), waysByHeight: new Map(),
   };
+  result.worked = { shared };
   // A typical branch: three diffusers' air, at the tallest height tried.
   const typical = new LayoutModel(ctx, options, heights[0]!, shared).leg((total / ctx.terminals.length) * Math.min(3, ctx.terminals.length), Math.min(3, ctx.terminals.length));
   if (!typical) return result;
@@ -1073,10 +1121,14 @@ export function searchLayouts(ctx: ServiceCtx, options: LayoutSearchOptions): La
     if (handed.has(layout)) return null;
     handed.add(layout);
     rank += 1;
-    const searched: ServiceDesign = { ...design, modelCost: cost };
+    // (What doubles back weighs in its search cost, not in its cost on the model.)
+    const weight = parts.reduce((sum, part) => sum + part.branches.reduce((all, branch) => all + branch.hooks.reduce((one, hook) => one + hook.penalty, 0), 0), 0);
+    const searched: ServiceDesign = { ...design, modelCost: cost - weight };
     return {
       design: searched,
-      modelCost: cost,
+      modelCost: cost - weight,
+      doublingBack: Math.round(weight / DOUBLE_BACK_WEIGHT),
+      searchCost: cost,
       main: lines.length > 1 ? 'across' : 'along',
       again: (terminalIds) => {
         if (Date.now() > options.deadline) return null;

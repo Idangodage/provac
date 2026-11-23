@@ -514,7 +514,9 @@ export function planAutoRouteDucts(
         .map((issue) => [`${issue.code}|${issue.severity}|${issue.message}`, issue])).values()];
       const messages = [...new Set(diagnostics
         // (And a zoned design's zones: how many, off which mains.)
-        .filter((issue) => issue.severity !== 'info' || issue.code === 'DU_AUTO_SPIGOT' || issue.code === 'DU_AUTO_ZONED').map((issue) => issue.message))];
+        // (And a whole layout that is not free of faults: why it was taken all the same.)
+        .filter((issue) => issue.severity !== 'info' || issue.code === 'DU_AUTO_SPIGOT' || issue.code === 'DU_AUTO_ZONED' || issue.code === 'DU_AUTO_LAYOUT_FEWER')
+        .map((issue) => issue.message))];
       const unitResult: AutoRouteDuctUnit = {
         unitId: unit.id, unitLabel: label, status: 'kept', services: [], requiredEspPa: auto.requiredEspPa, maxEspPa: auto.maxEspPa,
         firstCost: design?.firstCost ?? null, lifeCycleCost: design?.lifeCycleCost ?? null, currency: auto.currency, runIds: [],

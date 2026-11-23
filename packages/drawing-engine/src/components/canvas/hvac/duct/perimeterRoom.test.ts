@@ -3,8 +3,10 @@
 // along the bottom, six down the right; none along the top), as read off the user's screenshot. Straight mains could
 // not serve it (Auto route searched for minutes and said "No valid layout found for 24 terminals"): each side wall's
 // column would hang as one zone 13 m off a main's end. Now: split ahead of the unit's drop through the roof, each
-// main turning up its side wall, every diffuser served, nothing through anything, in a minute or so.
-import { describe, expect, it } from 'vitest';
+// main turning up its side wall, every diffuser served, nothing through anything, in a minute or so. Since 23 November
+// the whole layout searched at once stands in for those mains here: it has fewer faults and costs less (the user:
+// "allow fewer faults"; docs/hvac-route-quality.md).
+import { describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_AC_EQUIPMENT_LIBRARY } from '../../../../data/ac-equipment-library';
 import type { HvacElement, Point2D } from '../../../../types';
@@ -16,6 +18,17 @@ import { terminalEnvelope, typicalTerminalSpec } from './ductTerminals';
 import { readDuctRunSpec } from './ductTypes';
 import { findDuctClashes } from './ductVolumes';
 import { withReplaced } from './optimizer/designTree';
+import type * as LayoutSearch from './optimizer/layoutSearch';
+
+/** The whole-layout search finds nothing while set: what is then laid is the zoned designs' own. */
+const search = vi.hoisted(() => ({ findsNothing: false }));
+vi.mock('./optimizer/layoutSearch', async (importOriginal) => {
+  const real = await importOriginal<typeof LayoutSearch>();
+  return {
+    ...real,
+    searchLayouts: (...args: Parameters<typeof real.searchLayouts>) => (search.findsNothing ? { layouts: [], timeLimited: false, worked: null } : real.searchLayouts(...args)),
+  };
+});
 
 const W = 29800;
 const H = 20400;
@@ -50,13 +63,21 @@ function theRoom(): HvacElement[] {
   return [unit, ...diffusers];
 }
 
+const routeTheRoom = (scene: HvacElement[]) => planAutoRouteDucts(scene, { supply: true, return: true }, {
+  settings, shape: 'rectangular', fanSpeed: 'hi', rebuildExisting: false, scope: 'drawing', walls: [], rooms: [{ ...room, designCriteria: null }],
+} as Parameters<typeof planAutoRouteDucts>[2]);
+
 describe("the user's room: a rooftop unit in the middle, 24 diffusers along three walls", () => {
-  it('laid with mains that turn up the side walls: every diffuser served once, nothing through anything, within the fan', { timeout: 600_000 }, () => {
+  it('with no whole layout found: laid with mains that turn up the side walls, every diffuser served once, nothing through anything, within the fan', { timeout: 600_000 }, () => {
     const scene = theRoom();
     const started = Date.now();
-    const result = planAutoRouteDucts(scene, { supply: true, return: true }, {
-      settings, shape: 'rectangular', fanSpeed: 'hi', rebuildExisting: false, scope: 'drawing', walls: [], rooms: [{ ...room, designCriteria: null }],
-    } as Parameters<typeof planAutoRouteDucts>[2]);
+    search.findsNothing = true;
+    let result: ReturnType<typeof planAutoRouteDucts>;
+    try {
+      result = routeTheRoom(scene);
+    } finally {
+      search.findsNothing = false;
+    }
     const seconds = (Date.now() - started) / 1000;
     const entry = result.units[0]!;
     expect(entry.status, entry.notes.filter((note) => !/neck at/.test(note)).slice(0, 4).join(' | ')).toBe('designed');
@@ -78,5 +99,29 @@ describe("the user's room: a rooftop unit in the middle, 24 diffusers along thre
     expect((entry.diagnostics ?? []).filter((issue) => issue.code === 'DU_AUTO_DOUBLE_BACK' && offUnit.has(issue.runId ?? ''))).toEqual([]);
     expect((entry.diagnostics ?? []).filter((issue) => issue.severity === 'error')).toEqual([]);
     console.log(`The room: ${result.elementsToAdd.length} runs in ${seconds.toFixed(0)} s, ${Math.round(entry.requiredEspPa!)} Pa of ${entry.maxEspPa} Pa.`);
+  });
+
+  // No layout reaches every diffuser here without doubling back (seven are behind the unit), so none is free of faults;
+  // the whole layout's 11 of the layout's own against those mains' 32, and 8,763 against 11,756 on the saved drawing.
+  it('the whole layout with fewer faults stands in: every diffuser served once, nothing through anything, no error, said why', { timeout: 600_000 }, () => {
+    const scene = theRoom();
+    const result = routeTheRoom(scene);
+    const entry = result.units[0]!;
+    expect(entry.status, entry.notes.filter((note) => !/neck at/.test(note)).slice(0, 4).join(' | ')).toBe('designed');
+    expect(entry.services[0]!.layout).toMatch(/^Whole layout: main across the collar, \d+ branches/);
+    const fewer = (entry.diagnostics ?? []).find((issue) => issue.code === 'DU_AUTO_LAYOUT_FEWER');
+    const [, has, had] = /Not free of faults: (\d+), where the route it replaces had (\d+)\./.exec(fewer?.message ?? '') ?? [];
+    expect(Number(has)).toBeGreaterThan(0);
+    expect(Number(has)).toBeLessThan(Number(had));
+    // Said on the unit's card.
+    expect(entry.notes.some((note) => /Not free of faults/.test(note))).toBe(true);
+    const ends = result.elementsToAdd.flatMap((run) => { const end = readDuctRunSpec(run)?.end; return end?.kind === 'terminal' ? [end.terminalId] : []; });
+    const diffusers = scene.filter((element) => element.type === 'diffuser').map((element) => element.id);
+    expect([...new Set(ends)].sort()).toEqual([...diffusers].sort());
+    expect(ends).toHaveLength(diffusers.length);
+    const applied = [...withReplaced(scene, result.terminalUpdates), ...result.elementsToAdd];
+    expect(findDuctClashes(applied, settings, [])).toEqual([]);
+    expect(entry.requiredEspPa!).toBeLessThanOrEqual(entry.maxEspPa!);
+    expect((entry.diagnostics ?? []).filter((issue) => issue.severity === 'error')).toEqual([]);
   });
 });

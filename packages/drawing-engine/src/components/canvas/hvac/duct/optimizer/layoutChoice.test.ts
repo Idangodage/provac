@@ -1,6 +1,7 @@
 /**
- * What may stand in for today's layout (docs/hvac-route-quality.md, step 2): never one with a fault of the layout's,
- * never more pressure than the fan has, and dearer only in the place of a faulty one.
+ * What may stand in for today's layout (docs/hvac-route-quality.md, step 2): never more pressure than the fan has; one
+ * with no fault of the layout's, dearer only in the place of a faulty one; one with faults only in the place of one
+ * with more, none of a kind more, and cheaper (the user, 23 November: "allow fewer faults").
  */
 import { describe, expect, it } from 'vitest';
 
@@ -13,7 +14,7 @@ import { resolveDuctSettings } from '../ductSettings';
 import { readDuctRunSpec, roundLeg, type DuctRunSpec } from '../ductTypes';
 
 import { DOUBLE_BACK_TERMINAL, type ServiceOption } from './ductOptimizer';
-import { forcedDoublingBack, layoutCulprits, layoutFaults, standInRule, withForcedDoublingBack } from './layoutChoice';
+import { forcedDoublingBack, layoutCulprits, layoutFaults, standInRule, withForcedDoublingBack, withToleratedDoublingBack } from './layoutChoice';
 
 const ctx = { terminals: [], baseScene: [], settings: resolveDuctSettings({}) } as unknown as ServiceCtx;
 
@@ -24,54 +25,101 @@ const layout = (cost: number, espPa: number, issues: Array<Pick<AutoDuctIssue, '
 }) as unknown as ServiceOption;
 
 const BEND = { code: 'DU_FLEX_BEND', severity: 'warning' } as const;
+const HANGER = { code: 'DU_SUPPORT_RULE', severity: 'warning' } as const;
+const BEHIND = { code: 'DU_TERMINAL_APPROACH', severity: 'warning' } as const;
+const DOUBLES = { code: 'DU_AUTO_DOUBLE_BACK', severity: 'error' } as const;
 const CLASH = { code: 'DU_CLASH', severity: 'error' } as const;
 const NECK = { code: 'DU_TERMINAL_VELOCITY', severity: 'warning' } as const;
 const NOTE = { code: 'DU_AUTO_LAYOUT', severity: 'info' } as const;
 const PRICE_PER_PA = 10;
 
 describe("what may stand in for today's layout", () => {
-  it('never one with a fault of the layout, however much cheaper', () => {
+  it('never one with as many faults of the layout, however much cheaper, nor one with an error', () => {
     const mayStand = standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, 400);
-    expect(mayStand(layout(1000, 10, [BEND]))).toBe(false);
-    expect(mayStand(layout(1000, 10, [CLASH]))).toBe(false);
-    expect(mayStand(layout(1000, 10, [NOTE]))).toBe(true);
+    expect(mayStand(layout(1000, 10, [BEND]))).toBeNull();
+    expect(mayStand(layout(1000, 10, [CLASH]))).toBeNull();
+    expect(mayStand(layout(1000, 10, [NOTE]))).toBe(0);
   });
 
   it("in the place of a faulty one it may be dearer; of a faultless one, only cheaper over the plant's life", () => {
     const dearer = layout(12_000, 100);
-    expect(standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, 400)(dearer)).toBe(true);
+    expect(standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, 400)(dearer)).toBe(0);
     const faultless = standInRule(ctx, layout(10_000, 100), PRICE_PER_PA, 400);
-    expect(faultless(dearer)).toBe(false);
-    expect(faultless(layout(10_500, 20))).toBe(true);
-    expect(faultless(layout(10_000, 100))).toBe(false);
+    expect(faultless(dearer)).toBeNull();
+    expect(faultless(layout(10_500, 20))).toBe(0);
+    expect(faultless(layout(10_000, 100))).toBeNull();
   });
 
   it('what was placed does not decide: a neck too fast is neither its fault nor today\'s', () => {
     const today = standInRule(ctx, layout(10_000, 100, [NECK]), PRICE_PER_PA, 400);
-    expect(today(layout(9000, 100, [NECK]))).toBe(true);
-    expect(today(layout(12_000, 100, [NECK]))).toBe(false);
+    expect(today(layout(9000, 100, [NECK]))).toBe(0);
+    expect(today(layout(12_000, 100, [NECK]))).toBeNull();
   });
 
   it('within what the fan has left', () => {
-    expect(standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, 150)(layout(9000, 160))).toBe(false);
-    expect(standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, 150)(layout(9000, 140))).toBe(true);
+    expect(standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, 150)(layout(9000, 160))).toBeNull();
+    expect(standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, 150)(layout(9000, 140))).toBe(0);
     // Today's already past it: one drawing no more than today's is no worse.
-    expect(standInRule(ctx, layout(10_000, 200, [BEND]), PRICE_PER_PA, 150)(layout(9000, 190))).toBe(true);
+    expect(standInRule(ctx, layout(10_000, 200, [BEND]), PRICE_PER_PA, 150)(layout(9000, 190))).toBe(0);
     // No fan known: no limit.
-    expect(standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, Infinity)(layout(9000, 900))).toBe(true);
+    expect(standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, Infinity)(layout(9000, 900))).toBe(0);
   });
 
   it("no more than today's where the return is still to be laid on the same fan", () => {
     const mayStand = standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, null);
-    expect(mayStand(layout(9000, 101))).toBe(false);
-    expect(mayStand(layout(9000, 99))).toBe(true);
+    expect(mayStand(layout(9000, 101))).toBeNull();
+    expect(mayStand(layout(9000, 99))).toBe(0);
   });
 
   it('where nothing is laid today, any without a fault within the fan', () => {
     for (const today of [null, layout(8000, 50, [CLASH])]) {
-      expect(standInRule(ctx, today, PRICE_PER_PA, 150)(layout(20_000, 149))).toBe(true);
-      expect(standInRule(ctx, today, PRICE_PER_PA, 150)(layout(20_000, 151))).toBe(false);
+      expect(standInRule(ctx, today, PRICE_PER_PA, 150)(layout(20_000, 149))).toBe(0);
+      expect(standInRule(ctx, today, PRICE_PER_PA, 150)(layout(20_000, 151))).toBeNull();
+      // (And one with faults: nothing to have fewer than.)
+      expect(standInRule(ctx, today, PRICE_PER_PA, 150)(layout(5000, 40, [BEND]))).toBeNull();
+      expect(standInRule(ctx, today, PRICE_PER_PA, 150).fewerMayDo).toBe(false);
     }
+  });
+});
+
+describe('fewer faults in the place of more (the user, 23 November: "allow fewer faults")', () => {
+  // Today's: two bends, a hanger with no seat and a diffuser fed from behind (four).
+  const today = layout(10_000, 100, [BEND, BEND, HANGER, BEHIND]);
+  const mayStand = standInRule(ctx, today, PRICE_PER_PA, 400);
+
+  it('its faults where it has fewer in all, none of a kind more, and costs less over its life', () => {
+    expect(mayStand.fewerMayDo).toBe(true);
+    expect(mayStand.todayFaults).toBe(4);
+    expect(mayStand(layout(9000, 100, [BEND, HANGER]))).toBe(2);
+    expect(mayStand(layout(9000, 100, [BEND, BEND, HANGER]))).toBe(3);
+  });
+
+  it('not where it has as many, or more of one kind, though fewer in all', () => {
+    expect(mayStand(layout(9000, 100, [BEND, BEND, HANGER, BEHIND]))).toBeNull();
+    expect(mayStand(layout(9000, 100, [HANGER, HANGER]))).toBeNull();
+    expect(mayStand(layout(9000, 100, [{ code: 'DU_FLEX_LENGTH', severity: 'warning' }]))).toBeNull();
+  });
+
+  it('not where it costs as much or more over its life, nor with an error', () => {
+    expect(mayStand(layout(10_000, 100, [BEND]))).toBeNull();
+    // (9,000 and 220 Pa at 10 a pascal: 11,200 over its life, against today's 11,000.)
+    expect(mayStand(layout(9000, 220, [BEND]))).toBeNull();
+    expect(mayStand(layout(9000, 100, [BEND, CLASH]))).toBeNull();
+  });
+
+  it('none in the place of a route without faults', () => {
+    const clean = standInRule(ctx, layout(10_000, 100), PRICE_PER_PA, 400);
+    expect(clean.fewerMayDo).toBe(false);
+    expect(clean(layout(5000, 50, [BEND]))).toBeNull();
+  });
+
+  it('a searched layout whose only errors are doublings back or a diffuser fed from behind keeps them as warnings, saying so', () => {
+    const tolerated = withToleratedDoublingBack(layout(9000, 100, [DOUBLES, { code: 'DU_TERMINAL_APPROACH', severity: 'error' }]));
+    expect(tolerated).toMatchObject({ errors: 0 });
+    expect(tolerated.issues.every((issue) => issue.severity === 'warning' && /fewer faults than the route it replaces/.test(issue.message))).toBe(true);
+    // Any other error: as it was.
+    const clash = layout(9000, 100, [DOUBLES, CLASH]);
+    expect(withToleratedDoublingBack(clash)).toBe(clash);
   });
 });
 
