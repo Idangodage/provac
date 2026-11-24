@@ -1152,6 +1152,8 @@ export function DuctSystemsSection() {
       <SettingNumber settingKey="econFilterEach" label="Filter panel (return grille)" step={1} min={0} max={1000000} unit="each" />
       <SettingNumber settingKey="econHangerEach" label="Hanger" step={1} min={0} max={1000000} unit="each" />
       <SettingNumber quantity="perLength" settingKey="econJointPerM" label="Joint, per perimeter" step={0.5} min={0} max={100000} />
+      <SettingNumber quantity="perArea" settingKey="econSlabRaisePerM2" label="Raising a slab, per 100 mm" step={0.5} min={0} max={100000} unit="/ m²" />
+      <SettingNumber quantity="perArea" settingKey="econCeilingPerM2" label="Re-hanging a ceiling" step={0.5} min={0} max={100000} unit="/ m²" />
       <SettingNumber settingKey="econElectricityPerKWh" label="Electricity" step={0.01} min={0} max={1000} unit="/ kWh" />
       <SettingNumber settingKey="econHoursPerYear" label="Fan hours" step={100} min={0} max={8760} unit="h / year" />
       <SettingNumber settingKey="econFanEfficiency" label="Fan + motor efficiency" step={0.05} min={0.05} max={0.95} unit="" />

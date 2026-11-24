@@ -13,6 +13,7 @@ import { useCondensatePreviewStore } from '../condensate/condensatePreviewStore'
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 import { useHvacUnits } from '../units/useHvacUnits';
 
+import { fixCost, fixCostText } from './fixCosts';
 import type { PutRightChangeKind } from './putRightFixes';
 import { usePutRightStore } from './putRightStore';
 
@@ -33,8 +34,10 @@ function showOnPlan(id: string): void {
 export function PutRightChanges({ result }: { result: UnifiedAutoRouteResult }) {
   const outcome = usePutRightStore((state) => state.outcome);
   const units = useHvacUnits();
+  const ductSettings = useSmartDrawingStore((state) => state.ductSettings);
   if (!outcome || outcome.result !== result || !outcome.changes.length) return null;
   const { changes } = outcome;
+  const cost = fixCost({ kept: changes, best: result }, ductSettings);
   return <section className="rounded-xl border border-teal-200 bg-teal-50/60 px-3 py-2.5 text-[11.5px] text-slate-700" data-testid="auto-route-put-right-changes" aria-label="What Put it right changed">
     <h3 className="flex items-center gap-1.5 text-[12px] font-semibold text-teal-950">
       <Wand2 size={13} className="text-teal-700" aria-hidden="true" />
@@ -57,5 +60,6 @@ export function PutRightChanges({ result }: { result: UnifiedAutoRouteResult }) 
         </li>;
       })}
     </ol>
+    {cost ? <p className="mt-1 px-1.5 text-[11px] leading-4 text-slate-600" data-testid="auto-route-put-right-cost">{fixCostText(cost)}{cost.placeholder ? ' · placeholder rates' : ''}</p> : null}
   </section>;
 }

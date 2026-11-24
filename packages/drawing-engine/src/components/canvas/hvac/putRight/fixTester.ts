@@ -4,7 +4,9 @@
  * offers what they found as the recommended fix, with what its test showed (testedVerdict: all routed and no faults,
  * all routed with faults left, or some still open), and Accept makes it so at once. Then the
  * other way is tried and offered beside it where it lays as much: the ceiling lowered where the slab or roof was
- * raised, else the rounds again without the recommended fix's main change (otherWay).
+ * raised (or raised where it was lowered), else the rounds again without the recommended fix's main change (otherWay).
+ * Of a slab raised and a ceiling lowered, the cheaper to build is tried first, and the cheapest that routes everything
+ * is the recommended one (ceilingWays.ts).
  *
  * The test stops when the drawing changes, when the user runs anything, or when the preview goes; a test the drawing
  * has moved on from is stale (the card says to route again).
@@ -17,6 +19,7 @@ import { useCondensatePreviewStore, type AutoRouteSignatures } from '../condensa
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 
 import { lowerOption } from './ceilingOptions';
+import { firstCeilingWay, isCeilingWay, recommendedFirst } from './ceilingWays';
 import { acceptTestedFixes, ALL_CHANGE_KINDS, canPutRight, tryFixesOnCopy, type TestedFixes } from './putRightController';
 import type { CeilingChoice, PutRightChange, PutRightChangeKind } from './putRightFixes';
 import { putRightProblems, putRightScore, scoreImproves } from './putRightProblems';
@@ -74,6 +77,11 @@ export function otherWay(kept: readonly PutRightChange[], lowerable: boolean): {
   return raised ? { kinds, ceiling: 'lower' } : { kinds };
 }
 
+/** A void too shallow put right by its ceiling lowered, the slab or roof left where it is. */
+const LOWERED: { kinds: ReadonlySet<PutRightChangeKind>; ceiling: CeilingChoice } = {
+  kinds: new Set([...ALL_CHANGE_KINDS].filter((kind) => kind !== 'raise')), ceiling: 'lower',
+};
+
 /** Counts tests: a test's answer is kept only while it is the newest. */
 let testSerial = 0;
 /** The runs fixes were tried for already (a result tested once is not tested again). */
@@ -115,27 +123,40 @@ export async function startFixTesting(result: UnifiedAutoRouteResult, signatures
   const progress = (reading: FixTestProgress) => {
     if (current()) useFixTesterStore.getState().set({ progress: reading });
   };
-  const recommended = await tryFixesOnCopy(result, signatures, { progress, stale });
+  // A void too shallow: the cheaper way to build is tried first, the ceiling lowered where that is the one.
+  const rates = () => useSmartDrawingStore.getState().ductSettings;
+  const lowerFirst = firstCeilingWay(result, from, rates()) === 'lower';
+  const tested = await tryFixesOnCopy(result, signatures, { progress, stale, ...(lowerFirst ? LOWERED : {}) });
   if (!current()) return;
-  if (!recommended || recommended.cancelled) {
-    useFixTesterStore.getState().set({ status: stale() ? 'stale' : 'done', progress: null, recommended: recommended && !recommended.cancelled ? recommended : null });
+  if (!tested || tested.cancelled) {
+    useFixTesterStore.getState().set({ status: stale() ? 'stale' : 'done', progress: null });
     return;
   }
-  useFixTesterStore.getState().set({ status: 'done', progress: null, recommended });
+  // (One that leaves something open is not recommended before the slab or roof raised is tried too.)
+  const waits = lowerFirst && !routesEverything(tested);
+  if (!waits) useFixTesterStore.getState().set({ status: 'done', progress: null, recommended: tested });
   // The other way. For a void too shallow: the ceiling lowered instead, where it can come down that far.
   const ceilingUnits = (result.ducts?.units ?? []).filter((unit) => unit.ceiling && unit.status !== 'designed');
   const lowerable = ceilingUnits.some((unit) => lowerOption(useSmartDrawingStore.getState(), {
     unitId: unit.unitId, terminalIds: unit.terminalIds ?? [], soffitMm: unit.ceiling!.soffitMm, neededSoffitMm: unit.ceiling!.neededSoffitMm ?? unit.ceiling!.soffitMm,
     floorAtTerminals: unit.ceiling!.floorAtTerminals,
   }).option);
-  const other = otherWay(recommended.kept, lowerable);
+  const other: { kinds?: ReadonlySet<PutRightChangeKind>; ceiling?: CeilingChoice } | null = lowerFirst ? {} : otherWay(tested.kept, lowerable);
   if (!other) return;
-  useFixTesterStore.getState().set({ testingAlternative: true });
-  const tried = await tryFixesOnCopy(result, signatures, { progress: () => undefined, stale, ...other });
+  if (!waits) useFixTesterStore.getState().set({ testingAlternative: true });
+  const second = await tryFixesOnCopy(result, signatures, { progress: waits ? progress : () => undefined, stale, ...other });
   if (!current()) return;
-  const finished = tried !== null && !tried.cancelled;
-  const offered = finished && tried.kept.length > 0 && !scoreImproves(putRightScore(recommended.best), putRightScore(tried.best));
-  useFixTesterStore.getState().set({ testingAlternative: false, alternative: offered ? tried : null, noAlternative: finished && !offered });
+  const finished = second !== null && !second.cancelled;
+  // Of a slab raised and a ceiling lowered, both tried, the cheapest that routes everything is the recommended one.
+  const ceilingWays = lowerFirst || other.ceiling === 'lower';
+  const secondFirst = finished && ceilingWays && second.kept.length > 0 && recommendedFirst(tested, second, rates()) > 0;
+  const recommended = secondFirst ? second : tested;
+  const alternative = secondFirst ? tested : second;
+  const offered = finished && alternative!.kept.length > 0 && !scoreImproves(putRightScore(recommended.best), putRightScore(alternative!.best));
+  useFixTesterStore.getState().set({
+    ...(waits ? { status: !finished && stale() ? 'stale' as const : 'done' as const, progress: null } : {}),
+    testingAlternative: false, recommended, alternative: offered ? alternative : null, noAlternative: finished && !offered,
+  });
 }
 
 /** Accepts a tested fix (the recommended one, or the other): the drawing changed as on the copy, its routes the preview. */
@@ -171,8 +192,13 @@ useCondensatePreviewStore.subscribe((state, previous) => {
   void startFixTesting(state.unified, state.signatures);
 });
 useSmartDrawingStore.subscribe((state, previous) => {
-  if (state.hvacElements === previous.hvacElements && state.buildingParts === previous.buildingParts && state.walls === previous.walls) return;
   const tester = useFixTesterStore.getState();
+  // The rates edited while the card is open: of a slab raised and a ceiling lowered, the one now cheaper is recommended.
+  if (state.ductSettings !== previous.ductSettings && tester.status === 'done' && !tester.accepting && tester.recommended && tester.alternative
+    && isCeilingWay(tester.recommended.kept) && isCeilingWay(tester.alternative.kept) && recommendedFirst(tester.recommended, tester.alternative, state.ductSettings) > 0) {
+    tester.set({ recommended: tester.alternative, alternative: tester.recommended });
+  }
+  if (state.hvacElements === previous.hvacElements && state.buildingParts === previous.buildingParts && state.walls === previous.walls) return;
   if (tester.status === 'done' && tester.recommended && !tester.accepting && !sameDrawing(drawingNow(), tester.recommended.from)) {
     tester.set({ status: 'stale' });
   }

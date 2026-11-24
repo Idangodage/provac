@@ -409,7 +409,8 @@ between its diffusers.
     laid on the copy become the preview at once, with no second run, because the drawing is now what the copy was.
   - The changes are then listed under "Fix applied". Apply keeps everything; Discard takes it all back.
 - **The other option:** where the slab was raised, lowering the ceiling is tested next and offered beside it, or the
-  card says why not ("below the door heads at 2,100 mm").
+  card says why not ("below the door heads at 2,100 mm"). Each says what it costs, and the cheapest that routes
+  everything is the recommended one (since 24 November: hvac-route-quality.md, "Step 3").
 - **Nothing found:** what the user can do, problem by problem.
 - **No catch-all:**
   - Where no plain reason is known, the card says the run's own sentence, shortened, and what it tells the user to do
@@ -531,4 +532,5 @@ whatever its score, where such a unit is then not laid or any diffuser loses the
     in necks limited to 2.8 m/s, both only warnings (`DU_SIZE_VOID`, `DU_TERMINAL_VELOCITY`; the same at d269579);
   - a route searched as a whole (straight main, four straight branches) passes the same checker with no error at 27 %
     less first cost and 29 % less sheet (study: D:/claude-perf/route-study).
-- The default fix for a shallow void raises the slab or roof; its cost is not priced, nor compared with lowering the ceiling.
+- ~~The default fix for a shallow void raises the slab or roof; its cost is not priced, nor compared with lowering the
+  ceiling.~~ Priced and compared since 24 November (hvac-route-quality.md, "Step 3").

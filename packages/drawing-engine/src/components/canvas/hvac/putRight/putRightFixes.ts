@@ -39,6 +39,7 @@ import { planDuctedUnitTurns, unitTurnUpdates } from '../unitOrientation';
 import { lowerOption, raiseOption, standsOnPartId, type CeilingShortage } from './ceilingOptions';
 import { liveWorkspace, type DrawingWorkspace } from './drawingWorkspace';
 import { suggestDrainPoint, suggestOutdoorUnit } from './equipmentSuggestions';
+import { lowerWork, raiseWork, type BuildingWork } from './fixCosts';
 import { changesLocked, ductsOffCollar, isLockedElement as isLocked } from './locks';
 import { terminalsCounted } from './plainReasons';
 import { putRightProblems, unassignedTerminals } from './putRightProblems';
@@ -91,6 +92,8 @@ export interface PutRightChange {
   unitIds: string[];
   /** Duct settings it changed, as they were (Discard puts them back: they are not in the drawing's undo steps). */
   settingsBefore?: Partial<DuctDesignSettings>;
+  /** What it builds (a slab or roof raised, a ceiling hung again), priced where it is shown (fixCosts.ts). */
+  work?: BuildingWork;
 }
 
 const centreOf = (element: Pick<HvacElement, 'position' | 'width' | 'depth'>) => ({ x: element.position.x + element.width / 2, y: element.position.y + element.depth / 2 });
@@ -101,6 +104,8 @@ const labelOf = (unit: Pick<AutoRouteDuctUnit, 'tag' | 'unitLabel'>) => unit.tag
 /** A level as the card says it: "3,550 mm". */
 const mmText = (value: number) => `${Math.round(value).toLocaleString('en-GB')} mm`;
 const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+/** "DU-1", "DU-1 and DU-2", "DU-1, DU-2 and DU-3". */
+const listed = (names: readonly string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
 /** The unit a terminal belongs to (its air system), else the element itself (a unit). */
 function unitOf(element: HvacElement | undefined): string | null {
@@ -159,15 +164,38 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
       });
     }
   }
-  for (const { shortage, unitIds, label, why } of shortages) {
+  // Each slab, roof or ceiling moves once a round, for every unit under it: by what the one shortest of void needs.
+  const lowering = options.ceiling === 'lower';
+  const asFound = ws.state();
+  const byPart = new Map<string, { shortage: CeilingShortage; byMm: number; unitIds: string[]; elementIds: string[]; labels: string[]; whys: string[] }>();
+  for (const { shortage, unitIds, label, why } of allowed(lowering ? 'lower-ceiling' : 'raise') ? shortages : []) {
+    const lower = lowering ? lowerOption(asFound, shortage).option : null;
+    const raise = lowering ? null : raiseOption(asFound, shortage);
+    const partId = lower?.partId ?? raise?.partId;
+    if (!partId) continue;
+    const byMm = lower ? lower.fromMm - lower.toMm : raise!.soffitMm - shortage.soffitMm;
+    const elementIds = shortage.unitId ? [shortage.unitId] : [...shortage.terminalIds];
+    const there = byPart.get(partId);
+    if (!there) {
+      byPart.set(partId, { shortage, byMm, unitIds: [...unitIds], elementIds, labels: [label], whys: [why] });
+      continue;
+    }
+    if (byMm > there.byMm) Object.assign(there, { shortage, byMm });
+    there.unitIds = [...new Set([...there.unitIds, ...unitIds])];
+    there.elementIds = [...new Set([...there.elementIds, ...elementIds])];
+    there.labels.push(label);
+    there.whys.push(why);
+  }
+  for (const { shortage, unitIds, elementIds, labels, whys } of byPart.values()) {
     const state = ws.state();
-    if (options.ceiling === 'lower') {
-      if (!allowed('lower-ceiling')) continue;
+    const why = [...new Set(whys)].join(' ');
+    if (lowering) {
       const lower = lowerOption(state, shortage).option;
       if (!lower) continue;
       const key = `lower-ceiling:${lower.partId}:${lower.toMm}`;
       if (!take(key)) continue;
       say(`Lowering the ceiling to ${lower.toMm} mm`);
+      const work = lowerWork(state, { partId: lower.partId, toMm: lower.toMm });
       const made = ceilingMoveBuildingCommand(state, lower.plan, {
         ductSettings: state.ductSettings, rooms: state.rooms,
         condensate: ceilingMoveCondensate(condensateEditContext(state), lower.plan, ceilingMoveStructureMm(state, lower.plan)),
@@ -179,13 +207,12 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
       const ridingUnits = riders.length - ridingTerminals.length;
       const withIt = [ridingTerminals.length ? terminalsCounted(ridingTerminals) : null, ridingUnits ? counted(ridingUnits, 'unit') : null].filter(Boolean);
       changes.push({
-        key, kind: 'lower-ceiling', elementIds: shortage.unitId ? [shortage.unitId] : [...shortage.terminalIds], unitIds, tag: `ceiling → ${mmText(lower.toMm)}`,
-        title: `Lowered the ceiling to ${mmText(lower.toMm)} (from ${mmText(lower.fromMm)}) for ${label}${withIt.length ? `, with the ${withIt.join(' and ')} on it` : ''}`,
-        why: `${why} ${lower.plan.readout}.`,
+        key, kind: 'lower-ceiling', elementIds, unitIds, tag: `ceiling → ${mmText(lower.toMm)}`,
+        title: `Lowered the ceiling to ${mmText(lower.toMm)} (from ${mmText(lower.fromMm)}) for ${listed(labels)}${withIt.length ? `, with the ${withIt.join(' and ')} on it` : ''}`,
+        why: `${why} ${lower.plan.readout}.`, ...(work ? { work } : {}),
       });
       continue;
     }
-    if (!allowed('raise')) continue;
     const element = shortage.unitId ? state.hvacElements.find((candidate) => candidate.id === shortage.unitId) : undefined;
     const target = raiseOption(state, shortage);
     if (!target) continue;
@@ -198,9 +225,10 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
     const following = [made.command.wallUpdates?.length ? 'its walls' : null, riding === 1 ? 'the unit on it' : riding ? `the ${riding} units on it` : null].filter(Boolean);
     const follows = following.length ? ` (${following.join(' and ')} ${following.length === 1 && riding === 1 ? 'follows' : 'follow'})` : '';
     say(`Raising the ${target.name} to ${made.topMm} mm`);
+    const work = raiseWork(state, { partId: made.part.id, what: target.name, topMm: made.topMm });
     ws.commitBuilding(made.part.kind === 'slab' ? 'Raise the slab' : 'Raise the roof', made.command);
     changes.push({
-      key, kind: 'raise', elementIds: shortage.unitId ? [shortage.unitId] : [...shortage.terminalIds], unitIds, tag: `${target.name} → ${mmText(made.topMm)}`,
+      key, kind: 'raise', elementIds, unitIds, tag: `${target.name} → ${mmText(made.topMm)}`, ...(work ? { work } : {}),
       title: `Raised the ${target.name} to ${mmText(made.topMm)}: its underside from ${mmText(shortage.soffitMm)} to ${mmText(target.soffitMm)}${follows}`,
       why: target.riseMm > 0
         ? `${why} ${target.riseMm} mm of it for the terminals, seated flush in the ceiling once the void takes them.`

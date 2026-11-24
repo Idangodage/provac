@@ -233,6 +233,13 @@ export interface DuctDesignSettings {
   econFilterEach: number;
   econHangerEach: number;
   econJointPerM: number;
+  /**
+   * What the route assistant prices a void too shallow by (never a duct design): a slab or roof raised, per m² of the
+   * floor under it and 100 mm up (walls, columns and cladding carried up; not the structure), and a ceiling hung
+   * again lower, per m² of it.
+   */
+  econSlabRaisePerM2: number;
+  econCeilingPerM2: number;
   econElectricityPerKWh: number;
   econHoursPerYear: number;
   econFanEfficiency: number;
@@ -357,6 +364,8 @@ export const DEFAULT_DUCT_SETTINGS: DuctDesignSettings = {
   econFilterEach: 18,
   econHangerEach: 14,
   econJointPerM: 5,
+  econSlabRaisePerM2: 8,
+  econCeilingPerM2: 20,
   econElectricityPerKWh: 0.15,
   econHoursPerYear: 3000,
   econFanEfficiency: 0.45,
@@ -484,6 +493,8 @@ export const DUCT_RULE_SOURCES: Partial<Record<keyof DuctDesignSettings, DuctRul
   econFilterEach: practice('Placeholder: a 25 mm filter panel in a filter return grille, supplied and fitted (the first set).'),
   econHangerEach: practice('Placeholder: a hanger (rods, bar or band, anchors, labour).'),
   econJointPerM: practice('Placeholder: a transverse joint per metre of its perimeter (flanges or sleeve, fasteners, sealant, labour).'),
+  econSlabRaisePerM2: practice('Placeholder: a slab or roof raised, per m² of the floor under it and 100 mm up (walls, columns and cladding carried up; what it does to the structure is not priced).'),
+  econCeilingPerM2: practice('Placeholder: a ceiling taken down and hung again lower (grid, hangers and labour), per m².'),
   econElectricityPerKWh: practice('Placeholder: electricity tariff.'),
   econHoursPerYear: practice('Placeholder: fan running hours a year.'),
   econFanEfficiency: practice('Placeholder: fan and motor efficiency of a small ducted unit.'),
@@ -503,6 +514,8 @@ export const DUCT_NON_DESIGN_SETTINGS: ReadonlySet<keyof DuctDesignSettings> = n
   'autoNecksFollowAirflow',
   // How figures are shown: SI or IP.
   'unitSystem',
+  // What the route assistant prices a raised slab and a re-hung ceiling by.
+  'econSlabRaisePerM2', 'econCeilingPerM2',
 ]);
 
 /** The round stock before Ø560–Ø1000 were added (October 2026): a project still on exactly it reads the current list. */
@@ -703,6 +716,8 @@ export function resolveDuctSettings(input?: Partial<DuctDesignSettings> | null):
     econFilterEach: clampNumber(raw.econFilterEach, d.econFilterEach, 0, 1e6),
     econHangerEach: clampNumber(raw.econHangerEach, d.econHangerEach, 0, 1e6),
     econJointPerM: clampNumber(raw.econJointPerM, d.econJointPerM, 0, 1e5),
+    econSlabRaisePerM2: clampNumber(raw.econSlabRaisePerM2, d.econSlabRaisePerM2, 0, 1e5),
+    econCeilingPerM2: clampNumber(raw.econCeilingPerM2, d.econCeilingPerM2, 0, 1e5),
     econElectricityPerKWh: clampNumber(raw.econElectricityPerKWh, d.econElectricityPerKWh, 0, 1e3),
     econHoursPerYear: clampNumber(raw.econHoursPerYear, d.econHoursPerYear, 0, 8760),
     econFanEfficiency: clampNumber(raw.econFanEfficiency, d.econFanEfficiency, 0.05, 0.95),

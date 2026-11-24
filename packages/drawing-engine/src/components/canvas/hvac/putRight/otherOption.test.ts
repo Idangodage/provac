@@ -1,18 +1,22 @@
 /**
  * The card's other option, as the review gets it: a failed run starts the test by itself (fixTester.ts), then the other
- * way is tested and offered only where it lays as much. Taken instead, its own routes are the preview at once.
+ * way is tested and offered only where it lays as much. Taken instead, its own routes are the preview at once. Of a slab
+ * raised and a ceiling lowered, the cheaper that routes everything is the one recommended (ceilingWays.ts), but never a
+ * room left too low.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { DEFAULT_AC_EQUIPMENT_LIBRARY } from '../../../../data/ac-equipment-library';
 import { useSmartDrawingStore } from '../../../../store';
-import type { HvacElement, Point2D } from '../../../../types';
+import type { BuildingPart, HvacElement, Point2D, Wall } from '../../../../types';
 import rooftopRoom from '../__fixtures__/users-rooftop-room.json';
 import { discardAutoRoutePreview, runAutoRoute } from '../autoRouteController';
 import { useCondensatePreviewStore } from '../condensate/condensatePreviewStore';
 import { resolveUnitAirPorts } from '../duct/ductAirPorts';
+import { savedDuctSettings, type DuctDesignSettings } from '../duct/ductSettings';
 import { inlineTaskRunner, withTaskRunner } from '../parallel/taskRunner';
 
+import { fixCost, fixTotal } from './fixCosts';
 import { acceptFix, routesEverything, stopFixTesting, useFixTesterStore } from './fixTester';
 import { usePutRightStore } from './putRightStore';
 
@@ -61,6 +65,9 @@ describe("the route assistant's other option", () => {
       await routeAndTest();
       const { recommended, alternative } = useFixTesterStore.getState();
       expect(recommended!.kept.map((change) => change.kind)).toContain('raise');
+      // (Lowered, the ceiling would cost less: but the room would be under 2,400 mm high, so it is the other option.)
+      const rates = useSmartDrawingStore.getState().ductSettings;
+      expect(fixTotal(alternative!, rates)).toBeLessThan(fixTotal(recommended!, rates));
       expect(alternative, 'no other option was offered').not.toBeNull();
       expect(alternative!.kept.map((change) => change.kind)).toContain('lower-ceiling');
       expect(alternative!.kept.map((change) => change.kind)).not.toContain('raise');
@@ -68,6 +75,45 @@ describe("the route assistant's other option", () => {
       expect(await acceptFix('alternative')).toBe(true);
       expect(useCondensatePreviewStore.getState().unified).toBe(alternative!.best);
     });
+  });
+
+  it('a high room: the ceiling lowered is the cheaper and the one recommended, until its rate says otherwise', { timeout: 1_200_000 }, async () => {
+    const UP = 1000;
+    const base = rooftopRoom as unknown as { hvacElements: HvacElement[]; buildingParts: BuildingPart[]; walls: Wall[]; ductSettings: Partial<DuctDesignSettings> } & Record<string, unknown>;
+    load({
+      ...base,
+      // (As the app opens a drawing: every setting there, those newer than it at their defaults.)
+      ductSettings: savedDuctSettings(base.ductSettings),
+      hvacElements: base.hvacElements.map((element) => ({ ...element, elevation: element.type === 'diffuser' ? 2600 + UP : element.elevation + UP })),
+      buildingParts: base.buildingParts.map((part) => (part.kind === 'slab' ? { ...part, topMm: part.topMm + UP } : part.kind === 'ceiling' ? { ...part, levelMm: part.levelMm + UP } : part)),
+      walls: base.walls.map((wall) => ({ ...wall, properties3D: { ...wall.properties3D, height: (wall.properties3D?.height ?? 2900) + UP } })),
+    });
+    const settings = useSmartDrawingStore.getState().ductSettings;
+    try {
+      await withTaskRunner(inlineTaskRunner, async () => {
+        await routeAndTest();
+        const { recommended, alternative } = useFixTesterStore.getState();
+        expect(recommended!.kept.map((change) => change.kind)).toEqual(['lower-ceiling']);
+        expect(routesEverything(recommended)).toBe(true);
+        expect(alternative!.kept.map((change) => change.kind)).toContain('raise');
+        expect(routesEverything(alternative)).toBe(true);
+        const [lower, raise] = [fixCost(recommended!, settings)!, fixCost(alternative!, settings)!];
+        expect(lower.ducts).toBeGreaterThan(1000);
+        expect(raise.ducts).toBeGreaterThan(1000);
+        expect(lower.works[0]!.areaM2).toBeCloseTo(1282.5, 0);
+        expect(lower.total).toBeLessThan(raise.total);
+        // The ceiling's rate edited while the card is open: the slab is now the cheaper, and the one recommended.
+        useSmartDrawingStore.getState().setDuctSettings({ econCeilingPerM2: 400 });
+        expect(useFixTesterStore.getState()).toMatchObject({ status: 'done' });
+        expect(useFixTesterStore.getState().recommended).toBe(alternative);
+        expect(useFixTesterStore.getState().alternative).toBe(recommended);
+        // (A price is no part of a design: taken, its routes are the preview without another run.)
+        expect(await acceptFix('recommended')).toBe(true);
+        expect(useCondensatePreviewStore.getState().unified).toBe(alternative!.best);
+      });
+    } finally {
+      useSmartDrawingStore.setState({ ductSettings: settings });
+    }
   });
 
   it.each([

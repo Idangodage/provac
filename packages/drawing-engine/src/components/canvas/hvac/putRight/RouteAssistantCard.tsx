@@ -5,8 +5,8 @@
  * numbers as chips, a gauge where the ceiling space is short; hover lights it on the plan, a click goes there), and
  * the fix, tried on a copy of the drawing before it is offered (fixTester.ts):
  *  - while it is tried: a thin bar, how long is left, what it is doing;
- *  - tried: the changes it makes and what the test showed ("Tested: everything routes, no faults", or how many faults
- *    it leaves), one button to accept it
+ *  - tried: the changes it makes, what they cost where something is built (a slab raised, a ceiling hung again), and
+ *    what the test showed ("Tested: everything routes, no faults", or how many faults it leaves), one button to accept it
  *    (the drawing changes and the routes laid on the copy appear at once; Apply keeps both as one undo step), and the
  *    other option with its own changes and test (a ceiling lowered instead of the slab raised, a unit moved instead
  *    of turned), or that there is none;
@@ -40,6 +40,8 @@ import { useHvacUnits } from '../units/useHvacUnits';
 
 import { CHANGE_ICONS } from './PutRightPanel';
 import { lowerOption } from './ceilingOptions';
+import { leavesRoomLow, lowestCeilingMm, LOWEST_ROOM_MM } from './ceilingWays';
+import { fixCost, fixCostDetail, fixCostText } from './fixCosts';
 import { acceptFix, routesEverything, startFixTesting, testedVerdict, useFixTesterStore } from './fixTester';
 import type { PlainProblem } from './plainReasons';
 import type { TestedFixes } from './putRightController';
@@ -146,6 +148,28 @@ function FixChanges({ tested, testId }: { tested: TestedFixes; testId: string })
   );
 }
 
+/** What a tested fix costs to build, and a room it leaves low (nothing where it builds nothing). */
+function FixCostLine({ tested, testId }: { tested: TestedFixes; testId: string }) {
+  const units = useHvacUnits();
+  const ductSettings = useSmartDrawingStore((state) => state.ductSettings);
+  const cost = useMemo(() => fixCost(tested, ductSettings), [tested, ductSettings]);
+  if (!cost) return null;
+  const text = fixCostText(cost);
+  const figure = /^About \w+ [\d,]+/.exec(text)?.[0] ?? '';
+  return (
+    <div className="mt-1 space-y-0.5 pl-[22px] text-[11px] leading-4 text-slate-600">
+      <p data-testid={testId} title={units.text(fixCostDetail(cost))}>
+        <span className="font-semibold text-slate-800">{figure}</span>{text.slice(figure.length)}{cost.placeholder ? <span className="text-slate-500"> · placeholder rates</span> : null}
+      </p>
+      {leavesRoomLow(tested.kept) ? (
+        <p className="text-amber-900" data-testid={`${testId}-low`}>
+          {units.text(`The room would be ${Math.round(lowestCeilingMm(tested.kept)!).toLocaleString('en-GB')} mm high, under ${LOWEST_ROOM_MM.toLocaleString('en-GB')} mm.`)}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** What the test of a fix showed. */
 function TestedBadge({ tested, before, testId }: { tested: TestedFixes; before: number; testId: string }) {
   const verdict = testedVerdict(tested);
@@ -228,6 +252,7 @@ function FixPanel({ result, problems, onRouteAgain }: { result: UnifiedAutoRoute
     <div className="border-t border-slate-100 bg-slate-50/70 px-3.5 py-3" data-testid="route-assistant-fix">
       <p className={label}>Recommended fix</p>
       <FixChanges tested={recommended} testId="route-assistant-change" />
+      <FixCostLine tested={recommended} testId="route-assistant-cost" />
       <TestedBadge tested={recommended} before={before} testId="route-assistant-tested" />
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         <button type="button" className={primaryButton} disabled={tester.accepting} data-testid="route-assistant-accept"
@@ -251,6 +276,7 @@ function FixPanel({ result, problems, onRouteAgain }: { result: UnifiedAutoRoute
         <div className="mt-3 border-t border-slate-200 pt-2.5" data-testid="route-assistant-other">
           <p className={label}>Other option</p>
           <FixChanges tested={alternative} testId="route-assistant-other-change" />
+          <FixCostLine tested={alternative} testId="route-assistant-other-cost" />
           <div className="flex flex-wrap items-center justify-between gap-x-2">
             <TestedBadge tested={alternative} before={before} testId="route-assistant-other-tested" />
             <button type="button" className={`${quietButton} mt-2`} disabled={tester.accepting} data-testid="route-assistant-accept-alternative"

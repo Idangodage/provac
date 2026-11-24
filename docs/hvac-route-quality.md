@@ -215,6 +215,63 @@ outside the building.
 fault), `perimeterRoom.test.ts` (the TJM room: the zoned mains that turn with the search finding nothing, and the whole
 layout with fewer faults in its place, no clash, no error).
 
+## Step 3: accessories and priced fixes (approved by the user, 23 November: "Build A and B")
+
+What exists: insulation is automatic and priced on runs of GI + NBR only (25 mm on supply, 19 mm on return). New runs
+are bare GI by default (`defaultConstruction`), and so are all the user's saved drawings: none of their ducts is
+insulated, and no cost in these documents holds any. (This plan first said insulation was automatic. It was wrong.)
+Access doors, sound attenuators and volume dampers are manual inline parts; Auto route places none, and their costs
+are in the unit's breakdown. A fire damper's access door is priced with it, but no door is drawn beside it. No unit
+carries sound power data (the maker data of the roadmap's phase 3), so no silencer can be justified by a calculation.
+The assistant offers "raise the slab" and "lower the ceiling" without a cost.
+
+**A. Slab against ceiling, priced.** Two editable placeholder rates in the settings: raising a roof slab (per m2 of the
+rooms under it, per 100 mm) and re-hanging a ceiling (per m2). Each of the assistant's fixes says "about X", and the
+recommended one is the cheapest of those that pass their test on the copy. Placeholder rates are said as such; the
+structural effect of raising a slab is not priced.
+
+### A as built (24 November)
+
+- **The rates** (`ductSettings`: `econSlabRaisePerM2` 8, `econCeilingPerM2` 20; Duct Systems, Economics: "Raising a
+  slab, per 100 mm" and "Re-hanging a ceiling"). Both are placeholders, in the drawing's currency, and change no duct
+  design (`DUCT_NON_DESIGN_SETTINGS`: editing one leaves a preview current). A drawing saved before them has their
+  defaults.
+- **What is priced** (`putRight/fixCosts.ts`): a slab or roof by the plan area inside its walls (no projection, no
+  overhang, not the roof's slope) and how far it goes up; a ceiling by its own area. The ducts are the test run's own
+  installed cost. Nothing else has a rate: a fix that adds an outdoor unit, a pump or diffusers says no cost.
+- **The card says** "About USD 37,100 in all: ceiling 25,700, ducts 11,400 · placeholder rates" under the fix and
+  under the other option, to three figures, and "(structure not priced)" beside a slab or roof. How it is worked out
+  is on hover. "placeholder rates" goes once every rate in it is the project's own. A change keeps its quantities and
+  the rates are read when shown: an edited rate changes the card at once, and which way it recommends. After Accept
+  the list of changes says the same cost.
+- **Which is recommended** (`putRight/ceilingWays.ts`): the cheaper to build is tried first. Once both are tried:
+  fewer things left open first, then fewer errors, then none with faults before one without, then the cheaper in all.
+  Where the cheaper one leaves something open, the card waits for the other before recommending either.
+- **One rule the plan did not have:** a ceiling that would come under 2,400 mm (`LOWEST_ROOM_MM`) is not recommended
+  over a slab that can go up, whatever it saves; it is the other option, and the card says how high the room would
+  be. Building codes ask 2.3 to 2.5 m of an occupied room, so recommending one lower on cost alone is wrong advice:
+  the user's open space with its diffusers flush (the hall of 21 November's case) would have been recommended a
+  2,100 mm ceiling. 2,400 is practice, not the project's code: it is a constant, to be a setting if the project needs
+  another.
+- **A defect found and mended:** two units short of void under one slab raised it twice (a probe: 750 mm where 400 mm
+  does), and two under one ceiling lowered it twice (to 1,850 mm where 2,200 mm does). A slab, roof or ceiling now
+  moves once a round, by what the one shortest of void needs, for all of them (`applyPutRightFixes`).
+- **Where lowering is possible and raising is not** (no slab or roof gives that soffit), lowering is now tried: it was
+  not offered at all before.
+- **Tests:** `fixCosts.test.ts` (areas, rates, text, order, which is tried first, once a round for two units),
+  `otherOption.test.ts` (the user's open space as it is, where the slab is recommended and the cheaper ceiling is the
+  other option; the same room 1 m higher, where the ceiling is recommended until its rate is edited).
+
+**B. Accessories, each with its reason and cost (next; about 1.5 days).**
+- Access doors: a door beside each fire damper placed by Auto route (where the fire-damper policy puts one), by the
+  planner's own inline rule, so it is drawn and in the bill of materials.
+- Silencers: advice only, with its cost (the user's choice, 23 November), since there is no sound data to size one by.
+- Insulation: the review's line says what is there and what it costs; where the ducts are bare, that they are, why they
+  may want it, and what it would cost. The default construction stays the user's choice.
+
+Checks as for steps 1 and 2: tests failing first, the golden master unchanged (the prices the app shows are kept out
+of its fingerprint where they need to be), the user's drawings, and the app's pictures.
+
 ## Still open
 
 - **Open Space keeps today's route.** Its search's layouts with fewer faults all had one fault of a kind today's has
