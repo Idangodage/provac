@@ -232,10 +232,10 @@ structural effect of raising a slab is not priced.
 
 ### A as built (24 November)
 
-- **The rates** (`ductSettings`: `econSlabRaisePerM2` 8, `econCeilingPerM2` 20; Duct Systems, Economics: "Raising a
-  slab, per 100 mm" and "Re-hanging a ceiling"). Both are placeholders, in the drawing's currency, and change no duct
-  design (`DUCT_NON_DESIGN_SETTINGS`: editing one leaves a preview current). A drawing saved before them has their
-  defaults.
+- **The rates** (`ductSettings`: `econSlabRaisePerM2` 8, `econCeilingPerM2` 20; Properties, Systems, Ducts, under
+  Economics: "Raising a slab, per 100 mm" and "Re-hanging a ceiling"). Both are placeholders, in the drawing's
+  currency, and change no duct design (`DUCT_NON_DESIGN_SETTINGS`: editing one leaves a preview current). A drawing
+  saved before them has their defaults.
 - **What is priced** (`putRight/fixCosts.ts`): a slab or roof by the plan area inside its walls (no projection, no
   overhang, not the roof's slope) and how far it goes up; a ceiling by its own area. The ducts are the test run's own
   installed cost. Nothing else has a rate: a fix that adds an outdoor unit, a pump or diffusers says no cost.
@@ -262,7 +262,7 @@ structural effect of raising a slab is not priced.
   `otherOption.test.ts` (the user's open space as it is, where the slab is recommended and the cheaper ceiling is the
   other option; the same room 1 m higher, where the ceiling is recommended until its rate is edited).
 
-**B. Accessories, each with its reason and cost (next; about 1.5 days).**
+**B. Accessories, each with its reason and cost.**
 - Access doors: a door beside each fire damper placed by Auto route (where the fire-damper policy puts one), by the
   planner's own inline rule, so it is drawn and in the bill of materials.
 - Silencers: advice only, with its cost (the user's choice, 23 November), since there is no sound data to size one by.
@@ -271,6 +271,38 @@ structural effect of raising a slab is not priced.
 
 Checks as for steps 1 and 2: tests failing first, the golden master unchanged (the prices the app shows are kept out
 of its fingerprint where they need to be), the user's drawings, and the app's pictures.
+
+### B as built (25 November)
+
+Each designed unit's card in the Auto route review ("Ducts by unit") has a list, Accessories: what, why, and "about
+USD X", with "placeholder rates" until the project's own are in. Amber is advice: nothing of it is in the drawing.
+
+- **Access doors** (`fireDamperDoors.ts`, `fireDamperDoorPlacement.ts`). Beside each fire damper of the runs Auto route
+  lays, on the damper's own straight: against its sleeve, else a whole piece of duct away (300 mm and more), no more
+  than 600 mm off (`FIRE_DAMPER_DOOR_REACH_MM`: an arm's reach, practice), the unit's side of the wall first.
+  - A spot is taken only where the run stays as sound: no more of any issue of its plan or of its supports, and no new
+    piece of duct too short to make. A piece that would be left too short goes into the door's section (a door item's
+    `lengthMm`, new; moved by hand, the door takes its own length again).
+  - Where no such spot is, no door is drawn: the card says "to set by hand" and the schedule lists and prices it, as
+    before. (Seen in the app: 230 and 120 mm of duct beside a damper in a 200 x 200 duct, whose door needs 250.)
+  - **Once, not twice:** a door drawn beside its damper is priced and listed as the duct's accessory, and no longer
+    with the damper. This holds for doors set by hand too (they were counted twice).
+  - Only where the project's fire-damper policy puts dampers in. None of the user's saved drawings has one ("none"),
+    so nothing changes in them.
+- **Silencers** (`ductAccessories.ts`): said where the rooms are quiet, with the pressure and the cost, and never
+  placed. Quiet is the criteria's RC 35 or less for any unit, and RC 40 (open-plan office, corridor) for a packaged
+  unit or an air handler: practice. 900 mm, else 600, in the main before its first branch; "None fits" where no
+  straight there is free. Its pressure is a coefficient's estimate (`FITTING_LOSS_COEFFICIENTS`), compared with what
+  the fan has left. No criteria set: nothing said.
+- **Insulation:** what the ducts carry, by service; where they are bare, why they may want it and what it would take
+  (not in the unit's cost), and where to set it (Properties, Systems, Ducts, "New runs").
+- **Kept out of the golden master's fingerprint:** `accessories`, like `routeFaults`.
+- **Tests:** `fireDamperDoors.test.ts` (which door serves which damper, once in the price and the list, where it goes
+  and where it does not), `ductAccessories.test.ts` (end to end through Auto route, and each line's words). Each of 23
+  faults put in on purpose, one at a time, is noticed by one of them.
+- **In the app:** a damper in a partition (the door drawn, in plan and in 3D; and the case with no room for one), and
+  the user's hall of 22 November: "Insulation, supply: none ... 246 m2 ... about USD 4,430" beside installed USD
+  10,167, and a silencer of 900 mm in its 950 x 400 main at about 39 Pa of the 327 Pa its fan has left, about USD 773.
 
 ## Still open
 

@@ -420,7 +420,7 @@ export function inlineAccessoryLengthMm(
   settings: Pick<DuctDesignSettings, 'vcdLengthMm'>,
 ): number {
   if (item.kind === 'damper') return settings.vcdLengthMm;
-  if (item.kind === 'access-door') return accessDoorFor(section, item.doorMm).sizeMm + 100;
+  if (item.kind === 'access-door') return Math.max(accessDoorFor(section, item.doorMm).sizeMm + 100, item.lengthMm ?? 0);
   return item.lengthMm ?? 900;
 }
 

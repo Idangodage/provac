@@ -19,6 +19,7 @@ import { buildAutoRouteReview, ductUnitReview } from './autoRouteReviewModel';
 import { goToElement } from './checks/designCheckUiStore';
 import { useCondensatePreviewStore } from './condensate/condensatePreviewStore';
 import { connectionRatioMessage } from './connectionRatio';
+import { DuctUnitAccessoriesList } from './duct/DuctUnitAccessoriesList';
 import { farAssignments } from './duct/airSystemAssignment';
 import { assignmentWallsOf, reassignToNearestUnits } from './duct/airSystemController';
 import { ceilingReturnChange } from './duct/ceilingReturn';
@@ -406,6 +407,7 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
               {unit.firstCost !== null && <span>Installed {formatCost(unit.firstCost, unit.currency)}</span>}
               {unit.lifeCycleCost !== null && <span>Life cycle {formatCost(unit.lifeCycleCost, unit.currency)}</span>}
             </div>}
+            {isDesigned ? <DuctUnitAccessoriesList unit={unit} /> : null}
             <button type="button" onClick={() => inspect([unit.unitId])} className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-teal-800 hover:bg-teal-50">
               <Focus size={12} aria-hidden="true" /> Unit settings</button>
           </div>

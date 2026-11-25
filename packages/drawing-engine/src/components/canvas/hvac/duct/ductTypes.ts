@@ -312,7 +312,10 @@ export interface DuctInlineAccessory {
   kind: DuctInlineKind;
   legIndex: number;
   stationMm: number;
-  /** An attenuator's length (mm); the others take their own. */
+  /**
+   * An attenuator's length (mm), or an access door's section where it is longer than the door asks (it takes up a
+   * piece of duct too short to make). A volume damper takes its own.
+   */
   lengthMm?: number;
   /** An access door's size (square, mm), when not the one its duct's face takes. */
   doorMm?: number;
@@ -337,6 +340,7 @@ export function readDuctInlineAccessories(value: unknown): DuctInlineAccessory[]
       id, kind, legIndex, stationMm: candidate.stationMm,
       ...(kind === 'attenuator' && finite(candidate.lengthMm) && candidate.lengthMm >= 300 && candidate.lengthMm <= 3000 ? { lengthMm: candidate.lengthMm } : {}),
       ...(kind === 'access-door' && finite(candidate.doorMm) && candidate.doorMm >= 100 && candidate.doorMm <= 600 ? { doorMm: candidate.doorMm } : {}),
+      ...(kind === 'access-door' && finite(candidate.lengthMm) && candidate.lengthMm >= 100 && candidate.lengthMm <= 3000 ? { lengthMm: candidate.lengthMm } : {}),
     });
   }
   return out.length ? out : undefined;

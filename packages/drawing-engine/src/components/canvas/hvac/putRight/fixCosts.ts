@@ -8,7 +8,7 @@
  */
 import { resolveBuilding } from '../../../../building/buildingModel';
 import { polygonsArea } from '../../../../building/polygon2d';
-import { formatCost } from '../duct/ductEconomics';
+import { about, formatCost } from '../duct/ductEconomics';
 import { DEFAULT_DUCT_SETTINGS, type DuctDesignSettings } from '../duct/ductSettings';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 
@@ -98,13 +98,6 @@ export function fixCost(fix: PricedFix, rates: CostRates): FixCost | null {
   };
 }
 
-/** A cost to three figures: "about" is never to the last unit. */
-export function about(value: number): number {
-  if (!(value > 0)) return 0;
-  const step = 10 ** Math.max(0, Math.floor(Math.log10(value)) - 2);
-  return Math.round(value / step) * step;
-}
-
 const aboutText = (value: number) => about(value).toLocaleString('en-US');
 
 /** "About USD 57,400 in all: roof slab 47,200 (structure not priced), ducts 10,200". */
@@ -128,5 +121,5 @@ export function fixCostDetail(cost: FixCost): string {
     return work.riseMm === null ? `The ${work.what}: ${area} hung again at ${rate}.`
       : `The ${work.what}: ${area} under it × ${Math.round(work.riseMm).toLocaleString('en-GB')} mm up at ${rate} and 100 mm (what it does to the structure is not priced).`;
   });
-  return [...works, ...(cost.ducts > 0 ? ['The ducts: their installed cost as the test laid them.'] : []), 'Rates: Duct Systems, Economics.'].join(' ');
+  return [...works, ...(cost.ducts > 0 ? ['The ducts: their installed cost as the test laid them.'] : []), 'Rates: Properties, Systems, Ducts (Economics).'].join(' ');
 }

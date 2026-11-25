@@ -30,13 +30,14 @@ import type { UnitKept, UnitTurn } from '../unitOrientation';
 
 import { assignmentOptions, assignmentProblemFromScene, solveAirSystemAssignment } from './airSystemAssignment';
 import { ceilingReturnNote, ceilingReturnPa, returnsThroughCeiling, withOpenToVoid } from './ceilingReturn';
+import { ductUnitAccessories, type DesignedService, type DuctUnitAccessories } from './ductAccessories';
 import { listAirPorts } from './ductAirPorts';
 import { airSystemTags, analyseAirSystems, isAirSystemUnit, readAirSystemAssignment, servingUnits, withSystemAssignments } from './ductAirSystems';
 import type { AutoDuctIssue } from './ductAutoContext';
 import {
   AUTO_DUCT_LAYOUT_LABELS, generateAutoDuctInShape, removalTree, type AutoDuctLayoutKind, type AutoDuctResult, type AutoDuctShape, type VoidShortfall,
 } from './ductAutoLayout';
-import type { DuctWallInput } from './ductBuilding';
+import { ductWallsFromInputs, withActiveDuctBuilding, type DuctWallInput } from './ductBuilding';
 import { ductDesignSettingsKey, type DuctDesignSettings } from './ductSettings';
 import type { FanSpeed } from './ductSizing';
 import { withInitialSizingRecords } from './ductSizingRecord';
@@ -44,9 +45,11 @@ import { basisAirflowM3h, initialSizingBasis } from './ductSystemSizing';
 import { isDuctTerminalElement, listTerminalPorts, readDuctTerminalSpec } from './ductTerminals';
 import { isDuctElement, readDuctRunSpec, type DuctService } from './ductTypes';
 import { terminalShortfall, unitTurnToFaceTerminals } from './ductUnitAdvice';
+import { withFireDamperDoors } from './fireDamperDoorPlacement';
+import { doorsBesideDampers } from './fireDamperDoors';
 import { withReplaced } from './optimizer/designTree';
 import { legLabel } from './optimizer/sizingModel';
-import { designSettingsForUnit } from './unitCriteria';
+import { unitCriteria } from './unitCriteria';
 
 
 export interface AutoRouteDuctServices {
@@ -113,6 +116,11 @@ export interface AutoRouteDuctUnit {
    * needs, the deepest of its services' (the review's card says it in numbers, Put it right raises or lowers to it).
    */
   ceiling?: VoidShortfall;
+  /**
+   * What its ducts carry and may want besides sheet metal (insulation, the doors beside its fire dampers, a silencer
+   * advised where one may be needed), each with its cost. Kept out of the golden master's fingerprint too.
+   */
+  accessories?: DuctUnitAccessories;
 }
 
 /** One cause of a unit's missing layout: the terminals it names (element ids), or the point where a check failed. */
@@ -466,6 +474,8 @@ export function planAutoRouteDucts(
       rooms: options.rooms?.length ?? 0, elements: scene.length,
     });
   });
+  /** Plans read the building they are made for (a run's walls: its sleeves and fire dampers). */
+  const inBuilding = <T>(work: () => T): T => withActiveDuctBuilding(ductWallsFromInputs(options.walls ?? []), options.rooms ?? [], work);
   /** Designs the units one after another in `order`, each around the ducts proposed before it; `why` says why this pass. */
   const designPass = (order: readonly HvacElement[], why: string, pieces: ReadonlyArray<string | null>): DuctPass => {
     const pass: DuctPass = { units: [], elementsToAdd: [], removeElementIds: [], terminalUpdates: [] };
@@ -479,7 +489,7 @@ export function planAutoRouteDucts(
       const group = assigned.get(unit.id)!;
       const kinds = new Set(group.map((terminal) => terminalPorts.get(terminal.id)!.kind));
       // The unit's own design criteria, else the strictest of the rooms its terminals are in, else the project's.
-      const settings = designSettingsForUnit(options.settings, unit, { scene: working, rooms: options.rooms ?? [], terminalIds: group.map((terminal) => terminal.id) });
+      const { settings, criteria } = unitCriteria(options.settings, unit, { scene: working, rooms: options.rooms ?? [], terminalIds: group.map((terminal) => terminal.id) });
       // The project's sizing method: constant friction at its friction rates and velocity limits, or the life-cycle optimum.
       const constantFriction = settings.autoSizingMethod === 'constant-friction';
       // Its return through the ceiling void: no return ducts; its grilles (an equal share each) and the void on its fan.
@@ -543,14 +553,6 @@ export function planAutoRouteDucts(
       } else {
         unitResult.status = 'designed';
         unitResult.runIds = auto.runs.map((run) => run.id);
-        // The walls its ducts pass through (a unit serving several rooms): each a sleeve, and a fire damper where one goes.
-        for (const service of auto.services) {
-          const penetrations = service.plans.flatMap((plan) => plan.penetrations);
-          if (!penetrations.length) continue;
-          const dampers = penetrations.filter((penetration) => penetration.fireDamper).length;
-          unitResult.notes.unshift(`The ${service.service} duct passes through ${penetrations.length === 1 ? 'a wall' : `${penetrations.length} walls`}: `
-            + `${penetrations.length === 1 ? 'a sleeve' : `${penetrations.length} sleeves`}${dampers ? `, ${dampers === 1 ? 'a fire damper' : `${dampers} fire dampers`}` : ', no fire dampers'} (see the penetration schedule).`);
-        }
         // The terminals its ducts serve that no system held join its air system, with the runs (one undo); its return
         // grilles through the ceiling join it too, open to the void (no box, no spigot).
         const opened = ceilingGrilles.flatMap((grille) => {
@@ -560,15 +562,37 @@ export function planAutoRouteDucts(
         });
         const terminalUpdates = [...withSystemAssignments(auto.terminalUpdates, auto.runs, working, unit.id), ...opened];
         // Each system keeps how it was first sized (dated when the preview is applied).
-        const runs = withInitialSizingRecords({
+        const recorded = withInitialSizingRecords({
           fanSpeed: auto.fanSpeed, airflowM3h: auto.airflowM3h, airflowSource: auto.airflowSource,
           runs: auto.runs, removeIds: auto.removeIds, terminalUpdates: auto.terminalUpdates, services: auto.services, shape: auto.shape,
         }, working, settings, 'auto-route');
+        const removed = new Set(auto.removeIds);
+        const laidIn = withReplaced(working.filter((element) => !removed.has(element.id)), terminalUpdates);
+        // A door beside each fire damper its ducts have, so it is drawn and listed (priced with the damper already).
+        const dampered = auto.services.some((service) => service.plans.some((plan) => plan.penetrations.some((penetration) => penetration.fireDamper)));
+        const doors = dampered ? inBuilding(() => withFireDamperDoors(recorded, laidIn, settings)) : null;
+        const runs = doors?.runs ?? recorded;
+        if (doors && unitResult.firstCost !== null) unitResult.firstCost += doors.addedCost;
+        if (doors && unitResult.lifeCycleCost !== null) unitResult.lifeCycleCost += doors.addedCost;
+        const services: DesignedService[] = auto.services.filter((service) => service.runs.length).map((service) => {
+          const ids = new Set(service.runs.map((run) => run.id));
+          return { service: service.service, runs: runs.filter((run) => ids.has(run.id)), plans: service.plans.map((plan) => doors?.plans.get(plan.elementId) ?? plan) };
+        });
+        // The walls its ducts pass through (a unit serving several rooms): each a sleeve, and a fire damper where one goes.
+        for (const service of services) {
+          const penetrations = service.plans.flatMap((plan) => plan.penetrations);
+          if (!penetrations.length) continue;
+          const dampers = penetrations.filter((penetration) => penetration.fireDamper).length;
+          const drawn = service.plans.reduce((sum, plan) => sum + doorsBesideDampers(plan).size, 0);
+          const doorWords = drawn === 0 ? '' : drawn < dampers ? ` (an access door drawn beside ${drawn} of them)` : dampers === 1 ? ' with its access door' : ', an access door beside each';
+          unitResult.notes.unshift(`The ${service.service} duct passes through ${penetrations.length === 1 ? 'a wall' : `${penetrations.length} walls`}: `
+            + `${penetrations.length === 1 ? 'a sleeve' : `${penetrations.length} sleeves`}${dampers ? `, ${dampers === 1 ? 'a fire damper' : `${dampers} fire dampers`}${doorWords}` : ', no fire dampers'} (see the penetration schedule).`);
+        }
+        unitResult.accessories = inBuilding(() => ductUnitAccessories(unit, services, { criteria, airflowM3h: auto.airflowM3h ?? airflowOf(unit), scene: [...laidIn, ...runs], settings }));
         pass.elementsToAdd.push(...runs);
         pass.removeElementIds.push(...auto.removeIds);
         pass.terminalUpdates.push(...terminalUpdates);
-        const removed = new Set(auto.removeIds);
-        working = [...withReplaced(working.filter((element) => !removed.has(element.id)), terminalUpdates), ...runs];
+        working = [...laidIn, ...runs];
       }
       // (First of its notes: it says how the unit's return works at all.)
       if (throughCeiling) unitResult.notes.unshift(ceilingReturnNote(ceilingGrilles.length, ceilingPa));

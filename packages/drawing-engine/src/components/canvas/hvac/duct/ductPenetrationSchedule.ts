@@ -7,6 +7,7 @@
 import type { DuctBomRow } from './ductBom';
 import type { DuctFabricationPlan } from './ductFabricationPlanner';
 import type { DuctPenetration } from './ductPenetrations';
+import { doorsBesideDampers } from './fireDamperDoors';
 
 export interface DuctPenetrationScheduleRow {
   /** The builder's reference, numbered through the project in run order: WP-01, WP-02 … */
@@ -64,7 +65,8 @@ export function ductPenetrationScheduleToCsv(rows: readonly DuctPenetrationSched
  * BOM rows for the penetrations of fabricated runs: a sleeve per opening
  * (by opening size and wall thickness), the packing and acoustic sealant of a
  * plain penetration or the fire-stop of a fire-dampered one (by the opening's
- * perimeter), each fire damper and its access door.
+ * perimeter), each fire damper and its access door (one drawn beside it is listed
+ * with the duct it is in).
  */
 export function ductPenetrationBomRows(plans: readonly DuctFabricationPlan[]): DuctBomRow[] {
   const sleeves = new Map<string, number>();
@@ -73,13 +75,14 @@ export function ductPenetrationBomRows(plans: readonly DuctFabricationPlan[]): D
   let firestopM = 0;
   let doors = 0;
   for (const plan of plans) {
+    const drawn = doorsBesideDampers(plan);
     for (const penetration of plan.penetrations ?? []) {
       const key = `${openingSize(penetration)}|${Math.round(penetration.thicknessMm)}`;
       sleeves.set(key, (sleeves.get(key) ?? 0) + 1);
       const perimeterM = (penetration.opening.round ? Math.PI * penetration.opening.widthMm : 2 * (penetration.opening.widthMm + penetration.opening.heightMm)) / 1000;
       if (penetration.fireDamper) {
         firestopM += perimeterM;
-        doors += 1;
+        if (!drawn.has(penetration.key)) doors += 1;
         dampers.set(size(penetration), (dampers.get(size(penetration)) ?? 0) + 1);
       } else {
         sealantM += perimeterM;
@@ -99,6 +102,8 @@ export function ductPenetrationBomRows(plans: readonly DuctFabricationPlan[]): D
   }
   if (doors > 0) {
     rows.push({ category: 'Wall penetrations', description: 'Access door beside each fire damper (inspection and reset)', size: '—', quantity: doors, unit: 'no.', basis: 'NFPA 90A / local code practice' });
+  }
+  if (firestopM > 0) {
     rows.push({ category: 'Wall penetrations', description: 'Fire-stop sealant at the fire damper sleeves (to the damper maker\'s listing)', size: '—', quantity: Math.round(firestopM * 100) / 100, unit: 'm', basis: 'opening perimeter (practice)' });
   }
   return rows;

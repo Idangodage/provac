@@ -999,7 +999,10 @@ function editInlineValue(scene: readonly HvacElement[], settings: DuctDesignSett
     // The clear spot nearest the one asked (a fitting, a take-off or a wall may be in the way): an accessory on a clash is
     // not laid. Dragged, it goes exactly where asked (the planner then says what it would overlap).
     const others: DuctRunSpec = { ...spec, inline: (spec.inline ?? []).filter((candidate) => candidate.id !== edit.id) };
-    const placed = edit.exact ? { ...item, stationMm: asked } : placeInlineAccessory(scene, settings, element.id, others, { ...item, stationMm: asked });
+    // (A door moved takes its own length again: what its section took up was beside where it was.)
+    const { lengthMm: _takenUp, ...own } = item;
+    const moved: DuctInlineAccessory = { ...(item.kind === 'access-door' ? own : item), stationMm: asked };
+    const placed = edit.exact ? moved : placeInlineAccessory(scene, settings, element.id, others, moved);
     if (!placed) return refuse(`No clear straight on this leg takes the ${INLINE_TITLES[item.kind].toLowerCase()} there (fittings, take-offs or walls are in the way).`);
     if (Math.abs(placed.stationMm - item.stationMm) < 0.5) return refuse('It cannot go further that way: it sits as close to the fittings and take-offs as it can.');
     if (Math.abs(placed.stationMm - asked) > 1) notes.push(`placed ${Math.round(Math.abs(placed.stationMm - asked))} mm ${placed.stationMm > asked ? 'on' : 'back'} from there, clear of the fittings and take-offs`);

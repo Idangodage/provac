@@ -13,12 +13,13 @@ import { polygonsArea } from '../../../../building/polygon2d';
 import { useSmartDrawingStore } from '../../../../store';
 import type { BuildingPart, HvacElement, Room, Wall } from '../../../../types';
 import rooftopRoom from '../__fixtures__/users-rooftop-room.json';
+import { about } from '../duct/ductEconomics';
 import { DEFAULT_DUCT_SETTINGS, ductDesignSettingsKey, resolveDuctSettings, savedDuctSettings } from '../duct/ductSettings';
 import type { UnifiedAutoRouteResult } from '../unifiedAutoRoute';
 
 import { firstCeilingWay, LOWEST_ROOM_MM, recommendedFirst } from './ceilingWays';
 import { copyWorkspace } from './drawingWorkspace';
-import { about, fixCost, fixCostDetail, fixCostText, lowerWork, raiseWork, workCost } from './fixCosts';
+import { fixCost, fixCostDetail, fixCostText, lowerWork, raiseWork, workCost } from './fixCosts';
 import type { TestedFixes } from './putRightController';
 import { applyPutRightFixes, type PutRightChange } from './putRightFixes';
 
@@ -196,7 +197,7 @@ describe('a fix’s cost, as the card says it', () => {
     // (The rate 8 is 10 here: 800 is 1,000.)
     expect(fixCostText(cost)).toMatch(/^About EUR 11,000 in all/);
     expect(fixCostDetail(cost)).toBe('The roof slab: 25 m² under it × 400 mm up at EUR 10 per m² and 100 mm (what it does to the structure is not priced). '
-      + 'The ducts: their installed cost as the test laid them. Rates: Duct Systems, Economics.');
+      + 'The ducts: their installed cost as the test laid them. Rates: Properties, Systems, Ducts (Economics).');
   });
 
   it('nothing to build: no cost of its own to say', () => {

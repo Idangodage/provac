@@ -29,6 +29,7 @@ import { flexSupportStations } from './ductFlex';
 import { resolveSectionConstruction } from './ductGauge';
 import type { DuctDesignSettings } from './ductSettings';
 import { isRoundLeg, type DuctConstruction, type DuctLeg, type DuctService } from './ductTypes';
+import { doorsBesideDampers } from './fireDamperDoors';
 
 export type DuctEconomicsSettings = Pick<DuctDesignSettings,
   | 'econCurrency' | 'econSheetPerKg' | 'econFabricationRectPerM2' | 'econFabricationSpiralPerM2' | 'econFittingFactor'
@@ -117,9 +118,7 @@ export function priceDuctPlans(plans: readonly DuctFabricationPlan[], settings: 
       }
       if (piece.kind === 'damper') cost.dampers += settings.econDamperEach * (pieceGirthMm(piece) / (Math.PI * REFERENCE_DIAMETER_MM));
       if (piece.kind === 'access-door') cost.accessories += settings.econAccessDoorEach;
-      if (piece.kind === 'attenuator') {
-        cost.accessories += settings.econAttenuatorEach * (pieceGirthMm(piece) / (Math.PI * REFERENCE_DIAMETER_MM)) * (piece.lengthMm / ATTENUATOR_REFERENCE_MM);
-      }
+      if (piece.kind === 'attenuator') cost.accessories += attenuatorCost(piece, piece.lengthMm, settings);
       if (piece.sheetAreaM2 <= 0) continue;
       cost.sheet += piece.massKg * settings.econSheetPerKg;
       const round = piece.diameterMm !== undefined && (piece.endDiameterMm !== undefined || piece.kind !== 'transition');
@@ -135,7 +134,11 @@ export function priceDuctPlans(plans: readonly DuctFabricationPlan[], settings: 
       const perimeterMm = round ? Math.PI * joint.outerWidthMm : 2 * (joint.outerWidthMm + joint.outerHeightMm);
       cost.joints += (perimeterMm / 1000) * settings.econJointPerM;
     }
-    for (const penetration of plan.penetrations ?? []) cost.penetrations += penetrationCost(penetration, settings);
+    if (plan.penetrations?.length) {
+      // (A door drawn beside a fire damper is priced above, as the accessory it is: once.)
+      const doors = doorsBesideDampers(plan);
+      for (const penetration of plan.penetrations) cost.penetrations += penetrationCost(penetration, settings, doors.has(penetration.key));
+    }
   }
   cost.hangers = (hangers + STRAP_SHARE_OF_HANGER * straps) * settings.econHangerEach;
   cost.filters = filterPanels * settings.econFilterEach;
@@ -144,14 +147,24 @@ export function priceDuctPlans(plans: readonly DuctFabricationPlan[], settings: 
   return cost;
 }
 
-/** A wall penetration's cost: its sleeve, and its fire damper and access door (sleeve and damper at Ø200, scaled by the girth). */
+/** A sound attenuator's cost (at Ø200 and 900 mm, scaled by the girth and the length). */
+export function attenuatorCost(section: { widthMm: number; heightMm: number; diameterMm?: number }, lengthMm: number, settings: Pick<DuctEconomicsSettings, 'econAttenuatorEach'>): number {
+  const girth = section.diameterMm !== undefined ? Math.PI * section.diameterMm : 2 * (section.widthMm + section.heightMm);
+  return settings.econAttenuatorEach * (girth / (Math.PI * REFERENCE_DIAMETER_MM)) * (lengthMm / ATTENUATOR_REFERENCE_MM);
+}
+
+/**
+ * A wall penetration's cost: its sleeve, and its fire damper and access door (sleeve and damper at Ø200, scaled by the
+ * girth). A door drawn beside the damper (`doorDrawn`) is priced with the duct it is in.
+ */
 export function penetrationCost(
   penetration: { fireDamper: boolean; widthMm: number; heightMm: number; diameterMm?: number },
   settings: Pick<DuctEconomicsSettings, 'econPenetrationEach' | 'econFireDamperEach' | 'econAccessDoorEach'>,
+  doorDrawn = false,
 ): number {
   const girth = penetration.diameterMm !== undefined ? Math.PI * penetration.diameterMm : 2 * (penetration.widthMm + penetration.heightMm);
   const scaleBy = girth / (Math.PI * REFERENCE_DIAMETER_MM);
-  return settings.econPenetrationEach * scaleBy + (penetration.fireDamper ? settings.econFireDamperEach * scaleBy + settings.econAccessDoorEach : 0);
+  return settings.econPenetrationEach * scaleBy + (penetration.fireDamper ? settings.econFireDamperEach * scaleBy + (doorDrawn ? 0 : settings.econAccessDoorEach) : 0);
 }
 
 export interface SectionCostContext {
@@ -245,6 +258,13 @@ export function damperCost(section: DuctLeg, settings: DuctEconomicsSettings): n
 export function flexCost(diameterMm: number, lengthMm: number, settings: DuctEconomicsSettings): number {
   const straps = flexSupportStations(lengthMm).length;
   return (lengthMm / 1000) * settings.econFlexPerM * (diameterMm / REFERENCE_DIAMETER_MM) + straps * STRAP_SHARE_OF_HANGER * settings.econHangerEach;
+}
+
+/** A cost to three figures: "about" is never to the last unit. */
+export function about(value: number): number {
+  if (!(value > 0)) return 0;
+  const step = 10 ** Math.max(0, Math.floor(Math.log10(value)) - 2);
+  return Math.round(value / step) * step;
 }
 
 /** "USD 1,234" */
