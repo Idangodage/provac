@@ -24,6 +24,8 @@ insulated with part 1 as built (26 November, the final code; the bare ones came 
 (Placeholder rates. The seconds are one thread under Vitest, not the app's. In the app, the user's hall: "Ready to apply",
 no faults, USD 14,556, 246 m² of rubber, the bare hall's main.)
 
+(Measured again in part 5 with each drawing's settings read as the app reads them: see there.)
+
 Three things were wrong with the insulated search: it kept the insulation and the bare duct's whole clearance on top of
 it; it took the insulation off the height of a void twice, though what hangs under the duct's bottom takes none; and a run
 Auto route laid said no thickness of its own (0: "the project's"), so the runs after it, the bar above the drawing and
@@ -213,3 +215,46 @@ dampers, insulated: raised boxes over the flanges, tan inserts at the hanger bar
 sleeve and no door on it. The saved building, its ducts drawn bare: one click of the Ducts button insulated its 32 ducts
 ("149 m² of rubber, about USD 2,680 more"), the rubber continuous over its Y splits; its design checks as bare but for
 the 7 cross-break warnings, which go (SMACNA asks for none on insulated duct).
+
+Committed as 6566c6d (27 November): the full check green (3,822 tests, the golden master, the user's two drawings).
+
+## Part 5: the check
+
+**The saved drawings through Auto route** (ducts only, the final code, 27 November), bare and insulated. Each drawing's
+settings are read as the app reads them when it opens it (`savedDuctSettings`: a setting the drawing predates takes its
+default); part 1's census read them as saved, which the app never does.
+
+| Drawing | Bare | Insulated | Insulated against bare |
+|---|---|---|---|
+| The user's hall of 22 November | 0 faults, USD 10,167, 19 s | 0 faults, USD 14,763, 19 s | the same; the rubber and the drop's cladding on its cost |
+| Two diffusers | 0, USD 303 | 0, USD 407 | the same |
+| Hall with 2 + 2 diffusers (close-out) | 4 | 4 | the same |
+| Three ducted units | 12 | 15 | 3 more: three runouts 1.51 m, over the 1.50 m limit |
+| The user's building as drawn | 11, all three units | 11, all three units | the same |
+| The access-door hall | 2 | 2 | the same |
+| RTU-50 room | 21, 87 s | 23, 81 s | 2 more |
+| TJM room | 35, 106 s | 36, 100 s | 1 more |
+| Room 2 | 46, 95 s | 46, 125 s | the same |
+| Open Space | 54, 86 s | 49, 90 s | 5 fewer |
+| Two rooms (10 November) | nothing to route | the same | |
+| The office, room 3, the IntelliPak hall | no layout | no layout | the same |
+
+Every drawing that routes bare routes insulated; the hall has no fault; 13 of the 14 keep within the plan's two faults more.
+
+**Two moved since part 1, because of the census, not the code.** Run with part 1's code (dd6d050) and the settings read
+as now, the three ducted units come out at 15 insulated and the building routes its third unit (11 faults, bare and
+insulated alike), as with the final code.
+
+**The one over the bar: the three ducted units.** Insulated, each unit's supply main is 350 × 350 where bare it is
+700 × 350: with the rubber priced, the cheaper design is the narrower main, and it lies 225 mm further from the
+diffusers, so every runout is 225 mm longer and the longest 1.51 m, 11 mm over the limit (an amber warning). Auto route
+ranks a unit's designs by their errors, then their price; a warning does not count. Not changed here: counting warnings
+before price would change bare designs too, so it is a decision of its own, proposed to the user.
+
+(The seconds are one thread under Vitest.)
+
+**The production build** of 6566c6d, the final code, compiled in a copy of its own (Next.js 14.2, compile only, with no
+credentials): "Compiled successfully".
+
+**Nothing pushed.** Parts 1 to 4 and this record are five commits on main (dd6d050, e2746b4, ab234a3, 6566c6d and this
+one); the user pushes them.
