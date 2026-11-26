@@ -33,7 +33,7 @@ import { doorsBesideDampers } from './fireDamperDoors';
 
 export type DuctEconomicsSettings = Pick<DuctDesignSettings,
   | 'econCurrency' | 'econSheetPerKg' | 'econFabricationRectPerM2' | 'econFabricationSpiralPerM2' | 'econFittingFactor'
-  | 'econInstallPerM2' | 'econInsulationPerM2' | 'econFlexPerM' | 'econDamperEach' | 'econHangerEach' | 'econJointPerM'
+  | 'econInstallPerM2' | 'econInsulationPerM2' | 'econCladdingPerM2' | 'econFlexPerM' | 'econDamperEach' | 'econHangerEach' | 'econJointPerM'
   | 'econPenetrationEach' | 'econFireDamperEach' | 'econAccessDoorEach' | 'econAttenuatorEach' | 'econFilterEach'
   | 'econElectricityPerKWh' | 'econHoursPerYear' | 'econFanEfficiency' | 'econLifeYears' | 'econDiscountPercent' | 'econEscalationPercent'>;
 
@@ -127,7 +127,11 @@ export function priceDuctPlans(plans: readonly DuctFabricationPlan[], settings: 
       else cost.fabrication += piece.sheetAreaM2 * rate;
       cost.install += piece.sheetAreaM2 * settings.econInstallPerM2;
     }
-    if (plan.insulation) cost.insulation += plan.insulation.areaWithWasteM2 * settings.econInsulationPerM2;
+    if (plan.insulation) {
+      cost.insulation += plan.insulation.areaWithWasteM2 * settings.econInsulationPerM2;
+      // Outdoors, its cladding.
+      cost.insulation += (plan.insulation.outdoor?.claddingM2 ?? 0) * settings.econCladdingPerM2;
+    }
     for (const joint of plan.joints) {
       if (joint.kind === 'flex-connection' || !joint.hardware) continue;
       const round = joint.hardware.system === 'round-slip' || joint.hardware.system === 'round-takeoff';

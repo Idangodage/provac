@@ -46,7 +46,7 @@ import { defaultPlenumSize } from './ductPlenum';
 import { applyDuctSegmentEdit } from './ductSegmentEdits';
 import { useDuctSegmentUiStore } from './ductSegmentUiStore';
 import { ductSegmentOf } from './ductSegments';
-import { DUCT_RULE_SOURCES, DUCT_SUPPORTED_PRESSURE_CLASSES_PA, type DuctDesignSettings, type DuctJointSystem } from './ductSettings';
+import { DEFAULT_DUCT_SETTINGS, DUCT_RULE_SOURCES, DUCT_SUPPORTED_PRESSURE_CLASSES_PA, type DuctDesignSettings, type DuctJointSystem } from './ductSettings';
 import { neckVelocityMs } from './ductSizing';
 import { DUCT_SOURCES, isPracticeSource } from './ductSources';
 import { getDuctSupportPlan, resolveSoffitZ } from './ductSupports';
@@ -68,6 +68,8 @@ import {
 import { tapStyleFor, useDuctToolStore } from './ductToolStore';
 import { isDuctElement, isRoundLeg, readDuctRunSpec, splitEnd, type DuctLeg, type DuctNodeOverride, type DuctRunSpec } from './ductTypes';
 import { ductScope, switchInsulation } from './insulationController';
+import { dryStockMm, insulationThicknessFor } from './insulationDesign';
+import { insulationCuttingList, insulationCuttingListToCsv, insulationQuantities, insulationWorkSheet } from './insulationSheet';
 import { useDuctBuilding } from './useDuctBuilding';
 
 const JOINT_OPTIONS: Array<{ value: DuctJointSystem; label: string }> = [
@@ -131,7 +133,8 @@ export function SettingNumber({ settingKey, label, step, min, max, unit = 'mm', 
   quantity?: HvacQuantity;
 }) {
   const units = useHvacUnits();
-  const { value, setDuctSettings } = useSmartDrawingStore((state) => ({ value: state.ductSettings[settingKey], setDuctSettings: state.setDuctSettings }), shallow);
+  // (Settings as a scene was given them may predate a row: its default stands in, as insulationDesign.ts reads them.)
+  const { value, setDuctSettings } = useSmartDrawingStore((state) => ({ value: state.ductSettings[settingKey] ?? DEFAULT_DUCT_SETTINGS[settingKey], setDuctSettings: state.setDuctSettings }), shallow);
   return (
     <Row label={sizesText(label, units.system)}>
       <DuctNumberInput label={label} value={value} step={step} min={min} max={max} quantity={quantity} unitSystem={units.system}
@@ -937,6 +940,13 @@ export function DuctSystemsSection() {
   // (The rods' anchors change with the building's parts: buildingUnderside.ts.)
   [plans, hvacElements, ductSettings, pipePenetrations, rodsUnderside, coilMm, lengthMm, condensateSettings, building]);
   const schedule = useMemo(() => buildDuctFabricationSchedule(plans), [plans]);
+  // The insulation on site: its cutting list, and the work sheet with the drawing's own quantities.
+  const insulationCuts = useMemo(() => {
+    const labels = new Map(hvacElements.map((element) => [element.id, element.label || element.id]));
+    return insulationCuttingList(plans, (id) => labels.get(id) ?? id);
+  }, [plans, hvacElements]);
+  const workSheet = useMemo(() => insulationWorkSheet(insulationQuantities(plans, plans.map((plan) => getDuctSupportPlan(plan, hvacElements, ductSettings))), ductSettings),
+    [plans, hvacElements, ductSettings]);
   const penetrationRows = useMemo(() => {
     const labels = new Map(hvacElements.map((element) => [element.id, element.label || element.id]));
     const rows = ductPenetrationSchedule(plans, labels);
@@ -1141,6 +1151,7 @@ export function DuctSystemsSection() {
       <SettingNumber settingKey="econFittingFactor" label="Fittings, × a straight" step={0.1} min={1} max={10} unit="×" />
       <SettingNumber quantity="perArea" settingKey="econInstallPerM2" label="Installation" step={0.5} min={0} max={100000} unit="/ m²" />
       <SettingNumber quantity="perArea" settingKey="econInsulationPerM2" label="NBR insulation" step={0.5} min={0} max={100000} unit="/ m²" />
+      <SettingNumber quantity="perArea" settingKey="econCladdingPerM2" label="Cladding outdoors" step={0.5} min={0} max={100000} unit="/ m²" />
       <SettingNumber quantity="perLength" settingKey="econFlexPerM" label="Flexible duct, Ø200" step={0.5} min={0} max={100000} unit="/ m" />
       <SettingNumber settingKey="econDamperEach" label="Damper, Ø200" step={1} min={0} max={1000000} unit="each" />
       <SettingNumber settingKey="econPenetrationEach" label="Wall sleeve, Ø200" step={1} min={0} max={1000000} unit="each" />
@@ -1182,6 +1193,19 @@ export function DuctSystemsSection() {
       </Row>
       <SettingNumber settingKey="nbrSupplyThicknessMm" label="NBR on supply" step={1} min={6} max={50} />
       <SettingNumber settingKey="nbrReturnThicknessMm" label="NBR on return" step={1} min={6} max={50} />
+      <SettingNumber settingKey="nbrOutdoorThicknessMm" label="NBR outdoors (clad)" step={1} min={6} max={50} />
+      <SettingNumber settingKey="insulationVoidTempC" label="Ceiling space air" step={0.5} min={5} max={50} unit="°C" />
+      <SettingNumber settingKey="insulationVoidRhPercent" label="Ceiling space humidity" step={1} min={10} max={98} unit="% RH" />
+      <SettingNumber settingKey="insulationOutdoorTempC" label="Outdoor air" step={0.5} min={-30} max={55} unit="°C" />
+      <SettingNumber settingKey="insulationOutdoorRhPercent" label="Outdoor humidity" step={1} min={10} max={98} unit="% RH" />
+      <SettingNumber settingKey="insulationSupplyAirC" label="Supply air" step={0.5} min={2} max={30} unit="°C" />
+      <SettingNumber settingKey="insulationReturnAirC" label="Return air" step={0.5} min={5} max={35} unit="°C" />
+      <Row label="New ducts take">
+        <span className="text-xs" data-testid="duct-insulation-takes"
+          title={`What keeps them dry (ASHRAE Fundamentals ch. 23): supply ${dryStockMm('supply', ductSettings) ?? 'no'} mm, return ${dryStockMm('return', ductSettings) ?? 'no'} mm in the ceiling space; outdoors supply ${dryStockMm('supply', ductSettings, 'outdoors') ?? 'no'} mm`}>
+          supply {insulationThicknessFor('supply', ductSettings)} · return {insulationThicknessFor('return', ductSettings)} · outdoors {insulationThicknessFor('supply', ductSettings, 'outdoors')} mm
+        </span>
+      </Row>
       <SettingNumber quantity="coverage" settingKey="nbrAdhesiveM2PerL" label="Adhesive coverage" step={0.5} min={7} max={9} unit="m²/L" />
       <SettingNumber settingKey="nbrWastePercent" label="Insulation waste" step={1} min={0} max={50} unit="%" />
       <div className="pt-1 text-xs font-medium text-slate-700">Supports (SMACNA chapter 4)</div>
@@ -1241,6 +1265,16 @@ export function DuctSystemsSection() {
           <CopyButton text={ductScheduleToCsv(schedule, units.system)} label="Copy schedule CSV" />
         </div>
       </details>
+      {insulationCuts.length ? (
+        <details data-testid="duct-insulation-sheet">
+          <summary className="cursor-pointer text-xs font-medium text-slate-700">Insulation: cutting list and work sheet ({insulationCuts.length} pieces)</summary>
+          <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-2 text-[10.5px] leading-snug text-slate-700">{workSheet}</pre>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <CopyButton text={insulationCuttingListToCsv(insulationCuts)} label="Copy cutting list CSV" />
+            <CopyButton text={workSheet} label="Copy work sheet" />
+          </div>
+        </details>
+      ) : null}
       {penetrationRows.length ? (
         <details data-testid="duct-penetration-schedule">
           <summary className="cursor-pointer text-xs font-medium text-slate-700">Wall penetrations, builder&apos;s work ({penetrationRows.length})</summary>

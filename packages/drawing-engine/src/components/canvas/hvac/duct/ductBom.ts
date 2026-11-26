@@ -401,16 +401,28 @@ export function buildDuctBom(
       unit: entry.unit, basis: entry.basis,
     });
   }
-  // NBR insulation (mid-plane takeoff with flange bands), by thickness.
+  // NBR insulation (mid-plane takeoff with flange bands), by sheet thickness (outdoors its own); what goes with it.
   const insulation = new Map<number, { area: number; withWaste: number; adhesive: number; tape: number }>();
+  let pins = 0;
+  let ends = 0;
+  let endsM = 0;
+  let claddingM2 = 0;
   for (const plan of good) {
-    if (!plan.insulation) continue;
-    const entry = insulation.get(plan.insulation.thicknessMm) ?? { area: 0, withWaste: 0, adhesive: 0, tape: 0 };
-    entry.area += plan.insulation.areaM2;
-    entry.withWaste += plan.insulation.areaWithWasteM2;
-    entry.adhesive += plan.insulation.adhesiveL;
-    entry.tape += plan.insulation.tapeM;
-    insulation.set(plan.insulation.thicknessMm, entry);
+    const takeoff = plan.insulation;
+    if (!takeoff) continue;
+    for (const row of takeoff.byThickness) {
+      const share = takeoff.areaM2 > 0 ? row.areaM2 / takeoff.areaM2 : 0;
+      const entry = insulation.get(row.thicknessMm) ?? { area: 0, withWaste: 0, adhesive: 0, tape: 0 };
+      entry.area += row.areaM2;
+      entry.withWaste += row.areaWithWasteM2;
+      entry.adhesive += takeoff.adhesiveL * share;
+      entry.tape += takeoff.tapeM * share;
+      insulation.set(row.thicknessMm, entry);
+    }
+    pins += takeoff.pins;
+    ends += takeoff.ends;
+    endsM += takeoff.endsM;
+    claddingM2 += takeoff.outdoor?.claddingM2 ?? 0;
   }
   for (const [thickness, entry] of [...insulation].sort((a, b) => a[0] - b[0])) {
     const size = `${Math.round(thickness)} mm`;
@@ -418,6 +430,9 @@ export function buildDuctBom(
     rows.push({ category: 'Insulation', description: 'Contact adhesive (ArmaFlex 520 type)', size, quantity: round2(entry.adhesive), unit: 'L', basis: 'both faces glued, Armacell 520 coverage' });
     rows.push({ category: 'Insulation', description: 'NBR tape 50 mm (seams and flange bands)', size, quantity: round2(entry.tape), unit: 'm', basis: 'project practice' });
   }
+  if (pins) rows.push({ category: 'Insulation', description: 'Insulation pin with self-locking washer (duct bottoms over 600 mm wide)', size: '—', quantity: pins, unit: 'no.', basis: 'at ≤ 600 mm (ASHRAE Fundamentals ch. 23; practice on glued rubber)' });
+  if (ends) rows.push({ category: 'Insulation', description: 'Insulation end glued down and sealed (connector, fire dampers, runouts)', size: '—', quantity: round2(endsM), unit: 'm', basis: `${ends} ends, glued over at least the thickness (Armacell)` });
+  if (claddingM2 > 0) rows.push({ category: 'Insulation', description: 'Aluminium cladding over outdoor insulation, 50 mm laps', size: '—', quantity: round2(claddingM2), unit: 'm²', basis: 'outside the building, top over the sides; clad within 3 days (Armacell)' });
   rows.push(...terminalAndFlexRows(good, terminals));
   rows.push(...ductPenetrationBomRows(good));
   // Supports of the runs that are fabricated.

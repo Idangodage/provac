@@ -40,6 +40,7 @@ import { ductVoidGaps, type DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm } from './ductSizeCatalog';
 import { listTerminalPorts } from './ductTerminals';
 import type { DuctLeg, DuctNodeOverride, DuctPoint3 } from './ductTypes';
+import { insulationThicknessFor, type InsulationAirSettings } from './insulationDesign';
 
 /** Least clear height of the connection's duct (mm): below it the void takes no duct. */
 export const LEAST_DUCT_HEIGHT_MM = 150;
@@ -90,7 +91,8 @@ export interface PackagedConnectionInput {
   insulationMm: number;
   settings: Pick<DuctDesignSettings,
     'flexibleConnectorAtUnit' | 'connectorFabricMm' | 'connectorMetalMm' | 'elbowNeckMm' | 'elbowCentrelineRatio' | 'rectStepMm' | 'sizeSeries'
-    | 'transitionTaperDeg' | 'transitionMaxDivergingIncludedDeg' | 'transitionMaxConvergingIncludedDeg' | 'transitionMaxEccentricDeg' | 'voidHangerGapMm'>;
+    | 'transitionTaperDeg' | 'transitionMaxDivergingIncludedDeg' | 'transitionMaxConvergingIncludedDeg' | 'transitionMaxEccentricDeg' | 'voidHangerGapMm'>
+    & InsulationAirSettings;
   walls: readonly DuctWall[];
   rooms: readonly DuctRoomOutline[];
 }
@@ -160,6 +162,15 @@ export function cornerRoom(section: DuctLeg, settings: Pick<DuctDesignSettings, 
 
 export function past(point: DuctPoint3, direction: Point2D, distance: number): DuctPoint3 {
   return { x: point.x + direction.x * distance, y: point.y + direction.y * distance, z: point.z };
+}
+
+/**
+ * The rubber on the connection outside the building (insulationDesign.ts: never under the outdoor thickness, as the
+ * planner lays it): the side-by-side ducts at the collars and the riser beside the wall are outdoors.
+ */
+function outdoorInsulationMm(input: Pick<PackagedConnectionInput, 'insulationMm' | 'port' | 'settings'>): number {
+  if (input.insulationMm <= 0) return 0;
+  return Math.max(input.insulationMm, insulationThicknessFor(input.port.kind === 'return' ? 'return' : 'supply', input.settings, 'outdoors'));
 }
 
 /** The widest a side collar's connection may be: up to the room beside the collar next to it on the same face. */
@@ -274,7 +285,7 @@ export function packagedDrawingPort(
   if (!unit || unit.type !== 'packaged-ac') return { port, message: null };
   const others = listAirPorts([unit]).filter((other) => other.portId !== port.portId);
   const lips = listTerminalPorts(scene).map((terminal) => terminal.lip.z);
-  const insulationMm = settings.defaultConstruction === 'gi-nbr' ? (port.kind === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm) : 0;
+  const insulationMm = settings.defaultConstruction === 'gi-nbr' ? insulationThicknessFor(port.kind === 'return' ? 'return' : 'supply', settings) : 0;
   const made = packagedDuctConnection({
     unit, port, others, towards: null, soffitZ, floorZ: lips.length ? Math.max(...lips) + ductVoidGaps(settings).spigotMm : null, insulationMm, settings,
     walls: building.walls, rooms: building.rooms,
@@ -293,7 +304,7 @@ export function packagedDuctConnection(input: PackagedConnectionInput): Packaged
   // (The layout's own room under the soffit, the gap the sheet keeps under it; the same here.)
   const top = input.soffitZ - soffitGapMm(ductVoidGaps(settings).hangerMm, insulationMm);
   const room = top - (input.floorZ ?? -Infinity);
-  const beside = roomBesideMm(port, input.others, insulationMm);
+  const beside = roomBesideMm(port, input.others, outdoorInsulationMm(input));
   const between = packagedConnectionSection(port, Number.isFinite(room) ? room : port.heightMm, step, beside);
   if (!between) {
     return { ok: false, voidTooShallow: true, message: `The void under the soffit takes no ${port.kind} duct (${Math.max(0, Math.round(room))} mm between the soffit and the terminals): ${name}'s ducts cannot be run.` };
@@ -421,7 +432,7 @@ function connectionWith(input: PackagedConnectionInput, section: DuctLeg, top: n
   }
   // The riser's face clear of the wall, and its top elbow (a radius elbow at the project's ratio, its neck and the
   // joint margin) ended before the wall: a wall takes a plain straight through it.
-  const riserFromFace = Math.max(WALL_GAP_MM + insulationMm + section.heightMm / 2,
+  const riserFromFace = Math.max(WALL_GAP_MM + outdoorInsulationMm(input) + section.heightMm / 2,
     settings.elbowCentrelineRatio * section.heightMm + settings.elbowNeckMm + PENETRATION_JOINT_MARGIN_MM);
   const riserAt = hit.distance - hit.wall.thicknessMm / 2 - riserFromFace;
   if (riserAt < firstStraight - 0.5) {

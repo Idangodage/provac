@@ -133,6 +133,17 @@ describe('Auto route with insulated ducts', () => {
     expect(Math.max(...tops)).toBeLessThanOrEqual(resolveSoffitZ(insulated.settings) - INSULATION_AIR_MM + 2);
   });
 
+  it('in a damper ceiling space (28 °C, 90 %): the supply laid with what keeps it dry, 40 mm', { timeout: 240_000 }, async () => {
+    const damp = await routed(() => {
+      bay();
+      useSmartDrawingStore.getState().setDuctSettings({ insulationVoidRhPercent: 90 });
+    }, 'gi-nbr');
+    expect(damp.run.ducts!.units.map((unit) => unit.status)).toEqual(['designed']);
+    // (A run with no room for it carries less and remembers what it was to carry: its check says so.)
+    expect(new Set(runsOf(damp.run).map((spec) => `${spec.service} ${spec.insulationWantedMm ?? spec.insulationThicknessMm}`)))
+      .toEqual(new Set(['supply 40', 'return 19']));
+  });
+
   it("the user's hall of 22 November: the bare hall's route, no faults, the rubber on top of its cost", { timeout: 240_000 }, async () => {
     const bare = await routed(drawUsersHall, 'gi-bare');
     const insulated = await routed(drawUsersHall, 'gi-nbr');

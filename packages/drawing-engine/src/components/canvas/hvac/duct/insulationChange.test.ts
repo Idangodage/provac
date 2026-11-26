@@ -49,6 +49,11 @@ describe('ducts with room for it', () => {
     expect(thick.runs.map((element) => specOf(element).insulationThicknessMm)).toEqual([32, 32]);
   });
 
+  it('in a damper ceiling space (90 %), what keeps them dry (part 3): 40 mm on the supply', () => {
+    const damp = insulationChange(scene, ['main', 'return'], 'nbr', { settings: resolveDuctSettings({ soffitMm: 4000, insulationVoidRhPercent: 90 }) });
+    expect(damp.runs.map((element) => specOf(element).insulationThicknessMm)).toEqual([40, 19]);
+  });
+
   it('are made bare again as they were, the rubber off the cost', () => {
     const after = withRuns(scene, change.runs);
     const back = insulationChange(after, ['main', 'return'], 'bare', { settings });

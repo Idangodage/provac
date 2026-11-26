@@ -102,6 +102,7 @@ import {
   type DuctSide,
   type DuctTapStyle,
 } from './ductTypes';
+import { dryStockMm, insulationAirText, insulationThicknessFor } from './insulationDesign';
 
 export type DuctIssueCode =
   | 'DU_PRESSURE_UNSUPPORTED'
@@ -150,7 +151,8 @@ export type DuctIssueCode =
   | 'DU_ROOF_PENETRATION'
   | 'DU_INLINE_CLASH'
   | 'DU_TEE_LONG'
-  | 'DU_INSULATION_ROOM';
+  | 'DU_INSULATION_ROOM'
+  | 'DU_INSULATION_THIN';
 
 export interface DuctIssue {
   code: DuctIssueCode;
@@ -370,6 +372,11 @@ export interface DuctFabricationPlan {
   /** External insulation carried (mm; 0 = bare) and its takeoff. */
   insulationMm: number;
   insulation: DuctInsulationTakeoff | null;
+  /**
+   * The part outdoors (a packaged unit's duct before its own curb in the roof, or the outside wall), insulated: up to
+   * this station along the run, at this thickness, clad. Null: indoors throughout, or bare.
+   */
+  outdoor?: { toStationMm: number; thicknessMm: number } | null;
 }
 
 /** Sheet consumed by one roll-formed TDC flange, per duct end. Practice. */
@@ -956,6 +963,8 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
 
   // ---- Wall penetrations: derived from the walls each time (a moved wall never leaves a stale sleeve). ----
   const insulationMm = ductInsulationThicknessMm(spec, settings);
+  // Outdoors (before the roof or the outside wall): never thinner than the outdoor thickness, clad.
+  const outdoorMm = insulationMm > 0 ? Math.max(insulationMm, insulationThicknessFor(spec.service, settings, 'outdoors')) : 0;
   const building = options.building ?? getActiveDuctBuilding();
   const crossings = building.walls.length ? ductWallCrossings(plannedSpec, building.walls, building.rooms) : [];
   if (crossings.length) practice.add(PRACTICE.penetration);
@@ -1959,7 +1968,7 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
     const section = spec.legs[crossing.legIndex]!;
     const round = isRoundLeg(section);
     // The insulation runs through a plain sleeve; it stops at a fire damper's (the damper's sleeve is fire-stopped bare).
-    const skin = (sheetOf(section) ?? 1) + (entry.fireDamper ? 0 : insulationMm);
+    const skin = (sheetOf(section) ?? 1) + (entry.fireDamper ? 0 : crossing.key === unitEntryKey ? outdoorMm : insulationMm);
     const outerWidthMm = section.widthMm + 2 * skin;
     const outerHeightMm = section.heightMm + 2 * skin;
     const start = legStarts[crossing.legIndex] ?? 0;
@@ -2002,7 +2011,7 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
     const leg = legs[index];
     const section = spec.legs[index];
     if (!leg || !section) return [];
-    const skin = (sheetOf(section) ?? 1) + insulationMm;
+    const skin = (sheetOf(section) ?? 1) + (startPort.base ? insulationMm : outdoorMm);
     const outerWidthMm = section.widthMm + 2 * skin;
     const outerHeightMm = section.heightMm + 2 * skin;
     const partId = typeof unit.properties.packagedRoofPartId === 'string' ? unit.properties.packagedRoofPartId : undefined;
@@ -2027,6 +2036,30 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
   }
 
   if (insulationMm > 0) practice.add(PRACTICE.insulation);
+  // A sheet too thin to keep the duct dry where it is (ASHRAE Fundamentals ch. 23).
+  if (insulationMm > 0) {
+    const dry = dryStockMm(spec.service, settings);
+    if (dry === null || insulationMm < dry) {
+      issues.push({
+        code: 'DU_INSULATION_THIN', severity: 'warning',
+        message: dry === null
+          ? `No sheet keeps this duct dry in its ceiling space (${insulationAirText(spec.service, settings)}): ventilate or dry the space, or run the duct elsewhere.`
+          : `${Math.round(insulationMm)} mm of insulation sweats here (${insulationAirText(spec.service, settings)}): ${dry} mm keeps it dry.`,
+      });
+    }
+  }
+  // The part outdoors: before its own curb in the roof (not through the unit's: the curb encloses it), or the outside wall.
+  const outdoorToStationMm = (() => {
+    if (insulationMm <= 0) return null;
+    const roof = roofPenetrations.find((entry) => entry.within === 'own-curb');
+    if (roof) {
+      const leg = legs[roof.legIndex]!;
+      return (legStarts[roof.legIndex] ?? 0) + Math.max(0, Math.min(leg.lengthMm, leg.startCentreZ - roof.roofTopZ));
+    }
+    const entry = penetrations.find((penetration) => penetration.unitEntry);
+    return entry ? entry.fromStationMm : null;
+  })();
+  const outdoor = outdoorToStationMm !== null && outdoorToStationMm > 0 ? { toStationMm: outdoorToStationMm, thicknessMm: outdoorMm } : null;
   if (spec.insulationWantedMm !== undefined && spec.insulationWantedMm > insulationMm) {
     issues.push({
       code: 'DU_INSULATION_ROOM', severity: 'warning',
@@ -2060,7 +2093,8 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
     seamType: settings.longitudinalSeam,
     seamRound: settings.roundSeam,
     insulationMm,
-    insulation: insulationMm > 0 ? insulationTakeoff({ pieces, joints }, insulationMm, settings) : null,
+    insulation: insulationMm > 0 ? insulationTakeoff({ pieces, joints, spec: plannedSpec }, insulationMm, settings, outdoor) : null,
+    outdoor,
   };
 }
 

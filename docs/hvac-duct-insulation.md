@@ -124,3 +124,60 @@ with Undo on the toast, in plan and in 3D. With a duct selected it says "This du
 the duct card and the draw bar carry the same choice. Two ducts crossing a main with 30 and 50 mm to spare: the first
 stays bare, the second takes 19 mm, both marked in amber and said ("2 ducts have no room for 25 mm: 1 takes 19 mm, 1 stays
 bare", with Show). 27 changes put in on purpose: all noticed.
+
+Committed as e2746b4 (26 November): the full check green (3,804 tests).
+
+## Part 3: as it is put on
+
+**The thickness** (`insulationDesign.ts`) is worked out from the air round the duct and the air in it (ASHRAE
+Fundamentals ch. 23, eq. 14: t = (λ / h) (Tdew − Tduct) / (Tair − Tdew); λ 0.036 W/m·K, the makers' highest from 0 to
+20 °C; h 6.8 W/m²·K on the rubber in still air, 4.5 under bright aluminium cladding), then the next stock sheet. A duct
+never takes less than the project's thickness for its service (25 mm supply, 19 mm return), nor less than keeps it dry;
+outdoors never under 40 mm (ASHRAE ch. 23 Table 1, from 90.1-2010: R-6 on supply ducts outside the building in climate
+zone 1, 38 mm of NBR). The air is the project's to set (Systems, Ducts, Insulation): the ceiling space 28 °C, 80 %;
+outdoors 32 °C, 80 %; supply air 13 °C, return 24 °C to start with. So: in the ceiling space 19 mm keeps a supply duct dry
+(25 is laid) and 13 mm a return (19 is laid); at 90 %, a supply takes 40 mm. The row "New ducts take" shows it. Auto
+route, Auto duct, drawing by hand, the button and the unit's list of what bare ducts would take all use it.
+
+**Too thin to stay dry:** a run with less than keeps it dry says so in amber (DU_INSULATION_THIN): "25 mm of insulation
+sweats here (28 °C, 90 % round a 13 °C supply duct): 40 mm keeps it dry", or, where no sheet does, "No sheet keeps this
+duct dry in its ceiling space ...: ventilate or dry the space, or run the duct elsewhere". A bare duct is a choice and is
+not said.
+
+**Outdoors:** a packaged unit's duct before it enters the building (over the roof and down to the roof's top in its own
+curb, not inside the unit's curb, which encloses it; or up beside the wall to its outer face) carries 40 mm under
+aluminium cladding, its laps 10 % on top. The opening in the roof or the wall is made for it, and the clash check sees it.
+A packaged unit's connection plans its outdoor parts for it too (`packagedDuctConnection.ts`): two collars' ducts side by
+side keep 100 mm between rubbers 40 mm thick, and the riser beside the
+wall its gap (under the project's elbow ratio the elbow's own room is always the larger there).
+
+**The takeoff** (`ductInsulation.ts`), by sheet thickness: the sheet (flange boxes in it), adhesive, tape; pins with their
+washers under duct bottoms wider than 600 mm, at most 600 mm apart (ASHRAE: "bottom duct panels more than 24 in. wide",
+the duct's own width); the ends glued down where the rubber stops (the unit's connector, fire dampers, flexible runouts,
+open ends), round the rubber's outside; the cladding outdoors. In the parts list (`ductBom.ts`) each with its source, and
+the cladding priced (`econCladdingPerM2`, USD 22 / m², a placeholder) in the insulation's cost and on the unit's list.
+
+**The cutting list and the work sheet** (`insulationSheet.ts`), in the Ducts panel ("Insulation: cutting list and work
+sheet"), copied as CSV or text: every straight cut as Armacell's manual gives it (the bottom W + 5, the sides H + 5 + t,
+the top W + 5 + 2t; a round one wrap, π (D + t) + 5), every fitting cut on site to its shape; the work sheet's eleven steps
+in their order (before; cut; glue; lay; pins; flanges; hangers; ends; left free; outdoors; before start-up, the adhesive
+cured 36 hours), each with the drawing's own quantities.
+
+**Tests:** `insulationPractice.test.ts` (the thickness from the air, too thin, pins, ends, the part outdoors and its
+cladding, a rooftop unit's drop through its curb and a ground unit's duct through the wall, the parts list and the cost,
+the cutting list and the work sheet); `insulationDesign.test.ts`; a damp ceiling space in `insulationChange.test.ts` and
+`insulatedRouting.test.ts` (Auto route lays the supply at 40 mm). 34 changes put in on purpose: 33 noticed; the one not (the
+riser beside the wall planned for the thinner rubber) changes nothing under the project's elbow ratio.
+
+**In the app** (27 November, the user's hall, its 50TJM-18 on the roof): Auto route lays its 31 ducts at 25 mm; the parts
+list has the sheet at 25 mm (235 m² with waste) and at 40 mm for the drop over the roof (10 m²), 10.9 m² of cladding, 21
+pins under the 950 mm main, 33.6 m of glued ends and the inserts; the Ducts panel offers the cutting list (189 pieces)
+and the work sheet, both to copy. "New ducts take: supply 25 · return 19 · outdoors 40 mm"; with the ceiling space at 90 %
+it says supply 40, and each of the hall's 31 ducts is marked in amber ("25 mm of insulation sweats here (28 °C, 90 % round
+a 13 °C supply duct): 40 mm keeps it dry"); back at 80 %, as it was.
+
+**Settings a drawing predates:** a drawing opened in the app takes the new settings' defaults (`savedDuctSettings`). A
+settings row shows a setting's default where a scene was given settings without it (the test driver's raw load crashed
+the Systems panel before), as `insulationDesign.ts` reads them.
+
+**Not done:** what bare ducts would take (the unit's list, the button's estimate) leaves out their cladding outdoors.

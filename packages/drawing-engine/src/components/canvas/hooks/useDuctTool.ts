@@ -82,6 +82,7 @@ import {
   type DuctSpigotFace,
   type DuctTerminalEnd,
 } from "../hvac/duct/ductTypes";
+import { insulationThicknessFor } from "../hvac/duct/insulationDesign";
 import { packagedDrawingPort } from "../hvac/duct/packagedDuctConnection";
 import { readUnitInsulation, settingsWithInsulation } from "../hvac/duct/unitInsulation";
 import { MM_TO_PX } from "../scale";
@@ -373,7 +374,7 @@ export function useDuctTool(options: UseDuctToolOptions): UseDuctToolResult {
       : like?.construction ?? settingsWithInsulation(settings, readUnitInsulation(unit)).defaultConstruction;
     const service = origin.kind === 'port' ? origin.port.kind : origin.service;
     const insulationThicknessMm = construction === 'gi-nbr'
-      ? parentSpec?.insulationThicknessMm || like?.insulationMm || (service === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm)
+      ? parentSpec?.insulationThicknessMm || like?.insulationMm || insulationThicknessFor(service === 'return' ? 'return' : 'supply', settings)
       : 0;
     return { origin, points, legSizes, construction, insulationThicknessMm, end: end ?? toolEnd(legSizes[legSizes.length - 1]) };
   }, [originFor, parentOf, sectionsFor]);

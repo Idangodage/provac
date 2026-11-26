@@ -52,6 +52,7 @@ import { terminalShortfall, unitTurnToFaceTerminals } from './ductUnitAdvice';
 import { withFireDamperDoors } from './fireDamperDoorPlacement';
 import { doorsBesideDampers } from './fireDamperDoors';
 import { insulationChange, type InsulationShort, type InsulationTarget } from './insulationChange';
+import { insulationThicknessFor, type InsulationAirSettings } from './insulationDesign';
 import { withReplaced } from './optimizer/designTree';
 import { legLabel } from './optimizer/sizingModel';
 import { unitCriteria } from './unitCriteria';
@@ -182,10 +183,10 @@ function proposable(auto: AutoDuctResult): boolean {
  * Whether a unit's ducts might be laid bare where they could not be insulated: not where the void is short by more
  * than the insulation takes, nor where every terminal named is behind its collar or has too much air for its neck.
  */
-export function bareMayBeLaid(auto: Pick<AutoDuctResult, 'staticServices'>, settings: Pick<DuctDesignSettings, 'nbrSupplyThicknessMm' | 'nbrReturnThicknessMm'>): boolean {
+export function bareMayBeLaid(auto: Pick<AutoDuctResult, 'staticServices'>, settings: InsulationAirSettings): boolean {
   for (const service of auto.staticServices) {
     const shortfall = service.voidShortfall;
-    const takes = 2 * (service.service === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm) + INSULATION_AIR_MM;
+    const takes = 2 * insulationThicknessFor(service.service, settings) + INSULATION_AIR_MM;
     if (shortfall && (shortfall.neededSoffitMm === null || shortfall.neededSoffitMm - shortfall.soffitMm > takes)) return false;
     const unreached = service.unreached;
     if (unreached && (unreached.behind.length || unreached.overloaded.length) && !unreached.stranded.length && !unreached.underMain.length) return false;

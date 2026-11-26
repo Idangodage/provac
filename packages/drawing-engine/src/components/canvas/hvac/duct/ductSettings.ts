@@ -99,6 +99,16 @@ export interface DuctDesignSettings {
   nbrAdhesiveM2PerL: number;
   /** Cutting waste on the insulation sheet (%). */
   nbrWastePercent: number;
+  /** The air the ducts' insulation keeps them dry in (°C, %): the ceiling space's, and the outside air's (insulationDesign.ts). */
+  insulationVoidTempC: number;
+  insulationVoidRhPercent: number;
+  insulationOutdoorTempC: number;
+  insulationOutdoorRhPercent: number;
+  /** The air the ducts carry (°C). */
+  insulationSupplyAirC: number;
+  insulationReturnAirC: number;
+  /** NBR on a duct outdoors, under its cladding, at the least (mm). */
+  nbrOutdoorThicknessMm: number;
   /** Longest flexible runout before it is flagged (mm). */
   flexMaxLengthMm: number;
   /** Flexible duct form (SMACNA Fig. 3-7): non-metallic insulated, non-metallic bare, metallic bare. */
@@ -223,6 +233,7 @@ export interface DuctDesignSettings {
   econFittingFactor: number;
   econInstallPerM2: number;
   econInsulationPerM2: number;
+  econCladdingPerM2: number;
   econFlexPerM: number;
   econDamperEach: number;
   /** A wall sleeve with its packing and sealant, and a fire damper, each at Ø200 (scaled by the girth); an access door each. */
@@ -305,6 +316,13 @@ export const DEFAULT_DUCT_SETTINGS: DuctDesignSettings = {
   nbrReturnThicknessMm: 19,
   nbrAdhesiveM2PerL: 8,
   nbrWastePercent: 10,
+  insulationVoidTempC: 28,
+  insulationVoidRhPercent: 80,
+  insulationOutdoorTempC: 32,
+  insulationOutdoorRhPercent: 80,
+  insulationSupplyAirC: 13,
+  insulationReturnAirC: 24,
+  nbrOutdoorThicknessMm: 40,
   flexMaxLengthMm: 1500,
   flexType: 'nm-il',
   flexJacketMm: 25,
@@ -358,6 +376,7 @@ export const DEFAULT_DUCT_SETTINGS: DuctDesignSettings = {
   econFittingFactor: 2.5,
   econInstallPerM2: 9,
   econInsulationPerM2: 18,
+  econCladdingPerM2: 22,
   econFlexPerM: 7,
   econDamperEach: 25,
   econPenetrationEach: 40,
@@ -433,6 +452,13 @@ export const DUCT_RULE_SOURCES: Partial<Record<keyof DuctDesignSettings, DuctRul
   nbrReturnThicknessMm: practice('Typical specifications: 19 mm on return in a conditioned ceiling void.'),
   nbrAdhesiveM2PerL: { sourceId: 'armacell-520', verified: true, note: '7–9 m² per litre with both faces glued (sheet); 8 is used.' },
   nbrWastePercent: practice('Cutting waste on the insulation sheet.'),
+  insulationVoidTempC: practice('A ceiling space under a roof in a warm, humid climate: set the project\'s.'),
+  insulationVoidRhPercent: practice('An unconditioned ceiling space; where it is vented to outdoors, take the outdoor air (ASHRAE ch. 23 works such spaces at 90 %).'),
+  insulationOutdoorTempC: practice('Summer design dry bulb: set the project\'s (ASHRAE climatic design data).'),
+  insulationOutdoorRhPercent: practice('With the design dry bulb, the design dew point: set the project\'s.'),
+  insulationSupplyAirC: practice('Supply air off an air conditioner\'s coil.'),
+  insulationReturnAirC: practice('Room air returning.'),
+  nbrOutdoorThicknessMm: { sourceId: 'ashrae-ch23', reference: 'Table 1 (from Standard 90.1-2010)', verified: true, note: 'Cooling ducts outside the building, climate zone 1: supply R-6 (1.06 m²·K/W: 38 mm of NBR at 0.036 W/m·K, 40 mm stocked), return R-3.5.' },
   flexMaxLengthMm: { sourceId: 'institutional-specs', verified: true, note: 'SMACNA sets no maximum (S3.23: use the minimum length); institutional specifications cap runouts at 1.5–2.1 m.' },
   flexType: { sourceId: 'smacna-1995', reference: 'Fig. 3-7, S3.32–S3.34', verified: true, note: 'Your decision: insulated non-metallic (NM-IL) with draw bands.' },
   flexJacketMm: practice('Insulation on the flexible duct; 25 mm is the common NM-IL grade.'),
@@ -488,6 +514,7 @@ export const DUCT_RULE_SOURCES: Partial<Record<keyof DuctDesignSettings, DuctRul
   econFittingFactor: practice('Placeholder: a fitting\'s fabrication costs this multiple of a straight\'s per m².'),
   econInstallPerM2: practice('Placeholder: installation labour per m² of duct surface.'),
   econInsulationPerM2: practice('Placeholder: NBR sheet, adhesive and labour per m².'),
+  econCladdingPerM2: practice('Placeholder: aluminium cladding over outdoor insulation, supplied and fixed, per m² (laps included).'),
   econFlexPerM: practice('Placeholder: insulated flexible duct per metre at Ø200, scaled by the diameter.'),
   econDamperEach: practice('Placeholder: volume damper at Ø200, scaled by the girth.'),
   econPenetrationEach: practice('Placeholder: a wall sleeve with its packing and sealant (builder\'s work and labour) at Ø200, scaled by the girth.'),
@@ -661,6 +688,13 @@ export function resolveDuctSettings(input?: Partial<DuctDesignSettings> | null):
     nbrReturnThicknessMm: clampNumber(raw.nbrReturnThicknessMm, d.nbrReturnThicknessMm, 6, 50),
     nbrAdhesiveM2PerL: clampNumber(raw.nbrAdhesiveM2PerL, d.nbrAdhesiveM2PerL, 7, 9),
     nbrWastePercent: clampNumber(raw.nbrWastePercent, d.nbrWastePercent, 0, 50),
+    insulationVoidTempC: clampNumber(raw.insulationVoidTempC, d.insulationVoidTempC, 5, 50),
+    insulationVoidRhPercent: clampNumber(raw.insulationVoidRhPercent, d.insulationVoidRhPercent, 10, 98),
+    insulationOutdoorTempC: clampNumber(raw.insulationOutdoorTempC, d.insulationOutdoorTempC, -30, 55),
+    insulationOutdoorRhPercent: clampNumber(raw.insulationOutdoorRhPercent, d.insulationOutdoorRhPercent, 10, 98),
+    insulationSupplyAirC: clampNumber(raw.insulationSupplyAirC, d.insulationSupplyAirC, 2, 30),
+    insulationReturnAirC: clampNumber(raw.insulationReturnAirC, d.insulationReturnAirC, 5, 35),
+    nbrOutdoorThicknessMm: clampNumber(raw.nbrOutdoorThicknessMm, d.nbrOutdoorThicknessMm, 6, 50),
     flexMaxLengthMm: clampNumber(raw.flexMaxLengthMm, d.flexMaxLengthMm, 300, 3000),
     flexType: oneOf(raw.flexType, ['nm-il', 'nm-un', 'm-un'] as const, d.flexType),
     flexJacketMm: clampNumber(raw.flexJacketMm, d.flexJacketMm, 0, 75),
@@ -717,6 +751,7 @@ export function resolveDuctSettings(input?: Partial<DuctDesignSettings> | null):
     econFittingFactor: clampNumber(raw.econFittingFactor, d.econFittingFactor, 1, 10),
     econInstallPerM2: clampNumber(raw.econInstallPerM2, d.econInstallPerM2, 0, 1e5),
     econInsulationPerM2: clampNumber(raw.econInsulationPerM2, d.econInsulationPerM2, 0, 1e5),
+    econCladdingPerM2: clampNumber(raw.econCladdingPerM2, d.econCladdingPerM2, 0, 1e5),
     econFlexPerM: clampNumber(raw.econFlexPerM, d.econFlexPerM, 0, 1e5),
     econDamperEach: clampNumber(raw.econDamperEach, d.econDamperEach, 0, 1e6),
     econPenetrationEach: clampNumber(raw.econPenetrationEach, d.econPenetrationEach, 0, 1e6),

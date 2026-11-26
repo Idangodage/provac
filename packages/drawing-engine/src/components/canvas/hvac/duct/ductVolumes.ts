@@ -21,6 +21,7 @@ import { unitConnectionsFor } from '../unitConnections';
 
 import { getDuctRunPlan, type DuctFabricationPlan, type DuctPiece } from './ductFabricationPlanner';
 import { frameToWorld, sampleArc } from './ductGeometry';
+import { outdoorShare } from './ductInsulation';
 import { radiusTakeoffSections, radiusTakeoffShape } from './ductRadiusTakeoff';
 import type { DuctDesignSettings } from './ductSettings';
 import { isDuctTerminalElement, readDuctTerminalSpec, terminalSpigotPort } from './ductTerminals';
@@ -226,7 +227,9 @@ export function ductBoxesOf(plan: DuctFabricationPlan): DuctBox[] {
     const round = piece.diameterMm !== undefined;
     const width = round ? Math.max(piece.diameterMm!, piece.endDiameterMm ?? piece.diameterMm!) : Math.max(piece.widthMm, piece.endWidthMm);
     const height = round ? width : Math.max(piece.heightMm, piece.endHeightMm);
-    const skin = piece.kind === 'flex' ? (piece.flex?.jacketMm ?? 0) : t + plan.insulationMm;
+    // (Outdoors, its thicker rubber.)
+    const insulation = plan.outdoor && outdoorShare(piece, plan.outdoor.toStationMm) > 0 ? plan.outdoor.thicknessMm : plan.insulationMm;
+    const skin = piece.kind === 'flex' ? (piece.flex?.jacketMm ?? 0) : t + insulation;
     const halfWidth = width / 2 + skin;
     const halfHeight = height / 2 + skin;
     boxes.push(...bentBoxes(plan.elementId, piece.mark, line.points, halfWidth, halfHeight, line.across));

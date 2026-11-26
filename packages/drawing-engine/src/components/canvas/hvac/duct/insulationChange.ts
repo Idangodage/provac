@@ -23,7 +23,7 @@ import type { DuctDesignSettings } from './ductSettings';
 import { getDuctSupportPlan } from './ductSupports';
 import { isDuctElement, isRoundLeg, readDuctRunSpec, type DuctRunSpec } from './ductTypes';
 import { findDuctClashes } from './ductVolumes';
-import { dryStockMm, NBR_STOCK_MM } from './insulationDesign';
+import { dryStockMm, insulationThicknessFor, NBR_STOCK_MM } from './insulationDesign';
 
 export type InsulationTarget = 'nbr' | 'bare';
 
@@ -152,8 +152,8 @@ function faultsIn(scene: readonly HvacElement[], watched: ReadonlySet<string>, s
 const floorMm = (run: Candidate) => (run.nowMm > 0 && run.nowMm < run.wantedMm ? run.nowMm : 0);
 
 /** The next sheet down that still keeps it dry; else what it may be thinned to at the least. */
-function thinner(run: Candidate): number {
-  const dry = dryStockMm(run.spec.service);
+function thinner(run: Candidate, settings: DuctDesignSettings): number {
+  const dry = dryStockMm(run.spec.service, settings);
   const floor = floorMm(run);
   const stock = dry === null ? [] : NBR_STOCK_MM.filter((mm) => mm < run.mm && mm >= dry && mm > floor);
   return stock.length ? Math.max(...stock) : floor;
@@ -184,7 +184,7 @@ function fit(scene: readonly HvacElement[], runs: readonly Candidate[], settings
     }
     if (!give.size) return;
     for (const run of give) {
-      run.mm = thinner(run);
+      run.mm = thinner(run, settings);
       run.tried = ductRunElementWithSpec(run.element, insulatedSpec(run.spec, run.mm));
     }
   }
@@ -199,7 +199,7 @@ export function insulationChange(scene: readonly HvacElement[], runIds: readonly
     const spec = readDuctRunSpec(element)!;
     if (spec.locked) return [];
     const nowMm = ductInsulationThicknessMm(spec, settings);
-    const wantedMm = to === 'bare' ? 0 : thicknessMm ?? (spec.service === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm);
+    const wantedMm = to === 'bare' ? 0 : thicknessMm ?? insulationThicknessFor(spec.service, settings);
     return [{ element, spec, nowMm, wantedMm, mm: wantedMm, tried: wantedMm === nowMm ? element : ductRunElementWithSpec(element, insulatedSpec(spec, wantedMm)) }];
   });
   if (to === 'nbr') fit(scene, runs, settings);

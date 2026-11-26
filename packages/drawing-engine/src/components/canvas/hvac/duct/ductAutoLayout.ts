@@ -1075,9 +1075,9 @@ const SHORT_FAN_OUTLET_MM = 600;
 /** Run over the terminals, a packaged unit's ducts keep this clear of their plenums' tops, insulation apart (mm). */
 const PACKAGED_OVER_PLENUM_MM = 25;
 
-/** The insulation a service's ducts get by default (mm; none on bare galvanised). */
+/** The insulation a service's ducts get by default (mm; none on bare galvanised): as its runs are laid (contextInsulationMm). */
 function serviceInsulationMm(settings: DuctDesignSettings, service: DuctService): number {
-  return settings.defaultConstruction === 'gi-nbr' ? (service === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm) : 0;
+  return ductInsulationThicknessMm({ construction: settings.defaultConstruction, insulationThicknessMm: 0, service }, settings);
 }
 
 /** A candidate's layout and the paths of its runs (not their ids): two builds that draw the same ducts match. */

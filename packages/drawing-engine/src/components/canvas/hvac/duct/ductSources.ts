@@ -16,6 +16,8 @@ export type DuctSourceId =
   | 'project-practice'
   | 'project-configuration'
   | 'armacell-520'
+  | 'armacell-manual'
+  | 'ashrae-ch23'
   | 'mhi-fdum22-data'
   | 'mhi-kx-db-175'
   | 'mhi-kx-t-222'
@@ -88,6 +90,13 @@ export const DUCT_SOURCES: Record<DuctSourceId, DuctSource> = {
   },
   'split-unit-data': {
     document: 'The split system\'s air handler data: the maker\'s installation manual or product data, its dimension drawings and fan tables (each unit\'s document and page on its card; docs/hvac-packaged-rooftop-research.md, "Split systems")',
+  },
+  'armacell-manual': {
+    document: 'Armacell, ArmaFlex Application Manual (India): rectangular ducts (sheets W + 5, H + 5 + t, W + 5 + 2t; bottom, sides, top), butt joints under compression with a 30 mm glue-free strip, wet sealed; flange boxes; outdoor use (painted, covered or clad within 3 days); adhesive 520 cured 36 hours',
+    url: 'https://www.armacell.in',
+  },
+  'ashrae-ch23': {
+    document: 'ASHRAE Handbook, Fundamentals, chapter 23, Insulation for Mechanical Systems: condensation control (eq. 14, surface coefficient 1.2 Btu/h·ft²·°F), duct insulation securing (pins under bottom panels over 24 in, at 24 in or less), Table 1 (minimum duct insulation from Standard 90.1-2010)',
   },
   'armacell-520': {
     document: 'Armacell ArmaFlex 520 adhesive product brochure (coverage 7–9 m²/L, both faces, sheet)',

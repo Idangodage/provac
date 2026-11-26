@@ -19,7 +19,7 @@ import { DEFAULT_DUCT_SETTINGS } from './ductSettings';
 import { readDuctRunSpec } from './ductTypes';
 import type { InsulationTarget } from './insulationChange';
 import { insulationCarried, insulationScopes, nextInsulation, scopeState, shortRuns, shortText, showDucts, switchInsulation, type InsulationScope } from './insulationController';
-import { NBR_STOCK_MM } from './insulationDesign';
+import { insulationThicknessFor, NBR_STOCK_MM } from './insulationDesign';
 import { proposalInsulation, switchProposalInsulation } from './insulationPreviewController';
 
 type Shown = InsulationTarget | 'mixed';
@@ -71,7 +71,7 @@ function Menu({ scopes, onClose, anchor, menuRef }: { scopes: InsulationScope[];
   }, [scope, scene]);
   const short = useMemo(() => shortRuns(scene, scope.runIds), [scope, scene]);
   const sizes = new Set(runs.filter(({ spec }) => spec.construction === 'gi-nbr').map(({ spec }) => spec.insulationThicknessMm));
-  const own = { supply: ductSettings.nbrSupplyThicknessMm, return: ductSettings.nbrReturnThicknessMm };
+  const own = { supply: insulationThicknessFor('supply', ductSettings), return: insulationThicknessFor('return', ductSettings) };
   const byService = runs.length > 0 && now.state === 'nbr' && runs.every(({ spec }) => spec.construction !== 'gi-nbr' || spec.insulationThicknessMm === own[spec.service === 'return' ? 'return' : 'supply']);
   const choose = (to: InsulationTarget, thicknessMm: number | null = null) => {
     switchInsulation(scope, to, { thicknessMm });
@@ -96,7 +96,7 @@ function Menu({ scopes, onClose, anchor, menuRef }: { scopes: InsulationScope[];
       <div>
         <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Thickness</div>
         <div className="flex flex-wrap gap-1" data-testid="duct-insulation-thickness">
-          <button type="button" onClick={() => choose('nbr')} disabled={!runs.length} title="The project's thickness for supply and for return" aria-pressed={byService}
+          <button type="button" onClick={() => choose('nbr')} disabled={!runs.length} title="The project's thickness for supply and for return, never less than keeps them dry" aria-pressed={byService}
             className={`rounded-full px-2 py-[2px] text-[11px] tabular-nums disabled:cursor-not-allowed disabled:opacity-40 ${byService ? 'bg-sky-600 font-semibold text-white' : 'bg-slate-100 text-slate-700 hover:bg-sky-100'}`}>
             {units.num('size', own.supply)} / {units.num('size', own.return)}
           </button>

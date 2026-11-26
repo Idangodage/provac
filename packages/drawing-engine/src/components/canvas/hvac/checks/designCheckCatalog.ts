@@ -127,6 +127,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   DU_FLEX_DROP: D('Flexible runout drop needs support'),
   DU_FLEX_LENGTH: D('Flexible runout too long'),
   DU_INSULATION_ROOM: D('No room for its insulation'),
+  DU_INSULATION_THIN: D('Insulation too thin to stay dry'),
   DU_FLEX_SIZE: D('Runout size differs from the spigot'),
   DU_FLEX_TURN: D('Runout loops round its terminal'),
   DU_HARD_WAY_ELBOW: D('Elbow bends the hard way'),

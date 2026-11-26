@@ -24,6 +24,7 @@ import type { DuctDesignSettings } from './ductSettings';
 import { velocityMs, velocityPressurePa } from './ductSizing';
 import { isRoundLeg, nextInlineId, readDuctRunSpec, type DuctLeg, type DuctService } from './ductTypes';
 import { doorsBesideDampers } from './fireDamperDoors';
+import { insulationThicknessFor } from './insulationDesign';
 
 export interface InsulationLine {
   service: DuctService;
@@ -145,10 +146,12 @@ function silencerFit(plan: DuctFabricationPlan, scene: readonly HvacElement[], a
 export function insulationLines(service: DuctService, plans: readonly DuctFabricationPlan[], settings: DuctDesignSettings): InsulationLine[] {
   const lines: InsulationLine[] = [];
   const line = (carried: boolean, thicknessMm: number, areaM2: number) => {
-    if (areaM2 > 0) lines.push({ service, carried, thicknessMm, areaM2, cost: areaM2 * settings.econInsulationPerM2 });
+    if (areaM2 > 0) lines.push({ service, carried, thicknessMm, areaM2, cost: areaM2 * settings.econInsulationPerM2 + (carried ? cladding : 0) });
   };
+  // (Outdoors, its cladding on the cost.)
+  const cladding = plans.reduce((sum, plan) => sum + (plan.insulation?.outdoor?.claddingM2 ?? 0), 0) * settings.econCladdingPerM2;
   line(true, Math.max(0, ...plans.map((plan) => plan.insulationMm)), plans.reduce((sum, plan) => sum + (plan.insulation?.areaWithWasteM2 ?? 0), 0));
-  const wouldBe = service === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm;
+  const wouldBe = insulationThicknessFor(service, settings);
   line(false, wouldBe, plans.reduce((sum, plan) => sum + (plan.insulation ? 0 : insulationTakeoff(plan, wouldBe, settings).areaWithWasteM2), 0));
   return lines;
 }
