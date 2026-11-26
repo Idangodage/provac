@@ -19,6 +19,7 @@ import type { DuctElbow, DuctFabricationPlan, DuctJoint, DuctPiece } from '../du
 import { ATTENUATOR_CASING_MM, getDuctRunPlan } from '../duct/ductFabricationPlanner';
 import { FLEX_HANGER_WIRE_DIAMETER_MM, FLEX_RULES, flexPointAt, flexSupportStations, saggedFlexPoints } from '../duct/ductFlex';
 import { frameToWorld, sampleArc } from '../duct/ductGeometry';
+import { flangeProjectionMm, outdoorShare, pieceInsulated } from '../duct/ductInsulation';
 import { ductBranchesOf } from '../duct/ductNetwork';
 import { radiusTakeoffSections, radiusTakeoffShape, type TakeoffPoint } from '../duct/ductRadiusTakeoff';
 import { wyeLegLengthMm } from '../duct/ductRoundFittings';
@@ -39,6 +40,13 @@ export const DUCT_3D_COLORS = {
   support: '#6d5a45',
   rod: '#8a8f96',
   insulation: '#1f2226',
+  /** A rubber box over a flange, a shade lighter than the duct's rubber so it reads. */
+  flangeBox: '#2c3036',
+  /** A load-bearing insert between a hanger's bar and the duct (dense foam or hardwood). */
+  insert: '#b08d57',
+  /** Aluminium cladding over the rubber outdoors (brighter than the galvanised sheet), and its laps, darker so they read. */
+  cladding: '#e4e8ec',
+  claddingLap: '#b4bcc5',
   fireDamper: '#c2410c',
   sleeve: '#78716c',
   accessDoor: '#94a3b8',
@@ -645,6 +653,46 @@ function orientedBox(centre: THREE.Vector3, axis: Point2D, sizeAxis: number, siz
   return geometry;
 }
 
+/** Insulated: a load-bearing insert at least this long along the duct (mm, practice). */
+const INSERT_ALONG_MM = 100;
+/** Aluminium cladding over the rubber outdoors (mm). */
+const CLADDING_MM = 1;
+/** A flange's rubber box: twice the flange's projection along the duct, and this much more (mm; the takeoff's band). */
+const FLANGE_BOX_MARGIN_MM = 100;
+/** Cladding sheets along the duct, lapped (mm, practice); a lap drawn no nearer a straight's end than this. */
+const CLADDING_SHEET_MM = 500;
+const LAP_END_CLEAR_MM = 50;
+
+/** The part of a straight between two stations along its run (a vertical one too). */
+function straightPart(piece: DuctPiece, fromMm: number, toMm: number): DuctPiece {
+  const span = piece.stationEndMm - piece.stationStartMm || 1;
+  const a = Math.max(0, Math.min(1, (fromMm - piece.stationStartMm) / span));
+  const b = Math.max(0, Math.min(1, (toMm - piece.stationStartMm) / span));
+  const point = (f: number) => ({ x: piece.start.x + (piece.end.x - piece.start.x) * f, y: piece.start.y + (piece.end.y - piece.start.y) * f });
+  const z = (f: number) => piece.centreZ + (piece.endCentreZ - piece.centreZ) * f;
+  return {
+    ...piece, start: point(a), end: point(b), centreZ: z(a), endCentreZ: z(b),
+    stationStartMm: piece.stationStartMm + span * a, stationEndMm: piece.stationStartMm + span * b, lengthMm: piece.lengthMm * (b - a),
+    bottomZ: piece.bottomZ + Math.min(z(a), z(b)) - Math.min(piece.centreZ, piece.endCentreZ),
+  };
+}
+
+/**
+ * The laps of the cladding: a band a little proud of it at every sheet's edge, every CLADDING_SHEET_MM along the run (the
+ * sheets run on across the pieces), drawn on its straights clear of their ends.
+ */
+function addCladdingLaps(piece: DuctPiece, t: number, lap: THREE.Material, push: MeshPush): void {
+  if (piece.kind !== 'straight' || piece.frame) return;
+  const lapPush: MeshPush = (name, _mat, geometry) => {
+    if (name === 'duct-metal') push('duct-cladding-laps', lap, geometry);
+    else geometry?.dispose();
+  };
+  const first = Math.ceil((piece.stationStartMm + LAP_END_CLEAR_MM) / CLADDING_SHEET_MM) * CLADDING_SHEET_MM;
+  for (let station = first; station < piece.stationEndMm - LAP_END_CLEAR_MM; station += CLADDING_SHEET_MM) {
+    addPieceMeshes(straightPart(piece, station - 6, station + 6), t + 1.5, lap, lapPush);
+  }
+}
+
 /** Flange frame at a joint: four bars around the outside of the section. */
 function flangeFrame(joint: DuctJoint, heightMm: number, thicknessMm: number): THREE.BufferGeometry[] {
   const centre = new THREE.Vector3(joint.point.x, joint.point.y, joint.centreZ);
@@ -945,8 +993,9 @@ function rodGeometry(point: Point2D, bottomZ: number, lengthMm: number, diameter
 }
 
 /** Hangers (rods, trapeze angles, round bands) and riser angles. */
-export function addDuctSupportMeshes(supports: DuctSupportPlan, push: MeshPush): void {
+export function addDuctSupportMeshes(supports: DuctSupportPlan, push: MeshPush, insulationMm = 0): void {
   const steel = material(DUCT_3D_COLORS.support, 0.2, 0.6);
+  const insert = material(DUCT_3D_COLORS.insert, 0.05, 0.8);
   const rodMaterial = material(DUCT_3D_COLORS.rod, 0.25, 0.5);
   for (const hanger of supports.hangers) {
     const d = hanger.direction;
@@ -963,6 +1012,12 @@ export function addDuctSupportMeshes(supports: DuctSupportPlan, push: MeshPush):
       push('duct-supports', steel, orientedBox(flat, n, hanger.bar.lengthMm, legMm, thicknessMm));
       const upstand = new THREE.Vector3(hanger.point.x + d.x * (legMm / 2 - thicknessMm / 2), hanger.point.y + d.y * (legMm / 2 - thicknessMm / 2), hanger.supportZ - legMm / 2);
       push('duct-supports', steel, orientedBox(upstand, n, hanger.bar.lengthMm, thicknessMm, legMm));
+      // On an insulated duct the rubber is not crushed: a load-bearing insert as thick as it between the bar and the
+      // duct, a millimetre proud of the rubber so it shows.
+      if (hanger.insert && insulationMm > 0) {
+        const block = new THREE.Vector3(hanger.point.x, hanger.point.y, hanger.supportZ + insulationMm / 2);
+        push('duct-supports-inserts', insert, orientedBox(block, n, hanger.outerWidthMm + 2, Math.max(INSERT_ALONG_MM, legMm + 20), insulationMm + 2));
+      }
     } else if (hanger.kind === 'band' || hanger.kind === 'strap') {
       const radius = hanger.outerWidthMm / 2 + DUCT_BAND_RADIAL_OFFSET_MM;
       const centreZ = hanger.supportZ + hanger.outerHeightMm / 2;
@@ -1011,8 +1066,8 @@ function addFlexMeshes(piece: DuctPiece, push: MeshPush): void {
 }
 
 /**
- * A fire damper in its sleeve: the sleeve, the damper's casing band at the
- * wall's centre plane and the access door on the duct just upstream of it.
+ * A fire damper in its sleeve: the sleeve and the damper's casing band at the wall's centre plane. (Its access door is
+ * a piece of its own, placed beside it where there is a straight: fireDamperDoorPlacement.ts.)
  */
 function addFireDamperMeshes(piece: DuctPiece, t: number, metal: THREE.Material, push: MeshPush): void {
   const d = piece.direction;
@@ -1030,12 +1085,6 @@ function addFireDamperMeshes(piece: DuctPiece, t: number, metal: THREE.Material,
     push('duct-metal', metal, sweepRectangularTube([piece.start, piece.end], z, halfWidth + 3, halfHeight + 3));
     push('duct-accessories', accent, sweepRectangularTube([along(mid - 30), along(mid + 30)], z, halfWidth + 25, halfHeight + 25));
   }
-  const n = { x: -d.y, y: d.x };
-  const half = (piece.diameterMm ?? piece.widthMm) / 2 + t;
-  const doorHeight = Math.max(80, Math.min(250, (piece.diameterMm ?? piece.heightMm) - 20));
-  const door = along(-160);
-  push('duct-accessories', material(DUCT_3D_COLORS.accessDoor, 0.2, 0.5),
-    orientedBox(new THREE.Vector3(door.x + n.x * (half + 4), door.y + n.y * (half + 4), z), d, 200, 8, doorHeight));
 }
 
 /**
@@ -1356,19 +1405,51 @@ export function addDuctRunMeshes(group: THREE.Group, element: HvacElement, conte
     else addPieceMeshes(piece, thickness, mat, emit);
   };
   for (const piece of plan.pieces) addPiece(piece, piece.sheetThicknessMm ?? 1, metal, push);
-  // NBR: a black skin at the insulation's outer face over every piece but the flexible connector.
+  // NBR: a black skin at the insulation's outer face over every piece but the flexible connector. Outdoors (before the
+  // roof or the outside wall: plan.outdoor), its own thickness under aluminium cladding with its laps, a straight split
+  // where it goes in. A rubber box over every flange, the flange's projection proud of the duct's rubber (Armacell).
   if (plan.insulationMm > 0) {
     const skin = material(DUCT_3D_COLORS.insulation, 0, 0.92);
-    const skinPush: MeshPush = (name, mat, geometry) => {
-      if (name === 'duct-metal' || name === 'duct-caps') push('duct-insulation', skin, geometry);
+    // (Low metalness, as the galvanised sheet's: with no environment map a metallic material renders dark.)
+    const clad = material(DUCT_3D_COLORS.cladding, 0.1, 0.3);
+    const lap = material(DUCT_3D_COLORS.claddingLap, 0.1, 0.4);
+    const skinPush = (outer: THREE.Material, bucket: string): MeshPush => (name, mat, geometry) => {
+      if (name === 'duct-metal' || name === 'duct-caps') push(bucket, outer, geometry);
       // An access door stands on the skin (the one on the sheet is inside it).
       else if (name === 'duct-door') push(name, mat, geometry);
       else geometry?.dispose();
     };
+    const indoors = skinPush(skin, 'duct-insulation');
+    const outdoors = skinPush(clad, 'duct-cladding');
+    const outdoor = plan.outdoor ?? null;
+    const cladded = (part: DuctPiece, thicknessMm: number) => {
+      const t = (part.sheetThicknessMm ?? 1) + thicknessMm + CLADDING_MM;
+      addPieceMeshes(part, t, clad, outdoors);
+      addCladdingLaps(part, t, lap, push);
+    };
     for (const piece of plan.pieces) {
       // The connector must flex; a flexible runout carries its own jacket; a fire damper's sleeve is fire-stopped bare.
-      if (piece.kind === 'connector' || piece.kind === 'split' || piece.kind === 'flex' || piece.kind === 'fire-damper') continue;
-      addPiece(piece, (piece.sheetThicknessMm ?? 1) + plan.insulationMm, skin, skinPush);
+      if (!pieceInsulated(piece)) continue;
+      const share = outdoor ? outdoorShare(piece, outdoor.toStationMm) : 0;
+      if (outdoor && share > 0 && share < 1 && piece.kind === 'straight' && !piece.frame) {
+        cladded(straightPart(piece, piece.stationStartMm, outdoor.toStationMm), outdoor.thicknessMm);
+        addPieceMeshes(straightPart(piece, outdoor.toStationMm, piece.stationEndMm), (piece.sheetThicknessMm ?? 1) + plan.insulationMm, skin, indoors);
+      } else if (outdoor && share > 0.5) {
+        cladded(piece, outdoor.thicknessMm);
+      } else {
+        addPiece(piece, (piece.sheetThicknessMm ?? 1) + plan.insulationMm, skin, indoors);
+      }
+    }
+    const box = material(DUCT_3D_COLORS.flangeBox, 0, 0.9);
+    for (const joint of plan.joints) {
+      if (joint.kind !== 'flange') continue;
+      const projection = flangeProjectionMm(joint.hardware);
+      if (projection <= 0) continue;
+      const outside = outdoor !== null && joint.stationMm < outdoor.toStationMm;
+      const height = projection + (outside ? outdoor.thicknessMm + CLADDING_MM : plan.insulationMm);
+      const along = 2 * projection + FLANGE_BOX_MARGIN_MM;
+      const frame = joint.vertical ? flatFlangeFrame(joint, height, along) : flangeFrame(joint, height, along);
+      for (const part of frame) push(outside ? 'duct-cladding-boxes' : 'duct-flange-boxes', outside ? clad : box, part);
     }
   }
   for (const joint of plan.joints) {
@@ -1424,7 +1505,7 @@ export function addDuctRunMeshes(group: THREE.Group, element: HvacElement, conte
       push('duct-sleeves', sleeve, orientedBox(at(0, side * halfAcross), along, 2 * halfAlong - rail, rail, roof.curb.heightMm));
     }
   }
-  if (settings.showSupports) addDuctSupportMeshes(getDuctSupportPlan(plan, context.allElements, settings), push);
+  if (settings.showSupports) addDuctSupportMeshes(getDuctSupportPlan(plan, context.allElements, settings), push, plan.insulationMm);
   addOpenEndMeshes(plan.spec, push);
   for (const [name, bucket] of buckets) {
     const merged = bucket.parts.length === 1 ? bucket.parts[0]! : mergeGeometries(bucket.parts, false);

@@ -11,6 +11,7 @@ import { gaugeLabelForSheet } from './ductCatalog';
 import type { DuctElbow, DuctFabricationPlan, DuctJointKind, DuctPiece } from './ductFabricationPlanner';
 import { describeJoint } from './ductGauge';
 import { add, dot, ductLegs, frameToPlan, perpToward, sampleArc, scale, squareElbowGeometry, sub, unit } from './ductGeometry';
+import { outdoorShare } from './ductInsulation';
 import { radiusTakeoffOutline, radiusTakeoffShape } from './ductRadiusTakeoff';
 import type { DuctLeg } from './ductTypes';
 
@@ -367,8 +368,14 @@ function goreSeams(elbow: DuctElbow, halfWidth: number): Array<[Point2D, Point2D
   return seams;
 }
 
-/** "674×164 · GI 0.60 (26 ga) · TDC · BOD 2669" for one section of the run (at `bottomZ` when given). */
-export function ductTagText(plan: DuctFabricationPlan, section: DuctLeg = plan.spec.legs[0]!, bottomZ?: number): string {
+/** Stations this close count as one (mm). */
+const STATION_TOLERANCE_MM = 1;
+
+/**
+ * "674×164 · GI 0.60 (26 ga) · TDC · BOD 2669" for one section of the run (at `bottomZ` when given); `outdoors`: on the part
+ * outside the building, its own rubber, clad ("NBR 40 clad").
+ */
+export function ductTagText(plan: DuctFabricationPlan, section: DuctLeg = plan.spec.legs[0]!, bottomZ?: number, outdoors = false): string {
   const legIndex = Math.max(0, plan.spec.legs.findIndex((leg) => sectionKey(leg) === sectionKey(section)));
   const construction = plan.constructionByLeg[legIndex];
   const round = section.diameterMm !== undefined;
@@ -377,10 +384,13 @@ export function ductTagText(plan: DuctFabricationPlan, section: DuctLeg = plan.s
     return `${size} · ${construction?.status === 'unsupported-pressure' ? `${construction.pressureClassPa} Pa unsupported` : 'construction unresolved'}`;
   }
   const sheet = construction.sheetThicknessMm;
+  // Outdoors (the part before the roof or the outside wall), its own rubber under its cladding.
+  const clad = outdoors && plan.insulationMm > 0 && plan.outdoor ? plan.outdoor.thicknessMm : null;
+  const rubber = clad ?? plan.insulationMm;
   // BOD is the outside bottom: of the sheet, or of the insulation on an insulated run.
-  const bod = Math.round((bottomZ ?? plan.spec.path[legIndex]!.z) - sheet - plan.insulationMm);
+  const bod = Math.round((bottomZ ?? plan.spec.path[legIndex]!.z) - sheet - rubber);
   const seam = round ? ` · ${plan.seamRound === 'spiral' ? 'spiral' : 'long seam'}` : '';
-  const insulation = plan.insulationMm > 0 ? ` · NBR ${Math.round(plan.insulationMm)}` : '';
+  const insulation = plan.insulationMm > 0 ? ` · NBR ${Math.round(rubber)}${clad !== null ? ' clad' : ''}` : '';
   return `${size} · GI ${sheet.toFixed(2)} (${gaugeLabelForSheet(sheet)})${seam}${insulation} · ${describeJoint(construction.joint).split(' (')[0]} · BOD ${bod}`;
 }
 
@@ -671,7 +681,9 @@ export function buildDuctPlanPresentation(plan: DuctFabricationPlan): DuctPlanPr
   }
   const insulated = plan.insulationMm > 0
     ? plan.pieces.filter((piece) => piece.kind !== 'connector' && piece.kind !== 'fire-damper').flatMap((piece) => {
-      const skin = (piece.sheetThicknessMm ?? 1) + plan.insulationMm;
+      // (Outdoors, its own thickness under its cladding.)
+      const outside = plan.outdoor && outdoorShare(piece, plan.outdoor.toStationMm) > 0.5;
+      const skin = (piece.sheetThicknessMm ?? 1) + (outside ? plan.outdoor!.thicknessMm : plan.insulationMm);
       const outline = pieceOutline(piece, skin);
       return outline ? [{ outline, strokes: openStrokes(plan, piece, outline, skin) }] : [];
     })
@@ -720,7 +732,7 @@ export function buildDuctPlanPresentation(plan: DuctFabricationPlan): DuctPlanPr
       point: add(middle, scale(normalOf(piece.direction), -(piece.widthMm / 2 + 70))),
       angleDeg: readableAngle(piece.direction),
       text: ductTagText(plan, { widthMm: piece.widthMm, heightMm: piece.heightMm, ...(round ? { diameterMm: piece.diameterMm } : {}) },
-        piece.vertical ? undefined : piece.bottomZ),
+        piece.vertical ? undefined : piece.bottomZ, outdoorShare(piece, plan.outdoor?.toStationMm ?? null) > 0.5),
       short: round ? `Ø${Math.round(piece.diameterMm!)}` : `${Math.round(piece.widthMm)}×${Math.round(piece.heightMm)}`,
       ...(level ? { anchors: [...ranked.map((stretch) => along(stretch, 0.5)), ...ranked.flatMap((stretch) => [along(stretch, 0.25), along(stretch, 0.75)])] } : {}),
       areaMm2: round ? (Math.PI * piece.diameterMm! * piece.diameterMm!) / 4 : piece.widthMm * piece.heightMm,
@@ -729,7 +741,10 @@ export function buildDuctPlanPresentation(plan: DuctFabricationPlan): DuctPlanPr
 
   // Risers and drops, from the run's own legs (also where an offset took the whole leg).
   const risers: DuctPlanPresentation['risers'] = [];
+  let legStartMm = 0;
   for (const leg of ductLegs(plan.spec)) {
+    const fromMm = legStartMm;
+    legStartMm += leg.lengthMm;
     if (!leg.vertical) continue;
     const section = plan.spec.legs[leg.index]!;
     const sheet = plan.constructionByLeg[leg.index]?.sheetThicknessMm ?? 1;
@@ -740,9 +755,15 @@ export function buildDuctPlanPresentation(plan: DuctFabricationPlan): DuctPlanPr
     const up = leg.vertical > 0;
     const diagonals: Array<[Point2D, Point2D]> = up ? [[box[0]!, box[2]!]] : [[box[0]!, box[2]!], [box[1]!, box[3]!]];
     const rise = Math.round(Math.abs(leg.end.z - leg.start.z));
+    // Outdoors (a rooftop unit's drop over the roof, a ground unit's riser beside the wall): its own rubber, clad, said;
+    // a drop through the roof is clad above it. Its BOD with the rubber at its foot.
+    const toMm = plan.insulationMm > 0 && plan.outdoor ? plan.outdoor.toStationMm : null;
+    const outdoors = toMm !== null && fromMm + leg.lengthMm <= toMm + STATION_TOLERANCE_MM;
+    const through = toMm !== null && !outdoors && fromMm < toMm - STATION_TOLERANCE_MM;
+    const clad = outdoors || through ? ` · NBR ${Math.round(plan.outdoor!.thicknessMm)} clad${through ? ' above the roof' : ''}` : '';
     risers.push({
       box, diagonals, up,
-      label: `${up ? '▲' : '▼'} ${rise} · BOD ${Math.round(leg.end.z - sheet - plan.insulationMm)}`,
+      label: `${up ? '▲' : '▼'} ${rise} · BOD ${Math.round(leg.end.z - sheet - (outdoors ? plan.outdoor!.thicknessMm : plan.insulationMm))}${clad}`,
       labelPoint: add(add(centre, scale(normalOf(leg.direction), halfAcross + 60)), scale(leg.direction, halfAlong)),
     });
   }

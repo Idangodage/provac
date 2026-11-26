@@ -181,3 +181,35 @@ settings row shows a setting's default where a scene was given settings without 
 the Systems panel before), as `insulationDesign.ts` reads them.
 
 **Not done:** what bare ducts would take (the unit's list, the button's estimate) leaves out their cladding outdoors.
+
+Committed as ab234a3 (27 November): the full check green (3,816 tests, the golden master, the user's two drawings).
+
+## Part 4: how it looks
+
+**In 3D** (`three3d/ductMeshes.ts`):
+- The black rubber over every piece but the flexible connector, flexible runouts and fire-damper sleeves; over a Y
+  split's elbows too (they were left bare).
+- A box of the same rubber over every flange (Armacell), a shade lighter, the flange's projection proud of the duct's
+  rubber; the flange's edges no longer cut through it.
+- A load-bearing insert at every hanger of an insulated duct, tan, as thick as the rubber and a millimetre proud of it so
+  it shows (it was only counted). A run's outline leaves it out, as it does the supports.
+- Outdoors: aluminium cladding at the outdoor thickness, its laps every 500 mm along the run on its straights, the boxes
+  over its flanges clad too. A straight going in through the roof or the wall is split where it goes in: clad outside,
+  black inside. (The cladding has the galvanised sheet's low metalness: with no environment map a metallic one renders
+  dark.)
+- No door drawn on a fire damper: that older drawing aid went; its door is a piece of its own beside it (step 3 B).
+
+**On the plan** (`duct/ductPlanPresentation.ts`): the rubber's outline outdoors at its own thickness; a tag on the part
+outdoors says "NBR 40 clad", the tags indoors "NBR 25"; a drop outdoors "▼ 499 · BOD 4404 · NBR 40 clad", one going in
+through the roof "▼ 1545 · BOD 2874 · NBR 40 clad above the roof", its BOD with the rubber at its foot.
+
+**Tests:** `three3d/insulationLook.test.ts` (the boxes, the inserts, a split, a ground unit's duct through the wall with its
+laps and clad boxes, a fire damper's band alone, the plan's outline and words): all six failed before the change. 16
+changes put in on purpose: all noticed.
+
+**In the app** (27 November): the hall's rooftop drop in 3D, the cladding light over the roof and the rubber black below
+it, a clad box over the flange by the curb; on the plan the marks above, the tags indoors "NBR 25". The drawing with fire
+dampers, insulated: raised boxes over the flanges, tan inserts at the hanger bars, the damper's orange casing on its bare
+sleeve and no door on it. The saved building, its ducts drawn bare: one click of the Ducts button insulated its 32 ducts
+("149 m² of rubber, about USD 2,680 more"), the rubber continuous over its Y splits; its design checks as bare but for
+the 7 cross-break warnings, which go (SMACNA asks for none on insulated duct).
