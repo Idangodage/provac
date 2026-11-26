@@ -66,3 +66,61 @@ surface coefficient (part 3).
 
 **An odd case seen:** with rubber priced, a design may take a narrower main and a longer runout, as flexible duct carries its
 own jacket and costs the same: in one synthetic bay a runout came out at 1.51 m (limit 1.50), said as a fault.
+
+Committed as dd6d050 (26 November): the full check green (3,766 tests, the golden master, the user's two drawings).
+
+## Part 2: the default, the choice and the button
+
+**What is insulated.** New drawings, and saved ones that never chose (`insulationChosen`), lay their new AC ducts with
+nitrile rubber: 25 mm on supply, 19 mm on return (`savedDuctSettings`; the ducts already drawn stay as they are). A unit
+may choose for itself (`properties.ductInsulation`, `unitInsulation.ts`): it goes before the project's, whosever design
+criteria its ducts follow, and is kept with the unit (undone, copied and saved with it). A run keeps its own. Ducts
+designed again (a turned unit's, "Re-design as ...") stay as they were made (`settingsLikeRuns`).
+
+**The button** (`DuctInsulationButton.tsx`), in the bar over the drawing beside Roof, in plan and 3D: "Ducts: Insulated",
+"Bare" or "Mixed"; one click to the other, as one undo step. With ducts selected it acts on them ("This duct", "3 ducts"),
+with a unit on its ducts ("DU-1"), else on all of them and every unit's choice with them. Its menu: which ducts, the
+thickness (the project's for supply / return, or one stock sheet for all), how much rubber they carry and what it costs,
+those with no room for it ("Show" selects them), and what new units start with. While an Auto route proposal is open the
+button changes the proposal ("Proposed ducts: ..."). Its toast says what it did: "Insulation removed from 31 ducts · 246 m²
+of rubber, about USD 4,420 less", with Undo while that step is the newest.
+
+**Where there is no room** (`insulationChange.ts`). Making ducts bare needs no room. Insulating them in place checks each
+against what it clears now (other ducts, pipes, drains, terminals, equipment) and the rules its own plan and hangers keep:
+where the rubber would put it in the way of something, or break a rule, it takes the next stock sheet down that still
+keeps it dry (13, 19, 25, 32, 40, 50 mm; the thinnest that keeps a supply duct dry in 28 °C, 80 % air is 19 mm, ASHRAE
+Fundamentals ch. 23: `insulationDesign.ts`), else it stays bare. Of two ducts that meet, the one that loses least gives
+way: the return, then the smaller. A run asked for a thicker sheet is never left thinner than what it has room for now.
+The run remembers what it was to carry (`insulationWantedMm`), and its check says so in amber ("No room for 25 mm of
+insulation: it is left bare", DU_INSULATION_ROOM) until it is changed. Nothing is routed again.
+
+Measured on the saved drawings routed bare, then insulated in place (one thread): every duct of all eight took its full
+thickness, with no fault more; the longest took 0.22 s (Open Space, 68 runs), making them bare again 0.02 s.
+
+**The same switch** on the unit panel (Duct sizing: "Ducts: Insulated | Bare"), on a duct's card (Edit: Insulation, whole
+run: Bare, 13 ... 50 mm; applied as the button does), on the draw bar while drawing (Insulated | Bare), in the properties
+panel (construction and thickness), and in the Auto route review: a unit's Insulated | Bare changes the proposal before
+Apply (`previewInsulation.ts`, in Auto route's worker): the same ducts where they lie, their cost and accessories, the
+proposal checked again and its faults worked out again; Apply keeps the choice on the unit, so its ducts laid again are
+made so too (`withInsulationChoices`).
+
+**Auto route never fails for the insulation.** A unit no insulated layout takes is designed bare, then insulated
+wherever there is room, and the review says so ("No layout takes the insulation of all its ducts here: laid bare, then
+insulated where there is room (22 of 24 ducts)"). It is tried only where it may help: not where the void is short by more
+than the insulation takes, nor where every terminal named is behind its collar or has too much air for its neck
+(`bareMayBeLaid`). The Auto duct card does the same, and says the design is shown bare.
+
+**Tests:** `insulationDesign.test.ts` (the dew point and the thickness by hand), `insulationChange.test.ts` (with room,
+crossings with less room, a sheet that would sweat, the return first, a thicker sheet asked, what was wrong already),
+`unitInsulation.test.ts` (the default, a saved drawing, the unit's choice, the same settings each time, a re-design),
+`insulationController.test.ts` (which ducts, one undo, the units' choice, the words, the card's chips),
+`proposalInsulation.test.ts` (the review's switch end to end, Apply and Route again; a drawing changed meanwhile),
+`insulationFallback.test.ts` (the optimiser made to find no clean insulated design).
+
+**In the app** (26 November, the user's hall): the button says "Ducts: Insulated" before any duct is drawn; Auto route
+proposes them insulated (no faults, USD 14,556); the review's switch makes them bare in about a second (USD 10,136, no
+faults), the button insulates them again; applied, one click makes all 31 bare in 0.01 s and insulated again in 0.03 s,
+with Undo on the toast, in plan and in 3D. With a duct selected it says "This duct" and changes that one; the unit panel,
+the duct card and the draw bar carry the same choice. Two ducts crossing a main with 30 and 50 mm to spare: the first
+stays bare, the second takes 19 mm, both marked in amber and said ("2 ducts have no room for 25 mm: 1 takes 19 mm, 1 stays
+bare", with Show). 27 changes put in on purpose: all noticed.

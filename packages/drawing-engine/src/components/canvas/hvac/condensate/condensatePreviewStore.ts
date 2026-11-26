@@ -55,6 +55,9 @@ export interface CondensatePreviewState {
   highlightUnitId: string | null;
   /** The last Apply (kept after the preview is cleared, until the next run starts). */
   applied: AutoRouteApplied | null;
+  /** The proposal being worked out otherwise (its ducts' insulation switched), in words; Apply waits for it. */
+  reworking: string | null;
+  setReworking: (reworking: string | null) => void;
   setRunning: (progress: CondensateProgress | null) => void;
   setUnified: (unified: UnifiedAutoRouteResult | null, signatures: AutoRouteSignatures | null) => void;
   /** The proposal so far, while the run goes on: the overlays show it; Apply waits for setUnified. */
@@ -76,6 +79,8 @@ export const useCondensatePreviewStore = create<CondensatePreviewState>((set) =>
   approvedHopKeys: [],
   highlightUnitId: null,
   applied: null,
+  reworking: null,
+  setReworking: (reworking) => set({ reworking }),
   // A new run puts the last Apply's toast away.
   setRunning: (progress) => set(progress !== null ? { running: true, progress, applied: null } : { running: false, progress }),
   setUnified: (unified, signatures) => set({

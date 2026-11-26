@@ -92,9 +92,17 @@ export function withBuildingLevels(
   };
 }
 
-/** The ducts' settings under the building: its soffit in place of their own while it has one (withBuildingLevels). */
+const IN_BUILDING = new WeakMap<DuctDesignSettings, DuctDesignSettings>();
+
+/**
+ * The ducts' settings under the building: its soffit in place of their own while it has one (withBuildingLevels). The
+ * same object comes back for the same settings and soffit, so the plans made with it stay made.
+ */
 export function ductSettingsInBuilding(duct: DuctDesignSettings, building: Pick<RoutingBuilding, 'soffitMm'> | null): DuctDesignSettings {
-  return building && building.soffitMm !== null ? { ...duct, soffitMm: building.soffitMm } : duct;
+  if (!building || building.soffitMm === null) return duct;
+  let inside = IN_BUILDING.get(duct);
+  if (!inside || inside.soffitMm !== building.soffitMm) IN_BUILDING.set(duct, (inside = { ...duct, soffitMm: building.soffitMm }));
+  return inside;
 }
 
 /** Whether a solid body is the building's (a keep-out), not an element's. */

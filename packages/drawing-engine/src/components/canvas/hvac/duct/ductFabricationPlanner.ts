@@ -149,7 +149,8 @@ export type DuctIssueCode =
   | 'DU_PENETRATION_EXTERIOR'
   | 'DU_ROOF_PENETRATION'
   | 'DU_INLINE_CLASH'
-  | 'DU_TEE_LONG';
+  | 'DU_TEE_LONG'
+  | 'DU_INSULATION_ROOM';
 
 export interface DuctIssue {
   code: DuctIssueCode;
@@ -2026,6 +2027,12 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
   }
 
   if (insulationMm > 0) practice.add(PRACTICE.insulation);
+  if (spec.insulationWantedMm !== undefined && spec.insulationWantedMm > insulationMm) {
+    issues.push({
+      code: 'DU_INSULATION_ROOM', severity: 'warning',
+      message: `No room for ${Math.round(spec.insulationWantedMm)} mm of insulation: it ${insulationMm > 0 ? `carries ${Math.round(insulationMm)} mm` : 'is left bare'}.`,
+    });
+  }
   const totals = pieces.reduce((sum, piece) => ({
     sheetAreaM2: sum.sheetAreaM2 + piece.sheetAreaM2,
     fabricAreaM2: sum.fabricAreaM2 + piece.fabricAreaM2,

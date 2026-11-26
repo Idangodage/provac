@@ -32,6 +32,7 @@ import { drainNetworksOffSeries, resizeDrainNetworksToSeries } from '../condensa
 import { CONDENSATE_PIPE_SYSTEMS } from '../condensate/condensatePipeCatalog';
 import { isCondensatePipe } from '../condensate/condensateTypes';
 import { DesignCriteriaPicker } from '../duct/DuctDesignCriteriaPicker';
+import { InsulationChoice } from '../duct/DuctInsulationButton';
 import { FanSpeedAirflow, FrictionSlider, MethodStrip, TerminalGroupList, VelocityLimits, type TerminalRow } from '../duct/DuctSizingBasis';
 import { ServiceSwitch, SizingMethodSwitch, type ServiceChoice } from '../duct/DuctSizingSection';
 import { ceilingReturnChange, returnsThroughCeiling } from '../duct/ceilingReturn';
@@ -50,6 +51,7 @@ import {
 } from '../duct/ductSystemSizing';
 import { readDuctTerminalSpec } from '../duct/ductTerminals';
 import type { DuctRunSpec, DuctService, DuctSizingRecord, DuctSystemSizing } from '../duct/ductTypes';
+import { scopeState, shortRuns, shortText, switchInsulation, unitRunIds, type InsulationScope } from '../duct/insulationController';
 import {
   continueBasis, dryRunSizing, measureUnitService, necksToGrow, unitDuctSystems, unitEspCheck,
   type ContinueBasisSource, type UnitEspCheck, type UnitEspSettings,
@@ -1048,6 +1050,26 @@ function ReturnAirSwitch({ unit, scene, rooms, grilles }: {
   );
 }
 
+/**
+ * The unit's ducts insulated or bare: the ones drawn, and the ones Auto route or Auto duct lays next (its own choice,
+ * kept on the unit; one undo).
+ */
+function InsulationSwitch({ unit, unitTag, scene, settings }: { unit: HvacElement; unitTag: string; scene: readonly HvacElement[]; settings: DuctDesignSettings }) {
+  const units = useHvacUnits();
+  const scope = useMemo<InsulationScope>(() => ({ kind: 'unit', label: unitTag, words: `${unitTag}'s ducts`, runIds: unitRunIds(scene, unit.id), unitIds: [unit.id] }), [scene, unit.id, unitTag]);
+  const now = scopeState(scene, scope, settings);
+  const short = useMemo(() => shortRuns(scene, scope.runIds), [scene, scope]);
+  return (
+    <div className="space-y-1 px-2 pb-2 pt-2" data-testid="unit-insulation">
+      <div className="flex items-center gap-1.5 text-[11px]">
+        <span className="shrink-0 text-slate-500">Ducts</span>
+        <div className="min-w-0 flex-1"><InsulationChoice value={now.state} onChoose={(to) => switchInsulation(scope, to)} testId="unit-insulation-choice" /></div>
+      </div>
+      {short.length ? <p className="text-[10.5px] text-amber-800">{units.text(shortText(short)!)}</p> : null}
+    </div>
+  );
+}
+
 function DuctSizingTab({ unit, unitTag, settings, scene, rooms, airSide, airflowM3h }: {
   unit: HvacElement; unitTag: string; settings: DuctDesignSettings; scene: readonly HvacElement[]; rooms: ReadonlyArray<Pick<Room, 'id' | 'vertices'>>;
   airSide: UnitAirSide; airflowM3h: Readonly<Record<FanSpeed, number>> | null;
@@ -1076,6 +1098,7 @@ function DuctSizingTab({ unit, unitTag, settings, scene, rooms, airSide, airflow
   const system = systems.find((entry) => entry.service === active);
   return (
     <PanelCard testId="unit-sizing" label="Duct sizing">
+      <InsulationSwitch unit={unit} unitTag={unitTag} scene={scene} settings={settings} />
       {available.length ? (
         <>
           <div className="px-2 pb-2 pt-2"><ServiceSwitch choices={choices} active={active} onChange={setTab} /></div>

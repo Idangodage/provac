@@ -6,7 +6,7 @@
  *    ("SUPPLY DUCT · Rect 400×250 · Bottom 2.70 m · GI + NBR 25 mm"), and
  *    [Draw like this], which arms its tool to draw exactly it;
  *  - the duct or pipe tool out: what it draws, editable (service, shape and
- *    section, level, construction; lines and copper), in the display units;
+ *    section, level, insulated or bare; lines and copper), in the display units;
  *  - the drain tool out: how to go on;
  *  - gaps left open by deleted pieces: [Reconnect all].
  * It shows nothing otherwise (the wall bar has the strip then).
@@ -71,10 +71,11 @@ export interface HvacDrawBarProps {
 }
 
 export function HvacDrawBar({ className = '', keepSpaceWhenHidden = false }: HvacDrawBarProps) {
-  const { activeTool, selectedElementIds, hvacElements, lineMode, drawMode, setLineMode, setDrawMode } = useSmartDrawingStore((state) => ({
+  const { activeTool, selectedElementIds, hvacElements, ductSettings, lineMode, drawMode, setLineMode, setDrawMode } = useSmartDrawingStore((state) => ({
     activeTool: state.activeTool,
     selectedElementIds: state.selectedElementIds,
     hvacElements: state.hvacElements,
+    ductSettings: state.ductSettings,
     lineMode: state.refrigerantPipeLineMode,
     drawMode: state.refrigerantPipeDrawMode,
     setLineMode: state.setRefrigerantPipeLineMode,
@@ -132,7 +133,11 @@ export function HvacDrawBar({ className = '', keepSpaceWhenHidden = false }: Hva
       if (duct.sizeMode === 'custom') duct.setSize({ widthMm: size.widthMm, heightMm: size.heightMm });
     };
     const setRound = (diameterMm: number) => duct.setBranchOptions({ branchShape: 'round', branchDiameterMm: diameterMm });
+    // Insulated or bare: as the run it was armed like, else as the project's new ducts (a unit's own choice, on a run
+    // from its collar, once drawn).
     const like = duct.like;
+    const insulated = (like?.construction ?? ductSettings.defaultConstruction) === 'gi-nbr';
+    const likeMm = like?.construction === 'gi-nbr' ? like.insulationMm : 0;
     body = (
       <>
         <Label>Duct</Label>
@@ -172,14 +177,12 @@ export function HvacDrawBar({ className = '', keepSpaceWhenHidden = false }: Hva
           const level = askNumber(`Clear bottom level (${units.unit('length')})`, units.num('length', duct.freeBottomMm / 1000), (value) => units.fromDisplay('length', value) * 1000);
           if (level) duct.setBranchOptions({ freeBottomMm: level });
         }} />
-        {like ? (
-          <>
-            <Divider />
-            <span className="shrink-0 text-[11px] text-slate-600" data-testid="draw-bar-like">
-              {like.construction === 'gi-nbr' && like.insulationMm > 0 ? `GI + NBR ${units.fmt('size', like.insulationMm)}` : 'GI, bare'}
-            </span>
-          </>
-        ) : null}
+        <Divider />
+        <span className="contents" data-testid="draw-bar-insulation">
+          <Choice label={likeMm > 0 ? `Insulated ${units.fmt('size', likeMm)}` : 'Insulated'} active={insulated} testId="draw-bar-insulated"
+            title="GI with nitrile rubber outside, the project's thickness for its service" onClick={() => duct.setLike({ construction: 'gi-nbr', insulationMm: likeMm })} />
+          <Choice label="Bare" active={!insulated} testId="draw-bar-bare" title="GI, no insulation" onClick={() => duct.setLike({ construction: 'gi-bare', insulationMm: 0 })} />
+        </span>
       </>
     );
   } else if (activeTool === 'refrigerant-pipe') {

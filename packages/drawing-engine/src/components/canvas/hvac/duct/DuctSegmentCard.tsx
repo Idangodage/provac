@@ -12,7 +12,8 @@
  *    position, a rectangular take-off's radius (a shoe's too: sliding it sweeps
  *    the shoe), a radius take-off's tee size, an attenuator's length, an access
  *    door's size;
- *  - a runout's length, a terminal's neck and airflow.
+ *  - a runout's length, a terminal's neck and airflow;
+ *  - the whole run's insulation.
  *
  * The shared card (segments/SegmentCardLayer) places it, previews and applies
  * its options, and keeps it on its segment after an edit (the same key, else
@@ -71,6 +72,7 @@ import { ductSystemRootOfRun } from './ductSystemSizing';
 import { ductTeeFigures, teeWithMainEnd } from './ductTee';
 import { readDuctTerminalSpec } from './ductTerminals';
 import { isRoundLeg, readDuctRunSpec, roundLeg, type DuctLeg, type DuctRunSpec, type DuctTapStart, type DuctTeeLengths } from './ductTypes';
+import { ductScope, switchInsulation } from './insulationController';
 import { designSettingsForUnit, type CriteriaRoom } from './unitCriteria';
 
 export type DuctSegmentProvider = SegmentProvider<DuctSegmentOption, DuctOptionEvaluation>;
@@ -745,6 +747,9 @@ function EditPanel({ host, plan, segment, context, options }: {
       );
     }
   }
+  if (chips('insulation:').length) {
+    blocks.push(<EditBlock key="insulation" title="Insulation, whole run"><div className="px-1" data-testid="duct-segment-insulation">{chipRow('insulation:')}</div></EditBlock>);
+  }
   if (blocks.length === 0) return null;
   return <div className="space-y-2">{blocks}</div>;
 }
@@ -864,6 +869,12 @@ export function createDuctSegmentProvider(settings: DuctDesignSettings, rooms: R
     // A peek's quick swaps after the recommended one: by life-cycle cost.
     quickScore: (evaluation) => evaluation.deltaLifeCycleCost ?? 0,
     commit: (evaluation, option) => {
+      // (Insulation as the Ducts button puts it on: where there is no room, thinner, and said.)
+      if (option.edit.kind === 'insulation') {
+        const { runId, thicknessMm } = option.edit;
+        switchInsulation(ductScope(runId), thicknessMm > 0 ? 'nbr' : 'bare', thicknessMm > 0 ? { thicknessMm } : {});
+        return;
+      }
       commitDuctSegmentEdit(evaluation.updates, evaluation.action || option.title);
       // A transition moved off (or back onto) an elbow is numbered anew: the card follows it.
       const refocus = evaluation.refocus;

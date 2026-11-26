@@ -43,6 +43,15 @@ export function ductInsulationThicknessMm(
   return spec.service === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm;
 }
 
+/**
+ * A run's spec carrying `mm` of rubber (0: bare); `wantedMm`, what was asked for, is remembered where it is more (no
+ * room for it: its check says so).
+ */
+export function insulatedSpec(spec: DuctRunSpec, mm: number, wantedMm: number = mm): DuctRunSpec {
+  const { insulationWantedMm: _was, ...rest } = spec;
+  return { ...rest, construction: mm > 0 ? 'gi-nbr' : 'gi-bare', insulationThicknessMm: mm, ...(mm < wantedMm ? { insulationWantedMm: wantedMm } : {}) };
+}
+
 /** How far a joint's flange stands out of the sheet (mm), as drawn in 3D. */
 export function flangeProjectionMm(hardware: JointHardware | null): number {
   if (!hardware) return 0;

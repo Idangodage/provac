@@ -49,7 +49,7 @@ import { buildRefrigerantHopUpdates } from './condensate/refrigerantHopProposal'
 import { isAirSystemUnit } from './duct/airSystemUnits';
 import { terminalSpigotUpdates } from './duct/ductAutoLayout';
 import { applyDuctProposal, planAutoRouteDucts, type AutoRouteDuctOptions, type AutoRouteDuctResult } from './duct/ductAutoRoute';
-import { setActiveDuctSettings } from './duct/ductSettings';
+import { getActiveDuctSettings, setActiveDuctSettings } from './duct/ductSettings';
 import { isDuctTerminalElement, readDuctTerminalSpec } from './duct/ductTerminals';
 import { isDuctElement, readDuctRunSpec } from './duct/ductTypes';
 import { findDuctClashes } from './duct/ductVolumes';
@@ -466,6 +466,26 @@ function auditCandidateWithSettings(originalScene: HvacElement[], result: Unifie
     : [];
   return { ...result, refrigerant, clashes, blockingIssues, blockingDetails, refrigerantBelowCeilingMm: below,
     issues: [...new Set([...belowNote, ...result.issues, ...blockingIssues])] };
+}
+
+/**
+ * `result` with its ducts as given (the same ducts, insulated or bare: duct/previewInsulation.ts), checked again as it
+ * will be built: its clashes, what blocks Apply. Nothing is routed again.
+ */
+export function withDuctRuns(drawnScene: HvacElement[], result: UnifiedAutoRouteResult, ducts: AutoRouteDuctResult, options: UnifiedAutoRouteOptions): UnifiedAutoRouteResult {
+  const previousBuilding = setActiveRoutingBuilding(options.building ?? null);
+  const previousDucts = getActiveDuctSettings();
+  if (options.duct) setActiveDuctSettings(options.duct.settings);
+  try {
+    const scene = result.orientation?.turns.length ? applyUnitTurns(drawnScene, result.orientation.turns) : drawnScene;
+    // (What the first check said is left to the new one.)
+    const stale = new Set(result.blockingIssues ?? []);
+    const issues = result.issues.filter((issue) => !stale.has(issue) && !issue.startsWith('Refrigerant mains run '));
+    return auditUnifiedCandidate(scene, { ...result, ducts, issues }, options);
+  } finally {
+    setActiveRoutingBuilding(previousBuilding);
+    setActiveDuctSettings(previousDucts);
+  }
 }
 
 /** A result's whole proposal on the drawing it was made on, every proposed hop made. */

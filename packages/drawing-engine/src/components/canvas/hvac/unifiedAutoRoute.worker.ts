@@ -1,15 +1,24 @@
+import { proposalWithInsulation } from './duct/previewInsulation';
 import { inlineTaskRunner, withTaskRunner } from './parallel/taskRunner';
 import { poolSizeFor, WorkerPool } from './parallel/workerPool';
 import { withRouteFaults } from './routeFaultAudit';
 import { planUnifiedAutoRoute, type AutoRouteStepMemo } from './unifiedAutoRoute';
-import type { UnifiedAutoRouteRequest, UnifiedAutoRouteResponse } from './unifiedAutoRouteProtocol';
+import type { ProposalInsulationRequest, UnifiedAutoRouteRequest, UnifiedAutoRouteResponse } from './unifiedAutoRouteProtocol';
 
 const scope = self as unknown as {
-  onmessage: ((event: MessageEvent<UnifiedAutoRouteRequest>) => void) | null;
+  onmessage: ((event: MessageEvent<UnifiedAutoRouteRequest | ProposalInsulationRequest>) => void) | null;
   postMessage: (response: UnifiedAutoRouteResponse) => void;
 };
 
 scope.onmessage = async ({ data }) => {
+  if (data?.type === 'insulation') {
+    try {
+      scope.postMessage({ type: 'result', result: proposalWithInsulation(data.scene, data.result, data.options, data.checks, data.to, data.unitIds) });
+    } catch (error) {
+      scope.postMessage({ type: 'error', message: error instanceof Error ? error.message : 'the change could not be worked out' });
+    }
+    return;
+  }
   if (data?.type !== 'route') return;
   // The run's independent searches go to a pool of workers of its own, stopped with it (so is it, by Cancel).
   const pool = data.inlineTasks ? null : new WorkerPool(data.poolSize ?? poolSizeFor(navigator.hardwareConcurrency),

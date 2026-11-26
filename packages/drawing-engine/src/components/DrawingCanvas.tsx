@@ -99,6 +99,7 @@ import {
 import { selectionAfterMarkerClick, VrfValidationOverlay } from "./canvas/hvac/VrfValidationOverlay";
 import { applyAutoRoutePreview, discardAutoRoutePreview, runAutoRoute } from "./canvas/hvac/autoRouteController";
 import { buildingCheckReport } from "./canvas/hvac/buildingChecks";
+import { ductSettingsInBuilding } from "./canvas/hvac/buildingRoutingState";
 import { raisedWallUpdates } from "./canvas/hvac/buildingSection";
 import { syncActiveBuildingUnderside } from "./canvas/hvac/buildingUnderside";
 import { useDesignCheckUiStore } from "./canvas/hvac/checks/designCheckUiStore";
@@ -119,6 +120,8 @@ import { migrateUnitConnectionsAfterOpen } from "./canvas/hvac/connectionMigrati
 import { drawingBuildingRouting, useBuildingLevels } from "./canvas/hvac/drawingBuilding";
 import { AirSystemPickChip } from "./canvas/hvac/duct/AirSystemLayer";
 import { DuctGapChip } from "./canvas/hvac/duct/DuctGapChip";
+import { DuctInsulationButton } from "./canvas/hvac/duct/DuctInsulationButton";
+import { DuctInsulationToast } from "./canvas/hvac/duct/DuctInsulationToast";
 import { DuctLegDimension } from "./canvas/hvac/duct/DuctLegDimension";
 import { DuctOverlay, type DuctOverlayHandle } from "./canvas/hvac/duct/DuctOverlay";
 import { createDuctSegmentProvider } from "./canvas/hvac/duct/DuctSegmentCard";
@@ -840,7 +843,7 @@ export function DrawingCanvas({
   // (a rooftop unit's) is not called above the soffit the settings still give.
   const buildingLevels = useBuildingLevels();
   const designDuctSettings = useMemo(
-    () => (buildingLevels && buildingLevels.soffitMm !== null ? { ...ductSettings, soffitMm: buildingLevels.soffitMm } : ductSettings),
+    () => ductSettingsInBuilding(ductSettings, buildingLevels),
     [ductSettings, buildingLevels],
   );
   const ductValidationReport = useDuctLiveValidation(hvacElements, designDuctSettings, rooms, ductBuilding,
@@ -4670,6 +4673,7 @@ export function DrawingCanvas({
           {viewStyle}
         </button>
         <RoofLookButton viewStyle={viewStyle} />
+        <DuctInsulationButton />
         <button
             type="button"
             data-plan-layers-button
@@ -4684,6 +4688,8 @@ export function DrawingCanvas({
           </button>
       </div>
       {layersOpen ? <PlanLayersMenu onClose={() => setLayersOpen(false)} /> : null}
+      {/* What the Ducts button did (plan and 3D): how much rubber, what had no room for it, Undo. */}
+      <DuctInsulationToast />
 
       {developerDiagnosticsEnabled && tiltDebug && (
         <div

@@ -141,6 +141,18 @@ function silencerFit(plan: DuctFabricationPlan, scene: readonly HvacElement[], a
   return null;
 }
 
+/** The insulation of a service's ducts: what they carry, and what the bare ones would take. */
+export function insulationLines(service: DuctService, plans: readonly DuctFabricationPlan[], settings: DuctDesignSettings): InsulationLine[] {
+  const lines: InsulationLine[] = [];
+  const line = (carried: boolean, thicknessMm: number, areaM2: number) => {
+    if (areaM2 > 0) lines.push({ service, carried, thicknessMm, areaM2, cost: areaM2 * settings.econInsulationPerM2 });
+  };
+  line(true, Math.max(0, ...plans.map((plan) => plan.insulationMm)), plans.reduce((sum, plan) => sum + (plan.insulation?.areaWithWasteM2 ?? 0), 0));
+  const wouldBe = service === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm;
+  line(false, wouldBe, plans.reduce((sum, plan) => sum + (plan.insulation ? 0 : insulationTakeoff(plan, wouldBe, settings).areaWithWasteM2), 0));
+  return lines;
+}
+
 /** What a designed unit's ducts carry and may want (see above); `scene`: the drawing with its runs in it. */
 export function ductUnitAccessories(unit: HvacElement, services: readonly DesignedService[], options: {
   criteria: DesignCriteria | null; airflowM3h: number; scene: readonly HvacElement[]; settings: DuctDesignSettings;
@@ -150,12 +162,7 @@ export function ductUnitAccessories(unit: HvacElement, services: readonly Design
   let drawn = 0;
   let byHand = 0;
   for (const { service, plans } of services) {
-    const line = (carried: boolean, thicknessMm: number, areaM2: number) => {
-      if (areaM2 > 0) insulation.push({ service, carried, thicknessMm, areaM2, cost: areaM2 * settings.econInsulationPerM2 });
-    };
-    line(true, Math.max(0, ...plans.map((plan) => plan.insulationMm)), plans.reduce((sum, plan) => sum + (plan.insulation?.areaWithWasteM2 ?? 0), 0));
-    const wouldBe = service === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm;
-    line(false, wouldBe, plans.reduce((sum, plan) => sum + (plan.insulation ? 0 : insulationTakeoff(plan, wouldBe, settings).areaWithWasteM2), 0));
+    insulation.push(...insulationLines(service, plans, settings));
     for (const plan of plans) {
       const dampers = plan.penetrations.filter((penetration) => penetration.fireDamper && penetration.damperMark).length;
       const doors = doorsBesideDampers(plan).size;

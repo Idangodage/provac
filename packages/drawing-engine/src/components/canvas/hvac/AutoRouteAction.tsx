@@ -124,6 +124,7 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
   const message = useCondensatePreviewStore((state) => state.message);
   const setMessage = useCondensatePreviewStore((state) => state.setMessage);
   const approved = useCondensatePreviewStore((state) => state.approvedHopKeys);
+  const reworking = useCondensatePreviewStore((state) => state.reworking);
   // An editor shows the review in its side panel: the docked toolbar keeps to one row (the panel has Apply, Discard and
   // the result; the run's progress and messages float on the plan), so the drawing never moves.
   const sidePanel = useAutoRouteReviewHostStore((state) => state.hosted) && docked;
@@ -272,8 +273,8 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
       </button>
       {unified && !running && !sidePanel ? (
         <>
-          <button type="button" onClick={() => applyAutoRoutePreview()} disabled={!hasChanges || Boolean(applyReason)}
-            title={applyReason ?? (hasChanges ? 'Commit every ticked service (and the approved hops) as one undo step' : 'Nothing to apply — open the status for the reason')}
+          <button type="button" onClick={() => applyAutoRoutePreview()} disabled={!hasChanges || Boolean(applyReason) || reworking !== null}
+            title={reworking ?? applyReason ?? (hasChanges ? 'Commit every ticked service (and the approved hops) as one undo step' : 'Nothing to apply — open the status for the reason')}
             className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 disabled:opacity-40 ${review?.state === 'faults'
               ? 'bg-amber-600 hover:bg-amber-700 focus-visible:ring-amber-600' : 'bg-sky-700 hover:bg-sky-800 focus-visible:ring-sky-600'}`}>
             <Check size={13} /> {review?.state === 'faults' ? `Apply with ${faultCount(review.faults.length)}` : 'Apply'}

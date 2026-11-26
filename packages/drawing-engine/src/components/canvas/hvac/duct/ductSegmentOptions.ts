@@ -6,7 +6,7 @@
  *  - swap: the same air another way — the equal-friction spiral duct for a
  *    rectangle (ASHRAE Fundamentals ch. 21, Huebscher), flatter or squarer
  *    rectangles of the same friction, another elbow or take-off fitting;
- *  - tune: a fitting's parameters (an elbow's radius, a transition's taper);
+ *  - tune: a fitting's parameters (an elbow's radius, a transition's taper), and the run's insulation;
  *  - accessory: a damper, a connector, a fire damper, an end.
  *
  * Each option is evaluated by applying its edit to a copy of the drawing and
@@ -26,6 +26,7 @@ import { accessDoorFor } from './ductFabricationPlanner';
 import { DUCT_VANES } from './ductFittingRules';
 import { ductRunElementWithSpec } from './ductFollow';
 import { ductLegs } from './ductGeometry';
+import { ductInsulationThicknessMm } from './ductInsulation';
 import { ductParentOf } from './ductNetwork';
 import { penetrationHasFireDamper } from './ductPenetrations';
 import { RADIUS_TAKEOFF, formatRadiusRatio, radiusTakeoffRatio } from './ductRadiusTakeoff';
@@ -40,6 +41,7 @@ import { resolveSoffitZ } from './ductSupports';
 import { TERMINAL_FACE_LABELS, TERMINAL_FACES_BY_SERVICE, terminalLabel, terminalNecksMm } from './ductTerminalCatalog';
 import { readDuctTerminalSpec } from './ductTerminals';
 import { DUCT_ATTENUATOR_LENGTHS_MM, isRoundLeg, readDuctRunSpec, roundLeg, splitAngleOf, withTapStyle, type DuctLeg, type DuctRunSpec, type DuctTapStart, type DuctTapStyle } from './ductTypes';
+import { NBR_STOCK_MM } from './insulationDesign';
 
 export type DuctOptionGroup = 'size' | 'swap' | 'tune' | 'accessory' | 'terminal';
 
@@ -655,6 +657,22 @@ function runoutOptions(scene: readonly HvacElement[], runId: string, context: Du
   return options;
 }
 
+/** The pieces that are sheet metal a run's insulation goes on. */
+const INSULATED_KINDS: ReadonlySet<DuctSegment['kind']> = new Set<DuctSegment['kind']>(['straight', 'riser', 'elbow', 'transition', 'takeoff', 'split']);
+
+/** The whole run's insulation: bare, or a stock sheet of nitrile rubber. */
+function insulationOptions(runId: string, context: DuctSegmentOptionContext, settings: DuctDesignSettings): DuctSegmentOption[] {
+  const { spec, segment } = context;
+  if (spec.construction === 'pid' || !INSULATED_KINDS.has(segment.kind)) return [];
+  const now = ductInsulationThicknessMm(spec, settings);
+  const sizes = [...new Set([0, ...NBR_STOCK_MM, now])].sort((a, b) => a - b);
+  return sizes.map((mm) => ({
+    id: `insulation:${mm}`, group: 'tune', glyph: segment.round ? 'round' : 'rect', title: mm ? `${mm} mm` : 'Bare',
+    detail: mm ? `${mm} mm of nitrile rubber on the whole run` : 'no insulation on the run', ...(mm === now ? { current: true } : {}),
+    edit: { kind: 'insulation', runId, thicknessMm: mm },
+  }));
+}
+
 /** Everything the card offers for a segment (none for a locked run). */
 export function ductSegmentOptions(scene: readonly HvacElement[], settings: DuctDesignSettings, runId: string, key: string, scope: DuctOptionScope = 'leg'): DuctSegmentOption[] {
   const context = segmentOptionContext(scene, settings, runId, key);
@@ -673,6 +691,7 @@ export function ductSegmentOptions(scene: readonly HvacElement[], settings: Duct
   }
   options.push(...runoutOptions(scene, runId, context));
   options.push(...accessoryOptions(scene, runId, context, settings));
+  options.push(...insulationOptions(runId, context, settings));
   if (spec.locked) return options.map((option) => (option.current ? option : { ...option, disabledReason: 'The run is locked: unlock it to change it.' }));
   return options;
 }

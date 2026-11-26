@@ -20,7 +20,9 @@
  *
  * Only a design with no errors is proposed. A unit whose best design still has
  * errors is left as it is and reported, so it can be studied in the Auto duct
- * card, where every design and its issues are shown.
+ * card, where every design and its issues are shown. Insulated ducts are never
+ * why: a unit no insulated layout takes is designed bare, and its ducts are then
+ * insulated wherever there is room (insulationChange.ts), the rest said.
  *
  * Walls are routing obstacles and are checked again on the finished geometry.
  */
@@ -38,6 +40,8 @@ import {
   AUTO_DUCT_LAYOUT_LABELS, generateAutoDuctInShape, removalTree, type AutoDuctLayoutKind, type AutoDuctResult, type AutoDuctShape, type VoidShortfall,
 } from './ductAutoLayout';
 import { ductWallsFromInputs, withActiveDuctBuilding, type DuctWallInput } from './ductBuilding';
+import { INSULATION_AIR_MM } from './ductClearance';
+import { getDuctRunPlan } from './ductFabricationPlanner';
 import { ductDesignSettingsKey, type DuctDesignSettings } from './ductSettings';
 import type { FanSpeed } from './ductSizing';
 import { withInitialSizingRecords } from './ductSizingRecord';
@@ -47,9 +51,11 @@ import { isDuctElement, readDuctRunSpec, type DuctService } from './ductTypes';
 import { terminalShortfall, unitTurnToFaceTerminals } from './ductUnitAdvice';
 import { withFireDamperDoors } from './fireDamperDoorPlacement';
 import { doorsBesideDampers } from './fireDamperDoors';
+import { insulationChange, type InsulationShort, type InsulationTarget } from './insulationChange';
 import { withReplaced } from './optimizer/designTree';
 import { legLabel } from './optimizer/sizingModel';
 import { unitCriteria } from './unitCriteria';
+import { settingsWithInsulation } from './unitInsulation';
 
 
 export interface AutoRouteDuctServices {
@@ -121,6 +127,12 @@ export interface AutoRouteDuctUnit {
    * advised where one may be needed), each with its cost. Kept out of the golden master's fingerprint too.
    */
   accessories?: DuctUnitAccessories;
+  /**
+   * Its ducts' insulation, where it is not simply as designed: switched in the review (the choice is kept on the unit
+   * when the proposal is applied), or laid bare because no insulated layout fits, then insulated where there is
+   * room; with the ducts that have no room for theirs.
+   */
+  insulation?: { to: InsulationTarget; laidBare?: true; short: InsulationShort[] };
 }
 
 /** One cause of a unit's missing layout: the terminals it names (element ids), or the point where a check failed. */
@@ -154,6 +166,31 @@ export function ductUnitDiagnosis(auto: Pick<AutoDuctResult, 'staticServices' | 
     }
   }
   return out;
+}
+
+/** The services of a design that have no layout. */
+const unbuiltServices = (auto: Pick<AutoDuctResult, 'staticServices'>) => auto.staticServices
+  .filter((service) => service.issues.some((issue) => issue.code === 'DU_AUTO_NO_LAYOUT')).map((service) => service.service);
+
+/** Whether a design can be proposed: every service laid out, and no errors. */
+function proposable(auto: AutoDuctResult): boolean {
+  const design = auto.designs[auto.selected];
+  return Boolean(design && auto.runs.length && design.errors === 0 && !unbuiltServices(auto).length);
+}
+
+/**
+ * Whether a unit's ducts might be laid bare where they could not be insulated: not where the void is short by more
+ * than the insulation takes, nor where every terminal named is behind its collar or has too much air for its neck.
+ */
+export function bareMayBeLaid(auto: Pick<AutoDuctResult, 'staticServices'>, settings: Pick<DuctDesignSettings, 'nbrSupplyThicknessMm' | 'nbrReturnThicknessMm'>): boolean {
+  for (const service of auto.staticServices) {
+    const shortfall = service.voidShortfall;
+    const takes = 2 * (service.service === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm) + INSULATION_AIR_MM;
+    if (shortfall && (shortfall.neededSoffitMm === null || shortfall.neededSoffitMm - shortfall.soffitMm > takes)) return false;
+    const unreached = service.unreached;
+    if (unreached && (unreached.behind.length || unreached.overloaded.length) && !unreached.stranded.length && !unreached.underMain.length) return false;
+  }
+  return true;
 }
 
 /**
@@ -464,16 +501,16 @@ export function planAutoRouteDucts(
   const queue = units.filter((unit) => assigned.has(unit.id))
     .sort((a, b) => airflowOf(b) - airflowOf(a) || assigned.get(b.id)!.length - assigned.get(a.id)!.length || a.id.localeCompare(b.id));
   // The progress bar's pieces: each unit of the pass, with what its design time is expected from.
-  const declareUnits = (order: readonly HvacElement[]) => order.map((unit, index) => {
-    if (!workHeard()) return null;
+  const workOf = (unit: HvacElement, index: number, count: number) => {
     const group = assigned.get(unit.id)!;
     const supply = group.filter((terminal) => terminalPorts.get(terminal.id)!.kind === 'supply').length;
-    return declareWork(`u:${unit.id}`, 'duct-unit', {
-      supply, return: group.length - supply, index, units: order.length, airflow: Math.round(airflowOf(unit)),
+    return {
+      supply, return: group.length - supply, index, units: count, airflow: Math.round(airflowOf(unit)),
       shape: DUCT_SHAPE_CODES[options.shape] ?? 0, exact: options.settings.autoExactTerminals, walls: options.walls?.length ?? 0,
       rooms: options.rooms?.length ?? 0, elements: scene.length,
-    });
-  });
+    };
+  };
+  const declareUnits = (order: readonly HvacElement[]) => order.map((unit, index) => (workHeard() ? declareWork(`u:${unit.id}`, 'duct-unit', workOf(unit, index, order.length)) : null));
   /** Plans read the building they are made for (a run's walls: its sleeves and fire dampers). */
   const inBuilding = <T>(work: () => T): T => withActiveDuctBuilding(ductWallsFromInputs(options.walls ?? []), options.rooms ?? [], work);
   /** Designs the units one after another in `order`, each around the ducts proposed before it; `why` says why this pass. */
@@ -498,7 +535,7 @@ export function planAutoRouteDucts(
       const ceilingPa = throughCeiling
         ? ceilingReturnPa(ceilingGrilles.map((grille) => ({ spec: readDuctTerminalSpec(grille)!, airflowM3h: airflowOf(unit) / Math.max(1, ceilingGrilles.length) })), settings)
         : 0;
-      const auto = generateAutoDuctInShape(working, {
+      const designedBy = (by: DuctDesignSettings) => generateAutoDuctInShape(working, {
         unitId: unit.id, terminalIds: group.map((terminal) => terminal.id), fanSpeed: options.fanSpeed, layout: 'auto',
         services: { supply: kinds.has('supply'), return: kinds.has('return') }, rebuildExisting: options.rebuildExisting, shape: options.shape,
         ...(ceilingPa ? { outsideEspPa: ceilingPa } : {}),
@@ -507,16 +544,34 @@ export function planAutoRouteDucts(
         ...(constantFriction ? {
           sizing: {
             // Where a new design starts: with design criteria, one friction rate the main keeps within its limit.
-            supply: initialSizingBasis(settings, 'supply', airflowOf(unit), options.fanSpeed),
-            return: initialSizingBasis(settings, 'return', airflowOf(unit), options.fanSpeed),
+            supply: initialSizingBasis(by, 'supply', airflowOf(unit), options.fanSpeed),
+            return: initialSizingBasis(by, 'return', airflowOf(unit), options.fanSpeed),
           },
         } : {}),
-      }, settings);
+      }, by);
+      let auto = designedBy(settings);
+      // No insulated layout fits: bare, and insulated below wherever there is room (a unit is never left without ducts
+      // for its insulation).
+      let laidBare = false;
+      let designPiece = piece;
+      if (settings.defaultConstruction === 'gi-nbr' && !proposable(auto) && bareMayBeLaid(auto, settings)) {
+        onProgress({ stage: `unit ${index + 1} of ${order.length} · ${shortUnitName(unit)} (bare, to insulate where there is room)`, completed: index, total: order.length });
+        if (piece) {
+          endWork(piece);
+          designPiece = declareWork(`b:${unit.id}`, 'duct-unit', workOf(unit, index, order.length));
+          beginWork(designPiece);
+        }
+        const bare = designedBy(settingsWithInsulation(settings, 'bare'));
+        if (proposable(bare)) {
+          auto = bare;
+          laidBare = true;
+        }
+      }
       const design = auto.designs[auto.selected] ?? null;
       // A unit is designed as a whole: a service whose terminals have no layout keeps the other's layout out too,
       // never a silent return-only (or supply-only) proposal.
-      const unbuilt = auto.staticServices.filter((service) => service.issues.some((issue) => issue.code === 'DU_AUTO_NO_LAYOUT')).map((service) => service.service);
-      const canPropose = Boolean(design && auto.runs.length && design.errors === 0 && !unbuilt.length);
+      const unbuilt = unbuiltServices(auto);
+      const canPropose = proposable(auto);
       const diagnostics = [...new Map([...auto.issues, ...auto.services.flatMap((service) => service.issues)]
         // A rejected candidate has not turned any terminal. Do not report its
         // speculative spigot adjustments as completed changes.
@@ -571,12 +626,23 @@ export function planAutoRouteDucts(
         // A door beside each fire damper its ducts have, so it is drawn and listed (priced with the damper already).
         const dampered = auto.services.some((service) => service.plans.some((plan) => plan.penetrations.some((penetration) => penetration.fireDamper)));
         const doors = dampered ? inBuilding(() => withFireDamperDoors(recorded, laidIn, settings)) : null;
-        const runs = doors?.runs ?? recorded;
+        const laid = doors?.runs ?? recorded;
         if (doors && unitResult.firstCost !== null) unitResult.firstCost += doors.addedCost;
         if (doors && unitResult.lifeCycleCost !== null) unitResult.lifeCycleCost += doors.addedCost;
+        // Laid bare because no insulated layout fits: insulated wherever there is room.
+        const clad = laidBare ? inBuilding(() => insulationChange([...laidIn, ...laid], laid.map((run) => run.id), 'nbr', { settings })) : null;
+        const cladRuns = new Map((clad?.runs ?? []).map((run) => [run.id, run]));
+        const runs = clad ? laid.map((run) => cladRuns.get(run.id) ?? run) : laid;
+        if (clad) {
+          if (unitResult.firstCost !== null) unitResult.firstCost += clad.cost;
+          if (unitResult.lifeCycleCost !== null) unitResult.lifeCycleCost += clad.cost;
+          unitResult.insulation = { to: 'nbr', laidBare: true, short: clad.short };
+          unitResult.notes.unshift(`No layout takes the insulation of all its ducts here: laid bare, then insulated where there is room (${clad.insulated} of ${laid.length} ducts).`);
+        }
+        const planOf = (id: string) => (cladRuns.has(id) ? inBuilding(() => getDuctRunPlan(cladRuns.get(id)!, [...laidIn, ...runs], settings)) : doors?.plans.get(id)) ?? null;
         const services: DesignedService[] = auto.services.filter((service) => service.runs.length).map((service) => {
           const ids = new Set(service.runs.map((run) => run.id));
-          return { service: service.service, runs: runs.filter((run) => ids.has(run.id)), plans: service.plans.map((plan) => doors?.plans.get(plan.elementId) ?? plan) };
+          return { service: service.service, runs: runs.filter((run) => ids.has(run.id)), plans: service.plans.map((plan) => planOf(plan.elementId) ?? plan) };
         });
         // The walls its ducts pass through (a unit serving several rooms): each a sleeve, and a fire damper where one goes.
         for (const service of services) {
@@ -605,7 +671,7 @@ export function planAutoRouteDucts(
         unitResult.notes = [...advice.map((entry) => entry.message), ...unitResult.notes.filter((note) => !advice.some((entry) => entry.message === note))];
       }
       pass.units.push(unitResult);
-      if (piece) endWork(piece);
+      if (designPiece) endWork(designPiece);
     });
     return pass;
   };

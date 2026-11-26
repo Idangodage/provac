@@ -361,6 +361,8 @@ export interface DuctRunSpec {
   /** One clear section per leg (path.length − 1). */
   legs: DuctLeg[];
   insulationThicknessMm: number;
+  /** The thickness it was to carry, where there was no room for it (insulationChange.ts); absent: it has what it was given. */
+  insulationWantedMm?: number;
   /** Static pressure class (Pa); null = the project setting for the service. */
   pressureClassPa: number | null;
   /** Joint system override; null = the project setting. */
@@ -678,6 +680,7 @@ export function readDuctRunSpec(
     path,
     legs,
     insulationThicknessMm: Math.max(0, readNumber(record.insulationThicknessMm, 0)),
+    ...(finite(record.insulationWantedMm) && record.insulationWantedMm > 0 ? { insulationWantedMm: record.insulationWantedMm } : {}),
     pressureClassPa: finite(record.pressureClassPa) ? record.pressureClassPa : null,
     jointSystem: readJointSystem(record.jointSystem),
     ...(finite(record.gaugeOverrideMm) && record.gaugeOverrideMm > 0 ? { gaugeOverrideMm: record.gaugeOverrideMm } : {}),

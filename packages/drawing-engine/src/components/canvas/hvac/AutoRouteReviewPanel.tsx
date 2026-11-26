@@ -51,6 +51,7 @@ export function AutoRouteReview() {
   const approved = useCondensatePreviewStore((state) => state.approvedHopKeys);
   const toggleHop = useCondensatePreviewStore((state) => state.toggleHop);
   const message = useCondensatePreviewStore((state) => state.message);
+  const reworking = useCondensatePreviewStore((state) => state.reworking);
   const elements = useSmartDrawingStore((state) => state.hvacElements);
   if (!unified) return null;
   const review = buildAutoRouteReview(unified, approved, (id) => elements.find((element) => element.id === id)?.label || id);
@@ -63,8 +64,8 @@ export function AutoRouteReview() {
       <footer className="border-t border-slate-200 bg-white px-3.5 py-3">
         {message ? <p className="mb-2 text-[11px] leading-4 text-amber-800" role="status">{message}</p> : null}
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => applyAutoRoutePreview()} disabled={!review.hasChanges || Boolean(applyReason)} data-testid="auto-route-review-apply"
-            title={applyReason ?? (review.hasChanges ? 'Commit every ticked service (and the approved hops) as one undo step' : 'Nothing to apply')}
+          <button type="button" onClick={() => applyAutoRoutePreview()} disabled={!review.hasChanges || Boolean(applyReason) || reworking !== null} data-testid="auto-route-review-apply"
+            title={reworking ?? applyReason ?? (review.hasChanges ? 'Commit every ticked service (and the approved hops) as one undo step' : 'Nothing to apply')}
             className={`inline-flex h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-semibold text-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 disabled:opacity-40 ${review.state === 'faults'
               ? 'bg-amber-600 hover:bg-amber-700 focus-visible:ring-amber-600' : 'bg-sky-700 hover:bg-sky-800 focus-visible:ring-sky-600'}`}>
             <Check size={15} aria-hidden="true" /> {review.state === 'faults' ? `Apply with ${faultCount(review.faults.length)}` : 'Apply'}

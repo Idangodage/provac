@@ -19,6 +19,7 @@ import { shapePhrase, systemRedesignSummary, systemRedesignTarget, unitDuctFigur
 import { appraiseDuctSystem, describeDuctErrors, ductSystemFigures, turnRedesignCommand } from './ductTurnRedesign';
 import { cancelAutoDuctWorker, runAutoDuctInWorker } from './optimizer/ductOptimizerClient';
 import { designSettingsForUnit } from './unitCriteria';
+import { settingsLikeRuns } from './unitInsulation';
 
 export interface SystemRedesignBusy {
   unitId: string;
@@ -49,13 +50,15 @@ export async function redesignSystemAs(unitId: string, shape: AutoDuctShape): Pr
   // By the unit's own design criteria, else the rooms' it serves, else the project's.
   // Under the building as Auto route designs (its soffit, its void).
   const inBuilding = ductDesignInBuilding(state.ductSettings);
-  const settings = designSettingsForUnit(inBuilding.settings, scene.find((element) => element.id === unitId), { scene, rooms: state.rooms });
-  const asked = systemRedesignTarget(scene, unitId, shape, settings);
+  const unitSettings = designSettingsForUnit(inBuilding.settings, scene.find((element) => element.id === unitId), { scene, rooms: state.rooms });
+  const asked = systemRedesignTarget(scene, unitId, shape, unitSettings);
   if ('reason' in asked) {
     state.setProcessingStatus(`${asked.reason}.`, false);
     return;
   }
   const { target } = asked;
+  // (Insulated or bare as its ducts are now: a re-design changes their shape, not what they are made of.)
+  const settings = settingsLikeRuns(unitSettings, scene.filter((element) => target.runIds.includes(element.id)));
   const token = ++generation;
   // (The optimiser's worker is shared with Auto duct's card and the turn re-design: a preview being generated on the
   // card is stopped cleanly; a design started later stops this one, and the status says so.)

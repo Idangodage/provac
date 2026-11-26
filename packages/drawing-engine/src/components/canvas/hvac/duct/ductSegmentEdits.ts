@@ -20,6 +20,7 @@ import { accessDoorFor, getDuctRunPlan, inlineAccessoryLengthMm, planDuctRunSpec
 import { branchAnchor, ductRunElementWithSpec, reanchorBranchesKeepingEnds } from './ductFollow';
 import { runSectionSheetMm } from './ductGauge';
 import { dot, ductLegs } from './ductGeometry';
+import { insulatedSpec } from './ductInsulation';
 import { ductBranchesOf, ductParentOf, type DuctBranchRef } from './ductNetwork';
 import { formatRadiusRatio, radiusTakeoffRatio } from './ductRadiusTakeoff';
 import { maxRoundBranchMm } from './ductRoundFittings';
@@ -83,6 +84,8 @@ export type DuctSegmentEdit =
   /** A fire damper at a wall crossing (null = as the project's policy says). */
   | { kind: 'fire-damper'; runId: string; key: string; fireDamper: boolean | null; byPolicy: boolean }
   | { kind: 'end'; runId: string; end: 'end-cap' | 'open' }
+  /** The whole run's insulation (mm of nitrile rubber; 0: bare). */
+  | { kind: 'insulation'; runId: string; thicknessMm: number }
   /** The runout to the terminal the run ends on: flexible, or rigid (spiral duct, dropping onto the spigot's axis). */
   | { kind: 'runout'; runId: string; flex: boolean }
   /**
@@ -609,6 +612,16 @@ function editStart(scene: readonly HvacElement[], settings: DuctDesignSettings, 
     return { updates: settle(scene, changed, settings), notes: [], action: edit.connector ? 'Flexible connector added' : 'Flexible connector removed' };
   }
   return refuse('This start has no such accessory.');
+}
+
+function editInsulation(scene: readonly HvacElement[], settings: DuctDesignSettings, edit: Extract<DuctSegmentEdit, { kind: 'insulation' }>): DuctSegmentEditResult {
+  const element = scene.find((candidate) => candidate.id === edit.runId);
+  const spec = element ? readDuctRunSpec(element) : null;
+  if (!element || !spec) return refuse('The run is no longer in the drawing.');
+  if (spec.locked) return refuse('The run is locked.');
+  if (spec.construction === 'pid') return refuse('A pre-insulated duct has its insulation in it.');
+  const changed = new Map([[element.id, ductRunElementWithSpec(element, insulatedSpec(spec, edit.thicknessMm))]]);
+  return { updates: settleInPlace(scene, changed, settings), notes: [], action: edit.thicknessMm > 0 ? 'Insulate duct' : 'Remove duct insulation' };
 }
 
 function editSplit(scene: readonly HvacElement[], settings: DuctDesignSettings, edit: Extract<DuctSegmentEdit, { kind: 'split' }>): DuctSegmentEditResult {
@@ -1421,6 +1434,7 @@ export function applyDuctSegmentEdit(scene: readonly HvacElement[], settings: Du
     case 'split-share': return editSplitShare(scene, settings, edit);
     case 'fire-damper': return editFireDamper(scene, settings, edit);
     case 'end': return editEnd(scene, settings, edit);
+    case 'insulation': return editInsulation(scene, settings, edit);
     case 'runout': return editRunout(scene, settings, edit);
     case 'terminal': return editTerminal(scene, settings, edit);
     case 'inline-add':

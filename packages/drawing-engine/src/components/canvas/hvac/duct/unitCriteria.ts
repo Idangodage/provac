@@ -11,12 +11,16 @@
  *
  * A room's criteria are stored on the room (they survive re-detection, undo
  * and save), so a new unit in a room designs by them from the start.
+ *
+ * Whether its new ducts are insulated is the unit's own choice too (unitInsulation.ts),
+ * whosever criteria they follow.
  */
 import type { HvacElement, Room } from '../../../../types';
 
 import { analyseAirSystems, roomIdOf } from './ductAirSystems';
 import { criteriaDuctSettings, criteriaStillApply, readDesignCriteria, readUnitCriteria, type DesignCriteria } from './ductDesignCriteria';
 import type { DuctDesignSettings } from './ductSettings';
+import { readUnitInsulation, settingsWithInsulation } from './unitInsulation';
 
 /** A room as the criteria read it. */
 export type CriteriaRoom = Pick<Room, 'id' | 'vertices'> & Partial<Pick<Room, 'name' | 'roomType' | 'designCriteria'>>;
@@ -77,8 +81,9 @@ function stricter(a: DuctDesignSettings, b: DuctDesignSettings): number {
 const projectCriteria = (settings: DuctDesignSettings) => (criteriaStillApply(settings) ? settings.designCriteria : null);
 
 /** Whose criteria `unit`'s ducts follow, and the settings they give (see the module comment). */
-export function unitCriteria(settings: DuctDesignSettings, unit: HvacElement | null | undefined, where: CriteriaWhere): UnitCriteria {
-  if (!unit) return { settings, criteria: projectCriteria(settings), whose: { kind: 'project' }, roomIds: [] };
+export function unitCriteria(project: DuctDesignSettings, unit: HvacElement | null | undefined, where: CriteriaWhere): UnitCriteria {
+  if (!unit) return { settings: project, criteria: projectCriteria(project), whose: { kind: 'project' }, roomIds: [] };
+  const settings = settingsWithInsulation(project, readUnitInsulation(unit));
   const roomIds = servedRoomIds(unit, where);
   const own = readUnitCriteria(unit);
   if (own) return { settings: criteriaDuctSettings(settings, own), criteria: own, whose: { kind: 'unit' }, roomIds };
@@ -104,7 +109,7 @@ export function unitCriteria(settings: DuctDesignSettings, unit: HvacElement | n
  * (no rooms at hand) only the unit's own criteria are read.
  */
 export function designSettingsForUnit(settings: DuctDesignSettings, unit: HvacElement | null | undefined, where?: CriteriaWhere): DuctDesignSettings {
-  if (!where) return criteriaDuctSettings(settings, readUnitCriteria(unit));
+  if (!where) return criteriaDuctSettings(settingsWithInsulation(settings, readUnitInsulation(unit)), readUnitCriteria(unit));
   return unitCriteria(settings, unit, where).settings;
 }
 

@@ -83,6 +83,7 @@ import {
   type DuctTerminalEnd,
 } from "../hvac/duct/ductTypes";
 import { packagedDrawingPort } from "../hvac/duct/packagedDuctConnection";
+import { readUnitInsulation, settingsWithInsulation } from "../hvac/duct/unitInsulation";
 import { MM_TO_PX } from "../scale";
 
 export interface UseDuctToolOptions {
@@ -363,10 +364,13 @@ export function useDuctTool(options: UseDuctToolOptions): UseDuctToolResult {
     if (!origin) return null;
     const settings = sceneRef.current.ductSettings;
     const parentSpec = parentOf(start)?.spec;
-    // A branch takes its parent's construction; a run from a collar or free space the project's, or the run the tool
-    // was armed like.
+    // A branch takes its parent's construction; a run from a collar its unit's (else the project's), one in free space
+    // the project's; or what the run the tool was armed like is made of.
     const like = useDuctToolStore.getState().like;
-    const construction = parentSpec ? (parentSpec.construction === 'gi-nbr' ? 'gi-nbr' : 'gi-bare') : like?.construction ?? settings.defaultConstruction;
+    const unitId = origin.kind === 'port' ? origin.port.unitId : null;
+    const unit = unitId ? sceneRef.current.hvacElements.find((element) => element.id === unitId) : undefined;
+    const construction = parentSpec ? (parentSpec.construction === 'gi-nbr' ? 'gi-nbr' : 'gi-bare')
+      : like?.construction ?? settingsWithInsulation(settings, readUnitInsulation(unit)).defaultConstruction;
     const service = origin.kind === 'port' ? origin.port.kind : origin.service;
     const insulationThicknessMm = construction === 'gi-nbr'
       ? parentSpec?.insulationThicknessMm || like?.insulationMm || (service === 'return' ? settings.nbrReturnThicknessMm : settings.nbrSupplyThicknessMm)

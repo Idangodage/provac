@@ -12,7 +12,7 @@ import type { HvacElement } from '../../../types';
 import type { ManufacturerRuleProfile } from '../../../vrf/rules';
 
 import { autoRouteSourceSignature, prepareAutoRouteCommand } from './autoRouteCommand';
-import { incompleteServiceRouteRefusal, leftOutParts, partialApplyRefusal, withDuctLeftOutReasons } from './autoRouteCompleteness';
+import { incompleteServiceRouteRefusal, leftOutParts, partialApplyRefusal, withDuctLeftOutReasons, withInsulationChoices } from './autoRouteCompleteness';
 import { effectiveAutoRouteSettings, type AutoRouteCostRates } from './autoRouteEvaluation';
 import { createAutoRouteProgress } from './autoRouteProgress';
 import { routingBuildingOf, withBuildingLevels } from './buildingRoutingState';
@@ -288,6 +288,18 @@ export function currentAutoRouteSignatures(): AutoRouteSignatures | null {
   return 'refused' in prepared ? null : prepared.signatures;
 }
 
+/**
+ * What the open proposal was made on (`signatures`), as its worker is asked again (its ducts' insulation switched);
+ * null: the drawing has changed since.
+ */
+export function autoRouteRequestFor(signatures: AutoRouteSignatures): Pick<UnifiedAutoRouteRequest, 'scene' | 'options' | 'checks'> | null {
+  if (!lastRunOptions) return null;
+  const prepared = prepareAutoRoute(lastRunOptions, lastRunSelectionIds);
+  if ('refused' in prepared || !sameAutoRouteSignatures(prepared.signatures, signatures)) return null;
+  const { previous: _steps, ...options } = prepared.request.options;
+  return { scene: prepared.request.scene, options, ...(prepared.request.checks ? { checks: prepared.request.checks } : {}) };
+}
+
 /** Whether two runs were made on the same drawing (a fix tried on a copy, and the drawing once it is accepted). */
 export function sameAutoRouteSignatures(a: AutoRouteSignatures | null, b: AutoRouteSignatures | null): boolean {
   return Boolean(a && b) && a!.refrigerant === b!.refrigerant && a!.condensate === b!.condensate && a!.ducts === b!.ducts && a!.building === b!.building;
@@ -550,6 +562,7 @@ export function applyAutoRoutePreview(options: { completeOnly?: boolean } = {}):
     preview.setMessage(message);
     return message;
   };
+  if (preview.reworking !== null) return refuse(`${preview.reworking}: apply it in a moment.`);
   // Laid inside the building as it was: not applied once its roof, slab or ceilings have changed.
   if (signatures.building && drawingBuildingRouting(useSmartDrawingStore.getState())?.key !== signatures.building) {
     return refuse('The roof, slab or ceilings changed after Auto route ran: run it again to lay the services inside the void as it is now. Nothing was changed.');
@@ -620,7 +633,9 @@ export function applyAutoRoutePreview(options: { completeOnly?: boolean } = {}):
   const newest = state.history[state.historyIndex];
   const fold = applyFoldsInto && newest?.action === applyFoldsInto && state.historyIndex === state.history.length - 1 ? applyFoldsInto : null;
   applyFoldsInto = null;
-  state.commitHvacElementCommand(fold ?? 'Auto route', { add, removeIds, updates: withDuctLeftOutReasons(updates, state.hvacElements, unified.ducts), selectedIds: [] },
+  state.commitHvacElementCommand(fold ?? 'Auto route', {
+    add, removeIds, updates: withInsulationChoices(withDuctLeftOutReasons(updates, state.hvacElements, unified.ducts), state.hvacElements, unified.ducts), selectedIds: [],
+  },
     fold ? { skipHistory: true } : undefined);
   if (fold) useSmartDrawingStore.getState().amendLastHistoryEntry(fold);
   const refrigerantUnits = unified.refrigerant?.connectedIndoorIds.length ?? 0;

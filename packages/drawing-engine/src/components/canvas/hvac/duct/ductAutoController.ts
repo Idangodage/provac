@@ -9,6 +9,7 @@ import type { HvacElement, Room } from '../../../../types';
 import { ductDesignInBuilding } from '../drawingBuilding';
 
 import { airSystemMembers, airSystemTags, analyseAirSystems, isAirSystemUnit, readAirSystemAssignment, roomIdOf, withSystemAssignments } from './ductAirSystems';
+import type { AutoDuctIssue } from './ductAutoContext';
 import {
   autoDuctTerminalUpdates,
   resizeAutoDuctDesign,
@@ -21,6 +22,7 @@ import {
   type AutoDuctSizingBases,
 } from './ductAutoLayout';
 import { isAutoDuctPreviewCurrent, useDuctAutoPreviewStore } from './ductAutoPreviewStore';
+import { bareMayBeLaid } from './ductAutoRoute';
 import { ductWallInputs } from './ductBuilding';
 import type { DesignCriteria } from './ductDesignCriteria';
 import type { DuctDesignSettings } from './ductSettings';
@@ -31,6 +33,7 @@ import { isDuctElement, readDuctRunSpec, type DuctService, type DuctSystemSizing
 import { cancelAutoDuctWorker, runAutoDuctInWorker } from './optimizer/ductOptimizerClient';
 import { continueBasis, measureUnitService, sizeUnitService } from './unitAirSide';
 import { designSettingsForUnit, roomCriteriaKey } from './unitCriteria';
+import { settingsWithInsulation } from './unitInsulation';
 
 /** Distance within which unconnected terminals count as a unit's when none are selected (mm). */
 const NEARBY_TERMINALS_MM = 10000;
@@ -168,9 +171,22 @@ export async function generateAutoDuctPreview(request: AutoDuctRequest): Promise
     // Under the building as Auto route designs: its soffit, and the building for the run (a change to it ends the
     // preview: watchBuildingForPreview).
     watchBuildingForPreview();
-    const result = await runAutoDuctInWorker(hvacElements, withWalls, settingsForUnit(hvacElements, request.unitId, ductSettings, request.terminalIds),
-      ductDesignInBuilding(ductSettings).building);
+    const { building } = ductDesignInBuilding(ductSettings);
+    const own = settingsForUnit(hvacElements, request.unitId, ductSettings, request.terminalIds);
+    let result = await runAutoDuctInWorker(hvacElements, withWalls, own, building);
     if (generation !== previewGeneration) return;
+    // No insulated layout fits: bare, and said (the Ducts button insulates what has room once it is applied).
+    if (own.defaultConstruction === 'gi-nbr' && !result.runs.length && bareMayBeLaid(result, own)) {
+      const bare = await runAutoDuctInWorker(hvacElements, withWalls, settingsWithInsulation(own, 'bare'), building);
+      if (generation !== previewGeneration) return;
+      if (bare.runs.length) {
+        const said: AutoDuctIssue = {
+          code: 'DU_AUTO_BARE', severity: 'warning',
+          message: 'No layout takes the insulation of all its ducts here: shown bare. Once applied, the Ducts button above the drawing insulates those with room.',
+        };
+        result = { ...bare, issues: [said, ...bare.issues], baseIssues: [said, ...bare.baseIssues] };
+      }
+    }
     const current = useSmartDrawingStore.getState();
     const inputs = { settings: ductSettings, walls, roomCriteria: roomCriteriaKey(rooms) };
     if (!isAutoDuctPreviewCurrent({ result, scene: hvacElements, inputs }, current.hvacElements, current.ductSettings, current.walls, current.rooms)) {

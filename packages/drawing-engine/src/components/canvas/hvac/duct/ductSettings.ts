@@ -88,8 +88,10 @@ export interface DuctDesignSettings {
   riserSupportIntervalMm: number;
   /** Structure the rods hang from (mm above floor); null = the pipe-routing ceiling limit. */
   soffitMm: number | null;
-  /** Construction of new runs (a branch takes its parent's). */
+  /** Construction of new runs (a branch takes its parent's); a unit's own choice goes before it (unitInsulation.ts). */
   defaultConstruction: 'gi-bare' | 'gi-nbr';
+  /** That construction is the project's own choice (else a saved drawing's bare default reads as insulated). */
+  insulationChosen: boolean;
   /** NBR thickness by service when a run gives none (mm). */
   nbrSupplyThicknessMm: number;
   nbrReturnThicknessMm: number;
@@ -298,6 +300,7 @@ export const DEFAULT_DUCT_SETTINGS: DuctDesignSettings = {
   riserSupportIntervalMm: SUPPORT_RULES.riserIntervalMm[0],
   soffitMm: null,
   defaultConstruction: 'gi-bare',
+  insulationChosen: false,
   nbrSupplyThicknessMm: 25,
   nbrReturnThicknessMm: 19,
   nbrAdhesiveM2PerL: 8,
@@ -424,7 +427,8 @@ export const DUCT_RULE_SOURCES: Partial<Record<keyof DuctDesignSettings, DuctRul
   minimumRod: practice('Smallest rod used; the rod itself is sized by load at SMACNA\'s 6.2 kg/mm² (derived for metric rods).'),
   riserSupportIntervalMm: { sourceId: 'smacna-1995', reference: '§4.2.10', verified: true, note: 'Angles or channels at one- or two-storey intervals, 3.66–7.32 m.' },
   soffitMm: { sourceId: 'project-configuration', verified: false, note: 'Structure the rods hang from; empty = the pipe-routing ceiling limit.' },
-  defaultConstruction: { sourceId: 'project-configuration', verified: false, note: 'Construction of new runs; a branch takes its parent\'s.' },
+  defaultConstruction: { sourceId: 'project-configuration', verified: false, note: 'Construction of new runs; a branch takes its parent\'s, a unit\'s own choice goes first.' },
+  insulationChosen: { sourceId: 'project-configuration', verified: false, note: 'The project chose the construction of its new runs.' },
   nbrSupplyThicknessMm: practice('Typical specifications: 25 mm on supply in a conditioned ceiling void.'),
   nbrReturnThicknessMm: practice('Typical specifications: 19 mm on return in a conditioned ceiling void.'),
   nbrAdhesiveM2PerL: { sourceId: 'armacell-520', verified: true, note: '7–9 m² per litre with both faces glued (sheet); 8 is used.' },
@@ -514,6 +518,8 @@ export const DUCT_NON_DESIGN_SETTINGS: ReadonlySet<keyof DuctDesignSettings> = n
   'autoNecksFollowAirflow',
   // How figures are shown: SI or IP.
   'unitSystem',
+  // Who chose the construction, not which.
+  'insulationChosen',
   // What the route assistant prices a raised slab and a re-hung ceiling by.
   'econSlabRaisePerM2', 'econCeilingPerM2',
 ]);
@@ -578,12 +584,15 @@ function resolveSheetStock(value: unknown): number[] {
  * designs on a slow computer (a laptop on battery reached it); a 14° design
  * taper, until it made every collar's transition 1.7 to 1.9 m long, and left
  * units with no layout their collar had the room for; a 200 mm shortest make-up
- * piece, until the audit counted the joints stacked at each step.
+ * piece, until the audit counted the joints stacked at each step. And bare new ducts,
+ * the default until an air conditioner's came insulated: kept where the project chose
+ * them (insulationChosen). The ducts already drawn stay as they are.
  */
 export function savedDuctSettings(saved: Partial<DuctDesignSettings>): DuctDesignSettings {
   const { autoTimeBudgetMs, transitionTaperDeg, minMakeUpPieceMm, ...rest } = saved;
   return resolveDuctSettings({
     ...rest,
+    ...(saved.insulationChosen === true ? {} : { defaultConstruction: 'gi-nbr' as const }),
     ...(autoTimeBudgetMs !== undefined && autoTimeBudgetMs !== 20000 ? { autoTimeBudgetMs } : {}),
     ...(transitionTaperDeg !== undefined && transitionTaperDeg !== 14 ? { transitionTaperDeg } : {}),
     ...(minMakeUpPieceMm !== undefined && minMakeUpPieceMm !== 200 ? { minMakeUpPieceMm } : {}),
@@ -647,6 +656,7 @@ export function resolveDuctSettings(input?: Partial<DuctDesignSettings> | null):
     riserSupportIntervalMm: clampNumber(raw.riserSupportIntervalMm, d.riserSupportIntervalMm, SUPPORT_RULES.riserIntervalMm[0], SUPPORT_RULES.riserIntervalMm[1]),
     soffitMm: raw.soffitMm === null || raw.soffitMm === undefined ? null : clampNumber(raw.soffitMm, 2900, 500, 30000),
     defaultConstruction: oneOf(raw.defaultConstruction, ['gi-bare', 'gi-nbr'] as const, d.defaultConstruction),
+    insulationChosen: bool(raw.insulationChosen, d.insulationChosen),
     nbrSupplyThicknessMm: clampNumber(raw.nbrSupplyThicknessMm, d.nbrSupplyThicknessMm, 6, 50),
     nbrReturnThicknessMm: clampNumber(raw.nbrReturnThicknessMm, d.nbrReturnThicknessMm, 6, 50),
     nbrAdhesiveM2PerL: clampNumber(raw.nbrAdhesiveM2PerL, d.nbrAdhesiveM2PerL, 7, 9),

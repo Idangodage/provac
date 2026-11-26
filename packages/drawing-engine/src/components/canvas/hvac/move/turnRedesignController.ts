@@ -24,6 +24,7 @@ import {
 } from '../duct/ductTurnRedesign';
 import { cancelAutoDuctWorker, runAutoDuctInWorker } from '../duct/optimizer/ductOptimizerClient';
 import { designSettingsForUnit } from '../duct/unitCriteria';
+import { settingsLikeRuns } from '../duct/unitInsulation';
 
 import { terminalsTurnedWhole } from './ductNetworkMove';
 import type { HvacMovePlan } from './hvacMoveModel';
@@ -123,8 +124,10 @@ export async function redesignAfterTurn(options: {
       type Candidate = { result: AutoDuctResult; command: TurnRedesignCommand; next: HvacElement[]; appraisal: DuctSystemAppraisal };
       let best: Candidate | null = null;
       let failure: string | null = null;
-      // By the unit's own design criteria, else the rooms' it serves, else the project's.
-      const unitSettings = designSettingsForUnit(settings, scene.find((element) => element.id === target.unitId), { scene, rooms: state.rooms });
+      // By the unit's own design criteria, else the rooms' it serves, else the project's; insulated or bare as its
+      // ducts are now.
+      const unitSettings = settingsLikeRuns(designSettingsForUnit(settings, scene.find((element) => element.id === target.unitId), { scene, rooms: state.rooms }),
+        scene.filter((element) => target.runIds.includes(element.id)));
       for (const attempt of turnRedesignAttempts(target)) {
         let result: AutoDuctResult;
         try {

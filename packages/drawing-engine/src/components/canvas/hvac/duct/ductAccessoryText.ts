@@ -42,7 +42,7 @@ export function accessoryLines(accessories: DuctUnitAccessories, unit: UnitFigur
     return {
       key: `insulation:${entry.service}:${entry.carried}`, kind: 'insulation', title: `Insulation, ${entry.service}${entry.carried ? '' : ': none'}`,
       detail: entry.carried ? `${entry.thicknessMm} mm on its ducts, ${area} with waste.`
-        : `Bare: ${why}. ${entry.thicknessMm} mm NBR would take ${area}, not in the cost above. Set it in Properties, Systems, Ducts, "New runs", and route again.`,
+        : `Bare: ${why}. ${entry.thicknessMm} mm NBR would take ${area}, not in the cost above.`,
       cost: entry.cost, advice: !entry.carried,
     };
   });

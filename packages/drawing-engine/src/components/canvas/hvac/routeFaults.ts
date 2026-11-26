@@ -45,6 +45,7 @@ const TODO: Readonly<Record<string, string>> = {
   DU_FLEX_LENGTH: 'Bring the rigid duct nearer the diffuser.',
   DU_FLEX_TURN: 'Bring the duct to the side the inlet faces.',
   DU_SUPPORT_RULE: 'Leave a straight to hang it from, or set that hanger by hand.',
+  DU_INSULATION_ROOM: 'Move what is in its way, or lower one of the two ducts.',
   REFRIGERANT_BELOW_CEILING: 'More ceiling space, or box the pipes in.',
   CONNECTION_RATIO: 'An outdoor unit of the right size, or two systems.',
   'diameter-mismatch': 'Fit a reducer there.',

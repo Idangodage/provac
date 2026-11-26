@@ -67,6 +67,7 @@ import {
 } from './ductTerminals';
 import { tapStyleFor, useDuctToolStore } from './ductToolStore';
 import { isDuctElement, isRoundLeg, readDuctRunSpec, splitEnd, type DuctLeg, type DuctNodeOverride, type DuctRunSpec } from './ductTypes';
+import { ductScope, switchInsulation } from './insulationController';
 import { useDuctBuilding } from './useDuctBuilding';
 
 const JOINT_OPTIONS: Array<{ value: DuctJointSystem; label: string }> = [
@@ -552,10 +553,7 @@ export function DuctRunInspector({ element }: { element: HvacElement }) {
       <Row label="Construction">
         <select value={spec.construction === 'gi-nbr' ? 'gi-nbr' : 'gi-bare'} aria-label="Run construction" className={select}
           onChange={(event) => {
-            const construction = event.target.value as 'gi-bare' | 'gi-nbr';
-            const insulationThicknessMm = construction === 'gi-nbr'
-              ? (spec.service === 'return' ? ductSettings.nbrReturnThicknessMm : ductSettings.nbrSupplyThicknessMm) : 0;
-            commit({ ...spec, construction, insulationThicknessMm }, 'Duct construction');
+            switchInsulation(ductScope(element.id), event.target.value === 'gi-nbr' ? 'nbr' : 'bare');
           }}>
           <option value="gi-bare">GI, bare</option>
           <option value="gi-nbr">GI + NBR insulation</option>
@@ -564,7 +562,7 @@ export function DuctRunInspector({ element }: { element: HvacElement }) {
           <>
             {' '}
             <CommitNumber label="Insulation thickness" value={plan.insulationMm} step={1} min={6} max={50}
-              onCommit={(insulationThicknessMm) => commit({ ...spec, insulationThicknessMm }, 'Duct insulation thickness')} />
+              onCommit={(thicknessMm) => switchInsulation(ductScope(element.id), 'nbr', { thicknessMm })} />
             <span className="ml-0.5 text-[10px] text-slate-400">mm</span>
           </>
         ) : null}
@@ -1176,7 +1174,7 @@ export function DuctSystemsSection() {
       <div className="pt-1 text-xs font-medium text-slate-700">Insulation (NBR)</div>
       <Row label="New runs">
         <select value={ductSettings.defaultConstruction} aria-label="New run construction" className="rounded border border-slate-200 px-1 py-0.5 text-xs"
-          onChange={(event) => setDuctSettings({ defaultConstruction: event.target.value as 'gi-bare' | 'gi-nbr' })}>
+          onChange={(event) => setDuctSettings({ defaultConstruction: event.target.value as 'gi-bare' | 'gi-nbr', insulationChosen: true })}>
           <option value="gi-bare">GI, bare</option>
           <option value="gi-nbr">GI + NBR</option>
         </select>

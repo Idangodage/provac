@@ -212,8 +212,8 @@ describe('their words in the review', () => {
   it('bare ducts: why they may want insulation, and what it would take', () => {
     const bare = (service: 'supply' | 'return') => accessoryLines({ insulation: [{ service, carried: false, thicknessMm: 25, areaM2: 118.2, cost: 2120 }], doors: null, silencers: [] }, figures)[0]!;
     expect(bare('supply')).toMatchObject({ title: 'Insulation, supply: none', cost: 2120, advice: true });
-    expect(bare('supply').detail).toBe('Bare: cool ducts sweat in a ceiling void, and their air warms on the way. 25 mm NBR would take 118 m², not in the cost above. '
-      + 'Set it in Properties, Systems, Ducts, "New runs", and route again.');
+    // (The card's own switch insulates them: no need to say where else to.)
+    expect(bare('supply').detail).toBe('Bare: cool ducts sweat in a ceiling void, and their air warms on the way. 25 mm NBR would take 118 m², not in the cost above.');
     expect(bare('return').detail).toContain('in a void that is not cooled they pick up heat');
   });
 

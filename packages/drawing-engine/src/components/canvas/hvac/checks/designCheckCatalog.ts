@@ -97,6 +97,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   // Ducts.
   DU_ASPECT_RATIO: D('Very flat duct (aspect ratio)'),
   DU_AUTO_AIRFLOW: D('Terminal airflows differ from the unit’s'),
+  DU_AUTO_BARE: D('Laid bare: no insulated layout'),
   DU_AUTO_BEHIND_COLLAR: D('Terminal behind the collar'),
   DU_AUTO_CONNECTED: D('Terminal already ducted'),
   DU_AUTO_DOUBLE_BACK: D('Duct doubles back'),
@@ -125,6 +126,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   DU_FLEX_BEND: D('Flexible runout bent too tight'),
   DU_FLEX_DROP: D('Flexible runout drop needs support'),
   DU_FLEX_LENGTH: D('Flexible runout too long'),
+  DU_INSULATION_ROOM: D('No room for its insulation'),
   DU_FLEX_SIZE: D('Runout size differs from the spigot'),
   DU_FLEX_TURN: D('Runout loops round its terminal'),
   DU_HARD_WAY_ELBOW: D('Elbow bends the hard way'),

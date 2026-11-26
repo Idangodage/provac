@@ -2,6 +2,7 @@ import type { HvacElement } from '../../../types';
 
 import type { WorkEvent } from './autoRouteWork';
 import type { DesignCheckSetting } from './checks/drawingDesignChecks';
+import type { InsulationTarget } from './duct/insulationChange';
 import type { AutoRouteStepMemo, UnifiedAutoRouteOptions, UnifiedAutoRouteProgress, UnifiedAutoRouteResult } from './unifiedAutoRoute';
 
 export interface UnifiedAutoRouteRequest {
@@ -14,6 +15,17 @@ export interface UnifiedAutoRouteRequest {
   inlineTasks?: boolean;
   /** Scripted checks: this many pool workers, whatever the machine has. */
   poolSize?: number;
+}
+
+/** A proposal's ducts insulated, or made bare, before Apply (duct/previewInsulation.ts). */
+export interface ProposalInsulationRequest {
+  type: 'insulation';
+  scene: HvacElement[];
+  options: UnifiedAutoRouteRequest['options'];
+  checks?: DesignCheckSetting;
+  result: UnifiedAutoRouteResult;
+  to: InsulationTarget;
+  unitIds: string[];
 }
 
 export type UnifiedAutoRouteResponse =

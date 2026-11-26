@@ -2,6 +2,7 @@ import type { HvacElement } from '../../../types';
 
 import { DUCT_LEFT_OUT_REASON, readDuctLeftOutReason } from './duct/ductAirSystems';
 import { ductLeftOutReason } from './duct/ductAutoRoute';
+import { readUnitInsulation } from './duct/unitInsulation';
 import type { UnifiedAutoRouteResult } from './unifiedAutoRoute';
 
 type ServiceProposal = Pick<UnifiedAutoRouteResult, 'services' | 'ducts' | 'refrigerant' | 'condensate'>;
@@ -34,6 +35,27 @@ export function withDuctLeftOutReasons<U extends { id: string; updates: Partial<
     const at = out.findIndex((entry) => entry.id === unit.unitId);
     const earlier = at >= 0 ? out[at]!.updates : {};
     const next = { id: unit.unitId, updates: { ...earlier, properties: { ...earlier.properties, [DUCT_LEFT_OUT_REASON]: reason ?? undefined } } };
+    if (at >= 0) out[at] = next;
+    else out.push(next);
+  }
+  return out;
+}
+
+/**
+ * The choice made in the review for a unit's ducts (insulated, or bare) kept on the unit with what is applied, so the
+ * next ducts laid for it are made so too.
+ */
+export function withInsulationChoices<U extends { id: string; updates: Partial<HvacElement> }>(
+  updates: readonly U[], scene: readonly HvacElement[], ducts: UnifiedAutoRouteResult['ducts'],
+): Array<U | { id: string; updates: Partial<HvacElement> }> {
+  const out: Array<U | { id: string; updates: Partial<HvacElement> }> = [...updates];
+  for (const unit of ducts?.units ?? []) {
+    const choice = unit.insulation;
+    const element = choice && !choice.laidBare ? scene.find((candidate) => candidate.id === unit.unitId) : undefined;
+    if (!choice || !element || readUnitInsulation(element) === choice.to) continue;
+    const at = out.findIndex((entry) => entry.id === unit.unitId);
+    const earlier = at >= 0 ? out[at]!.updates : {};
+    const next = { id: unit.unitId, updates: { ...earlier, properties: { ...earlier.properties, ductInsulation: choice.to } } };
     if (at >= 0) out[at] = next;
     else out.push(next);
   }

@@ -5733,10 +5733,10 @@ export const useDrawingStore = create<DrawingState>()(
               : null,
           );
           // A document that has never had duct settings (a new one) starts from the recommended design criteria
-          // (ASHRAE ch. 49); a saved document keeps its own.
+          // (ASHRAE ch. 49), its ducts insulated; a saved document keeps its own.
           const nextDuctSettings = typeof data.ductSettings === 'object' && data.ductSettings
             ? savedDuctSettings(data.ductSettings as Partial<DuctDesignSettings>)
-            : resolveDuctSettings(designCriteriaSettings(RECOMMENDED_DESIGN_CRITERIA));
+            : resolveDuctSettings({ ...designCriteriaSettings(RECOMMENDED_DESIGN_CRITERIA), defaultConstruction: 'gi-nbr' });
 
           // Board/sheet context travels with the document so a drawing reopens
           // at the unit, page and scale it was authored with.
