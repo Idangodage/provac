@@ -34,6 +34,7 @@ import type { DuctAirPort } from '../ductAirPorts';
 import {
   branchStubMm,
   cardinal,
+  contextInsulationMm,
   dirToLocal,
   dirToWorld,
   flexClear,
@@ -264,7 +265,7 @@ interface Main {
   /** Where its first take-off window may begin (mm along the straight). */
   firstMm: number;
   flowM3h: number;
-  /** Half its widest section allowed at full flow, with its insulation (mm): the lead's, and the straight's up to its first take-off. */
+  /** Half its widest section allowed at full flow, as it is routed (SizingModel.skinMm; mm): the lead's, and the straight's up to its first take-off. */
   offsetMm: number;
   leg: DuctLeg;
   /** Along the straight, the main's half there (filled once the stations are set): it narrows past each take-off. */
@@ -350,7 +351,7 @@ function trunkEstimate(model: SizingModel, flowM3h: number, allowanceMm = MAIN_W
   return { narrowest, widest };
 }
 
-/** The main's half at a flow (its widest section allowed and its insulation, mm). */
+/** The main's half at a flow, as it is routed (its widest section allowed, SizingModel.skinMm; mm). */
 const HALVES = new WeakMap<SizingModel, Map<number, number>>();
 function halfAt(model: SizingModel, flowM3h: number): number {
   let cache = HALVES.get(model);
@@ -358,7 +359,7 @@ function halfAt(model: SizingModel, flowM3h: number): number {
   // (To 10 m³/h: a street search asks for thousands of flows.)
   const key = Math.round(flowM3h / 10);
   let half = cache.get(key);
-  if (half === undefined) cache.set(key, (half = (trunkEstimate(model, key * 10)?.widest.widthMm ?? 300) / 2 + model.costContext.insulationMm + 1));
+  if (half === undefined) cache.set(key, (half = (trunkEstimate(model, key * 10)?.widest.widthMm ?? 300) / 2 + model.skinMm + 1));
   return half;
 }
 
@@ -383,10 +384,10 @@ function lineFit(ctx: ServiceCtx, model: SizingModel, line: Line, from: number, 
   const centres = members.map((index) => toLocal(ctx.frame, centreOf(ctx.terminals[index]!)));
   const stations = centres.map((centre) => along(line, centre));
   const flowPast = (station: number) => members.reduce((sum, index, j) => sum + (stations[j]! >= station - 1 ? ctx.terminals[index]!.airflowM3h : 0), 0);
-  const top = ctx.bottomZ + Math.min(ctx.maxHeightMm, 350);
+  const top = ctx.bottomZ + Math.min(ctx.maxHeightMm, 350) + model.insulationMm;
   const halfOf = (station: number) => fixedHalfMm ?? halfAt(model, flowPast(station));
   const blocked = ctx.obstacles.some((box) => {
-    if (box.crossable || box.zMax <= ctx.bottomZ || box.zMin >= top) return false;
+    if (box.crossable || box.zMax <= ctx.bottomZ - model.insulationMm || box.zMin >= top) return false;
     const corners = [{ x: box.minX, y: box.minY }, { x: box.maxX, y: box.maxY }];
     const s = corners.map((corner) => along(line, corner));
     const a = corners.map((corner) => across(line, corner));
@@ -410,7 +411,7 @@ function lineFit(ctx: ServiceCtx, model: SizingModel, line: Line, from: number, 
 
 /**
  * A main's half at a station along `line` (the flow of its members at and past it, and `beyondM3h` carried on past its
- * end: a turning main's legs'), its insulation included (mm).
+ * end: a turning main's legs'), as it is routed (mm).
  */
 function mainHalfAt(ctx: ServiceCtx, model: SizingModel, line: Line, members: readonly number[], station: number, beyondM3h = 0): number {
   const flow = members.reduce((sum, index) => sum + (along(line, toLocal(ctx.frame, centreOf(ctx.terminals[index]!))) >= station - 1000 ? ctx.terminals[index]!.airflowM3h : 0), beyondM3h);
@@ -510,7 +511,7 @@ function windowHalfMm(model: SizingModel, branch: DuctLeg, main: DuctLeg): numbe
 }
 
 /** The strip a zone's branch leaves the main through (service frame): its section and the clearance, ROOT_CLEAR_MM out. */
-function rootStrip(ctx: ServiceCtx, main: Main, zone: Pick<Zone, 'side' | 'leg' | 'offsetMm' | 'terminals'>, station: number, insulationMm: number): Box {
+function rootStrip(ctx: ServiceCtx, model: SizingModel, main: Main, zone: Pick<Zone, 'side' | 'leg' | 'offsetMm' | 'terminals'>, station: number): Box {
   const w = legNormal(main.dir);
   const out = { x: w.x * zone.side, y: w.y * zone.side };
   const centre = pointOn(main, station);
@@ -519,11 +520,11 @@ function rootStrip(ctx: ServiceCtx, main: Main, zone: Pick<Zone, 'side' | 'leg' 
   // (A branch that carries take-offs is at least as deep as its largest neck and 50, and so as wide: a narrower one
   // cannot take its own branches.)
   const deepest = zone.terminals.length > 1 ? Math.max(...zone.terminals.map((index) => ctx.terminals[index]!.neck)) + 50 : 0;
-  const half = Math.max(zone.leg.widthMm, deepest) / 2 + insulationMm + ROUTE_CLEARANCE_MM;
+  const half = Math.max(zone.leg.widthMm, deepest) / 2 + model.skinMm + ROUTE_CLEARANCE_MM;
   const spread = { x: Math.abs(main.dir.x) * half, y: Math.abs(main.dir.y) * half };
   return {
     minX: Math.min(a.x, b.x) - spread.x, maxX: Math.max(a.x, b.x) + spread.x, minY: Math.min(a.y, b.y) - spread.y, maxY: Math.max(a.y, b.y) + spread.y,
-    zMin: ctx.bottomZ, zMax: ctx.bottomZ + Math.min(ctx.maxHeightMm, 350),
+    zMin: ctx.bottomZ - model.insulationMm, zMax: ctx.bottomZ + Math.min(ctx.maxHeightMm, 350) + model.insulationMm,
   };
 }
 
@@ -564,7 +565,7 @@ function alongBox(ctx: ServiceCtx, main: Line, from: number, to: number, halfMm:
  * a main that turns has no room for them all before its bend.
  */
 function placeZones(ctx: ServiceCtx, model: SizingModel, main: Main, own: Zone[]): boolean {
-  const insulation = model.costContext.insulationMm;
+  const skin = model.skinMm;
   own.sort((a, b) => a.desired - b.desired);
   let reach = main.firstMm;
   let flow = main.flowM3h;
@@ -589,7 +590,7 @@ function placeZones(ctx: ServiceCtx, model: SizingModel, main: Main, own: Zone[]
     for (let station = lowest; station <= Math.min(highest, lowest + STATION_SEARCH_MM); station += STATION_STEP_MM) candidates.push(station);
     candidates.sort((a, b) => Math.abs(a - zone.desired) - Math.abs(b - zone.desired) || a - b);
     const clear = (station: number) => {
-      const strip = rootStrip(ctx, main, zone, station, insulation);
+      const strip = rootStrip(ctx, model, main, zone, station);
       return ctx.obstacles.every((box) => !boxesOverlap(box, strip));
     };
     zone.station = candidates.find(clear) ?? Math.min(highest, Math.max(lowest, Math.ceil(zone.desired / STATION_STEP_MM) * STATION_STEP_MM));
@@ -597,8 +598,8 @@ function placeZones(ctx: ServiceCtx, model: SizingModel, main: Main, own: Zone[]
     // else it carries on at the section before.
     if (previous && zone.offsetMm < previous.offsetMm) {
       const gap = zone.station - zone.halfWindowMm - (previous.station + previous.halfWindowMm);
-      const wider = { widthMm: 2 * (previous.offsetMm - insulation - 1), heightMm: main.leg.heightMm };
-      const narrower = { widthMm: 2 * (zone.offsetMm - insulation - 1), heightMm: main.leg.heightMm };
+      const wider = { widthMm: 2 * (previous.offsetMm - skin - 1), heightMm: main.leg.heightMm };
+      const narrower = { widthMm: 2 * (zone.offsetMm - skin - 1), heightMm: main.leg.heightMm };
       if (gap < Math.max(REDUCER_ROOM_MM, model.transition(wider, narrower, flow).lengthMm + REDUCER_MARGIN_MM)) zone.offsetMm = previous.offsetMm;
     }
     reach = zone.station + zone.halfWindowMm;
@@ -607,7 +608,7 @@ function placeZones(ctx: ServiceCtx, model: SizingModel, main: Main, own: Zone[]
   }
   // (A main that turns ends at its corner, its last window clear of the bend; a capped one past its last window.)
   if (!turned) main.lengthMm = Math.ceil((reach + main.endRoomMm) / 50) * 50;
-  restretch(main, own, insulation);
+  restretch(main, own, skin);
   return !turned || reach + main.endRoomMm <= main.lengthMm;
 }
 
@@ -616,9 +617,9 @@ function placeZones(ctx: ServiceCtx, model: SizingModel, main: Main, own: Zone[]
  * window start (the reducer before it is never in the take-off's footprint and the clearance round it), the full
  * flow up to the first window. A main with no take-offs of its own (it turns before any) is one stretch at full width.
  */
-function restretch(main: Main, own: readonly Zone[], insulationMm: number): void {
+function restretch(main: Main, own: readonly Zone[], skinMm: number): void {
   const ordered = [...own].sort((a, b) => a.station - b.station);
-  const starts = ordered.map((zone) => zone.station - Math.max(zone.halfWindowMm, zone.leg.widthMm / 2 + insulationMm + ROUTE_CLEARANCE_MM + 10));
+  const starts = ordered.map((zone) => zone.station - Math.max(zone.halfWindowMm, zone.leg.widthMm / 2 + skinMm + ROUTE_CLEARANCE_MM + 10));
   main.stretches = ordered.length
     ? ordered.map((zone, index) => ({ from: index ? starts[index]! : 0, to: starts[index + 1] ?? main.lengthMm, halfMm: zone.offsetMm }))
     : [{ from: 0, to: main.lengthMm, halfMm: main.offsetMm }];
@@ -711,14 +712,13 @@ function planLayout(
   paired: ReadonlySet<number> = new Set(),
 ): Plan | string {
   const { settings } = ctx;
-  const insulation = model.costContext.insulationMm;
   const total = ctx.terminals.reduce((sum, terminal) => sum + terminal.airflowM3h, 0);
   const root = trunkEstimate(model, total);
   if (!root) return `no duct section carries ${Math.round(total)} m³/h in the ${Math.round(ctx.maxHeightMm)} mm void`;
   const collar: DuctLeg = { widthMm: ctx.port.widthMm, heightMm: ctx.port.heightMm };
   const connector = settings.flexibleConnectorAtUnit ? settings.connectorFabricMm + 2 * settings.connectorMetalMm : 0;
   const transition = model.collarTransitionLengthMm(collar, root.narrowest).lengthMm;
-  const fullHalf = root.widest.widthMm / 2 + insulation + 1;
+  const fullHalf = root.widest.widthMm / 2 + model.skinMm + 1;
   // An elbow on the full main: its setback, neck and margin (the realiser's bend zone).
   const elbowMm = model.elbowSetbackMm(root.widest) + settings.elbowNeckMm + 25;
   const all = ctx.terminals.map((_, index) => index);
@@ -789,7 +789,7 @@ function planLayout(
         return Number.isFinite(lead) ? lead : 0;
       }))
       : model.splitLeadMm('bullhead', root.widest, estimate!.widest, 0.5)));
-    const firsts = leads.map((lead) => box.widthMm / 2 + insulation + 1 + lead + settings.tapCollarMm + 100 + (wideCollar ? REDUCER_MARGIN_MM : 0));
+    const firsts = leads.map((lead) => box.widthMm / 2 + model.skinMm + 1 + lead + settings.tapCollarMm + 100 + (wideCollar ? REDUCER_MARGIN_MM : 0));
     const axis: Line = { origin: { x: 0, y: 0 }, dir: { x: 1, y: 0 } };
     let best = { at: earliest, score: Number.POSITIVE_INFINITY };
     for (let at = earliest; at <= earliest + STREET_SEARCH_MM; at += STREET_STEP_MM) {
@@ -883,7 +883,7 @@ function planLayout(
   return { layout, mains, splitAtMm, rootLeg: root.widest, zones, size, singles, paired };
 }
 
-/** The run's legs as boxes (service frame), each half the widest trunk the run's flow may have and its insulation. */
+/** The run's legs as boxes (service frame), each half the widest trunk the run's flow may have, as it is routed. */
 function runBoxes(ctx: ServiceCtx, model: SizingModel, run: RunDesign, id: string): Box[] {
   const out: Box[] = [];
   const visit = (current: RunDesign) => {
@@ -891,7 +891,7 @@ function runBoxes(ctx: ServiceCtx, model: SizingModel, run: RunDesign, id: strin
     const single = terminal && !current.taps.length ? terminal.neck : null;
     // (The widest section the sizing may give it: the zones after it keep clear of that.)
     const width = single ?? trunkEstimate(model, current.airflowM3h)?.widest.widthMm ?? 300;
-    const half = width / 2 + model.costContext.insulationMm;
+    const half = width / 2 + model.skinMm;
     for (let index = 1; index < current.vertices.length; index += 1) {
       out.push(stretchBox(ctx, current.vertices[index - 1]!, current.vertices[index]!, half, id));
     }
@@ -954,7 +954,7 @@ function directStub(
   const terminal = ctx.terminals[zone.terminals[0]!]!;
   const w = legNormal(main.dir);
   const out = { x: w.x * zone.side, y: w.y * zone.side };
-  const half = zone.offsetMm - model.costContext.insulationMm - 1;
+  const half = zone.offsetMm - model.skinMm - 1;
   const mainLeg = { widthMm: 2 * half, heightMm: main.leg.heightMm };
   const neck = { widthMm: terminal.neck, heightMm: terminal.neck, diameterMm: terminal.neck };
   const reach = half + branchStubMm(ctx.settings) + Math.max(0, model.collarLengthMm('spin-in', neck) - ctx.settings.tapCollarMm);
@@ -1148,8 +1148,7 @@ function solveZone(
   aimRootInlet(ctx, prepared.zoneModel.shape, root, options);
   const errors = best!.errors;
   // Its first section no wider than its window was made for.
-  const insulation = prepared.zoneModel.costContext.insulationMm;
-  root.corridors = [...(root.corridors ?? []), { fromMm: 0, toMm: zone.offsetMm + 100, halfWidthMm: zone.rootLeg.widthMm / 2 + insulation + 1 + ROUTE_CLEARANCE_MM }];
+  root.corridors = [...(root.corridors ?? []), { fromMm: 0, toMm: zone.offsetMm + 100, halfWidthMm: zone.rootLeg.widthMm / 2 + prepared.zoneModel.skinMm + 1 + ROUTE_CLEARANCE_MM }];
   computeFlows(root);
   return { root, errors };
 }
@@ -1313,7 +1312,7 @@ function checkZoneTrees(prepared: ZoneSolve, designs: readonly ServiceDesign[], 
   const startClearMm = model.collarLengthMm('shoe-45', zone.rootLeg) + ctx.settings.vcdLengthMm + 100;
   for (const routed of designs) {
     // (Its first section held to its window's width, as the stitched design holds it.)
-    const hold = { fromMm: 0, toMm: 100, halfWidthMm: zone.rootLeg.widthMm / 2 + model.costContext.insulationMm + 1 + ROUTE_CLEARANCE_MM };
+    const hold = { fromMm: 0, toMm: 100, halfWidthMm: zone.rootLeg.widthMm / 2 + model.skinMm + 1 + ROUTE_CLEARANCE_MM };
     const design: ServiceDesign = {
       // (Clear of fittings only for its take-off's straight, as the stitched design builds it: the router's own
       // straight off the zone's collar may be the whole run, a straight branch into a spigot, whose fitting down to the
@@ -1406,17 +1405,17 @@ function routeZone(
 }
 
 /** The run to the bullhead as a box (none on a main straight from the collar): it ends there, exactly, the two mains take over. */
-function splitRunBoxes(ctx: ServiceCtx, plan: Plan, insulationMm: number): Box[] {
+function splitRunBoxes(ctx: ServiceCtx, model: SizingModel, plan: Plan): Box[] {
   return plan.splitAtMm === null ? []
-    : [alongBox(ctx, { origin: { x: 0, y: 0 }, dir: { x: 1, y: 0 } }, 0, plan.splitAtMm, plan.rootLeg.widthMm / 2 + insulationMm, `${ctx.unitId}:zoned-root`)];
+    : [alongBox(ctx, { origin: { x: 0, y: 0 }, dir: { x: 1, y: 0 } }, 0, plan.splitAtMm, plan.rootLeg.widthMm / 2 + model.skinMm, `${ctx.unitId}:zoned-root`)];
 }
 
 /** What a zone keeps clear of besides the zones: the run to the bullhead, and every main but its own stretch where it leaves. */
-function planBoxesFor(ctx: ServiceCtx, plan: Plan, zone: Zone, insulationMm: number): Box[] {
+function planBoxesFor(ctx: ServiceCtx, model: SizingModel, plan: Plan, zone: Zone): Box[] {
   const main = plan.mains[zone.main]!;
   const own = main.stretches.findIndex((entry) => entry.from <= zone.station && entry.to >= zone.station);
   return [
-    ...splitRunBoxes(ctx, plan, insulationMm),
+    ...splitRunBoxes(ctx, model, plan),
     ...plan.mains.flatMap((other, index) => mainBoxes(ctx, other, `${ctx.unitId}:zoned-main-${index}`)
       .filter((_, k) => index !== zone.main || k !== main.lead.length + own)),
   ];
@@ -1427,7 +1426,6 @@ function stitch(
   ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan: Plan, options: ZonedOptions, onWork?: (zone: Zone, share: number) => void,
 ): { design: ServiceDesign | null; reason: string | null; ms: number; failed?: Zone } {
   const model = new SizingModel(ctx, shape, options.unitAirflowM3h);
-  const insulation = model.costContext.insulationMm;
   let ms = 0;
   // The progress bar: how much of each zone's weight has been told (ZONE_FIRST_SHARE), each part told once.
   const toldOf = new Map<Zone, number>();
@@ -1442,7 +1440,7 @@ function stitch(
     tell(zone, before + (1 - before) / 2);
   };
   // The plan's own ducts: the run to the bullhead, and each main (its stretch where a zone leaves is that zone's unit).
-  const rootBoxes = splitRunBoxes(ctx, plan, insulation);
+  const rootBoxes = splitRunBoxes(ctx, model, plan);
   const ductsOf = plan.mains.map((main, index) => mainBoxes(ctx, main, `${ctx.unitId}:zoned-main-${index}`));
   const routed = new Map<Zone, RunDesign>();
   const records = new Map<Zone, ZoneRecord>();
@@ -1461,7 +1459,7 @@ function stitch(
       return [
         ...rootBoxes,
         ...ductsOf.flatMap((boxes, index) => boxes.filter((_, k) => index !== zone.main || k !== main.lead.length + own)),
-        ...queue.map((later) => ({ ...rootStrip(ctx, plan.mains[later.main]!, later, later.station, insulation), id: `${ctx.unitId}:reserve-${plan.zones.indexOf(later)}` })),
+        ...queue.map((later) => ({ ...rootStrip(ctx, model, plan.mains[later.main]!, later, later.station), id: `${ctx.unitId}:reserve-${plan.zones.indexOf(later)}` })),
       ];
     };
     let fixed = fixedFor();
@@ -1469,7 +1467,7 @@ function stitch(
     // (A take-off a direct stub moved: the main's stretches follow it.)
     const followMoved = () => {
       if (zone.station === placed) return;
-      restretch(main, plan.zones.filter((other) => other.main === zone.main), insulation);
+      restretch(main, plan.zones.filter((other) => other.main === zone.main), model.skinMm);
       ductsOf[zone.main] = mainBoxes(ctx, main, `${ctx.unitId}:zoned-main-${zone.main}`);
     };
     // (The same zone at the same take-off, with the main as wide there, as an earlier plan of this design had: its tree
@@ -1508,7 +1506,7 @@ function stitch(
         const station = original + shift;
         if (station < lowest || station > highest) continue;
         zone.station = station;
-        restretch(main, siblings, insulation);
+        restretch(main, siblings, model.skinMm);
         ductsOf[zone.main] = mainBoxes(ctx, main, `${ctx.unitId}:zoned-main-${zone.main}`);
         fixed = fixedFor();
         const moved = routeZone(ctx, shape, plan, zone, id, [...fixed, ...[...boxesOf.values()].flat()], options, false, ZONE_RETRY_ROUNDS);
@@ -1518,7 +1516,7 @@ function stitch(
       }
       if ('reason' in result) {
         zone.station = original;
-        restretch(main, siblings, insulation);
+        restretch(main, siblings, model.skinMm);
         ductsOf[zone.main] = mainBoxes(ctx, main, `${ctx.unitId}:zoned-main-${zone.main}`);
       }
     }
@@ -1542,7 +1540,7 @@ function stitch(
         const station = original + shift;
         if (station < lowest || station > highest || (kept.result.errors === 0 && kept.wound < ZONE_WIND_RETRY_MM)) continue;
         zone.station = station;
-        restretch(main, siblings, insulation);
+        restretch(main, siblings, model.skinMm);
         ductsOf[zone.main] = mainBoxes(ctx, main, `${ctx.unitId}:zoned-main-${zone.main}`);
         const moved = routeZone(ctx, shape, plan, zone, id, [...fixedFor(), ...[...boxesOf.values()].flat()], options, false, winding ? ZONE_RETRY_ROUNDS : ZONE_ROUNDS);
         ms += moved.ms;
@@ -1553,7 +1551,7 @@ function stitch(
         if (moved.errors < kept.result.errors || (moved.errors === kept.result.errors && winds < kept.wound)) kept = { result: moved, station: zone.station, wound: winds };
       }
       zone.station = kept.station;
-      restretch(main, siblings, insulation);
+      restretch(main, siblings, model.skinMm);
       ductsOf[zone.main] = mainBoxes(ctx, main, `${ctx.unitId}:zoned-main-${zone.main}`);
       result = kept.result;
     }
@@ -1610,7 +1608,7 @@ function assemble(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', plan
     if (!children.every(serves)) return null;
     root = {
       key: 'zr', start: { kind: 'unit' }, vertices: [{ x: 0, y: 0 }, { x: plan.splitAtMm, y: 0 }], taps: [], end: { kind: 'split', children },
-      airflowM3h: 0, allFlex: false, corridors: [{ fromMm: 0, toMm: plan.splitAtMm, halfWidthMm: plan.rootLeg.widthMm / 2 + model.costContext.insulationMm + 1 + ROUTE_CLEARANCE_MM }],
+      airflowM3h: 0, allFlex: false, corridors: [{ fromMm: 0, toMm: plan.splitAtMm, halfWidthMm: plan.rootLeg.widthMm / 2 + model.skinMm + 1 + ROUTE_CLEARANCE_MM }],
     };
   }
   computeFlows(root);
@@ -1789,12 +1787,11 @@ export function learnZonedDesigns(designs: readonly ServiceDesign[], failures: r
     const routed = new Map(state.routed);
     const records = new Map(state.records);
     const model = new SizingModel(ctx, state.shape, state.options.unitAirflowM3h);
-    const insulation = model.costContext.insulationMm;
     let changed = false;
     for (const zone of touched) {
       const id = plan.zones.indexOf(zone);
       const others = [
-        ...planBoxesFor(ctx, plan, zone, insulation),
+        ...planBoxesFor(ctx, model, plan, zone),
         ...[...routed.entries()].filter(([other]) => other !== zone)
           .flatMap(([other, root]) => runBoxes(ctx, model, root, `${ctx.unitId}:zone-${plan.zones.indexOf(other)}`)),
       ];
@@ -1840,13 +1837,13 @@ function planMeasureMm(ctx: ServiceCtx, plan: Plan): number {
 const RECENT: Array<{ key: string; result: ZonedResult }> = [];
 const RECENT_KEPT = 4;
 
-/** Everything a service's zoned designs depend on: its frame, void, terminals (airflow, spigots) and obstacles. */
+/** Everything a service's zoned designs depend on: its frame, void, insulation, terminals (airflow, spigots) and obstacles. */
 function serviceKey(ctx: ServiceCtx, options: ZonedOptions): string {
   const r = Math.round;
   const spigots = (terminal: TerminalCtx) => (terminal.variants?.length ? terminal.variants : [terminal])
     .map((spigot) => `${r(spigot.lip.x)},${r(spigot.lip.y)},${spigot.normal.x},${spigot.normal.y}`).join('/');
   return [
-    ctx.unitId, ctx.service, r(ctx.frame.origin.x), r(ctx.frame.origin.y), ctx.frame.n.x, ctx.frame.n.y, r(ctx.bottomZ), r(ctx.maxHeightMm),
+    ctx.unitId, ctx.service, r(ctx.frame.origin.x), r(ctx.frame.origin.y), ctx.frame.n.x, ctx.frame.n.y, r(ctx.bottomZ), r(ctx.maxHeightMm), ctx.construction, contextInsulationMm(ctx),
     r(ctx.port.widthMm), r(ctx.port.heightMm), options.zoneSize, (options.layouts ?? ['axis', 'split']).join(','),
     ctx.terminals.map((terminal) => `${terminal.element.id}:${r(terminal.airflowM3h)}:${terminal.neck}:${spigots(terminal)}`).join(';'),
     ctx.obstacles.map((box) => `${box.id ?? ''}:${r(box.minX)},${r(box.minY)},${r(box.maxX)},${r(box.maxY)},${r(box.zMin)},${r(box.zMax)}`).join(';'),

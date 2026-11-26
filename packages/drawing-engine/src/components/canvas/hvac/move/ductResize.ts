@@ -481,7 +481,7 @@ function runTop(spec: DuctRunSpec): number {
   let top = Number.NEGATIVE_INFINITY;
   spec.legs.forEach((leg, index) => {
     const height = leg.diameterMm ?? leg.heightMm;
-    for (const point of [spec.path[index], spec.path[index + 1]]) if (point) top = Math.max(top, point.z + height + 2 * spec.insulationThicknessMm);
+    for (const point of [spec.path[index], spec.path[index + 1]]) if (point) top = Math.max(top, point.z + height + spec.insulationThicknessMm);
   });
   return top;
 }

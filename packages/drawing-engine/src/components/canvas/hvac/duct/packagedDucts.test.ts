@@ -131,6 +131,9 @@ describe('the connection into the void', () => {
     expect(legs[legs.length - 1]).toEqual({ widthMm: 900, heightMm: 650 });
     // Already over them: no change.
     expect(packagedDuctConnection({ ...input, overTerminalsZ: 2500 })).toEqual(whole);
+    // Insulated, its sheet hangs as high: 25 mm of rubber and 25 of air under the soffit. A thicker sheet takes the rest.
+    expect(bottomOf(packagedDuctConnection({ ...input, insulationMm: 25 }))).toBeCloseTo(2652, 0);
+    expect(bottomOf(packagedDuctConnection({ ...input, insulationMm: 40 }))).toBeCloseTo(2637, 0);
   });
 
   it('a section that would lose area flattened over the plenums keeps the level the spigots give (room for a crossing)', () => {

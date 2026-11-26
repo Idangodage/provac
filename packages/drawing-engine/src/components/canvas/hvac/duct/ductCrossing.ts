@@ -16,6 +16,7 @@
  *
  * PURE.
  */
+import { soffitGapMm } from './ductClearance';
 import { jogOffset } from './ductOffsets';
 import { ductVoidGaps, type DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm } from './ductSizeCatalog';
@@ -125,10 +126,10 @@ export function planDuctCrossing(section: DuctLeg, room: DuctCrossingRoom, setti
     const flat = flattenedTo(section, roomUnder - 2 * ins, step);
     if (flat) return make('under', flat, underTop - ins - flat.heightMm);
   }
-  // Over: its outer bottom 25 mm above the crossed duct's outer top, its outer top under the soffit's hanger gap.
+  // Over: its outer bottom 25 mm above the crossed duct's outer top, its outer top under the soffit's gap.
   const overBottom = room.crossedTopZ + DUCT_CROSSING_GAP_MM;
-  // (Clear of the soffit by the hangers' gap, as every duct hangs.)
-  const hangerGap = ductVoidGaps(settings).hangerMm;
+  // (Clear of the soffit as every duct hangs: its sheet by the hangers' gap, or by its insulation and its air.)
+  const hangerGap = soffitGapMm(ductVoidGaps(settings).hangerMm, ins) - ins;
   const roomOver = room.soffitZ - hangerGap - overBottom;
   if (roomOver >= outer(section) - 0.5) return make('over', section, overBottom + ins);
   const flat = flattenedTo(section, roomOver - 2 * ins, step);

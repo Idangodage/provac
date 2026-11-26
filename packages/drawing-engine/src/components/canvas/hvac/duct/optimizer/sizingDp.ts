@@ -246,7 +246,7 @@ function segmentCorridorMm(run: RunDesign, segment: RunSegment): number {
 
 function fitsCorridor(leg: DuctLeg, corridorMm: number, model: SizingModel): boolean {
   return !Number.isFinite(corridorMm)
-    || leg.widthMm / 2 + 1 + model.costContext.insulationMm <= corridorMm - ROUTE_CLEARANCE_MM + 1e-6;
+    || leg.widthMm / 2 + 1 + model.skinMm <= corridorMm - ROUTE_CLEARANCE_MM + 1e-6;
 }
 
 function segmentOptions(run: RunDesign, segment: RunSegment, index: number, children: RunState[], model: SizingModel): DuctLeg[] {

@@ -139,7 +139,7 @@ export function runObstacles(ownerId: string, spec: DuctRunSpec, fromLeg = 0, to
     out.push({
       ownerId,
       shape: { kind: 'leg', a: { x: leg.start.x, y: leg.start.y }, b: { x: leg.end.x, y: leg.end.y }, halfWidthMm: (section.diameterMm ?? section.widthMm) / 2 + spec.insulationThicknessMm },
-      zMin: Math.min(leg.start.z, leg.end.z), zMax: Math.max(leg.start.z, leg.end.z) + height + 2 * spec.insulationThicknessMm,
+      zMin: Math.min(leg.start.z, leg.end.z) - spec.insulationThicknessMm, zMax: Math.max(leg.start.z, leg.end.z) + height + spec.insulationThicknessMm,
     });
   }
   return out;
@@ -303,7 +303,7 @@ export function rerouteFromCollar(input: CollarRerouteInput): CollarReroute | nu
   const first = spec.legs[0]!;
   const width = first.diameterMm ?? first.widthMm;
   const half = width / 2 + spec.insulationThicknessMm;
-  const band = { zMin: to.z, zMax: to.z + (first.diameterMm ?? first.heightMm) + 2 * spec.insulationThicknessMm };
+  const band = { zMin: to.z - spec.insulationThicknessMm, zMax: to.z + (first.diameterMm ?? first.heightMm) + spec.insulationThicknessMm };
   const turnRoom = elbowRoomMm(first, 90, settings);
   // The router's elbow allowance on each side of a turn: the elbow's room and half the joint margin.
   const radius = turnRoom + MARGIN_MM / 2;

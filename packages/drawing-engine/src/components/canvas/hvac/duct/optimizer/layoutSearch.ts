@@ -292,8 +292,8 @@ class LayoutModel {
 
   constructor(readonly ctx: ServiceCtx, readonly options: LayoutSearchOptions, readonly heightMm: number, readonly shared: Shared) {
     this.model = new SizingModel(ctx, options.shape, options.unitAirflowM3h);
-    this.zMin = ctx.bottomZ;
-    this.zMax = ctx.bottomZ + heightMm;
+    this.zMin = ctx.bottomZ - this.model.insulationMm;
+    this.zMax = ctx.bottomZ + heightMm + this.model.insulationMm;
     this.behind = ctx.behindCollar ?? new Set([ctx.unitId]);
     this.stubMm = branchStubMm(ctx.settings);
     this.hangerRoomMm = 2 * ctx.settings.hangerJointClearanceMm + 100;
@@ -351,8 +351,9 @@ class LayoutModel {
     return price;
   }
 
+  /** Half a section as it is routed (the clearance comes on top). */
   halfOf(leg: DuctLeg): number {
-    return leg.widthMm / 2 + this.model.costContext.insulationMm;
+    return leg.widthMm / 2 + this.model.skinMm;
   }
 
   blocked(a: Point2D, b: Point2D, halfMm: number, own?: string): boolean {
@@ -509,7 +510,7 @@ function waysAt(m: LayoutModel, dir: Point2D, u: Point2D, at: number, index: num
           const runout = runoutFrom(m, end, out, spigot);
           if (!runout || !comesInFront(m, runout, feed, spigot)) continue;
           // (The curve stays on its own side of the branch, as the builder asks.)
-          const clearOf = dot(centre, out) + half + runout.radiusMm;
+          const clearOf = dot(centre, out) + half + m.model.insulationMm + runout.radiusMm;
           if (runout.local.some((point) => dot(point, out) < clearOf)) continue;
           if (m.blocked(feed, end, spigot.neck / 2, placed.element.id)) continue;
           if (takeOff < 0) takeOff = m.model.tee('spin-in', neck, spigot.airflowM3h, parent, 0).cost;
@@ -572,6 +573,8 @@ function hooksAt(
   const ways = waysAt(m, line.dir, u, dot(line.origin, line.dir) + station, index);
   if (!ways.length) return [];
   const origin = dot(line.origin, u);
+  // (The main's body, its insulation whole: what a runout may not come back into.)
+  const mainBodyMm = mainHalfMm + m.model.insulationMm - m.model.skinMm;
   const joint = add(line.origin, line.dir, station);
   const before = [...(m.shared.forced.has(m.ctx.terminals[index]!.element.id) ? [] : m.shared.lead), ...line.upstream, line.origin, joint];
   // A few that differ in where they stand: the cheapest of each place (they come cheapest first). Where diffusers may
@@ -589,7 +592,7 @@ function hooksAt(
     const atEnd = way.kind === 'end';
     if (atEnd ? ends >= END_HOOKS_KEPT : others >= hooksKept) continue;
     const out = way.outAt - origin;
-    if (out - way.windowMm < clearFromMm || way.backTo - origin < mainHalfMm) continue;
+    if (out - way.windowMm < clearFromMm || way.backTo - origin < mainBodyMm) continue;
     if (kept.some((other) => other.kind === way.kind && other.way === way.way && Math.abs(other.out - out) < 150)) continue;
     if (barred.size && (barred.has(placeKey(way.spigot.element.id, way.end)) || barred.has(wayKey(way.spigot.element.id, way.kind, way.way)))) continue;
     if (!relaxed && doubles(way)) continue;
@@ -860,7 +863,7 @@ function straightPastConnection(m: LayoutModel, main: DuctLeg): number | null {
   const { ctx } = m;
   if (!ctx.port.lead) return null;
   const far = toWorld(ctx.frame, { x: START_PROBE_MM, y: 0 });
-  const probe = buildDuctRunDraftElement({ port: ctx.port, points: [{ ...far, z: ctx.bottomZ }], legSizes: [main], construction: ctx.construction },
+  const probe = buildDuctRunDraftElement({ port: ctx.port, points: [{ ...far, z: ctx.bottomZ }], legSizes: [main], construction: ctx.construction, insulationThicknessMm: m.model.insulationMm },
     'whole-layout-start-probe');
   const spec = readDuctRunSpec(probe);
   if (!spec) return null;

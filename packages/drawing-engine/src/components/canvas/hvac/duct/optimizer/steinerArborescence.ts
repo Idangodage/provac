@@ -36,6 +36,7 @@
  */
 import type { Point2D } from '../../../../../types';
 import { branchStubMm, flexClear, flexOk, runoutPath, runoutStaysOut, simplifyCollinear, type AutoDuctIssue, type ServiceCtx, type TerminalCtx } from '../ductAutoContext';
+import { ownDuctsGapMm } from '../ductClearance';
 import { planDuctCrossing, verticalOffsetReachMm } from '../ductCrossing';
 import { PENETRATION_JOINT_MARGIN_MM } from '../ductPenetrations';
 import { flexBendLossPa, flexInletBendLossPa } from '../ductPressure';
@@ -93,12 +94,12 @@ interface LayerPrice {
   clearMm: number;
   /** One fitting's own reach on this layer (the larger of an elbow's and a take-off window's; mm). */
   reachMm: number;
-  /** Outer half-width of the cheapest section: a corner or split needs this much room round its node, plus clearance. */
+  /** Half the cheapest section as it is routed (SizingModel.skinMm): a corner or split needs this much room round its node, plus clearance. */
   halfMm: number;
 }
 
 function outerHalfMm(leg: DuctLeg, model: SizingModel): number {
-  return leg.widthMm / 2 + 1 + model.costContext.insulationMm;
+  return leg.widthMm / 2 + 1 + model.skinMm;
 }
 
 /**
@@ -427,7 +428,7 @@ function stubGeometry(ctx: ServiceCtx, model: SizingModel, graph: RoutingGraph, 
       const fit = model.flexRunoutCurve(end, dirV, candidate);
       if (!flexOk(fit, candidate, ctx.settings) || !flexClear(ctx, end, dirV, ctx.bottomZ, candidate)) continue;
       // Not back across the main it leaves.
-      if (!runoutStaysOut(ctx, { x: graph.nodeX[v]!, y: graph.nodeY[v]! }, dirV, end, ctx.bottomZ, candidate, mainHalfMm)) continue;
+      if (!runoutStaysOut(ctx, { x: graph.nodeX[v]!, y: graph.nodeY[v]! }, dirV, end, ctx.bottomZ, candidate, mainHalfMm + model.insulationMm)) continue;
       length[s] = fit.lengthMm;
       bendLossPa[s] = flexBendLossPa(fit.points, candidate.neck, candidate.airflowM3h);
       inletLossPa[s] = flexInletBendLossPa(fit.points, candidate.neck, candidate.airflowM3h);
@@ -1311,7 +1312,7 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
     const penalty = root.outletMm < options.fanOutletMm ? lambda * options.shortOutletPenaltyPa : 0;
     // Turn first: the collar's elbow at the root's end, then straight on for the transition and a fitting's reach.
     // (the collar's elbow needs its half-width and the clearance round the corner)
-    if (root.outletMm >= connectorMm + collarTurnMm && graph.nodeClear[root.node]! >= collar.widthMm / 2 + 1 + model.costContext.insulationMm + ROUTE_CLEARANCE_MM) {
+    if (root.outletMm >= connectorMm + collarTurnMm && graph.nodeClear[root.node]! >= collar.widthMm / 2 + 1 + model.skinMm + ROUTE_CLEARANCE_MM) {
       const after = straightFirst(full, turnFirstMm);
       for (const dir of [leftOf(0), rightOf(0)]) {
         const rest = after.value[root.node * 4 + dir]!;
@@ -1343,7 +1344,7 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
   // The collar straight and the short cap tail are not necessarily grid
   // edges. Give them the same obstacle corridor check as the searched edges.
   const corridorBoxes = (ctx.obstacles ?? []).filter((box) => box.id !== ctx.unitId
-    && box.zMax > ctx.bottomZ && box.zMin < ctx.bottomZ + Math.min(model.maxHeightMm, 350));
+    && box.zMax > ctx.bottomZ - model.insulationMm && box.zMin < ctx.bottomZ + Math.min(model.maxHeightMm, 350) + model.insulationMm);
   const straightCorridor = (a: Point2D, b: Point2D): number => {
     const horizontal = Math.abs(a.y - b.y) < 0.5;
     const lo = horizontal ? Math.min(a.x, b.x) : Math.min(a.y, b.y);
@@ -1603,7 +1604,7 @@ function distanceToSegment(p: Point2D, a: Point2D, b: Point2D): number {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
-interface SelfClash {
+export interface SelfClash {
   /** The run to move: a runout's own run, or the smaller of two runs too close together. */
   run: RunDesign;
   runout: boolean;
@@ -1617,10 +1618,13 @@ interface SelfClash {
  * Where a tree's own runs would collide once built, beyond two runs sharing a
  * grid edge or node: a runout (off an all-flex stub, or at a run's end)
  * curving through another run's duct, as the planner curves it, or two
- * parallel legs of different runs closer than their halves and the clearance.
+ * parallel legs of different runs closer than their halves and the clearance
+ * (both insulations and their air: ductClearance.ts). In plan only: a runout
+ * may pass under a duct's insulation, which the design as built is judged by.
  */
-function selfClashes(ctx: ServiceCtx, root: RunDesign, halfOf: (set: number) => number, flowOf: (set: number) => number): SelfClash[] {
+export function selfClashes(ctx: ServiceCtx, model: SizingModel, root: RunDesign, halfOf: (set: number) => number, flowOf: (set: number) => number): SelfClash[] {
   const runs = allRuns(root);
+  const gapMm = ownDuctsGapMm(model.insulationMm);
   const legs: Array<{ run: RunDesign; a: Point2D; b: Point2D; half: number }> = [];
   for (const run of runs) {
     if (run.allFlex || !run.route) continue;
@@ -1646,7 +1650,7 @@ function selfClashes(ctx: ServiceCtx, root: RunDesign, halfOf: (set: number) => 
       const [pa, pb, qa, qb, gap] = horizontal
         ? [Math.min(p.a.x, p.b.x), Math.max(p.a.x, p.b.x), Math.min(q.a.x, q.b.x), Math.max(q.a.x, q.b.x), Math.abs(p.a.y - q.a.y)]
         : [Math.min(p.a.y, p.b.y), Math.max(p.a.y, p.b.y), Math.min(q.a.y, q.b.y), Math.max(q.a.y, q.b.y), Math.abs(p.a.x - q.a.x)];
-      if (Math.min(pb, qb) - Math.max(pa, qa) <= 1 || gap >= p.half + q.half + ROUTE_CLEARANCE_MM) continue;
+      if (Math.min(pb, qb) - Math.max(pa, qa) <= 1 || gap >= p.half + q.half + gapMm) continue;
       const smaller = flowOf(p.run.route!.set) <= flowOf(q.run.route!.set) ? p : q;
       out.push({ run: smaller.run, runout: false, leg: [smaller.a, smaller.b] });
     }
@@ -1725,7 +1729,7 @@ export function routeTrees(ctx: ServiceCtx, model: SizingModel, graph: RoutingGr
     seconds += solution.seconds;
     const halfOf = solution.halfOf ?? (() => 0);
     const checked = solution.designs.map((design, index) => ({
-      design, usage: solution.usages[index]!, grid: conflicts(solution.usages[index]!, flowOf), built: selfClashes(ctx, design.root, halfOf, flowOf),
+      design, usage: solution.usages[index]!, grid: conflicts(solution.usages[index]!, flowOf), built: selfClashes(ctx, model, design.root, halfOf, flowOf),
     }));
     const clean = checked.filter((entry) => !entry.grid.length && !entry.built.length);
     if (clean.length) return { ...solution, designs: clean.map((entry) => entry.design), usages: clean.map((entry) => entry.usage), seconds, repairs: round };

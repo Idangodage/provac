@@ -39,6 +39,7 @@ import {
   boxToLocal,
   branchStubMm,
   cardinal,
+  contextInsulationMm,
   dirToLocal,
   dot,
   flexFit,
@@ -67,11 +68,13 @@ import { windingIssues } from './ductAutoWinding';
 import { spigotOrigin, splitOrigin, tapOrigin } from './ductBranchTargets';
 import { legNormal } from './ductBranches';
 import { ductWallsFromInputs, withActiveDuctBuilding, type DuctRoomOutline, type DuctWall, type DuctWallInput } from './ductBuilding';
+import { clearanceSkinMm, soffitGapMm } from './ductClearance';
 import { DUCT_CROSSING_GAP_MM, planDuctCrossing, type CrossedDuct } from './ductCrossing';
 import { buildDuctRunDraft, buildDuctRunDraftElement, type DuctDraftOrigin, type DuctDraftPoint } from './ductDraft';
 import { EMPTY_COST, energyPricePerPa, formatCost, priceDuctPlans, type DuctCostBreakdown } from './ductEconomics';
 import { planDuctRunSpec, transitionMinLengthMm, type DuctFabricationPlan } from './ductFabricationPlanner';
 import { ductRunElementWithSpec } from './ductFollow';
+import { ductInsulationThicknessMm } from './ductInsulation';
 import { ductBranchesOf } from './ductNetwork';
 import { wallCrossingRule } from './ductPenetrations';
 import { checkSpigotFit } from './ductPlenum';
@@ -423,7 +426,8 @@ function branchPath(
   // the bend radius too would discard buildable corridors twice.
   const bendRadius = ratio * terminal.branch;
   const zTop = z + terminal.branch;
-  const obstacles = obstaclesFor(ctx, terminal.branch / 2 + 50, z, zTop, new Set(), build);
+  const insulationMm = contextInsulationMm(ctx);
+  const obstacles = obstaclesFor(ctx, terminal.branch / 2 + clearanceSkinMm(insulationMm) + ROUTE_CLEARANCE_MM, z - insulationMm, zTop + insulationMm, new Set(), build);
   // The bend-aware router pads obstacles by its elbow setback as well. Leave
   // enough straight beyond the damper to escape the parent's padded wall;
   // starting at the damper itself can be inside that padding.
@@ -529,7 +533,7 @@ function buildBranchForSide(ctx: ServiceCtx, makeOrigin: (first: DuctLeg) => Duc
   }
   const branch = buildDuctRunDraft({
     origin, points: path.points, legSizes: path.legSizes,
-    construction: ctx.construction,
+    construction: ctx.construction, insulationThicknessMm: contextInsulationMm(ctx),
     end: { kind: 'terminal', terminalId: terminal.element.id, portId: terminal.port.portId, flex: true },
   }, ctx.ids(), scene).element;
   return branch;
@@ -610,7 +614,7 @@ function plenumCandidate(ctx: ServiceCtx): Candidate | null {
   }
   const endPoint = toWorld(frame, { x: PLENUM_NECK_MM + length, y: 0 });
   const plenum = buildDuctRunDraftElement({
-    port, points: [{ ...endPoint, z: ctx.bottomZ }], legSizes: [collar], construction: ctx.construction,
+    port, points: [{ ...endPoint, z: ctx.bottomZ }], legSizes: [collar], construction: ctx.construction, insulationThicknessMm: contextInsulationMm(ctx),
     end: { kind: 'plenum', widthMm: width, heightMm: height, lengthMm: length },
   }, ctx.ids());
   const fit = checkSpigotFit({ widthMm: width, heightMm: height, lengthMm: length },
@@ -874,7 +878,9 @@ function behindCollarOf(ctx: ServiceCtx): ReadonlySet<string> {
 }
 
 function trunkObstacleHits(ctx: ServiceCtx, vertices: readonly Point2D[], widthMm: number, heightMm: number): number {
-  return polylineHits(ctx, vertices, widthMm / 2 + 50, ctx.bottomZ, ctx.bottomZ + heightMm, behindCollarOf(ctx));
+  const insulationMm = contextInsulationMm(ctx);
+  return polylineHits(ctx, vertices, widthMm / 2 + clearanceSkinMm(insulationMm) + ROUTE_CLEARANCE_MM,
+    ctx.bottomZ - insulationMm, ctx.bottomZ + heightMm + insulationMm, behindCollarOf(ctx));
 }
 
 function trunkHeight(ctx: ServiceCtx, terminals: readonly TerminalCtx[]): number {
@@ -908,6 +914,8 @@ function buildTrunkRun(
 ): ({ run: HvacElement; branches: HvacElement[]; terminalRuns: Map<string, string>; sections: Array<{ widthMm: number; heightMm: number; airflowM3h: number }>; hits: number; notes: AutoDuctIssue[] } & Pick<Candidate, 'terminals' | 'terminalUpdates'>) | null {
   const airflow = plan.terminals.reduce((total, terminal) => total + terminal.airflowM3h, 0);
   const bottomZ = origin && origin.kind !== 'port' && origin.kind !== 'free' ? origin.bottomZ : ctx.bottomZ;
+  const insulationMm = contextInsulationMm(ctx);
+  const clearanceMm = clearanceSkinMm(insulationMm) + ROUTE_CLEARANCE_MM;
   const stubBlocked = (wall: Point2D, stubEnd: Point2D, terminal: TerminalCtx) => {
     const ignored = behindCollarOf(ctx);
     if (stretchBlocked(ctx, wall, stubEnd, terminal.branch, bottomZ, ignored)) return true;
@@ -918,7 +926,7 @@ function buildTrunkRun(
       && flexOk(flexFit(ctx, stubEnd, out, bottomZ, terminal), terminal, ctx.settings)) return false;
     const radius = (SMACNA_TABLE_3_1[ctx.settings.roundVelocityBand]?.ratio ?? 1.5) * terminal.branch + ctx.settings.elbowNeckMm;
     const routeStart = { x: stubEnd.x + out.x * radius, y: stubEnd.y + out.y * radius };
-    return segmentBlocked(ctx, stubEnd, routeStart, terminal.branch / 2 + 50 + radius, bottomZ, bottomZ + terminal.branch, ignored);
+    return segmentBlocked(ctx, stubEnd, routeStart, terminal.branch / 2 + clearanceMm + radius, bottomZ - insulationMm, bottomZ + terminal.branch + insulationMm, ignored);
   };
   // Takeoff stations are visibility events at solid boundaries. A terminal's
   // own plenum must remain an obstacle: a short stub aimed at its centre can
@@ -930,8 +938,8 @@ function buildTrunkRun(
     const known = stationsOf.get(key);
     if (known) return known;
     const radius = (SMACNA_TABLE_3_1[ctx.settings.roundVelocityBand]?.ratio ?? 1.5) * terminal.branch + ctx.settings.elbowNeckMm;
-    const pad = terminal.branch / 2 + 51 + radius;
-    const stations = ctx.obstacles.filter(body => body.id !== ctx.unitId && body.zMax > bottomZ && body.zMin < bottomZ + terminal.branch)
+    const pad = terminal.branch / 2 + clearanceMm + 1 + radius;
+    const stations = ctx.obstacles.filter(body => body.id !== ctx.unitId && body.zMax > bottomZ - insulationMm && body.zMin < bottomZ + terminal.branch + insulationMm)
       .flatMap(body => {
         const corners = [{ x: body.minX, y: body.minY }, { x: body.minX, y: body.maxY },
           { x: body.maxX, y: body.minY }, { x: body.maxX, y: body.maxY }].map(point => dot(sub(point, start), direction));
@@ -945,7 +953,7 @@ function buildTrunkRun(
   const sized = sizeTrunk(ctx, placed.vertices, placed.taps, heightMm, airflow, minFirstWidthMm);
   const points = sized.vertices.slice(1).map((point) => ({ ...toWorld(ctx.frame, point), z: origin && origin.kind !== 'port' && origin.kind !== 'free' ? origin.bottomZ : ctx.bottomZ }));
   let run = buildDuctRunDraftElement({
-    ...(origin ? { origin } : { port: ctx.port }), points, legSizes: sized.legSizes, construction: ctx.construction,
+    ...(origin ? { origin } : { port: ctx.port }), points, legSizes: sized.legSizes, construction: ctx.construction, insulationThicknessMm: insulationMm,
     end: 'end-cap',
   }, ctx.ids());
   if (end !== 'end-cap') run = ductRunElementWithSpec(run, { ...readDuctRunSpec(run)!, end: splitEnd(end, 90, splitShare) });
@@ -1510,14 +1518,15 @@ function constantFrictionOption(
   };
 }
 
-/** Whether a run's leg `legIndex` keeps clear of the equipment, walls and ducts round it (its half, insulation and clearance). */
+/** Whether a run's leg `legIndex` keeps clear of the equipment, walls and ducts round it (its half and its clearance, insulated or bare). */
 function clearLeg(ctx: ServiceCtx, spec: DuctRunSpec, legIndex: number): boolean {
   const a = toLocal(ctx.frame, spec.path[legIndex]!);
   const b = toLocal(ctx.frame, spec.path[legIndex + 1]!);
   const leg = spec.legs[legIndex]!;
-  const half = (leg.diameterMm ?? leg.widthMm) / 2 + spec.insulationThicknessMm + ROUTE_CLEARANCE_MM;
-  const bottom = spec.path[legIndex]!.z;
-  const top = bottom + (leg.diameterMm ?? leg.heightMm) + 2 * spec.insulationThicknessMm;
+  const insulationMm = ductInsulationThicknessMm(spec, ctx.settings);
+  const half = (leg.diameterMm ?? leg.widthMm) / 2 + clearanceSkinMm(insulationMm) + ROUTE_CLEARANCE_MM;
+  const bottom = spec.path[legIndex]!.z - insulationMm;
+  const top = spec.path[legIndex]!.z + (leg.diameterMm ?? leg.heightMm) + insulationMm;
   const length = Math.hypot(b.x - a.x, b.y - a.y);
   for (let t = 0; t <= length + 1e-6; t += Math.min(25, Math.max(length, 1))) {
     const q = { x: a.x + ((b.x - a.x) * t) / Math.max(length, 1e-9), y: a.y + ((b.y - a.y) * t) / Math.max(length, 1e-9) };
@@ -2256,7 +2265,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       return [placed];
     });
     const bottomZ = port.lip.z - port.heightMm / 2;
-    const maxHeightMm = Math.max(0, resolveSoffitZ(settings) - bottomZ - 2 * insulation - ductVoidGaps(settings).hangerMm);
+    const maxHeightMm = Math.max(0, resolveSoffitZ(settings) - bottomZ - soffitGapMm(ductVoidGaps(settings).hangerMm, insulation));
     if (maxHeightMm < port.heightMm) {
       serviceResult.issues.push({ code: 'DU_AUTO_VOID', severity: 'warning', service, message: `Only ${Math.round(maxHeightMm)} mm between the duct's bottom and the soffit.` });
     }

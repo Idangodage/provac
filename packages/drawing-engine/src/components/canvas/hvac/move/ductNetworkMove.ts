@@ -186,8 +186,8 @@ export function turnPoint(point: Point2D, pivot: Point2D, angleDeg: number): Poi
 function clearOfClashes(spec: DuctRunSpec, runId: string, unitId: string, casing: readonly Point2D[], obstacles: readonly PlanObstacle[]) {
   const first = spec.legs[0]!;
   const half = (first.diameterMm ?? first.widthMm) / 2 + spec.insulationThicknessMm;
-  const zMin = spec.path[0]!.z;
-  const zMax = zMin + (first.diameterMm ?? first.heightMm) + 2 * spec.insulationThicknessMm;
+  const zMin = spec.path[0]!.z - spec.insulationThicknessMm;
+  const zMax = spec.path[0]!.z + (first.diameterMm ?? first.heightMm) + spec.insulationThicknessMm;
   const outline: PlanObstacle = { ownerId: unitId, shape: { kind: 'outline', corners: casing }, zMin, zMax };
   return (prefix: readonly Point2D[], keepFrom: number): boolean => {
     const kept = runObstacles(runId, spec, keepFrom);

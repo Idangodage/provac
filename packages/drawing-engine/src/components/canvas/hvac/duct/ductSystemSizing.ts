@@ -28,6 +28,7 @@ import { findAirPort } from './ductAirPorts';
 import { branchStubMm, type AutoDuctIssue } from './ductAutoContext';
 import { DIVIDED_FLOW_MIN_LEG_MM } from './ductBranches';
 import { getActiveDuctBuilding } from './ductBuilding';
+import { soffitGapMm } from './ductClearance';
 import { planDuctRunSpec, type DuctFabricationPlan } from './ductFabricationPlanner';
 import { branchAnchor, ductRunElementWithSpec, reanchorKeepingEnd, startAnchor } from './ductFollow';
 import { ductBranchesOf, ductParentOf } from './ductNetwork';
@@ -591,7 +592,7 @@ export function sizeDuctSystem(
     const packaged = start.kind === 'unit-port' && isPackagedUnit(elementsById.get(start.unitId) ?? { type: 'duct' });
     const under = packaged ? node.rigid.map((point) => point.z).filter((z) => z <= soffit) : [];
     const level = under.length ? Math.max(...under) : (node.rigid[0]?.z ?? 0);
-    return Math.max(0, soffit - level - 2 * node.spec.insulationThicknessMm - 50);
+    return Math.max(0, soffit - level - soffitGapMm(50, node.spec.insulationThicknessMm));
   };
   const smallestStock = (minimum: number) => stock.find((size) => size >= minimum - 0.5) ?? ceilStep(minimum);
   const rectAt = (flow: number, height: number, minWidth: number, limits: DuctSizingLimits, maxHeight: number) => sizeRectangular(flow, height, limits, {

@@ -142,6 +142,24 @@ describe('zoned designs', () => {
     expect(design.notes.map((note) => note.code)).toContain('DU_AUTO_ZONED');
   });
 
+  it('insulated, the mains, the zones and the room they are held to are the bare ones: 25 mm of rubber and 25 mm of air are the clearance', () => {
+    const insulated = contextOf([unit, ...grid], 'fdu', grid.map((element) => element.id), 'supply', resolveDuctSettings({ soffitMm: 3400, defaultConstruction: 'gi-nbr' }));
+    expect(insulated.construction).toBe('gi-nbr');
+    expect(insulated.maxHeightMm).toBe(ctx.maxHeightMm);
+    const told = (context: ServiceCtx) => (['axis', 'split'] as const).map((layout) => {
+      const [design] = zonedDesigns(context, options(context, [layout])).designs;
+      return mainsOf(design!).map((main) => ({
+        vertices: main.vertices.map((point) => [Math.round(point.x), Math.round(point.y)]),
+        corridors: (main.corridors ?? []).map((limit) => Math.round(limit.halfWidthMm)),
+        // (A zone's take-off may stand a little along its main: its tree has its own price, the rubber's in it.)
+        zones: main.taps.map((tap) => `${tap.side}: ${servedTerminals(tap.child).map((entry) => entry.element.id).sort().join()}`).sort(),
+      }));
+    });
+    expect(told(insulated)).toEqual(told(ctx));
+    // Each its own designs, whichever was asked for first (the last few services' are kept).
+    expect(zonedDesigns(insulated, options(insulated, ['axis'])).designs[0]).not.toBe(zonedDesigns(ctx, options(ctx, ['axis'])).designs[0]);
+  });
+
   const assigned = grid.map((element) => ({ ...element, properties: { ...element.properties, airSystem: { unitId: 'fdu' } } }));
   const routeTheGrid = () => planAutoRouteDucts([unit, ...assigned], { supply: true, return: false },
     { settings, shape: 'rectangular', fanSpeed: 'hi', rebuildExisting: false, scope: 'drawing' });

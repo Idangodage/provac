@@ -845,7 +845,7 @@ function ductExtent(spec: DuctRunSpec): { bottomMm: number; topMm: number } {
     const sections = [spec.legs[index - 1], spec.legs[index]].filter((section): section is DuctLeg => Boolean(section));
     const height = Math.max(0, ...sections.map((section) => section.diameterMm ?? section.heightMm));
     bottomMm = Math.min(bottomMm, point.z);
-    topMm = Math.max(topMm, point.z + height + 2 * spec.insulationThicknessMm);
+    topMm = Math.max(topMm, point.z + height + spec.insulationThicknessMm);
   });
   return { bottomMm, topMm };
 }

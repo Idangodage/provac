@@ -540,7 +540,7 @@ export function realiseDesign(ctx: ServiceCtx, model: SizingModel, sized: SizedD
     const input = {
       points: [...points, ...(terminal ? [{ x: terminal.port.lip.x, y: terminal.port.lip.y, z: terminal.port.lip.z - terminal.neck / 2 }] : [])],
       legSizes: [...(run.allFlex && neck ? [neck] : legSizes), ...(neck ? [neck] : [])],
-      construction: ctx.construction,
+      construction: ctx.construction, insulationThicknessMm: model.insulationMm,
       end: terminal
         ? { kind: 'terminal' as const, terminalId: terminal.element.id, portId: terminal.port.portId, flex: true }
         : end.kind === 'plenum' ? { kind: 'plenum' as const, widthMm: end.widthMm, heightMm: end.heightMm, lengthMm: end.lengthMm } : 'end-cap' as const,

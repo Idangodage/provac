@@ -20,6 +20,7 @@ import type { Point2D } from '../../../../types';
 import { PACKAGED_COLLAR_TAPER_DEG } from './airSystemUnits';
 import type { DuctAirPort } from './ductAirPorts';
 import { roundUp } from './ductAutoContext';
+import { soffitGapMm } from './ductClearance';
 import { transitionMinLengthMm } from './ductFabricationPlanner';
 import { ductVoidGaps, type DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm } from './ductSizeCatalog';
@@ -105,7 +106,7 @@ export function airHandlerDuctConnection(input: PackagedConnectionInput): Packag
   const { port, settings, insulationMm } = input;
   const name = input.unit.label || 'The air handler';
   const step = ductRectStepMm(settings);
-  const top = input.soffitZ - ductVoidGaps(settings).hangerMm - 2 * insulationMm;
+  const top = input.soffitZ - soffitGapMm(ductVoidGaps(settings).hangerMm, insulationMm);
   const room = top - (input.floorZ ?? -Infinity);
   const connector = settings.flexibleConnectorAtUnit ? settings.connectorFabricMm + 2 * settings.connectorMetalMm : 0;
 

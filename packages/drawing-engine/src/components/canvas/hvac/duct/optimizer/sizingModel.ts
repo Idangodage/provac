@@ -8,8 +8,9 @@
 import type { Point2D } from '../../../../../types';
 import { PACKAGED_COLLAR_TAPER_DEG } from '../airSystemUnits';
 import { portEntryDirection } from '../ductAirPorts';
-import { branchStubMm, dirToWorld, flexClear, flexFit, flexOk, runoutStaysOut, toWorld, type ServiceCtx, type TerminalCtx } from '../ductAutoContext';
+import { branchStubMm, contextInsulationMm, dirToWorld, flexClear, flexFit, flexOk, runoutStaysOut, toWorld, type ServiceCtx, type TerminalCtx } from '../ductAutoContext';
 import { DIVIDED_FLOW_MIN_LEG_MM, dividedFlowLeg, dividedFlowLegWidthMm, radiusCollarMm, shoeLeadInMm } from '../ductBranches';
+import { clearanceSkinMm } from '../ductClearance';
 import { damperCost, energyPricePerPa, fittingCost, flexCost, sectionCostPerMetre, type SectionCostContext } from '../ductEconomics';
 import { flexCurve, type DuctFlexGeometry } from '../ductFlex';
 import {
@@ -81,6 +82,10 @@ export function smallestRoundTrunk(settings: DuctDesignSettings, service: DuctSe
 export class SizingModel {
   readonly settings: DuctDesignSettings;
   readonly costContext: SectionCostContext;
+  /** The ducts' insulation on each face (mm; 0: bare): their body outside the sheet. */
+  readonly insulationMm: number;
+  /** What it adds to the clearance a route keeps (mm; ductClearance.ts): where a duct may go, not how thick it is. */
+  readonly skinMm: number;
   /** Clear bottom to soffit less the sheet, insulation and a hanger allowance (mm). */
   readonly maxHeightMm: number;
   /** The service's placeholder terminal drop (a terminal without its own figure). */
@@ -93,9 +98,9 @@ export class SizingModel {
 
   constructor(readonly ctx: ServiceCtx, readonly shape: ShapeMode, unitAirflowM3h: number) {
     this.settings = ctx.settings;
-    const insulationMm = ctx.construction === 'gi-nbr'
-      ? (ctx.service === 'return' ? ctx.settings.nbrReturnThicknessMm : ctx.settings.nbrSupplyThicknessMm) : 0;
-    this.costContext = { service: ctx.service, construction: ctx.construction, settings: ctx.settings, insulationMm };
+    this.insulationMm = contextInsulationMm(ctx);
+    this.skinMm = clearanceSkinMm(this.insulationMm);
+    this.costContext = { service: ctx.service, construction: ctx.construction, settings: ctx.settings, insulationMm: this.insulationMm };
     this.maxHeightMm = ctx.maxHeightMm;
     this.terminalDropPa = ctx.service === 'return' ? ctx.settings.autoGrilleDropPa : ctx.settings.autoDiffuserDropPa;
     this.returnFlow = ctx.service === 'return';
@@ -458,7 +463,7 @@ export class SizingModel {
     const offset = half + stub;
     const end = { x: centre.x + out.x * offset, y: centre.y + out.y * offset };
     return flexOk(flexFit(this.ctx, end, out, bottomZ, terminal), terminal, this.settings) && flexClear(this.ctx, end, out, bottomZ, terminal)
-      && runoutStaysOut(this.ctx, centre, out, end, bottomZ, terminal, half);
+      && runoutStaysOut(this.ctx, centre, out, end, bottomZ, terminal, half + this.insulationMm);
   }
 
   /** Collar length of a take-off style for a branch. */

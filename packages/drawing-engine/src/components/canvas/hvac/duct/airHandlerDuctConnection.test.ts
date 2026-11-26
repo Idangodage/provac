@@ -48,7 +48,8 @@ describe('an upright air handler\'s connections', () => {
     // A vertical leg from the collar (its lip 1641 above the floor) to the duct in the void, under the soffit.
     expect(lead.path.map((point) => [point.x, point.y])).toEqual([[supply.lip.x, supply.lip.y], [supply.lip.x, supply.lip.y]]);
     expect(lead.path[1]!.z).toBeGreaterThan(lead.path[0]!.z);
-    expect(connection.entry.lip.z + connection.section.heightMm / 2).toBeLessThanOrEqual(3800 - 50 - 50 + 0.5);
+    // (Its sheet 50 mm under it: 25 of its insulation and 25 of air.)
+    expect(connection.entry.lip.z + connection.section.heightMm / 2).toBeCloseTo(3800 - 50, 6);
     // Toward the terminals (+x), not over its return's riser in front (+y), though they lie that way too.
     expect(connection.entry.normal).toEqual({ x: 1, y: 0 });
     expect(connection.entry.vertical).toBeUndefined();

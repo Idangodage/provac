@@ -127,8 +127,17 @@ const DUCTS: AutoRouteServices = { gas: false, liquid: false, condensate: false,
 const synthetic = (name: string, spec: SyntheticBuildingSpec, services: AutoRouteServices, description: string, budgetMs: number): AutoRouteCorpusCase =>
   ({ name, description, services, budgetMs, draw: () => drawSyntheticBuilding(spec) });
 
-/** Every case, smallest first within each kind. */
-export const AUTO_ROUTE_CORPUS: readonly AutoRouteCorpusCase[] = [
+/** A case with its new ducts insulated (NBR, 25 mm on supply and 19 mm on return), as a project's are unless it chose bare. */
+const insulated = (entry: AutoRouteCorpusCase, budgetMs: number): AutoRouteCorpusCase => ({
+  ...entry, name: `${entry.name}-insulated`, description: `${entry.description}; its ducts insulated`, budgetMs,
+  draw: () => {
+    entry.draw();
+    useSmartDrawingStore.getState().setDuctSettings({ defaultConstruction: 'gi-nbr' });
+  },
+});
+
+/** The cases with bare ducts, smallest first within each kind. */
+const BARE_CORPUS: readonly AutoRouteCorpusCase[] = [
   { name: 'building-put-right', description: "The user's building put right: FDU224 (6 + 5), two FDUM140 (3 + 3), four cassettes", services: EVERYTHING,
     budgetMs: 115_000, draw: () => drawUsersBuilding('put-right') },
   { name: 'building-as-drawn', description: "The user's building as drawn: a unit turned away, too few terminals, a drain that cannot fall", services: EVERYTHING,
@@ -142,6 +151,13 @@ export const AUTO_ROUTE_CORPUS: readonly AutoRouteCorpusCase[] = [
   synthetic('mixed-2x3-c4', { ducted: 2, terminals: 3, cassettes: 4 }, EVERYTHING, 'Two FDUM140 (3 + 3) and four cassettes: everything', 65_000),
   synthetic('mixed-3x3-c6', { ducted: 3, terminals: 3, cassettes: 6 }, EVERYTHING, 'Three FDUM140 (3 + 3) and six cassettes: everything', 190_000),
 ];
+const bareCase = (name: string) => BARE_CORPUS.find((entry) => entry.name === name)!;
+
+/** Every case: the bare ones, then some of them with their ducts insulated. */
+export const AUTO_ROUTE_CORPUS: readonly AutoRouteCorpusCase[] = [
+  ...BARE_CORPUS,
+  insulated(bareCase('ducted-1x5'), 25_000), insulated(bareCase('mixed-2x3-c4'), 90_000), insulated(bareCase('building-put-right'), 150_000),
+];
 
 /**
  * Draws the case and runs Auto route on it as the toolbar does (all units in
@@ -149,6 +165,8 @@ export const AUTO_ROUTE_CORPUS: readonly AutoRouteCorpusCase[] = [
  * with the message Auto route showed instead.
  */
 export async function runCorpusCase(entry: AutoRouteCorpusCase): Promise<UnifiedAutoRouteResult> {
+  // (Bare, whatever case ran before: an insulated one says so as it is drawn.)
+  useSmartDrawingStore.getState().setDuctSettings({ defaultConstruction: 'gi-bare' });
   entry.draw();
   runAutoRoute({ services: entry.services, scope: 'drawing', profile: undefined, duct: { shape: 'optimal', fanSpeed: 'hi', rebuildExisting: false } });
   for (;;) {

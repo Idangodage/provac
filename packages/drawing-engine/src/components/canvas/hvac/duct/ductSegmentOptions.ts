@@ -19,6 +19,7 @@
 import type { HvacElement } from '../../../../types';
 
 import { getActiveDuctBuilding } from './ductBuilding';
+import { soffitGapMm } from './ductClearance';
 import { energyPricePerPa, priceDuctPlans } from './ductEconomics';
 import { getDuctRunPlan, planDuctRunSpec, type DuctFabricationPlan } from './ductFabricationPlanner';
 import { accessDoorFor } from './ductFabricationPlanner';
@@ -90,10 +91,10 @@ export const TAP_GLYPH: Record<DuctTapStyle, DuctOptionGlyph> = {
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
-/** The outer height a leg has from its bottom up to the soffit, less its insulation and a 50 mm margin (mm). */
+/** The height a leg has from its bottom up to the soffit, less what its sheet keeps under it (mm; ductClearance.ts). */
 function voidHeightOf(spec: DuctRunSpec, legIndex: number, settings: DuctDesignSettings): number {
   const leg = spec.path[Math.min(legIndex, spec.path.length - 1)]!;
-  return Math.max(100, resolveSoffitZ(settings) - leg.z - 2 * spec.insulationThicknessMm - 50);
+  return Math.max(100, resolveSoffitZ(settings) - leg.z - soffitGapMm(50, spec.insulationThicknessMm));
 }
 
 /** The rectangle of a round section's friction nearest 2 : 1, lying flat and no taller than the round or `maxHeightMm`; null when none fits. */

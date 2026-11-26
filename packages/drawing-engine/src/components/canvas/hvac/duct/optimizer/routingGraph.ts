@@ -21,6 +21,7 @@
 import type { Point2D } from '../../../../../types';
 import { flexClear, flexOk, toWorld, type ServiceCtx, type TerminalCtx } from '../ductAutoContext';
 import type { DuctWall } from '../ductBuilding';
+import { ROUTE_CLEARANCE_MM } from '../ductClearance';
 import { flexBendLossPa, flexInletBendLossPa } from '../ductPressure';
 
 import type { SizingModel } from './sizingModel';
@@ -30,8 +31,7 @@ export const leftOf = (d: number) => (d + 1) % 4;
 export const rightOf = (d: number) => (d + 3) % 4;
 export const reverseOf = (d: number) => (d + 2) % 4;
 
-/** Kept between a duct and an obstacle (mm, practice). */
-export const ROUTE_CLEARANCE_MM = 50;
+export { ROUTE_CLEARANCE_MM };
 /** Grid lines closer than this are merged (mm). */
 const MERGE_MM = 100;
 /** Grid lines per axis at most (the router's cost grows with the node count). */
@@ -140,10 +140,10 @@ function limitLines(values: number[], keep: ReadonlySet<number>, around: readonl
   return [...kept, ...rest.slice(0, Math.max(0, MAX_LINES - kept.length))].sort((a, b) => a - b);
 }
 
-/** Obstacles at the duct's level, in the local frame, unpadded (the unit itself is behind the collar). */
-function levelObstacles(ctx: ServiceCtx, bandMm: number): Box[] {
-  const zMin = ctx.bottomZ;
-  const zMax = ctx.bottomZ + bandMm;
+/** Obstacles at the duct's level (its insulation's under and over it), in the local frame, unpadded (the unit itself is behind the collar). */
+function levelObstacles(ctx: ServiceCtx, bandMm: number, insulationMm: number): Box[] {
+  const zMin = ctx.bottomZ - insulationMm;
+  const zMax = ctx.bottomZ + bandMm + insulationMm;
   return ctx.obstacles
     .filter((box) => box.id !== ctx.unitId && box.zMax > zMin && box.zMin < zMax)
     .map((box) => ({ minX: box.minX, maxX: box.maxX, minY: box.minY, maxY: box.maxY, ...(box.id ? { id: box.id } : {}), ...(box.crossable ? { crossable: box.crossable } : {}) }));
@@ -173,7 +173,7 @@ function buildGraph(
   ctx: ServiceCtx, model: SizingModel, fanOutletMm: number, minOutletMm: number, turnOutletMm: number, behind: boolean, leavesAsMerged: boolean,
 ): RoutingGraph {
   const terminals = ctx.terminals;
-  const boxes = levelObstacles(ctx, Math.min(model.maxHeightMm, 350));
+  const boxes = levelObstacles(ctx, Math.min(model.maxHeightMm, 350), model.insulationMm);
   const inside = (x: number, y: number, pad: number) => boxes.some((box) => x > box.minX - pad && x < box.maxX + pad && y > box.minY - pad && y < box.maxY + pad);
   // The unit's own casing (behind its collar's lip) is an obstacle like any other: no route runs along its face
   // or through it. Ahead of the collar it adds no grid lines (added once they are drawn); round the unit, the lines
@@ -210,7 +210,7 @@ function buildGraph(
   const rootXs = [...new Set([600, fanOutletMm, fanOutletMm + 600, fanOutletMm + 1200, floor, turnAt].map((x) => Math.round(Math.max(x, floor))))];
   // Turning first at the collar's own section (an obstacle on the axis close ahead): a root just short of it,
   // the collar elbow's half and the clearance off its face, and long enough for the connector and that elbow.
-  const collarHalf = ctx.port.widthMm / 2 + model.costContext.insulationMm;
+  const collarHalf = ctx.port.widthMm / 2 + model.skinMm;
   const connectorMm = ctx.settings.flexibleConnectorAtUnit ? ctx.settings.connectorFabricMm + 2 * ctx.settings.connectorMetalMm : 0;
   const turnFloor = connectorMm + model.elbowSetbackMm({ widthMm: ctx.port.widthMm, heightMm: ctx.port.heightMm }) + ctx.settings.elbowNeckMm + 25;
   const turnXs = boxes
@@ -450,7 +450,7 @@ function buildGraph(
   // collar's width over its connector and transition, the narrowest trunk after that — and no
   // shorter than the floor. (A diffuser on the axis ends the straight before it.)
   const narrowest = model.trunkOptions(ctx.airflowM3h).reduce((least, leg) => Math.min(least, leg.widthMm), ctx.port.widthMm);
-  const trunkHalf = narrowest / 2 + model.costContext.insulationMm;
+  const trunkHalf = narrowest / 2 + model.skinMm;
   const transitionReach = Math.max(floor, 800);
   const straightClear = (x: number) => boxes.every((box) => {
     if (box.maxX <= 0 || box.minX >= x) return true;

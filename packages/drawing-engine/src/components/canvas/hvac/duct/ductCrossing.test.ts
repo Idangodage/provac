@@ -49,8 +49,9 @@ describe('a crossover', () => {
     const noFloor = planDuctCrossing(duct, room({ floorZ: null }), settings);
     expect(noFloor.ok ? null : noFloor.reason).toMatch(/^the void is \d+ mm at the crossing; the two ducts need \d+ \(with nothing said under the ducts, a crossing goes over\)$/);
     const none = planDuctCrossing(duct, room({ floorZ: 3150 }), settings);
-    // (3800 − 50 − 3150 = 600 of void; 150 + 50 flattened at least, the main's 450 and the 25 gap: 675.)
-    expect(none.ok ? null : none.reason).toBe('the void is 600 mm at the crossing; the two ducts need 675');
+    // (3800 − 25 − 3150 = 625 of void, its insulation's own air under the soffit; 150 + 50 flattened at least, the main's
+    // 450 and the 25 gap: 675.)
+    expect(none.ok ? null : none.reason).toBe('the void is 625 mm at the crossing; the two ducts need 675');
   });
 
   it('a round duct crosses at its own size, never flattened', () => {

@@ -71,9 +71,12 @@ describe('what the void gives and what the ducts and terminals need', () => {
     expect(boxes.neededSoffitMm).toBe(Math.ceil((top + 25) / 50) * 50);
   });
 
-  it('insulation counts on both faces, and the hangers gap is a Route defaults setting', () => {
-    expect(need({ insulationMm: 25 }).neededSoffitMm).toBe(3200);
-    expect(need({ insulationMm: 25 }).heightMm).toBe(350);
+  it('insulation and its 25 mm of air share the gap under the soffit, and that gap is a Route defaults setting', () => {
+    // (Until 25 November 2026 the insulation counted on both faces on top of the gap: 3,200 and 350 here.)
+    expect(need({ insulationMm: 25 }).neededSoffitMm).toBe(3150);
+    expect(need({ insulationMm: 25 }).heightMm).toBe(400);
+    expect(need({ insulationMm: 40 }).neededSoffitMm).toBe(3200);
+    expect(need({ insulationMm: 40 }).heightMm).toBe(385);
     const wider = { ...settings, voidHangerGapMm: 100 };
     expect(need({ settings: wider }).neededSoffitMm).toBe(3200);
     expect(need({ settings: wider }).heightMm).toBe(350);

@@ -32,6 +32,7 @@ import { PACKAGED_COLLAR_TAPER_DEG, packagedStandsOnRoof } from './airSystemUnit
 import { listAirPorts, type DuctAirPort } from './ductAirPorts';
 import { roundUp } from './ductAutoContext';
 import type { DuctRoomOutline, DuctWall } from './ductBuilding';
+import { soffitGapMm } from './ductClearance';
 import { transitionMinLengthMm } from './ductFabricationPlanner';
 import { transitionSlopeMm } from './ductFittingRules';
 import { crossingParameter, DUCT_CURB_HEIGHT_MM, PENETRATION_JOINT_MARGIN_MM, wallSides } from './ductPenetrations';
@@ -289,8 +290,8 @@ export function packagedDuctConnection(input: PackagedConnectionInput): Packaged
   const { port, settings, insulationMm } = input;
   const name = input.unit.label || 'The unit';
   const step = ductRectStepMm(settings);
-  // (The layout's own room under the soffit: soffit - bottom - twice the insulation - the gap; the same here.)
-  const top = input.soffitZ - ductVoidGaps(settings).hangerMm - 2 * insulationMm;
+  // (The layout's own room under the soffit, the gap the sheet keeps under it; the same here.)
+  const top = input.soffitZ - soffitGapMm(ductVoidGaps(settings).hangerMm, insulationMm);
   const room = top - (input.floorZ ?? -Infinity);
   const beside = roomBesideMm(port, input.others, insulationMm);
   const between = packagedConnectionSection(port, Number.isFinite(room) ? room : port.heightMm, step, beside);

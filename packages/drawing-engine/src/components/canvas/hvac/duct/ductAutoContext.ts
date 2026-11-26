@@ -10,8 +10,10 @@ import { lazyBoxIndex } from '../spatial/boxIndex';
 
 import { portEntryDirection, type DuctAirPort } from './ductAirPorts';
 import type { DuctRoomOutline, DuctWall } from './ductBuilding';
+import { clearanceSkinMm, ROUTE_CLEARANCE_MM } from './ductClearance';
 import type { CrossedDuct } from './ductCrossing';
 import { flexCurve, RUNOUT_MAX_TURN_DEG, runoutPlanTurnDeg } from './ductFlex';
+import { ductInsulationThicknessMm } from './ductInsulation';
 import type { WallCrossingRule } from './ductPenetrations';
 import type { DuctDesignSettings } from './ductSettings';
 import type { DuctTerminalSpigotSide } from './ductTerminalCatalog';
@@ -273,6 +275,11 @@ export interface ServiceCtx {
   reachBehind?: boolean;
 }
 
+/** The insulation on each face of the ducts a context lays (mm; none on bare galvanised). */
+export function contextInsulationMm(ctx: Pick<ServiceCtx, 'construction' | 'service' | 'settings'>): number {
+  return ductInsulationThicknessMm({ construction: ctx.construction, insulationThicknessMm: 0, service: ctx.service }, ctx.settings);
+}
+
 /** The candidate under construction: its own trunk and branches become obstacles for the branches routed after them. */
 export interface Build {
   extra: Array<OrthogonalRouteObstacle & { zMin: number; zMax: number }>;
@@ -284,17 +291,18 @@ export function newBuild(): Build {
   return { extra: [], notes: [] };
 }
 
-/** A run's legs as boxes in the local frame (half its width either side). */
+/** A run's legs as boxes in the local frame, its insulation included (half its width either side, and its height). */
 export function addRunObstacles(ctx: ServiceCtx, build: Build, run: HvacElement): void {
   const spec = readDuctRunSpec(run);
   if (!spec) return;
+  const insulationMm = ductInsulationThicknessMm(spec, ctx.settings);
   spec.legs.forEach((leg, index) => {
     const a = spec.path[index]!;
     const b = spec.path[index + 1]!;
-    const half = (leg.diameterMm ?? leg.widthMm) / 2 + spec.insulationThicknessMm;
+    const half = (leg.diameterMm ?? leg.widthMm) / 2 + insulationMm;
     build.extra.push({
       ...boxToLocal(ctx.frame, [{ x: a.x, y: a.y }, { x: b.x, y: b.y }], half, run.id),
-      zMin: Math.min(a.z, b.z), zMax: Math.max(a.z, b.z) + (leg.diameterMm ?? leg.heightMm),
+      zMin: Math.min(a.z, b.z) - insulationMm, zMax: Math.max(a.z, b.z) + (leg.diameterMm ?? leg.heightMm) + insulationMm,
     });
   });
 }
@@ -432,7 +440,9 @@ export function segmentBlocked(ctx: ServiceCtx, a: Point2D, b: Point2D, padMm: n
 
 /** Whether a straight stretch of round duct (local frame, at `bottomZ`) runs into an obstacle. */
 export function stretchBlocked(ctx: ServiceCtx, a: Point2D, b: Point2D, diameterMm: number, bottomZ: number, exclude: ReadonlySet<string>): boolean {
-  return segmentBlocked(ctx, a, b, diameterMm / 2 + 50, bottomZ, bottomZ + diameterMm, exclude);
+  const insulationMm = contextInsulationMm(ctx);
+  return segmentBlocked(ctx, a, b, diameterMm / 2 + clearanceSkinMm(insulationMm) + ROUTE_CLEARANCE_MM,
+    bottomZ - insulationMm, bottomZ + diameterMm + insulationMm, exclude);
 }
 
 /**

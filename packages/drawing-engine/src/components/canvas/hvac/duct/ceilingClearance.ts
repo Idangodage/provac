@@ -4,9 +4,9 @@
  * them):
  *  - The ducts: the shallowest main within the trunk velocity limit (rectangular: the flattest the 4 : 1 aspect limit
  *    allows, the shallow profile a design takes in a tight void; round: the smallest round size), the room under it
- *    for the runouts to bend down to their spigots, the insulation over and under it and the hangers' gap under the
- *    soffit (Route defaults), all over the ducts' floor (a rooftop unit's or air handler's terminals' spigots and the
- *    gap over them; a ducted unit's collar's bottom).
+ *    for the runouts to bend down to their spigots, and the gap under the soffit (the hangers', Route defaults; or the
+ *    insulation and its air: ductClearance.ts), all over the ducts' floor (a rooftop unit's or air handler's
+ *    terminals' spigots and the gap over them; a ducted unit's collar's bottom).
  *  - The terminals: each plenum box's top and the room over it for its hangers (building/unitFit.ts's rule, as the
  *    Building panel's "Units fit" says it).
  * The level the soffit needs is the higher of the two, to the next 50 mm. Pure.
@@ -14,6 +14,7 @@
 import { UNIT_TOP_CLEARANCE_MM } from '../../../../building/unitFit';
 import type { HvacElement } from '../../../../types';
 
+import { soffitGapMm } from './ductClearance';
 import { ductVoidGaps, type DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm } from './ductSizeCatalog';
 import { readDuctTerminalSpec } from './ductTerminals';
@@ -49,7 +50,7 @@ export interface VoidNeedInput {
 }
 
 export interface VoidNeed {
-  /** The duct height the void gives between the floor and the soffit, less the insulation and the hangers' gap (mm; ≤ 0: none). */
+  /** The duct height the void gives between the floor and the soffit, less the gap under it (mm; ≤ 0: none). */
   heightMm: number;
   /** The main the void must hold (null: none carries the air within the trunk velocity, whatever the void). */
   main: DuctLeg | null;
@@ -71,13 +72,13 @@ export const upToLevelStep = (valueMm: number) => Math.ceil(valueMm / VOID_LEVEL
 /** What the void gives the service's ducts and terminals, and the level its soffit needs (see above). */
 export function voidNeed(input: VoidNeedInput): VoidNeed {
   const { settings, insulationMm } = input;
-  const gap = ductVoidGaps(settings).hangerMm;
-  const heightMm = Math.round(input.soffitMm - input.floorMm - 2 * insulationMm - gap);
+  const gap = soffitGapMm(ductVoidGaps(settings).hangerMm, insulationMm);
+  const heightMm = Math.round(input.soffitMm - input.floorMm - gap);
   const main = input.round ? smallestRoundTrunk(settings, input.service, input.airflowM3h) : shallowestRectTrunk(settings, input.service, input.airflowM3h);
   const step = ductRectStepMm(settings);
   const neck = Math.max(0, ...input.terminals.map((terminal) => readDuctTerminalSpec(terminal)?.neckDiameterMm ?? 0));
   const room = main ? main.heightMm + Math.ceil((RUNOUT_ROOM_SHARE * neck) / step - 1e-9) * step : null;
-  const ductSoffitMm = room === null ? null : upToLevelStep(input.floorMm + room + 2 * insulationMm + gap);
+  const ductSoffitMm = room === null ? null : upToLevelStep(input.floorMm + room + gap);
   const boxes = input.terminals.flatMap((terminal) => {
     const box = terminalBoxOf(terminal);
     return box ? [{ id: terminal.id, topMm: box.bounds.maxZ }] : [];

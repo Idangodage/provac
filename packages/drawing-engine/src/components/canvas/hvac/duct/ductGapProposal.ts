@@ -138,8 +138,8 @@ function bridgeClear(points: readonly DuctPoint3[], section: DuctLeg, insulation
     const a = points[index - 1]!;
     const b = points[index]!;
     if (Math.hypot(b.x - a.x, b.y - a.y) < 0.5) continue;
-    const zMin = Math.min(a.z, b.z);
-    const zMax = Math.max(a.z, b.z) + sectionHeight(section) + 2 * insulationMm;
+    const zMin = Math.min(a.z, b.z) - insulationMm;
+    const zMax = Math.max(a.z, b.z) + sectionHeight(section) + insulationMm;
     if (ductClash(a, b, half, zMin, zMax, obstacles, index === 1 ? trim : 0, index === points.length - 1 ? trim : 0)) return false;
   }
   return true;
@@ -221,8 +221,8 @@ function cutCandidates(
       const radius = elbowRoomMm(sA, 90, settings) + MARGIN_MM / 2;
       const half = sectionWidth(sA) / 2 + a.spec.insulationThicknessMm;
       const clearance = Math.max(0, half + SIDE_CLEARANCE_MM - radius);
-      const zMin = Math.min(pA.z, pB.z);
-      const zMax = Math.max(pA.z, pB.z) + sectionHeight(sA) + 2 * a.spec.insulationThicknessMm;
+      const zMin = Math.min(pA.z, pB.z) - a.spec.insulationThicknessMm;
+      const zMax = Math.max(pA.z, pB.z) + sectionHeight(sA) + a.spec.insulationThicknessMm;
       const obstacles = planObstacles(scene, exclude, building.walls)
         .filter((obstacle) => obstacle.zMin < zMax - 1 && obstacle.zMax > zMin + 1)
         .map((obstacle) => (obstacle.shape.kind === 'leg'

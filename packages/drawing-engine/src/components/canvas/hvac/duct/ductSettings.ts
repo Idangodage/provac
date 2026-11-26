@@ -464,7 +464,7 @@ export const DUCT_RULE_SOURCES: Partial<Record<keyof DuctDesignSettings, DuctRul
   rectangularBranchEnd: practice('A rectangular branch ends in a square-to-round at its runout, or runs on into an end cap with a round side collar (spin-in and damper) for the runout: the fitter\'s choice, set per project.'),
   autoAngledOffsets: practice('A sideways step of a duct is made with two 45° elbows (else 60° or 30°: a mitred offset, SMACNA Fig. 2-7) where the legs either side leave room: shorter and much less pressure lost than two 90° elbows (ASHRAE fittings CR3-1, CD3-1).'),
   autoCrossingRoomMm: practice('A pipe pair or drain needs about this much over a duct to cross it.'),
-  voidHangerGapMm: practice('Threaded rod nuts, washers and the drop-in anchor take about 50 mm between the duct (or its insulation) and the soffit.'),
+  voidHangerGapMm: practice('Threaded rod nuts, washers and the drop-in anchor take about 50 mm between the duct and the soffit (an insulated duct\'s rubber and 25 mm of air take the same).'),
   voidSpigotGapMm: practice('A runout leaving a main needs about 50 mm over the spigot it drops to, besides its bend.'),
   rectStepMm: practice('Rectangular duct is fabricated to round sizes: 50 mm steps are usual (25 for a fine fit, 100 for a short list of sizes).'),
   sizeSeries: practice('Metric: the fabricator\'s step and the EN 1506 round series. Inch: rectangular sides in even inches and the usual stocked round sizes (4–10 in by the inch, then by 2 in).'),
