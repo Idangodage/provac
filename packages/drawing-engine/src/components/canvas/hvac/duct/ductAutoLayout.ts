@@ -31,7 +31,7 @@ import { isPackagedUnit } from './airSystemUnits';
 import { voidNeed } from './ceilingClearance';
 import { listAirPorts, type DuctAirPort } from './ductAirPorts';
 import { roomIdOf } from './ductAirSystems';
-import { withAngledOffsets } from './ductAngledOffsets';
+import { withAngledOffsets, type OffsetTap } from './ductAngledOffsets';
 import {
   ALL_FLEX_REACH_MM,
   RUNOUT_TARGETS_MM,
@@ -80,6 +80,7 @@ import { wallCrossingRule } from './ductPenetrations';
 import { checkSpigotFit } from './ductPlenum';
 import { systemPressure, type ServicePressure } from './ductPressure';
 import { SMACNA_TABLE_3_1 } from './ductRoundRules';
+import { sectionsOffRule } from './ductRuleBreaks';
 import { ductVoidGaps, type DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm, ductRoundSizesMm, onStep } from './ductSizeCatalog';
 import {
@@ -110,10 +111,13 @@ import {
   type DuctSide,
   type DuctSpigotFace,
   type DuctSplitStyle,
+  type DuctTapStart,
+  type DuctTapStyle,
   type DuctSystemSizing,
 } from './ductTypes';
 import { unitTurnToFaceTerminals } from './ductUnitAdvice';
 import { boxesOverlap, clashMessage, ductBoxesOf, ductRouteVolumes, findDuctClashes, terminalBoxOf } from './ductVolumes';
+import { asTolerated, faultCount, tidiedOption, type TidyTools } from './optimizer/designTidy';
 import { allRuns, designFromRuns, withReplaced, type ServiceDesign } from './optimizer/designTree';
 import { DOUBLE_BACK_TERMINAL, optimiseService, uncheckedSizes, verifyRuns, type ServiceOption, type TreeFailure } from './optimizer/ductOptimizer';
 import { explainBlockedCollar, explainNoCleanDesign, explainNoLayout } from './optimizer/failureMessages';
@@ -1544,33 +1548,78 @@ function clearLeg(ctx: ServiceCtx, spec: DuctRunSpec, legIndex: number): boolean
  * (constant friction, where the system is sized so) and verified as a whole. As it was where nothing is made, or
  * where the whole has more errors.
  */
-function angledOffsetOption(ctx: ServiceCtx, option: ServiceOption, basis: DuctSystemSizing | undefined, terminalAirflows: AutoDuctRequest['terminalAirflows']): ServiceOption {
+function angledOffsetOption(
+  ctx: ServiceCtx, option: ServiceOption, basis: DuctSystemSizing | undefined, terminalAirflows: AutoDuctRequest['terminalAirflows'], besideTakeOffs = false,
+): ServiceOption {
   if (!ctx.settings.autoAngledOffsets || option.source === 'v1') return option;
   const specs = new Map(option.runs.map((run) => [run.id, readDuctRunSpec(run)]));
-  // Legs carrying take-offs stay as they are (their stations would move).
-  const tapped = new Map<string, Set<number>>();
-  for (const spec of specs.values()) {
+  // The take-offs on each run: they stay where they are in the room (one on the leg after a step has its station
+  // moved back with the leg's start; one on a step's own leg keeps it square: ductAngledOffsets.ts).
+  const tapsOf = new Map<string, Array<OffsetTap & { childId: string }>>();
+  for (const [id, spec] of specs) {
     if (spec?.start.kind !== 'tap') continue;
-    const legs = tapped.get(spec.start.parentRunId) ?? new Set<number>();
-    legs.add(spec.start.legIndex);
-    tapped.set(spec.start.parentRunId, legs);
+    const first = spec.legs[0]!;
+    tapsOf.set(spec.start.parentRunId, [...(tapsOf.get(spec.start.parentRunId) ?? []),
+      { legIndex: spec.start.legIndex, stationMm: spec.start.stationMm, halfMm: (first.diameterMm ?? first.widthMm) / 2, childId: id }]);
   }
+  const byId = new Map(option.runs.map((run) => [run.id, run]));
   const scene = [...withReplaced(ctx.baseScene, option.terminalUpdates), ...option.runs];
   const building = { walls: ctx.walls ?? [], rooms: ctx.rooms ?? [] };
-  const errorsOf = (id: string, spec: DuctRunSpec) => planDuctRunSpec(id, spec, { settings: ctx.settings, scene, building })
+  const errorsIn = (id: string, spec: DuctRunSpec, within: HvacElement[]) => planDuctRunSpec(id, spec, { settings: ctx.settings, scene: within, building })
     .issues.filter((issue) => issue.severity === 'error').length;
+  const errorsBefore = new Map<string, number>();
+  const errorsOf = (id: string) => {
+    if (!errorsBefore.has(id)) errorsBefore.set(id, errorsIn(id, specs.get(id)!, scene));
+    return errorsBefore.get(id)!;
+  };
+  // A take-off's run with its station moved by `byMm` (from the run as it is, a step of its own made or not).
+  const shiftedChild = (child: HvacElement, byMm: number) => {
+    const spec = readDuctRunSpec(child)!;
+    return byMm ? ductRunElementWithSpec(child, { ...spec, start: { ...(spec.start as DuctTapStart), stationMm: (spec.start as DuctTapStart).stationMm + byMm } }) : child;
+  };
   let made = 0;
-  const runs = option.runs.map((run) => {
+  const stepped = new Map<string, DuctRunSpec>();
+  const shifts = new Map<string, number>();
+  for (const run of option.runs) {
     const spec = specs.get(run.id);
-    if (!spec || spec.locked) return run;
-    const before = errorsOf(run.id, spec);
-    const result = withAngledOffsets(spec, (candidate) => clearLeg(ctx, candidate.spec, candidate.legIndex) && errorsOf(run.id, candidate.spec) <= before,
-      { avoidLegs: tapped.get(run.id) ?? new Set() });
-    if (!result.made.length) return run;
+    if (!spec || spec.locked) continue;
+    const before = errorsOf(run.id);
+    const taps = tapsOf.get(run.id) ?? [];
+    // (While options are compared, a step beside a take-off stays square, as it always has: the options' order is
+    // what it was. The design chosen has them made too: withTidiedBest.)
+    if (!besideTakeOffs && taps.length) {
+      const result = withAngledOffsets(spec, (candidate) => clearLeg(ctx, candidate.spec, candidate.legIndex) && errorsIn(run.id, candidate.spec, scene) <= before,
+        { avoidLegs: new Set(taps.map((tap) => tap.legIndex)) });
+      if (result.made.length) {
+        made += result.made.length;
+        stepped.set(run.id, result.spec);
+      }
+      continue;
+    }
+    let kept = new Map<string, number>();
+    const result = withAngledOffsets(spec, (candidate) => {
+      if (!clearLeg(ctx, candidate.spec, candidate.legIndex)) return false;
+      // Judged with its take-offs moved where they stay (the leg after the step starts later now).
+      const trial = new Map(kept);
+      for (const tap of taps) if (tap.legIndex === candidate.legIndex + 1) trial.set(tap.childId, (trial.get(tap.childId) ?? 0) + candidate.shiftMm);
+      const children = [...trial].map(([id, byMm]) => shiftedChild(byId.get(id)!, byMm));
+      const within = withReplaced(scene, [ductRunElementWithSpec(run, candidate.spec), ...children]);
+      if (errorsIn(run.id, candidate.spec, within) > before) return false;
+      if (children.some((child) => errorsIn(child.id, readDuctRunSpec(child)!, within) > errorsOf(child.id))) return false;
+      kept = trial;
+      return true;
+    }, { taps, tapClearMm: ctx.settings.tapWindowMarginMm + ctx.settings.elbowNeckMm });
+    if (!result.made.length) continue;
     made += result.made.length;
-    return ductRunElementWithSpec(run, result.spec);
-  });
+    stepped.set(run.id, result.spec);
+    for (const [id, byMm] of kept) shifts.set(id, (shifts.get(id) ?? 0) + byMm);
+  }
   if (!made) return option;
+  const runs = option.runs.map((run) => {
+    const spec = stepped.get(run.id);
+    const own = spec ? ductRunElementWithSpec(run, spec) : run;
+    return shiftedChild(own, shifts.get(run.id) ?? 0);
+  });
   const varied: ServiceOption = { ...option, runs };
   let next: ServiceOption;
   if (basis) {
@@ -1583,7 +1632,53 @@ function angledOffsetOption(ctx: ServiceCtx, option: ServiceOption, basis: DuctS
   }
   // (Verified again: a turning main's doubling back by design not counted, as it was not in the option it replaces.)
   next = withDesignedTurns(next);
-  return next.errors <= option.errors ? { ...next, key: `${option.key}|offsets` } : option;
+  // (Where the option kept a large system's loops as warnings, the re-made one keeps them so too.)
+  next = asTolerated(next, option);
+  // No error more, and no section held narrower than its rule where the option had none (a design re-sized round its
+  // new offsets may hold a main to what its fittings were laid out for: cheaper, and over its friction rate); on the
+  // design chosen, no fault more of any kind.
+  const offRule = (entry: ServiceOption) => sectionsOffRule(entry.sizingReport, entry.runs).length;
+  const noWorse = !besideTakeOffs || faultCount(ctx, next).faults <= faultCount(ctx, option).faults;
+  return next.errors <= option.errors && offRule(next) <= offRule(option) && noWorse ? { ...next, key: `${option.key}|offsets` } : option;
+}
+
+/** How long the tidy pass may look for a service's design (ms): its own allowance, past the search's budget. */
+const TIDY_TIME_MS = 20_000;
+
+/**
+ * The options with the best one tidied (optimizer/designTidy.ts): each terminal it reaches badly fed again from the
+ * nearest duct, the design sized again and verified, and put in the best one's place where it is no worse.
+ */
+function withTidiedBest(ctx: ServiceCtx, options: ServiceOption[], basis: DuctSystemSizing | undefined, terminalAirflows: AutoDuctRequest['terminalAirflows'], pricePerPa: number): ServiceOption[] {
+  const best = shortlist(options, pricePerPa, 1)[0];
+  if (!best || best.source === 'v1') return options;
+  const tools: TidyTools = {
+    branch: (parent, tap, terminal, scene, build) => {
+      // (The take-off's fitting as the layouts give it: a spin-in collar for a round branch off a rectangular duct, a 45°
+      // shoe for a rectangular one, a conical tap off a round duct.)
+      const parentLeg = readDuctRunSpec(parent)?.legs[tap.legIndex];
+      const style = (first: DuctLeg): DuctTapStyle => (parentLeg && isRoundLeg(parentLeg) ? 'round-conical' : isRoundLeg(first) ? 'spin-in' : 'shoe-45');
+      return buildBranch(ctx, (first) => tapOrigin(parent, ctx.settings, { ...tap, style: style(first), vcd: true }, first), terminal, scene, build);
+    },
+    remake: (option, runs, terminalUpdates) => {
+      const terminalRuns = new Map(runs.flatMap((run) => {
+        const end = readDuctRunSpec(run)?.end;
+        return end?.kind === 'terminal' ? [[end.terminalId, run.id] as const] : [];
+      }));
+      const varied: ServiceOption = { ...option, runs, terminalUpdates, terminalRuns };
+      if (basis) return withDesignedTurns({ ...constantFrictionOption(ctx, varied, basis, terminalAirflows, true), label: option.label });
+      const verified = verifyRuns(ctx, runs, option.issues.filter((issue) => !issue.runId), terminalUpdates);
+      const cost = priceDuctPlans(verified.plans, ctx.settings, verified.hangers, verified.straps, verified.filterPanels);
+      cost.total += option.design?.penalty ?? 0;
+      return withDesignedTurns({ ...varied, plans: verified.plans, pressure: verified.pressure, espPa: verified.pressure.indexPa, cost, errors: verified.errors, warnings: verified.warnings, issues: verified.issues });
+    },
+    pricePerPa, deadline: Date.now() + TIDY_TIME_MS,
+  };
+  const tidied = ctx.settings.autoTidyDesigns ? tidiedOption(ctx, best, tools).option : best;
+  // Its sideways steps made at an angle, beside take-offs too (docs/hvac-duct-shape.md, part 4), its new branches' with
+  // them: on the design chosen, so what is chosen is what it was.
+  const angled = angledOffsetOption(ctx, tidied, basis, terminalAirflows, true);
+  return angled === best ? options : options.map((option) => (option === best ? angled : option));
 }
 
 /** The frontier's picks among designs: the fewest errors, within the fan if any are, then by each measure. */
@@ -2720,6 +2815,8 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       result.staticServices.push(serviceResult);
       continue;
     }
+    // The best design tidied: a terminal it reaches badly fed again from the nearest duct (optimizer/designTidy.ts).
+    options = withTidiedBest(ctx, options, basis, airflows, result.pricePerPa);
     work.push({ ctx, base: serviceResult, options, terminals });
     const bestOption = shortlist(options, result.pricePerPa, 1)[0];
     if (bestOption) context.push(...bestOption.runs);

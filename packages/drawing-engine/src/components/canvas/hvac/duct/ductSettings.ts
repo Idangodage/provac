@@ -165,6 +165,11 @@ export interface DuctDesignSettings {
   /** Auto layout: a sideways step made as an angled offset (45°, else 60° or 30°) where there is room, not two square elbows. */
   autoAngledOffsets: boolean;
   /**
+   * Auto layout: the chosen design tidied, a terminal reached badly (doubling back, from behind its inlet, winding) fed
+   * again from the nearest duct where the design is then no worse (optimizer/designTidy.ts).
+   */
+  autoTidyDesigns: boolean;
+  /**
    * Auto layout, rectangular throughout: how a rectangular branch ends at its terminal — a square-to-round and the
    * flexible runout, or the branch run on into an end cap with a round side collar (and damper) feeding the runout.
    */
@@ -352,6 +357,7 @@ export const DEFAULT_DUCT_SETTINGS: DuctDesignSettings = {
   autoRoundSizesMm: [100, 125, 150, 160, 200, 250, 300, 315, 355, 400, 450, 500, 560, 630, 710, 800, 900, 1000],
   autoReducerStepMm: 100,
   autoAngledOffsets: true,
+  autoTidyDesigns: true,
   rectangularBranchEnd: 'square-to-round',
   autoCrossingRoomMm: 100,
   voidHangerGapMm: 50,
@@ -493,6 +499,7 @@ export const DUCT_RULE_SOURCES: Partial<Record<keyof DuctDesignSettings, DuctRul
   autoReducerStepMm: practice('A trunk is reduced only for a worthwhile width change, not at every take-off.'),
   rectangularBranchEnd: practice('A rectangular branch ends in a square-to-round at its runout, or runs on into an end cap with a round side collar (spin-in and damper) for the runout: the fitter\'s choice, set per project.'),
   autoAngledOffsets: practice('A sideways step of a duct is made with two 45° elbows (else 60° or 30°: a mitred offset, SMACNA Fig. 2-7) where the legs either side leave room: shorter and much less pressure lost than two 90° elbows (ASHRAE fittings CR3-1, CD3-1).'),
+  autoTidyDesigns: practice('A fitter feeds each diffuser from the nearest duct, its inlet facing the branch: a duct that goes past a diffuser and comes back to it, or round its box to an inlet facing away, is laid again from the duct beside it.'),
   autoCrossingRoomMm: practice('A pipe pair or drain needs about this much over a duct to cross it.'),
   voidHangerGapMm: practice('Threaded rod nuts, washers and the drop-in anchor take about 50 mm between the duct and the soffit (an insulated duct\'s rubber and 25 mm of air take the same).'),
   voidSpigotGapMm: practice('A runout leaving a main needs about 50 mm over the spigot it drops to, besides its bend.'),
@@ -725,6 +732,7 @@ export function resolveDuctSettings(input?: Partial<DuctDesignSettings> | null):
     autoRoundSizesMm: resolveRoundStock(raw.autoRoundSizesMm, d.autoRoundSizesMm),
     autoReducerStepMm: clampNumber(raw.autoReducerStepMm, d.autoReducerStepMm, 0, 500),
     autoAngledOffsets: bool(raw.autoAngledOffsets, d.autoAngledOffsets),
+    autoTidyDesigns: bool(raw.autoTidyDesigns, d.autoTidyDesigns),
     rectangularBranchEnd: oneOf(raw.rectangularBranchEnd, ['square-to-round', 'end-cap-collar'] as const, d.rectangularBranchEnd),
     autoCrossingRoomMm: clampNumber(raw.autoCrossingRoomMm, d.autoCrossingRoomMm, 0, 500),
     voidHangerGapMm: clampNumber(raw.voidHangerGapMm, d.voidHangerGapMm, 0, 300),

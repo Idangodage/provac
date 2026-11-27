@@ -1,8 +1,9 @@
 /**
  * A large service's whole layout searched at once (docs/hvac-route-quality.md, step 2), through Auto route itself on
- * the user's hall of 22 November: 30 diffusers it routed for 14,476 with 31 faults. The search must leave none, at no
- * more than 2 % over the Python prototype's 10,547 (placeholder rates; the prototype judged by the app's own prices).
- * Where its time runs out, searching or building, that faulty route stands exactly as it was.
+ * the user's hall of 22 November: 30 diffusers it routed for 14,476 with 31 faults (14,428 with 30 since that route is
+ * tidied and its steps beside take-offs angled: docs/hvac-duct-shape.md). The search must leave none, at no more than
+ * 2 % over the Python prototype's 10,547 (placeholder rates; the prototype judged by the app's own prices). Where its
+ * time runs out, searching or building, that faulty route stands exactly as it is without the search.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,8 +18,8 @@ import { readDuctRunSpec } from '../ductTypes';
 import type * as LayoutSearch from './layoutSearch';
 
 const PROTOTYPE_COST = 10_547;
-const TODAY_COST = 14_476;
-const TODAY_FAULTS = 31;
+const TODAY_COST = 14_428;
+const TODAY_FAULTS = 30;
 
 /** When the time allowed runs out: never, as the search starts, or as it hands its layouts on to be built. */
 const clock = vi.hoisted(() => ({ runsOut: 'never' as 'never' | 'searching' | 'building' }));

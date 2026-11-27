@@ -67,3 +67,34 @@ describe('a sideways step made at an angle', () => {
     expect(withAngledOffsets(twice, () => true).made.map((entry) => entry.legIndex)).toEqual([1, 3]);
   });
 });
+
+// The user's hall of 27 November (docs/hvac-duct-shape.md, part 4): most square steps had a take-off on a leg either
+// side of them, so were left square. A take-off on the leg before or after a step stays where it is in the room.
+describe('a step beside a take-off', () => {
+  const step = run([[0, 0], [3000, 0], [3000, -600], [6000, -600]]);
+  const tap = (legIndex: number, stationMm: number) => ({ legIndex, stationMm, halfMm: 125 });
+
+  it('a take-off on the leg after the step: the step made, the take-off where it was (its station back by half the run-on)', () => {
+    const { spec, made, moved } = withAngledOffsets(step, () => true, { taps: [tap(2, 1500)], tapClearMm: 150 });
+    expect(made).toEqual([{ legIndex: 1, angleDeg: 45 }]);
+    expect(moved).toEqual([{ legIndex: 2, byMm: -300 }]);
+    // On the leg after: 1,500 from its old start (3000, -600) and 1,200 from its new one (3300, -600), both at x 4,500.
+    expect(spec.path[2]!.x + 1500 - 300).toBe(4500);
+  });
+
+  it('a take-off on the leg before the step, clear of its new corner: made, nothing moves', () => {
+    const { made, moved } = withAngledOffsets(step, () => true, { taps: [tap(0, 2000)], tapClearMm: 150 });
+    expect(made).toEqual([{ legIndex: 1, angleDeg: 45 }]);
+    expect(moved).toEqual([]);
+  });
+
+  it('a take-off the new corner would reach: that angle refused (a steeper one may fit); on the step itself: square', () => {
+    // 700 mm along the leg after: 45° moves its start 300 on, leaving 400 for the take-off's half and clearance.
+    expect(withAngledOffsets(step, () => true, { taps: [tap(2, 700)], tapClearMm: 150 }).made).toEqual([{ legIndex: 1, angleDeg: 45 }]);
+    // 400 along: 45° leaves 100 (needs 275), 60° 227: neither; 30° does not fit the legs at all.
+    expect(withAngledOffsets(step, () => true, { taps: [tap(2, 400)], tapClearMm: 150 }).made).toEqual([]);
+    // 2,600 along the leg before (3,000 long): its new corner at 2,700 (45°) or 2,827 (60°) is within 275 of it.
+    expect(withAngledOffsets(step, () => true, { taps: [tap(0, 2600)], tapClearMm: 150 }).made).toEqual([]);
+    expect(withAngledOffsets(step, () => true, { taps: [tap(1, 300)], tapClearMm: 150 }).made).toEqual([]);
+  });
+});

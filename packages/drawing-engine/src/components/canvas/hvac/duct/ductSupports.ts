@@ -203,6 +203,15 @@ function insulationAllowanceKg(piece: DuctPiece): number {
     * Math.max(0, piece.stationEndMm - piece.stationStartMm) / 1000;
 }
 
+/**
+ * How far a hanger on a duct keeps from a take-off's opening in it, either way along it (mm). The parent rod passes
+ * beside the duct wall: its whole support stays clear of the collar, a shoe's upstream lead-in or a cone's mouth. A
+ * geometry and project clearance, not a SMACNA spacing rule.
+ */
+export function takeOffHangerClearanceMm(settings: Pick<DuctDesignSettings, 'hangerJointClearanceMm' | 'tapWindowMarginMm'>, insulationMm: number): number {
+  return Math.max(settings.hangerJointClearanceMm, settings.tapWindowMarginMm, HANGER_HALF_LENGTH_MM + insulationMm);
+}
+
 export function resolveSoffitZ(settings: Pick<DuctDesignSettings, 'soffitMm'>): number {
   return buildingSoffitMm(getActivePipeRoutingSettings(), settings.soffitMm);
 }
@@ -236,10 +245,7 @@ export function planDuctSupports(
       plan.constructionByLeg[branch.start.legIndex]?.sheetThicknessMm ?? 1, settings);
     if (!attachment) continue;
     const start = legStartStation[branch.start.legIndex]!;
-    // The parent rod passes beside the duct wall. Keep its whole support clear
-    // of the collar, including a shoe's upstream lead-in or a conical mouth.
-    // This is a geometry/project-clearance rule, not a new SMACNA spacing rule.
-    const clearance = Math.max(settings.hangerJointClearanceMm, settings.tapWindowMarginMm, HANGER_HALF_LENGTH_MM + insulation);
+    const clearance = takeOffHangerClearanceMm(settings, insulation);
     takeoffWindows.push({ from: start + attachment.openingFromMm - clearance, to: start + attachment.openingToMm + clearance });
     const branchPlan = getDuctRunPlan(branch.element, scene, settings);
     const stub = branchPlan && attachedRunoutStub(branchPlan);

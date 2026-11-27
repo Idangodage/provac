@@ -52,7 +52,9 @@ describe('Ready is said only of a route without faults', () => {
       expect(result.ducts!.units.map((unit) => unit.status)).toEqual(['designed']);
       const faults = result.routeFaults ?? [];
       const count = (code: string) => faults.filter((fault) => fault.code === code).length;
-      expect(count('DU_DOUBLE_BACK')).toBe(20);
+      // (20 until the sideways steps beside take-offs were made at an angle on the design chosen: one duct no longer
+      // doubles back. docs/hvac-duct-shape.md, part 4.)
+      expect(count('DU_DOUBLE_BACK')).toBe(19);
       expect(count('DU_TERMINAL_APPROACH')).toBe(2);
       expect(count('DU_SIZE_OFF_RULE')).toBe(9);
       // Each is somewhere on the plan, and on its unit.

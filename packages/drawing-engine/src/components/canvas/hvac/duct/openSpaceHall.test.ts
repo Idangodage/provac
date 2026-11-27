@@ -9,11 +9,14 @@ import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_AC_EQUIPMENT_LIBRARY } from '../../../../data/ac-equipment-library';
 import type { HvacElement, Point2D } from '../../../../types';
+import { routeShapeStats } from '../__fixtures__/routeShapeStats';
 import { upgradePackagedSupport } from '../packaged/packagedPlacement';
 
 import { planAutoRouteDucts } from './ductAutoRoute';
 import { designCriteriaSettings, RECOMMENDED_DESIGN_CRITERIA } from './ductDesignCriteria';
+import { getDuctRunPlan } from './ductFabricationPlanner';
 import { resolveDuctSettings } from './ductSettings';
+import { getDuctSupportPlan } from './ductSupports';
 import { terminalEnvelope, typicalTerminalSpec } from './ductTerminals';
 import { readDuctRunSpec } from './ductTypes';
 import { findDuctClashes } from './ductVolumes';
@@ -53,12 +56,24 @@ function theHall(): HvacElement[] {
   return [unit, ...diffusers];
 }
 
+/** The hall through Auto route once, for every check below. */
+let laid: { scene: HvacElement[]; result: ReturnType<typeof planAutoRouteDucts> } | null = null;
+function laidOut() {
+  if (!laid) {
+    const scene = theHall();
+    laid = {
+      scene,
+      result: planAutoRouteDucts(scene, { supply: true, return: true }, {
+        settings, shape: 'rectangular', fanSpeed: 'hi', rebuildExisting: false, scope: 'drawing', walls: [], rooms: [{ ...room, designCriteria: null }],
+      } as Parameters<typeof planAutoRouteDucts>[2]),
+    };
+  }
+  return laid;
+}
+
 describe("the user's Open Space 1: a 50 RT rooftop unit and 60 diffusers in front of it", () => {
   it('laid: every diffuser served once, nothing through anything, no error, within the fan', { timeout: 900_000 }, () => {
-    const scene = theHall();
-    const result = planAutoRouteDucts(scene, { supply: true, return: true }, {
-      settings, shape: 'rectangular', fanSpeed: 'hi', rebuildExisting: false, scope: 'drawing', walls: [], rooms: [{ ...room, designCriteria: null }],
-    } as Parameters<typeof planAutoRouteDucts>[2]);
+    const { scene, result } = laidOut();
     const entry = result.units[0]!;
     expect(entry.status, entry.notes.filter((note) => !/ neck at /.test(note)).slice(0, 4).join(' | ')).toBe('designed');
     expect(entry.services[0]!.layout).toMatch(/^Zoned split main \+ branches \(\d+ zones\)/);
@@ -70,5 +85,36 @@ describe("the user's Open Space 1: a 50 RT rooftop unit and 60 diffusers in fron
     expect(findDuctClashes(applied, settings, []).filter((clash) => clash.kind === 'duct' || clash.kind === 'self')).toEqual([]);
     expect((entry.diagnostics ?? []).filter((issue) => issue.severity === 'error')).toEqual([]);
     expect(entry.requiredEspPa!).toBeLessThanOrEqual(entry.maxEspPa!);
+  });
+
+  // The user's 27 November hall (docs/hvac-duct-shape.md): the finished design tidied, a diffuser its duct came round
+  // to from behind fed again from the duct beside it, its inlet turned to face it (8 were reached so here; 5 are left,
+  // fed by a split or with no cleaner way in from a duct close by).
+  it('diffusers fed from behind their inlet fed again from the duct beside them', { timeout: 900_000 }, () => {
+    const entry = laidOut().result.units[0]!;
+    const behind = (entry.diagnostics ?? []).filter((issue) => issue.code === 'DU_TERMINAL_APPROACH');
+    expect(behind.length).toBeLessThanOrEqual(5);
+  });
+
+  // The same: its sideways steps made at an angle beside take-offs too, and diffusers its duct made a U-turn to reach
+  // fed again from the duct beside them (17 square steps, 2 at an angle and 14 U-turns before).
+  it('its sideways steps at an angle, fewer U-turns', { timeout: 900_000 }, () => {
+    const { result } = laidOut();
+    const shape = routeShapeStats(result.elementsToAdd.flatMap((run) => { const spec = readDuctRunSpec(run); return spec ? [spec] : []; }));
+    expect(shape.squareSteps).toBeLessThanOrEqual(9);
+    expect(shape.angledSteps).toBeGreaterThanOrEqual(10);
+    expect(shape.uTurns).toBeLessThanOrEqual(7);
+  });
+
+  // The same: a branch cut back is long enough to hang past its last take-off, and a diffuser is fed again from a
+  // branch no harder to hang than the duct it replaces (the hangers the review cannot place: 15 before the tidy pass).
+  it('no hanger it cannot have more than before', { timeout: 900_000 }, () => {
+    const { scene, result } = laidOut();
+    const applied = [...withReplaced(scene, result.terminalUpdates), ...result.elementsToAdd];
+    const unhung = result.elementsToAdd.reduce((sum, run) => {
+      const plan = getDuctRunPlan(run, applied, settings);
+      return sum + (plan ? getDuctSupportPlan(plan, applied, settings).issues.filter((issue) => issue.severity !== 'info').length : 0);
+    }, 0);
+    expect(unhung).toBeLessThanOrEqual(10);
   });
 });
