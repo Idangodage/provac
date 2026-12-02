@@ -35,6 +35,11 @@ export interface ObstacleAwareOrthogonalRouteOptions extends OrthogonalConnectio
   acceptRoute?: (points: readonly Point2D[]) => boolean;
   /** Bounds potentially expensive physical-geometry checks across alternate approaches. */
   maxCandidateChecks?: number;
+  /**
+   * Each step of the search asks every obstacle whether the segment from where it started crosses it, as the search
+   * did before it read the grid's marks (the same answer, slower): for the test that holds the two equal.
+   */
+  checkEverySegment?: boolean;
 }
 
 export interface ObstacleAwareOrthogonalRoute {
@@ -166,6 +171,44 @@ let pooledPrevious = new Int32Array(0);
 let pooledMarks = new Uint8Array(0);
 
 /**
+ * Marks what blocks the grid, from each obstacle's own index ranges: 1 the node is inside an obstacle, 2 the edge to the
+ * next column is crossed by one, 4 the edge to the next row. The same open intervals as `inside` and `crosses`.
+ */
+function markObstacleGrid(obstacles: readonly OrthogonalRouteObstacle[], xValues: number[], yValues: number[], marks: Uint8Array): void {
+  const width = xValues.length; const height = yValues.length;
+  for (const box of obstacles) {
+    const columnFrom = firstAbove(xValues, box.minX + EPS); const columnTo = firstAtLeast(xValues, box.maxX - EPS) - 1;
+    const rowFrom = firstAbove(yValues, box.minY + EPS); const rowTo = firstAtLeast(yValues, box.maxY - EPS) - 1;
+    for (let row = rowFrom; row <= rowTo; row += 1) {
+      const offset = row * width;
+      for (let column = columnFrom; column <= columnTo; column += 1) marks[offset + column]! |= 1;
+      // (An edge is crossed when it reaches into the obstacle: from the column before its first inside one.)
+      for (let column = Math.max(0, columnFrom - 1); column <= Math.min(width - 2, columnTo); column += 1) marks[offset + column]! |= 2;
+    }
+    for (let row = Math.max(0, rowFrom - 1); row <= Math.min(height - 2, rowTo); row += 1) {
+      const offset = row * width;
+      for (let column = columnFrom; column <= columnTo; column += 1) marks[offset + column]! |= 4;
+    }
+  }
+}
+
+/**
+ * Whether a walk along a grid line may be checked edge by edge from the marks, with the answer `crosses` gives for the
+ * whole segment from where it started: every obstacle is wider than its two open-interval margins (a segment then
+ * crosses it exactly when one of its edges does), and no two grid lines are closer than EPS (so a step across lines
+ * is never taken for one along them). Else the segment is checked against every obstacle, as it always was.
+ */
+function marksAnswerExactly(obstacles: readonly OrthogonalRouteObstacle[], xValues: readonly number[], yValues: readonly number[]): boolean {
+  for (const box of obstacles) {
+    if (!(box.maxX - box.minX > 2 * EPS) || !(box.maxY - box.minY > 2 * EPS)) return false;
+  }
+  for (const values of [xValues, yValues]) {
+    for (let index = 1; index < values.length; index += 1) if (!(values[index]! - values[index - 1]! >= EPS)) return false;
+  }
+  return true;
+}
+
+/**
  * The same search as below over a grid too large for it as written: there each step asks every obstacle whether it is
  * crossed. Here what blocks a grid node and each grid edge is marked once (an obstacle's own index ranges), a flood
  * fill says at once when the end cannot be reached at all, and the search then reads the marks.
@@ -198,20 +241,7 @@ function searchLargeGrid(input: {
   // Marks: 1 the node is inside an obstacle, 2 the edge to the next column is crossed by one, 4 the edge to the next row.
   if (pooledMarks.length < count) pooledMarks = new Uint8Array(count);
   const marks = pooledMarks.fill(0, 0, count);
-  for (const box of obstacles) {
-    const columnFrom = firstAbove(xValues, box.minX + EPS); const columnTo = firstAtLeast(xValues, box.maxX - EPS) - 1;
-    const rowFrom = firstAbove(yValues, box.minY + EPS); const rowTo = firstAtLeast(yValues, box.maxY - EPS) - 1;
-    for (let row = rowFrom; row <= rowTo; row += 1) {
-      const offset = row * width;
-      for (let column = columnFrom; column <= columnTo; column += 1) marks[offset + column]! |= 1;
-      // (An edge is crossed when it reaches into the obstacle: from the column before its first inside one.)
-      for (let column = Math.max(0, columnFrom - 1); column <= Math.min(width - 2, columnTo); column += 1) marks[offset + column]! |= 2;
-    }
-    for (let row = Math.max(0, rowFrom - 1); row <= Math.min(height - 2, rowTo); row += 1) {
-      const offset = row * width;
-      for (let column = columnFrom; column <= columnTo; column += 1) marks[offset + column]! |= 4;
-    }
-  }
+  markObstacleGrid(obstacles, xValues, yValues, marks);
   if (marks[startNode]! & 1 || marks[endNode]! & 1) return best;
   // Can the end be reached at all? (Any way round, whatever its bends: a flood fill from the start.)
   if (pooledPrevious.length < count * 4) pooledPrevious = new Int32Array(count * 4);
@@ -386,7 +416,11 @@ export function findObstacleAwareOrthogonalRoute(
   const nodes = yValues.flatMap(y => xValues.map(x => ({ x, y })));
   const startNode = nodes.findIndex(point => point.x === options.start.x && point.y === options.start.y);
   const endNode = nodes.findIndex(point => point.x === options.end.x && point.y === options.end.y);
-  const freeNode = nodes.map(point => !obstacles.some(box => inside(point, box)));
+  // What blocks each node and grid edge, worked out once from the obstacles' index ranges where that gives every step
+  // the same answer as asking each obstacle (marksAnswerExactly); else each step asks them all, as before.
+  const marks = !options.checkEverySegment && marksAnswerExactly(obstacles, xValues, yValues) ? new Uint8Array(width * height) : null;
+  if (marks) markObstacleGrid(obstacles, xValues, yValues, marks);
+  const freeNode = marks ? null : nodes.map(point => !obstacles.some(box => inside(point, box)));
   const cost = new Float64Array(nodes.length * 4).fill(Infinity);
   const previous = new Int32Array(nodes.length * 4).fill(-1);
   const queue = new SearchQueue();
@@ -411,7 +445,12 @@ export function findObstacleAwareOrthogonalRoute(
       const delta = DIRECTIONS[direction]!;
       for (let x = column + delta.x, y = row + delta.y; x >= 0 && x < width && y >= 0 && y < height; x += delta.x, y += delta.y) {
         const targetNode = y * width + x;
-        if (!freeNode[targetNode] || !freeSegment(point, nodes[targetNode]!)) break;
+        if (marks) {
+          // (The walk so far is clear, so the segment from its start is clear exactly when the edge just walked is:
+          // marked at its lower end.)
+          const edge = delta.x !== 0 ? marks[y * width + Math.min(x, x - delta.x)]! & 2 : marks[Math.min(y, y - delta.y) * width + x]! & 4;
+          if (edge || marks[targetNode]! & 1) break;
+        } else if (!freeNode![targetNode] || !freeSegment(point, nodes[targetNode]!)) break;
         const final = targetNode === endNode;
         if (final && direction !== endTravel) continue;
         const length = distance(point, nodes[targetNode]!);

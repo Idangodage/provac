@@ -46,7 +46,7 @@ const scene = [unit, ...row];
 /** The same row 4,000 mm out: room for a rectangular branch's square-to-round before each runout. */
 const roomy = [unit, ...rowAt(4000)];
 
-function design(shape: AutoDuctShape | undefined, settings = DEFAULT_DUCT_SETTINGS, drawing: readonly HvacElement[] = scene, generate = generateAutoDuct) {
+function design(shape: AutoDuctShape | undefined, settings = DEFAULT_DUCT_SETTINGS, drawing: readonly HvacElement[] = scene, generate: typeof generateAutoDuct | typeof generateAutoDuctInShape = generateAutoDuct) {
   return generate(drawing, {
     unitId: 'fdum', terminalIds: ['d1', 'd2', 'd3', 'd4'], fanSpeed: 'hi', layout: 'auto', services: { supply: true, return: false },
     rebuildExisting: false, shape, sizing: { supply: defaultSizingBasis(settings, 'supply', null, 'hi') },

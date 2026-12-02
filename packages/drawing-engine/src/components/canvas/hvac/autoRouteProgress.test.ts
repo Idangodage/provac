@@ -213,4 +213,58 @@ describe('The Auto route progress bar', () => {
     expect(formatAutoRouteTimeLeft(59_000)).toBe('about 60 s left');
     expect(formatAutoRouteTimeLeft(150_000)).toBe('about 3 min left');
   });
+
+  it('a duct unit running far past its expected time: never more left than its limit (and its last checks), counting down to it', () => {
+    // The user's room of 1 December 2026: 9 + 6 terminals, expected about 35 s, its search running to its five minutes.
+    const f = { supply: 9, return: 6, shape: 1, index: 0, units: 1 };
+    const run = (limit: number | null) => {
+      const script = scripted([{ id: 'ducts', kind: 'ducts', f: { ducted: 1, supply: 9, return: 6, shape: 1 } }]);
+      const unit = { ...f, ...(limit === null ? {} : { limit }) };
+      script.say(200, [
+        { e: 'piece', id: 'ducts', kind: 'ducts', f: { ducted: 1, supply: 9, return: 6, shape: 1 } },
+        { e: 'begin', id: 'ducts' },
+        { e: 'piece', id: 'ducts/as-placed', kind: 'duct-pass', parent: 'ducts' },
+        { e: 'begin', id: 'ducts/as-placed' },
+        { e: 'piece', id: 'ducts/as-placed/u:fdum', kind: 'duct-unit', parent: 'ducts/as-placed', f: unit },
+        { e: 'begin', id: 'ducts/as-placed/u:fdum' },
+      ]);
+      // Its first ticks come slowly, then nothing for minutes (the tree router's rounds say nothing until they end).
+      script.say(15_000, [{ e: 'tick', id: 'ducts/as-placed/u:fdum', done: 0.03, mark: 'supply candidates' }]);
+      script.say(150_000, [{ e: 'tick', id: 'ducts/as-placed/u:fdum', done: 0.2, mark: 'supply rect router' }]);
+      return script;
+    };
+    const limited = run(300_000);
+    for (const t of [60_000, 150_000, 250_000, 300_000, 330_000]) {
+      const left = limited.read(t).timeLeftMs!;
+      // Begun at 0.2 s after the click (the worker's clock): its five minutes and its last checks' 30 s, from there (and
+      // the duct step's own short overheads round it).
+      expect(left).toBeLessThanOrEqual(300_200 + 30_000 - t + 1_000);
+    }
+    // Near its end it says so (well under a minute), where without its limit the estimate keeps far more.
+    expect(limited.read(320_000).timeLeftMs!).toBeLessThan(15_000);
+    // (A recorded run from before the limit was said: estimated as it always was.)
+    const unlimited = run(null);
+    expect(unlimited.read(60_000).timeLeftMs!).toBeGreaterThan(0);
+  });
+
+  it('a duct unit planned with less time left than the model expects of it is expected to take no more than that', () => {
+    // (The duct step and its pass said with little of their own, so the unit's estimate is what the bar reads.)
+    const planned = (limit: number | null) => {
+      const script = scripted([{ id: 'ducts', kind: 'ducts', f: { ducted: 1, supply: 1, return: 0, shape: 2 } }]);
+      const unit = { supply: 14, return: 14, shape: 1, index: 0, units: 1, ...(limit === null ? {} : { limit }) };
+      script.say(200, [
+        { e: 'piece', id: 'ducts', kind: 'ducts', f: { ducted: 1, supply: 1, return: 0, shape: 2 } },
+        { e: 'begin', id: 'ducts' },
+        { e: 'piece', id: 'ducts/as-placed', kind: 'duct-pass', parent: 'ducts' },
+        { e: 'begin', id: 'ducts/as-placed' },
+        { e: 'piece', id: 'ducts/as-placed/u:fdum', kind: 'duct-unit', parent: 'ducts/as-placed', f: unit },
+      ]);
+      // (The time left is shown once a piece has said how far it has got.)
+      script.say(1_000, [{ e: 'tick', id: 'ducts/as-placed', done: 0 }]);
+      return script.read(1_500).timeLeftMs!;
+    };
+    // Its model alone expects minutes of 14 + 14 terminals; with 5 s of its time left, at most that and its last checks.
+    expect(planned(null)).toBeGreaterThan(60_000);
+    expect(planned(5_000)).toBeLessThanOrEqual(5_000 + 30_000 + 2_000);
+  });
 });

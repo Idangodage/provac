@@ -1,5 +1,128 @@
 # Auto route performance
 
+## December 2026: one unit no longer takes half an hour
+
+The user's room of 1 December (one MHI FDUM140 ducted unit, 9 supply diffusers and 6 return grilles spread over a
+31.2 × 21.3 m room, insulated ducts, the default shape) ran in Auto route for over half an hour while the bar said
+"about 3 min left". The room, rebuilt from their screenshot, is `D:/claude-perf/scenes/user-room-1201.json`.
+
+### Why it took so long
+
+1. **The time per unit was not per unit.** Each design of a unit had five fresh minutes of its own: the default shape
+   designs a unit twice (rectangular throughout, then a rectangular main with round branches); a unit with no clean
+   insulated design was designed again bare (twice more); a unit left undesigned was designed again turned, and once
+   more (up to twelve designs). Some steps never read the clock at all: the starting layouts, and the first round of
+   every tree-router call.
+2. **The search is heavy in a big room with spread-out terminals.** Each terminal brings grid lines for every runout
+   position on each of its four spigot sides (3,469 grid nodes here; a row of diffusers shares its lines). The tree
+   router there never found a tree free of conflicts in its 16 repair rounds, call after call (about 50 s a call in
+   Node), and the "rectangular throughout" router ran feasibility round after round (about 40 s each).
+3. **The bar expected 35 s** for this unit (its terminal count), and past that said what the time since the last
+   word suggested.
+4. On the user's laptop the tab was in the background, which Edge runs in efficiency mode (idle priority), with about
+   0.5 GB of memory free.
+
+### What changed
+
+| Part | Where | What |
+| --- | --- | --- |
+| Route search | `obstacleAwareOrthogonalRoute.ts` | Reads what blocks each grid edge from marks made once per search (the large-grid search's marks), instead of asking every obstacle at every step. Where the marks could answer otherwise (an obstacle thinner than the search's tolerance, two grid lines closer than it) each step asks the obstacles as before. `checkEverySegment` runs the old way, for the test that holds the two equal. |
+| Tree router | `optimizer/steinerArborescence.ts` | Each layer's edge prices worked out once (the same products), the edges blocked for a terminal set as a table, the straight walks of the take-offs written out (nothing allocated per state), the elbow helper made once per pass. The order of every sum and of every heap operation is unchanged. |
+| Shared answers | `optimizer/routeCallShare.ts` | A unit's second design takes the first design's tree-router answers where it asks exactly the same question (context, settings, every grid array, prices, cuts, options), and only answers given before their deadline. A deep copy, its terminal ends the asking design's own, down to the order of its keys. |
+| One time per unit | `ductUnitClock.ts`, `ductAutoLayout.ts`, `ductAutoRoute.ts`, `unifiedAutoRoute.ts` | The unit's design time is counted over every design and every pass (as placed, the second pass, units turned). The first of the two shapes searches within its share (65 %; a large unit's 90 % or 55 %), the second has the rest. No router call starts past it, nor a set of starting layouts. No bare design and no pass with units turned after a unit ran out of time (the units a turn would have helped say so). |
+| The bar | `autoRouteProgress.ts` | Never more is said left of a duct unit than its time left (`limit`, which the engine now sends) and 30 s for its last checks. |
+
+The tidy pass keeps its own 20 s allowance per service, as before.
+
+### How the designs were kept the same
+
+Every check compares the engine as it was (a snapshot of the tree on 1 December, served to Vitest by a config, the
+working tree untouched) with the engine as it is, on the same inputs:
+
+- **Route search:** 30,000 random scenes (obstacles of no width or a hair wide, grid lines a hair apart, route filters,
+  small grid and search limits, the large-grid search): the same route every time. In the suite:
+  `obstacleAwareOrthogonalRoute.marks.test.ts` (1,000 scenes against `checkEverySegment`, and a weaving detour).
+- **Tree router:** every call of a 3-unit drawing (286) made again on the old router with a fresh memo: the same trees,
+  model costs, repair rounds and grid usage. Every answer the second design took from the first (9) solved again: the
+  same, down to the order of its keys. In the suite: `routeCallShare.test.ts`.
+- **The room, the clock out of the way** (an hour a unit): the old and new proposals identical, all 17 runs, sizes,
+  turned spigots, costs and faults.
+- **Golden master:** all 9 buildings, the old and new results identical byte for byte, and both equal to the recorded
+  fingerprints. The golden master freezes the clock, so no limit plays a part in it.
+- **Saved drawings, the clock out of the way:** the two-unit office (crossovers), the two rooms of 10 November, the
+  put-right office, two diffusers, the access doors, the hall of 22 November, the TJM room (24 diffusers, zoned) and
+  the rooftop room of 19 November: all 8 proposals identical.
+- **Chrome:** the app's own request for the room, the old and new bundles, both rounds: the same answer.
+- **One time per unit:** `ductUnitClock.test.ts` (no router call in either design once the time is gone; both
+  routers with it), `insulationFallback.test.ts` (the bare design shares the insulated one's deadline; none after a
+  time-out), `autoRouteProgress.test.ts` (the bar's limit) and the recorded runs replayed unchanged.
+  `userRoomTimeLimit.test.ts` runs the user's room itself (`__fixtures__/users-room-1201.json`) at 30 s a unit: no
+  router call starts past the unit's time, the unit is laid and says it was cut short, in 40 s. On the engine as it was
+  the same test fails: its second design started a router call 41 s in, and the run took 143 s.
+
+- **The whole engine suite** (four parts, one worker), the golden master, the put-right scenes, the engine's and the
+  web app's types and the lint of every file changed: green, but for three tests of other work not yet committed when
+  this was done (Propose terminals' sizes, the room layout planner), which fail the same on the engine as it was.
+
+Where the search does run out of time, its design may differ from before: that was already so (it depended on the
+computer's speed), and now the cut comes at the unit's own limit.
+
+### Timings
+
+The room in the real app (dev server on :3000, the page in front, as the user ran it: insulated, five minutes a
+unit, the default shape): **222.8 s and 225.8 s**, the same design as the reference (17 runs, cost 9,525), one fault
+as before (a hanger near a fitting). The user's run of it took over half an hour.
+
+The room with the clock out of the way (an hour a unit), Node: the engine as it was about 999 s, as it is 658 s, the
+same proposal. Where the time went:
+
+| Step (Node) | Before | After |
+| --- | ---: | ---: |
+| Starting layouts, supply (first design) | 44 s | 16 s |
+| Supply rect router (3 calls, 16 repair rounds each, no tree) | 164 s | 158 s |
+| Supply "rectangular throughout" router (feasibility rounds) | 467 s | 402 s |
+| Second design's supply router | 199 s | 3 s (shared) |
+
+Timings of single Node runs on this laptop vary by about 15 % (the same old engine took 192 s and 164 s for the same
+step in two runs): the Chrome comparison below takes turns.
+
+Chrome, the engine bundled as a production build does, the app's own request for the room (five minutes a unit),
+taking turns, the order swapped:
+
+| Round | Before | After |
+| --- | ---: | ---: |
+| 1 (before first) | 471.7 s | 217.9 s |
+| 2 (after first) | 466.8 s | 218.8 s |
+
+About 2.15 times as fast, and in both rounds exactly the same answer (the harness compares the whole result). Part of
+it is the time per unit: the first shape's search now stops at its share of the unit's five minutes (195 s), where
+before it had five minutes of its own; the second shape, which this room's answer comes from, still finishes.
+
+What the bar said in the app (every 5 s): "about 4 min", "3 min", "2 min left" over the first two minutes (bar 2 % to
+50 %), then, the router silent for over a minute, its estimate grew past the unit's limit and the limit stood in its
+place ("about 4 min", "3 min left": an upper bound, about twice the real time left), then "about 1 min left" and the
+answer. It no longer says "3 min left" for half an hour; in the middle of a long unit it may say more than is left,
+never more than the unit's limit allows.
+
+The golden master's nine buildings (Vitest, the clock frozen, so no limit in play) took the same or a little less:
+building as drawn 176 → 141 s, put right 187 → 173 s, one unit of 11 + 11 terminals 118 → 99 s, the rest within a
+few seconds.
+
+### What is left, and what more speed would cost
+
+- **The tree router's shortest-path passes** are now most of the time (about 60 % of the room's). Their heap pops
+  states in an order that also decides between routes of exactly equal price; any faster heap, or skipping the many
+  states that lead nowhere (those part-way along a long straight), may choose the other of two equal routes. The
+  designs would be as good, but not always the same. Not done: the standard here is the same designs.
+- **The two shapes' designs in parallel** (two workers) is exact, but the duct design runs synchronously from end to
+  end and would have to become asynchronous; in this room the second design is already short (its router answers are
+  shared), so it would gain little here.
+- **The bar's expectation** of a duct unit still comes from its terminal count (35 s for this room). A spread-out
+  room's grid is what makes it slow; the bar now never says more than the unit's limit, but before that it can say
+  too little, and in a long silent router round too much. Fitting the room's spread needs recorded runs of such rooms.
+- **On the user's laptop:** a tab in the background runs in Edge's efficiency mode, at idle priority; with the tab in
+  front (or `localhost` on Edge's never-sleep list) Auto route has the processor it needs.
+
 ## October 2026: the same answers, two to three times as fast on large drawings
 
 Auto route took longer the more units and terminals a drawing had. On the user's building it now

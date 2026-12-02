@@ -52,6 +52,7 @@ import { applyDuctProposal, planAutoRouteDucts, type AutoRouteDuctOptions, type 
 import { getActiveDuctSettings, setActiveDuctSettings } from './duct/ductSettings';
 import { isDuctTerminalElement, readDuctTerminalSpec } from './duct/ductTerminals';
 import { isDuctElement, readDuctRunSpec } from './duct/ductTypes';
+import { newDuctUnitClock } from './duct/ductUnitClock';
 import { findDuctClashes } from './duct/ductVolumes';
 import { findNewNetworkPipeClashes, listNetworkPipeLanes } from './networkPipeClearance';
 import { activeTaskRunner } from './parallel/taskRunner';
@@ -379,9 +380,16 @@ export function unitTurnCommandUpdates(orientation: UnifiedAutoRouteResult['orie
  */
 function withDuctedUnitsTurned(
   scene: HvacElement[], asPlaced: AutoRouteDuctResult, design: (from: HvacElement[], pass: DuctTurnPass) => AutoRouteDuctResult,
-  options: { walls: readonly Wall[]; replaceable: ReadonlySet<string>; skipPass: (pass: DuctTurnPass) => void },
+  options: { walls: readonly Wall[]; replaceable: ReadonlySet<string>; skipPass: (pass: DuctTurnPass) => void; outOfTime: () => boolean },
 ): AutoRouteDuctResult {
   const planned = planDuctedUnitTurns(scene, asPlaced.units, options);
+  // A pass with units turned designs every unit again: not where a unit's time already ran out (it would be designed
+  // again with none left). The units a turn would have helped say why they were not turned.
+  if (planned.turns.length && options.outOfTime()) {
+    const why = 'a unit ran out of time (Route defaults, Time per unit), so no unit was turned and designed again';
+    planned.kept.push(...planned.turns.map((turn) => ({ unitId: turn.unitId, label: turn.label, reason: why })));
+    planned.turns.length = 0;
+  }
   const asPlacedWithKept = planned.kept.length ? { ...asPlaced, unitTurns: { turns: [], kept: planned.kept } } : asPlaced;
   if (!planned.turns.length) {
     options.skipPass('turned');
@@ -803,6 +811,8 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
     const replaceable = options.orientation?.enabled ? [...replacedDrains, ...replaceableRefrigerant,
       ...(options.duct!.rebuildExisting ? ductScene.filter(isDuctElement).map((element) => element.id) : [])].sort() : null;
     ducts = await remembered('ducts', [ductScene, wanted, options.duct, replaceable, options.building?.key ?? null], () => {
+      // Each unit's time (Time per unit) is spent over every pass below, never had afresh (duct/ductUnitClock.ts).
+      const clock = newDuctUnitClock();
       // The passes of the duct step: as placed, and (where units may turn) once or twice more with units turned.
       const passes: Record<'as-placed' | DuctTurnPass, string | null> = {
         'as-placed': declareWork('as-placed', 'duct-pass'),
@@ -814,7 +824,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
         if (piece) beginWork(piece);
         try {
           return planAutoRouteDucts(from, wanted, options.duct!, (step) => progress({
-            stage: `${pass === 'as-placed' ? 'Ducts' : 'Ducts, units turned'}: ${step.stage}`, completed: step.completed, total: step.total, step: 'ducts' }));
+            stage: `${pass === 'as-placed' ? 'Ducts' : 'Ducts, units turned'}: ${step.stage}`, completed: step.completed, total: step.total, step: 'ducts' }), clock);
         } finally {
           if (piece) endWork(piece);
         }
@@ -822,7 +832,7 @@ async function planUnified(drawnScene: HvacElement[], options: UnifiedAutoRouteO
       const asPlaced = designDucts(ductScene, 'as-placed');
       return replaceable ? withDuctedUnitsTurned(ductScene, asPlaced, designDucts, {
         walls: options.condensate.walls ?? [], replaceable: new Set(replaceable),
-        skipPass: (pass) => { if (passes[pass]) skipWork(passes[pass]!); },
+        skipPass: (pass) => { if (passes[pass]) skipWork(passes[pass]!); }, outOfTime: () => clock.outOfTime.size > 0,
       }) : asPlaced;
     }, work.ducts);
     issues.push(...ducts.issues);

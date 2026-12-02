@@ -391,6 +391,9 @@ export interface SteinerOptions {
 const CLEAR_STEP_MM = 100;
 /** Levels a state carries: 0 … LEVELS − 1 (the top level = clear for a fitting); up to 1.5 m of straight. */
 const LEVELS = 16;
+/** A state's level and its directed state by bits (LEVELS is 2^LEVEL_BITS): `t & LEVEL_MASK`, `t >> LEVEL_BITS`. */
+const LEVEL_BITS = 4;
+const LEVEL_MASK = LEVELS - 1;
 /** A take-off's branch runs this much straight past its collar and damper before its first fitting (the realiser's rule; mm). */
 const BRANCH_LEAD_MM = 150;
 /** A runout's rigid branch needs at least this straight since its last fitting (its collar, damper and flex start; mm). */
@@ -487,7 +490,38 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
     for (let i = 0; i < k; i += 1) if (S & (1 << i)) flows[S] += terminals[i]!.airflowM3h;
   }
   const blocked = options.blocked;
-  const isBlocked = (S: number, v: number, dir: number) => Boolean(blocked?.get(v * 4 + dir)?.has(S));
+  /**
+   * The directed edges blocked for terminal set S (1: blocked), read once from the blocks; null where none is. The
+   * blocks do not change during a solve (routeTrees adds them between solves).
+   */
+  const blockedOf: Array<Uint8Array | null | undefined> = new Array(full + 1);
+  const blockedFor = (S: number): Uint8Array | null => {
+    let marks = blockedOf[S];
+    if (marks === undefined) {
+      marks = null;
+      if (blocked?.size) {
+        for (const [edge, sets] of blocked) {
+          if (sets.has(S)) (marks ??= new Uint8Array(directed))[edge] = 1;
+        }
+      }
+      blockedOf[S] = marks;
+    }
+    return marks;
+  };
+  /**
+   * Each grid edge's price on a layer (its length at the cheapest section its corridor takes; ∞ off the grid), worked
+   * out once per layer: the products every walk and growth adds, as `priceFor` gives them.
+   */
+  const plainOf = new Map<LayerPrice, Float64Array>();
+  const plainCostOf = (layer: LayerPrice): Float64Array => {
+    let plain = plainOf.get(layer);
+    if (!plain) {
+      plain = new Float64Array(directed);
+      for (let e = 0; e < directed; e += 1) plain[e] = nb[e]! < 0 ? INF : graph.edgeLength[e]! * priceFor(layer, graph.corridor[e]!);
+      plainOf.set(layer, plain);
+    }
+    return plain;
+  };
   const D: Array<Float64Array | null> = new Array(full + 1).fill(null);
   /** The straight move out of (v, h) after a fitting there (clearance restarts), per directed state. */
   const GS: Array<Float64Array | null> = new Array(full + 1).fill(null);
@@ -702,6 +736,8 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
   const straightOn = (S: number, start: number, minMm: number, layer: LayerPrice, discountMm = 0): { cost: number; node: number; level: number; crossed: boolean } | null => {
     const top = topOf(layer);
     const h = start & 3;
+    const marks = blockedFor(S);
+    const plain = plainCostOf(layer);
     let node = start >> 2;
     let cost = 0;
     let length = 0;
@@ -712,8 +748,8 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
     while (length < minMm) {
       const e = node * 4 + h;
       const u = nb[e]!;
-      if (u < 0 || isBlocked(S, node, h)) return null;
-      cost += graph.edgeLength[e]! * priceFor(layer, graph.corridor[e]!);
+      if (u < 0 || (marks !== null && marks[e] === 1)) return null;
+      cost += plain[e]!;
       if (cross && cross[e]! >= 0) {
         if (arrive(top, base, since) < crossNeed(e, layer)) return null;
         const past = crossArrival(e, top, layer);
@@ -750,21 +786,54 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
     const value = new Float64Array(directed).fill(INF);
     const land = new Int32Array(directed).fill(-1);
     const side = sides ? new Int8Array(directed) : null;
+    // straightOn's walk from every directed state, written out here (nothing allocated per state: a solve walks
+    // millions): the same sums in the same order, the same stops.
+    const top = topOf(layer);
+    const marks = blockedFor(S);
+    const plain = plainCostOf(layer);
+    const lengths = graph.edgeLength;
     for (let s = 0; s < directed; s += 1) {
-      const walked = straightOn(S, s, minMm, layer, discountMm);
-      if (!walked) continue;
-      const s3 = (walked.node * 4 + (s & 3)) * LEVELS + walked.level;
+      const h = s & 3;
+      let node = s >> 2;
+      let cost = 0;
+      let length = 0;
+      // The level at the last fitting (or wall face) and the straight since it.
+      let base = 0;
+      let since = 0;
+      let crossed = false;
+      let open = true;
+      while (length < minMm) {
+        const e = node * 4 + h;
+        const u = nb[e]!;
+        if (u < 0 || (marks !== null && marks[e] === 1)) { open = false; break; }
+        cost += plain[e]!;
+        if (cross && cross[e]! >= 0) {
+          if (arrive(top, base, since) < crossNeed(e, layer)) { open = false; break; }
+          const past = crossArrival(e, top, layer);
+          if (past < 0) { open = false; break; }
+          cost += crossPriceOf(layer, e);
+          base = past;
+          since = 0;
+          crossed = true;
+        } else {
+          since += lengths[e]!;
+        }
+        length += lengths[e]!;
+        node = u;
+      }
+      if (!open || !Number.isFinite(cost) || length <= 0) continue;
+      const s3 = (node * 4 + h) * LEVELS + arrive(top, base, crossed ? since : Math.max(0, since - discountMm));
       const rest = d[s3]!;
       if (!sides) {
-        if (rest < INF) { value[s] = walked.cost + rest; land[s] = s3; }
+        if (rest < INF) { value[s] = cost + rest; land[s] = s3; }
         continue;
       }
       const v = s >> 2;
-      if (rest < INF && inFront(index, label![s3]!, v)) { value[s] = walked.cost + rest; land[s] = s3; side![s] = -1; continue; }
-      sides.forEach((layerOfSide, j) => {
-        const sideRest = layerOfSide.d[s3]!;
-        if (sideRest < INF && walked.cost + sideRest < value[s]! && inFront(index, j, v)) { value[s] = walked.cost + sideRest; land[s] = s3; side![s] = j; }
-      });
+      if (rest < INF && inFront(index, label![s3]!, v)) { value[s] = cost + rest; land[s] = s3; side![s] = -1; continue; }
+      for (let j = 0; j < sides.length; j += 1) {
+        const sideRest = sides[j]!.d[s3]!;
+        if (sideRest < INF && cost + sideRest < value[s]! && inFront(index, j, v)) { value[s] = cost + sideRest; land[s] = s3; side![s] = j; }
+      }
     }
     const entry = { value, land, side };
     straightCache.set(key, entry);
@@ -885,14 +954,15 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
     const top = topOf(layer);
     // Growth, backwards from the settled states: into t = (u, dir, c') from v = the node before u.
     // Each edge's price on this layer (its length at the cheapest section its corridor takes).
+    const plain = plainCostOf(layer);
     const edgeCost = new Float64Array(directed);
     for (let e = 0; e < directed; e += 1) {
-      edgeCost[e] = nb[e]! < 0 ? INF : graph.edgeLength[e]! * priceFor(layer, graph.corridor[e]!);
+      edgeCost[e] = plain[e]!;
       // Through a wall: its sleeve (and fire damper) too; under or over a duct, the crossover.
       if (cross && cross[e]! >= 0) edgeCost[e] += crossPriceOf(layer, e);
     }
     const turnRoom = layer.halfMm + ROUTE_CLEARANCE_MM;
-    const anyBlocked = Boolean(blocked?.size);
+    const marks = blockedFor(S);
     const elbowPrice = layer.elbow;
     const sensed = sense ? growSensed(S, layer, d, dec, label, sense, edgeCost) : null;
     const heap = new Heap();
@@ -903,12 +973,12 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       const t = heap.pop();
       if (done[t] || key > d[t]!) continue;
       done[t] = 1;
-      const level = t % LEVELS;
-      const directedT = (t - level) / LEVELS;
+      const level = t & LEVEL_MASK;
+      const directedT = t >> LEVEL_BITS;
       const u = directedT >> 2;
       const dir = directedT & 3;
       const v = nb[u * 4 + ((dir + 2) & 3)]!;
-      if (v < 0 || (anyBlocked && isBlocked(S, v, dir))) continue;
+      if (v < 0 || (marks !== null && marks[v * 4 + dir] === 1)) continue;
       const edge = edgeCost[v * 4 + dir]!;
       if (!(edge < INF)) continue;
       const value = key + edge;
@@ -960,9 +1030,9 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       const v = s >> 2;
       const h = s & 3;
       const u = nb[v * 4 + h]!;
-      if (u < 0 || isBlocked(S, v, h)) continue;
+      if (u < 0 || (marks !== null && marks[v * 4 + h] === 1)) continue;
       const length = graph.edgeLength[v * 4 + h]!;
-      const edge = length * priceFor(layer, graph.corridor[v * 4 + h]!);
+      const edge = plain[v * 4 + h]!;
       if (!Number.isFinite(edge)) continue;
       if (cross && cross[s]! >= 0) {
         // Straight into a wall after the fitting: only with its reach clear of the near face.
@@ -1001,7 +1071,7 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
   const growSensed = (S: number, layer: LayerPrice, d: Float64Array, dec: Int8Array, label: Int8Array | null, sense: Int8Array, edgeCost: Float64Array): Sensed => {
     const top = topOf(layer);
     const turnRoom = layer.halfMm + ROUTE_CLEARANCE_MM;
-    const anyBlocked = Boolean(blocked?.size);
+    const marks = blockedFor(S);
     const elbowPrice = layer.elbow;
     const runMm = options.doubleBackRunMm ?? DOUBLE_BACK_RUN_MM;
     const doubleBack = runMm > 0 ? runMm * (layer.prices[layer.prices.length - 1] ?? 0) + 2 * elbowPrice : 0;
@@ -1025,6 +1095,12 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       if (label3) label3[x] = carried;
       heap.push(value, x);
     };
+    // An elbow at v from heading `arriving` into `dir`: its sense, and the price of its doubling back.
+    const turn = (v: number, arriving: number, dir: number, value: number, towards: number, move: number, carried: number) => {
+      const its = arriving === ((dir + 1) & 3) ? SENSE_RIGHT : SENSE_LEFT;
+      const price = value + elbowPrice + (towards !== SENSE_NONE && towards === its ? doubleBack : 0);
+      relax(((v * 4 + arriving) * LEVELS + top) * 3 + its, price, move, carried, towards);
+    };
     while (heap.size) {
       const key = heap.topKey;
       const x = heap.pop();
@@ -1032,23 +1108,17 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
       done[x] = 1;
       const towards = x % 3;
       const t = (x - towards) / 3;
-      const level = t % LEVELS;
-      const directedT = (t - level) / LEVELS;
+      const level = t & LEVEL_MASK;
+      const directedT = t >> LEVEL_BITS;
       const u = directedT >> 2;
       const dir = directedT & 3;
       const v = nb[u * 4 + ((dir + 2) & 3)]!;
-      if (v < 0 || (anyBlocked && isBlocked(S, v, dir))) continue;
+      if (v < 0 || (marks !== null && marks[v * 4 + dir] === 1)) continue;
       const edge = edgeCost[v * 4 + dir]!;
       if (!(edge < INF)) continue;
       const value = key + edge;
       const move = MOVE + dir;
       const carried = label3 ? label3[x]! : 0;
-      // An elbow at v from heading `arriving` into `dir`: its sense, and the price of its doubling back.
-      const turn = (arriving: number) => {
-        const its = arriving === ((dir + 1) & 3) ? SENSE_RIGHT : SENSE_LEFT;
-        const price = value + elbowPrice + (towards !== SENSE_NONE && towards === its ? doubleBack : 0);
-        relax(((v * 4 + arriving) * LEVELS + top) * 3 + its, price, move, carried, towards);
-      };
       if (cross && cross[v * 4 + dir]! >= 0) {
         const e = v * 4 + dir;
         if (level !== crossArrival(e, top, layer)) continue;
@@ -1056,8 +1126,8 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
         const into = (v * 4 + dir) * LEVELS;
         for (let c = Math.max(0, need); c <= top; c += 1) relax((into + c) * 3 + towards, value, move, carried, towards);
         if (need <= 0 && graph.nodeClear[v]! >= turnRoom) {
-          turn((dir + 1) & 3);
-          turn((dir + 3) & 3);
+          turn(v, (dir + 1) & 3, dir, value, towards, move, carried);
+          turn(v, (dir + 3) & 3, dir, value, towards, move, carried);
         }
         continue;
       }
@@ -1068,8 +1138,8 @@ export function steinerTrees(ctx: ServiceCtx, model: SizingModel, graph: Routing
         relax((base + c) * 3 + towards, value, move, carried, towards);
       }
       if (Math.min(top, steps) === level && graph.nodeClear[v]! >= turnRoom) {
-        turn((dir + 1) & 3);
-        turn((dir + 3) & 3);
+        turn(v, (dir + 1) & 3, dir, value, towards, move, carried);
+        turn(v, (dir + 3) & 3, dir, value, towards, move, carried);
       }
     }
     const best = new Int8Array(states);

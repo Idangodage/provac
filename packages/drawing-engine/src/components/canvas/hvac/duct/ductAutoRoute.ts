@@ -49,6 +49,7 @@ import { basisAirflowM3h, initialSizingBasis } from './ductSystemSizing';
 import { isDuctTerminalElement, listTerminalPorts, readDuctTerminalSpec } from './ductTerminals';
 import { isDuctElement, readDuctRunSpec, type DuctService } from './ductTypes';
 import { terminalShortfall, unitTurnToFaceTerminals } from './ductUnitAdvice';
+import { newDuctUnitClock, recordUnitTime, unitDeadline, type DuctUnitClock } from './ductUnitClock';
 import { withFireDamperDoors } from './fireDamperDoorPlacement';
 import { doorsBesideDampers } from './fireDamperDoors';
 import { insulationChange, type InsulationShort, type InsulationTarget } from './insulationChange';
@@ -370,6 +371,8 @@ export function planAutoRouteDucts(
   services: AutoRouteDuctServices,
   options: AutoRouteDuctOptions,
   onProgress: (progress: AutoRouteDuctProgress) => void = () => undefined,
+  /** Each unit's design time in the run (ductUnitClock.ts): shared with Auto route's later passes; absent, this plan's own. */
+  clock: DuctUnitClock = newDuctUnitClock(),
 ): AutoRouteDuctResult {
   const result: AutoRouteDuctResult = { elementsToAdd: [], removeElementIds: [], terminalUpdates: [], units: [], issues: [] };
   const wanted = (['supply', 'return'] as const).filter((service) => services[service]);
@@ -501,14 +504,15 @@ export function planAutoRouteDucts(
   const airflowOf = (unit: HvacElement) => basisAirflowM3h(unit, { airflowM3h: null, fanSpeed: options.fanSpeed }).airflowM3h ?? 0;
   const queue = units.filter((unit) => assigned.has(unit.id))
     .sort((a, b) => airflowOf(b) - airflowOf(a) || assigned.get(b.id)!.length - assigned.get(a.id)!.length || a.id.localeCompare(b.id));
-  // The progress bar's pieces: each unit of the pass, with what its design time is expected from.
-  const workOf = (unit: HvacElement, index: number, count: number) => {
+  // The progress bar's pieces: each unit of the pass, with what its design time is expected from, and the most it may
+  // take (`limit`, ms: what is left of its time, ductUnitClock.ts), which the bar never says more than.
+  const workOf = (unit: HvacElement, index: number, count: number, limitMs = Math.max(0, options.settings.autoTimeBudgetMs - (clock.spentMs.get(unit.id) ?? 0))) => {
     const group = assigned.get(unit.id)!;
     const supply = group.filter((terminal) => terminalPorts.get(terminal.id)!.kind === 'supply').length;
     return {
       supply, return: group.length - supply, index, units: count, airflow: Math.round(airflowOf(unit)),
       shape: DUCT_SHAPE_CODES[options.shape] ?? 0, exact: options.settings.autoExactTerminals, walls: options.walls?.length ?? 0,
-      rooms: options.rooms?.length ?? 0, elements: scene.length,
+      rooms: options.rooms?.length ?? 0, elements: scene.length, limit: Math.round(limitMs),
     };
   };
   const declareUnits = (order: readonly HvacElement[]) => order.map((unit, index) => (workHeard() ? declareWork(`u:${unit.id}`, 'duct-unit', workOf(unit, index, order.length)) : null));
@@ -536,6 +540,9 @@ export function planAutoRouteDucts(
       const ceilingPa = throughCeiling
         ? ceilingReturnPa(ceilingGrilles.map((grille) => ({ spec: readDuctTerminalSpec(grille)!, airflowM3h: airflowOf(unit) / Math.max(1, ceilingGrilles.length) })), settings)
         : 0;
+      // The unit's time left in this run, shared by every design below (ductUnitClock.ts).
+      const unitStarted = Date.now();
+      const deadline = unitDeadline(clock, unit.id, settings.autoTimeBudgetMs, unitStarted);
       const designedBy = (by: DuctDesignSettings) => generateAutoDuctInShape(working, {
         unitId: unit.id, terminalIds: group.map((terminal) => terminal.id), fanSpeed: options.fanSpeed, layout: 'auto',
         services: { supply: kinds.has('supply'), return: kinds.has('return') }, rebuildExisting: options.rebuildExisting, shape: options.shape,
@@ -549,17 +556,17 @@ export function planAutoRouteDucts(
             return: initialSizingBasis(by, 'return', airflowOf(unit), options.fanSpeed),
           },
         } : {}),
-      }, by);
+      }, by, deadline);
       let auto = designedBy(settings);
       // No insulated layout fits: bare, and insulated below wherever there is room (a unit is never left without ducts
-      // for its insulation).
+      // for its insulation). Only with time left: an insulated search the clock stopped says nothing of the insulation.
       let laidBare = false;
       let designPiece = piece;
-      if (settings.defaultConstruction === 'gi-nbr' && !proposable(auto) && bareMayBeLaid(auto, settings)) {
+      if (settings.defaultConstruction === 'gi-nbr' && !proposable(auto) && bareMayBeLaid(auto, settings) && Date.now() < deadline) {
         onProgress({ stage: `unit ${index + 1} of ${order.length} · ${shortUnitName(unit)} (bare, to insulate where there is room)`, completed: index, total: order.length });
         if (piece) {
           endWork(piece);
-          designPiece = declareWork(`b:${unit.id}`, 'duct-unit', workOf(unit, index, order.length));
+          designPiece = declareWork(`b:${unit.id}`, 'duct-unit', workOf(unit, index, order.length, Math.max(0, deadline - Date.now())));
           beginWork(designPiece);
         }
         const bare = designedBy(settingsWithInsulation(settings, 'bare'));
@@ -568,6 +575,7 @@ export function planAutoRouteDucts(
           laidBare = true;
         }
       }
+      recordUnitTime(clock, unit.id, unitStarted, deadline);
       const design = auto.designs[auto.selected] ?? null;
       // A unit is designed as a whole: a service whose terminals have no layout keeps the other's layout out too,
       // never a silent return-only (or supply-only) proposal.

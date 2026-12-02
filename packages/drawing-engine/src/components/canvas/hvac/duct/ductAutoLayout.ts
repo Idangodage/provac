@@ -123,6 +123,7 @@ import { DOUBLE_BACK_TERMINAL, optimiseService, uncheckedSizes, verifyRuns, type
 import { explainBlockedCollar, explainNoCleanDesign, explainNoLayout } from './optimizer/failureMessages';
 import { buildCulprits, layoutCulprits, standInRule, withForcedDoublingBack, withStubsAtCollars, withToleratedDoublingBack, type StandIn } from './optimizer/layoutChoice';
 import { searchLayouts, type LayoutSearchWork, type SearchedLayout } from './optimizer/layoutSearch';
+import { newRouteCallShare, reuseRouteCall, routeCallKey, storeRouteCall, type RouteCallShare } from './optimizer/routeCallShare';
 import { cutsFromErrors, cutsFromFailures } from './optimizer/routerCuts';
 import { buildRoutingGraph, ROUTE_CLEARANCE_MM } from './optimizer/routingGraph';
 import { legLabel, MAX_RECT_HEIGHT_MM, SizingModel, type ShapeMode } from './optimizer/sizingModel';
@@ -1966,7 +1967,12 @@ function laidWhole(result: AutoDuctResult): boolean {
  * where what the cost is compared for is branches winding round to their
  * spigots.
  */
-export function generateAutoDuctInShape(scene: readonly HvacElement[], request: AutoDuctRequest, settings: DuctDesignSettings): AutoDuctResult {
+export function generateAutoDuctInShape(scene: readonly HvacElement[], request: AutoDuctRequest, settings: DuctDesignSettings, deadline?: number): AutoDuctResult {
+  const started = Date.now();
+  // The unit's time (Time per unit): shared by its designs, never each its own (the user's room of 1 December 2026 took
+  // over half an hour as each design, and each retry, had a fresh five minutes). `deadline`: what the unit has left in
+  // this run (ductUnitClock.ts); absent, the whole time per unit from now.
+  const unitDeadline = deadline ?? started + settings.autoTimeBudgetMs;
   const rectangular = (request.shape ?? DEFAULT_AUTO_DUCT_SHAPE) === 'rectangular';
   // (The progress bar's share of each design: the first has two routers, the second one; for a unit laid by zoned
   // designs, see RECTANGULAR_FIRST_SHARE_ZONED.)
@@ -1983,14 +1989,19 @@ export function generateAutoDuctInShape(scene: readonly HvacElement[], request: 
       share = counts.supply && counts.return ? RECTANGULAR_FIRST_SHARE_ZONED.two : RECTANGULAR_FIRST_SHARE_ZONED.one;
     }
   }
-  const result = workRange(0, rectangular ? share : 1, () => generateAutoDuct(scene, request, settings));
+  // The tree router's answers the two designs can share (optimizer/routeCallShare.ts): the same question, the same answer.
+  const routeCalls = rectangular ? newRouteCallShare() : undefined;
+  // Rectangular throughout: the first design searches within its share of the unit's time (the share it takes of the
+  // progress bar), so the second always has the rest; one design alone, all of it.
+  const firstDeadline = rectangular ? started + Math.max(0, unitDeadline - started) * share : unitDeadline;
+  const result = workRange(0, rectangular ? share : 1, () => generateAutoDuct(scene, request, settings, routeCalls, firstDeadline));
   if (!rectangular) return result;
   if (laidWhole(result)) {
     // (Its second design is not made: this unit's time says nothing of the computer's pace to the progress bar.)
     cutWork();
     return result;
   }
-  return chooseRectangularDesign(result, workRange(share, 1, () => generateAutoDuct(scene, { ...request, shape: 'rect', searchFewerFaults: false }, settings)));
+  return chooseRectangularDesign(result, workRange(share, 1, () => generateAutoDuct(scene, { ...request, shape: 'rect', searchFewerFaults: false }, settings, routeCalls, unitDeadline)));
 }
 
 /** Of a rectangular-throughout design, the share of its time the first of its two designs takes (for the progress bar). */
@@ -2124,16 +2135,27 @@ const ZONED_ROUNDS = 4;
 /**
  * Routes, sizes and verifies a unit's ducts. The request's walls and rooms are
  * the building its plans read while it works (set and restored, so a worker
- * plans against the building it was sent).
+ * plans against the building it was sent). `routeCalls`: tree-router answers
+ * shared with the unit's other design (generateAutoDuctInShape), each taken
+ * only for exactly the same question (optimizer/routeCallShare.ts).
+ * `deadline` (epoch ms): when this design's search stops, the unit's time
+ * shared among its designs (ductUnitClock.ts); absent, the time per unit from
+ * now.
  */
-export function generateAutoDuct(scene: readonly HvacElement[], request: AutoDuctRequest, settings: DuctDesignSettings): AutoDuctResult {
+export function generateAutoDuct(scene: readonly HvacElement[], request: AutoDuctRequest, settings: DuctDesignSettings, routeCalls?: RouteCallShare, deadline?: number): AutoDuctResult {
   const walls = ductWallsFromInputs(request.walls ?? []);
   const rooms: readonly DuctRoomOutline[] = request.rooms ?? [];
-  return withActiveDuctBuilding(walls, rooms, () => designUnitDucts(scene, request, settings, walls, rooms));
+  return withActiveDuctBuilding(walls, rooms, () => designUnitDucts(scene, request, settings, walls, rooms, routeCalls, deadline));
 }
 
-function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest, settings: DuctDesignSettings, walls: readonly DuctWall[], rooms: readonly DuctRoomOutline[]): AutoDuctResult {
+function designUnitDucts(
+  scene: readonly HvacElement[], request: AutoDuctRequest, settings: DuctDesignSettings, walls: readonly DuctWall[], rooms: readonly DuctRoomOutline[],
+  routeCalls?: RouteCallShare, deadlineAt?: number,
+): AutoDuctResult {
   const started = Date.now();
+  // Past this the search stops and keeps the best verified design (said as time-limited): a safety net far above what a
+  // design takes, so below it no decision depends on the clock.
+  const designDeadline = deadlineAt ?? started + settings.autoTimeBudgetMs;
   const unit = scene.find((element) => element.id === request.unitId);
   let counter = 0;
   // Unique across calls in the same millisecond (Auto route designs several units in a row).
@@ -2503,14 +2525,20 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       // 19 November, and their sizing more), and its trunks' take-offs are what the zones lay out better. (The other
       // three sets were left out for it on 18 November: 22 of them, 31 s, none sized.)
       if (!large) {
+        // (Each set only within the unit's time: past it, the sets made so far are what the search has.)
+        const inTime = () => {
+          if (Date.now() <= designDeadline) return true;
+          timeLimited = true;
+          return false;
+        };
         const trunks = trunkCandidates(ctx);
         tickService(service, SERVICE_CANDIDATES_SHARE * 0.25, `${service} trunks`);
-        const moved = [...trunks, ...facingTrunkCandidates(ctx)];
+        const moved = [...trunks, ...(inTime() ? facingTrunkCandidates(ctx) : [])];
         tickService(service, SERVICE_CANDIDATES_SHARE * 0.5, `${service} facing trunks`);
         const atTerminalsCtx: ServiceCtx = { ...ctx, tapStations: 'at-terminals' };
-        const trunksAtTerminals = trunkCandidates(atTerminalsCtx);
+        const trunksAtTerminals = inTime() ? trunkCandidates(atTerminalsCtx) : [];
         tickService(service, SERVICE_CANDIDATES_SHARE * 0.75, `${service} trunks at terminals`);
-        const atTerminals = [...trunksAtTerminals, ...facingTrunkCandidates(atTerminalsCtx)];
+        const atTerminals = [...trunksAtTerminals, ...(inTime() ? facingTrunkCandidates(atTerminalsCtx) : [])];
         const keys = new Set(moved.map(candidateGeometryKey));
         candidates.push(...moved, ...atTerminals.filter((candidate) => !keys.has(candidateGeometryKey(candidate))));
       }
@@ -2578,15 +2606,23 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       for (const router of routers) {
         if (!only.has(router.shape)) continue;
         for (const factor of factors) {
+          // No call starts past the unit's time (a call's own repair rounds stop there too: routeTrees).
+          if (Date.now() > deadline) { timeLimited = true; continue; }
           const memoKey = `${router.shape}:${factor}`;
           if (!memos.has(memoKey) && layerMemoWorthKeeping(router.graph, terminals.length, groups)) memos.set(memoKey, newLayerMemo());
-          const solution = routeTrees(ctx, router.model, router.graph, {
+          const routeOptions = {
             lambda: factor * router.model.pricePerPa, label: AUTO_DUCT_LAYOUT_LABELS.tree, fanOutletMm: exitLengthMm(port),
             shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total), maxTerminals: settings.autoExactTerminals,
             rootTurnMinMm: router.turnOutletMm, cuts: cutsByRouter.get(router.shape)!, ...(memos.has(memoKey) ? { memo: memos.get(memoKey)! } : {}), ...(groups ? { groups } : {}),
             // Conflict repairs are bounded by their count; the unit's time budget is only the safety net.
             deadline,
-          });
+          };
+          // The unit's other design asked this very question already: its answer (routeCallShare.ts); else solved, and
+          // kept for it where no repair round was cut by the clock.
+          const callKey = routeCalls ? routeCallKey(ctx, router.model, airflow, routeOptions, undefined) : null;
+          const shared = callKey ? reuseRouteCall(routeCalls!, callKey, router.graph, ctx) : undefined;
+          const solution = shared !== undefined ? shared : routeTrees(ctx, router.model, router.graph, routeOptions);
+          if (callKey && shared === undefined && Date.now() <= deadline) storeRouteCall(routeCalls!, callKey, router.graph, ctx, solution);
           routingInspector?.({ ctx, shape: router.shape, factor, graph: router.graph, solution, ms: solution ? Math.round(solution.seconds * 1000) : -1 });
           if (solution) out.push(...solution.designs.map((design) => ({ ...design, router: router.shape })));
         }
@@ -2636,7 +2672,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     const searchedTrees: ServiceDesign[] = [];
     const routerCost = (design: ServiceDesign | undefined) => design?.modelCost ?? Number.POSITIVE_INFINITY;
     for (const router of routers) {
-      const deadline = started + settings.autoTimeBudgetMs;
+      const deadline = designDeadline;
       const only = new Set([router.shape]);
       const initial = routeRound([1], only, deadline);
       if (!initial.length && Date.now() > deadline) timeLimited = true;
@@ -2690,7 +2726,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
       const zoned = zonedDesigns(ctx, {
         shapes: shape === 'optimal' ? ['rect'] : shape === 'rectangular' ? ['rectangular'] : [shape],
         unitAirflowM3h: airflow, zoneSize: settings.autoExactTerminals, fanOutletMm: exitLengthMm(port),
-        shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total), espBudgetPa: result.maxEspPa ?? 150, deadline: started + settings.autoTimeBudgetMs,
+        shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total), espBudgetPa: result.maxEspPa ?? 150, deadline: designDeadline,
         ...(large ? { onProgress: (done: number) => tickService(service, SERVICE_SEEDS_SHARE + (zonesTo - SERVICE_SEEDS_SHARE) * done, `${service} zones`) } : {}),
       });
       routerMs += zoned.routerMs;
@@ -2710,7 +2746,7 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
         for (let pass = 1; pass <= ZONED_ROUNDS; pass += 1) {
           const settled = round.options.some((option) => option.issues.every((issue) => issue.severity !== 'error'
             || (large && (issue.code === 'DU_AUTO_DOUBLE_BACK' || issue.code === 'DU_TERMINAL_APPROACH'))));
-          if (settled || Date.now() > started + settings.autoTimeBudgetMs) break;
+          if (settled || Date.now() > designDeadline) break;
           const next = learnZonedDesigns(current, round.failures, round.options);
           if (!next.length) break;
           feasibilityRounds += 1;
@@ -2763,14 +2799,14 @@ function designUnitDucts(scene: readonly HvacElement[], request: AutoDuctRequest
     // A large service's whole layout searched at once, offered only where it beats what that leaves (layoutChoice.ts:
     // no fault of the layout's, and cheaper over its life or in the place of one with faults; or fewer faults than that
     // one's, none of a kind more, and cheaper); else that stands as it is.
-    if (large && basis && request.layout !== 'plenum' && Date.now() < started + settings.autoTimeBudgetMs) {
+    if (large && basis && request.layout !== 'plenum' && Date.now() < designDeadline) {
       // (The return still to be laid on the same fan: what the fan has left for the supply is not known yet.)
       const returnToCome = service === 'supply' && request.services.return && requested.some((element) => readDuctTerminalSpec(element)?.service === 'return');
       const laidPa = work.reduce((sum, entry) => sum + (shortlist(entry.options, result.pricePerPa, 1)[0]?.espPa ?? 0), 0);
       const fanLeftPa = result.maxEspPa === null ? Infinity : returnToCome ? null : result.maxEspPa - (result.outsideEspPa ?? 0) - laidPa;
       const searched = searchedLayoutOptions(ctx, shape, basis, airflows, {
         unitAirflowM3h: airflow, budgetPa: result.maxEspPa ?? 150, pricePerPa: result.pricePerPa, fanOutletMm: exitLengthMm(port),
-        shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total), deadline: started + settings.autoTimeBudgetMs,
+        shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total), deadline: designDeadline,
         mayStand: standInRule(ctx, shortlist(options, result.pricePerPa, 1)[0] ?? null, result.pricePerPa, fanLeftPa), fewer: request.searchFewerFaults !== false,
         onProgress: (done) => tickService(service, WHOLE_LAYOUT_FROM + (1 - WHOLE_LAYOUT_FROM) * done, `${service} whole layout`),
       });

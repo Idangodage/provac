@@ -1,0 +1,1328 @@
+{
+ "hvacElements": [
+  {
+   "id": "vrf-fdum-1201",
+   "type": "ducted-ac",
+   "category": "indoor-unit",
+   "subtype": "maco-vrf-glb",
+   "modelLabel": "MHI FDUM140KXE6F",
+   "position": {
+    "x": 16799.0,
+    "y": 12524.0
+   },
+   "rotation": 0,
+   "width": 1684,
+   "depth": 802,
+   "height": 300,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "MHI Ducted Indoor - FDUM140KXE6F (3D)",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "vrf-fdum140kxe6f",
+    "source": "ifc-glb",
+    "modelUrl": "/models/vrf/maco-vrf-fdum140kxe6f.glb",
+    "modelCode": "FDUM140KXE6F",
+    "manufacturer": "Mitsubishi Heavy Industries",
+    "model": "FDUM140KXE6F",
+    "capacityKw": 14,
+    "heatingCapacityKw": 16,
+    "mountingType": "ducted",
+    "airflowM3min": {
+     "p-hi": 39,
+     "hi": 32,
+     "me": 26,
+     "lo": 20
+    },
+    "maxEspPa": 100,
+    "airDataSource": "mhi-kx-db-175",
+    "refrigerantType": "R410A",
+    "refrigerantGasPipeDiameterMm": 15.88,
+    "refrigerantLiquidPipeDiameterMm": 9.52,
+    "drainPipeDiameter1Mm": 32,
+    "airSystemTag": "DU-1"
+   }
+  },
+  {
+   "id": "sad-1",
+   "type": "diffuser",
+   "category": "air-terminal",
+   "subtype": "square-4way",
+   "modelLabel": "Square 4-way ceiling diffuser Ø300",
+   "position": {
+    "x": 3591.5,
+    "y": 3278.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 435,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "SAD-1",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-square-595-300",
+    "terminal": {
+     "service": "supply",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "square-4way",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 35,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "sad-2",
+   "type": "diffuser",
+   "category": "air-terminal",
+   "subtype": "square-4way",
+   "modelLabel": "Square 4-way ceiling diffuser Ø300",
+   "position": {
+    "x": 9212.5,
+    "y": 5793.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 435,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "SAD-2",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-square-595-300",
+    "terminal": {
+     "service": "supply",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "square-4way",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 35,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "sad-3",
+   "type": "diffuser",
+   "category": "air-terminal",
+   "subtype": "square-4way",
+   "modelLabel": "Square 4-way ceiling diffuser Ø300",
+   "position": {
+    "x": 23742.5,
+    "y": 2145.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 435,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "SAD-3",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-square-595-300",
+    "terminal": {
+     "service": "supply",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "square-4way",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 35,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "sad-4",
+   "type": "diffuser",
+   "category": "air-terminal",
+   "subtype": "square-4way",
+   "modelLabel": "Square 4-way ceiling diffuser Ø300",
+   "position": {
+    "x": 28798.5,
+    "y": 4058.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 435,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "SAD-4",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-square-595-300",
+    "terminal": {
+     "service": "supply",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "square-4way",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 35,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "sad-5",
+   "type": "diffuser",
+   "category": "air-terminal",
+   "subtype": "square-4way",
+   "modelLabel": "Square 4-way ceiling diffuser Ø300",
+   "position": {
+    "x": 3732.5,
+    "y": 8909.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 435,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "SAD-5",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-square-595-300",
+    "terminal": {
+     "service": "supply",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "square-4way",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 35,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "sad-6",
+   "type": "diffuser",
+   "category": "air-terminal",
+   "subtype": "square-4way",
+   "modelLabel": "Square 4-way ceiling diffuser Ø300",
+   "position": {
+    "x": 23636.5,
+    "y": 6678.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 435,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "SAD-6",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-square-595-300",
+    "terminal": {
+     "service": "supply",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "square-4way",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 35,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "sad-7",
+   "type": "diffuser",
+   "category": "air-terminal",
+   "subtype": "square-4way",
+   "modelLabel": "Square 4-way ceiling diffuser Ø300",
+   "position": {
+    "x": 28975.5,
+    "y": 10113.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 435,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "SAD-7",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-square-595-300",
+    "terminal": {
+     "service": "supply",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "square-4way",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 35,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "sad-8",
+   "type": "diffuser",
+   "category": "air-terminal",
+   "subtype": "square-4way",
+   "modelLabel": "Square 4-way ceiling diffuser Ø300",
+   "position": {
+    "x": 8965.5,
+    "y": 11883.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 435,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "SAD-8",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-square-595-300",
+    "terminal": {
+     "service": "supply",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "square-4way",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 35,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "sad-9",
+   "type": "diffuser",
+   "category": "air-terminal",
+   "subtype": "square-4way",
+   "modelLabel": "Square 4-way ceiling diffuser Ø300",
+   "position": {
+    "x": 23636.5,
+    "y": 11388.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 435,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "SAD-9",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-square-595-300",
+    "terminal": {
+     "service": "supply",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "square-4way",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 35,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "rag-10",
+   "type": "return-grille",
+   "category": "air-terminal",
+   "subtype": "return-egg-crate",
+   "modelLabel": "Egg-crate return grille Ø300",
+   "position": {
+    "x": 8576.5,
+    "y": 15637.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 430,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "RAG-10",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-return-eggcrate-595-300",
+    "terminal": {
+     "service": "return",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "return-egg-crate",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 30,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "rag-11",
+   "type": "return-grille",
+   "category": "air-terminal",
+   "subtype": "return-egg-crate",
+   "modelLabel": "Egg-crate return grille Ø300",
+   "position": {
+    "x": 22894.5,
+    "y": 15601.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 430,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "RAG-11",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-return-eggcrate-595-300",
+    "terminal": {
+     "service": "return",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "return-egg-crate",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 30,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "rag-12",
+   "type": "return-grille",
+   "category": "air-terminal",
+   "subtype": "return-egg-crate",
+   "modelLabel": "Egg-crate return grille Ø300",
+   "position": {
+    "x": 30884.5,
+    "y": 15637.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 430,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "RAG-12",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-return-eggcrate-595-300",
+    "terminal": {
+     "service": "return",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "return-egg-crate",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 30,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "rag-13",
+   "type": "return-grille",
+   "category": "air-terminal",
+   "subtype": "return-egg-crate",
+   "modelLabel": "Egg-crate return grille Ø300",
+   "position": {
+    "x": 4121.5,
+    "y": 20807.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 430,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "RAG-13",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-return-eggcrate-595-300",
+    "terminal": {
+     "service": "return",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "return-egg-crate",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 30,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "rag-14",
+   "type": "return-grille",
+   "category": "air-terminal",
+   "subtype": "return-egg-crate",
+   "modelLabel": "Egg-crate return grille Ø300",
+   "position": {
+    "x": 13773.5,
+    "y": 20842.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 430,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "RAG-14",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-return-eggcrate-595-300",
+    "terminal": {
+     "service": "return",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "return-egg-crate",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 30,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  },
+  {
+   "id": "rag-15",
+   "type": "return-grille",
+   "category": "air-terminal",
+   "subtype": "return-egg-crate",
+   "modelLabel": "Egg-crate return grille Ø300",
+   "position": {
+    "x": 27172.5,
+    "y": 20169.5
+   },
+   "rotation": 0,
+   "width": 595,
+   "depth": 595,
+   "height": 430,
+   "elevation": 2400,
+   "mountType": "ceiling",
+   "label": "RAG-15",
+   "roomId": "room-1201",
+   "supplyZoneRatio": 0.5,
+   "properties": {
+    "definitionId": "terminal-return-eggcrate-595-300",
+    "terminal": {
+     "service": "return",
+     "mount": "lay-in",
+     "neckDiameterMm": 300,
+     "plenumHeightMm": 400,
+     "spigotSide": "back",
+     "spigotLengthMm": 60,
+     "kind": "return-egg-crate",
+     "faceWidthMm": 595,
+     "faceDepthMm": 595,
+     "faceHeightMm": 30,
+     "plenumWidthMm": 530,
+     "plenumDepthMm": 530
+    },
+    "source": "terminal-catalog-typical",
+    "airSystem": {
+     "unitId": "vrf-fdum-1201"
+    }
+   }
+  }
+ ],
+ "walls": [
+  {
+   "id": "wall-1201-1",
+   "startPoint": {
+    "x": 1738.0,
+    "y": 1423.0
+   },
+   "endPoint": {
+    "x": 33138.0,
+    "y": 1423.0
+   },
+   "thickness": 200,
+   "centerlineOffset": 0,
+   "material": "brick",
+   "layer": "partition",
+   "interiorLine": {
+    "start": {
+     "x": 1738.0,
+     "y": 1523.0
+    },
+    "end": {
+     "x": 33138.0,
+     "y": 1523.0
+    }
+   },
+   "exteriorLine": {
+    "start": {
+     "x": 1738.0,
+     "y": 1323.0
+    },
+    "end": {
+     "x": 33138.0,
+     "y": 1323.0
+    }
+   },
+   "startBevel": {
+    "outerOffset": 0,
+    "innerOffset": 0
+   },
+   "endBevel": {
+    "outerOffset": 0,
+    "innerOffset": 0
+   },
+   "connectedWalls": [],
+   "openings": [],
+   "properties3D": {
+    "height": 2700,
+    "baseElevation": 0,
+    "layerCount": 1,
+    "materialId": "exterior-brick-200",
+    "thermalResistance": 1.2496402877697843,
+    "overallUValue": 0.800230282095567,
+    "thermalAssembly": [
+     {
+      "id": "layer-exterior-brick-200",
+      "materialId": "exterior-brick-200",
+      "thicknessMm": 200,
+      "order": 0
+     },
+     {
+      "id": "layer-interior-drywall-12-5",
+      "materialId": "interior-drywall-12-5",
+      "thicknessMm": 12.5,
+      "order": 1
+     }
+    ],
+    "thermalBreakdown": [
+     {
+      "layerId": "layer-exterior-brick-200",
+      "materialId": "exterior-brick-200",
+      "resistance": 0.8,
+      "uValue": 1.25,
+      "percentage": 64.01842256764536
+     },
+     {
+      "layerId": "layer-interior-drywall-12-5",
+      "materialId": "interior-drywall-12-5",
+      "resistance": 0.4496402877697842,
+      "uValue": 2.2239999999999998,
+      "percentage": 35.981577432354634
+     }
+    ],
+    "exposureAngleFromNorth": 90,
+    "exposureDirection": "E",
+    "exposureOverride": null,
+    "shadingFactor": 1,
+    "shadingContext": "",
+    "computedLength": 24120,
+    "computedVolumeM3": 13.0248
+   }
+  },
+  {
+   "id": "wall-1201-2",
+   "startPoint": {
+    "x": 33138.0,
+    "y": 1423.0
+   },
+   "endPoint": {
+    "x": 33138.0,
+    "y": 22923.0
+   },
+   "thickness": 200,
+   "centerlineOffset": 0,
+   "material": "brick",
+   "layer": "partition",
+   "interiorLine": {
+    "start": {
+     "x": 33038.0,
+     "y": 1423.0
+    },
+    "end": {
+     "x": 33038.0,
+     "y": 22923.0
+    }
+   },
+   "exteriorLine": {
+    "start": {
+     "x": 33238.0,
+     "y": 1423.0
+    },
+    "end": {
+     "x": 33238.0,
+     "y": 22923.0
+    }
+   },
+   "startBevel": {
+    "outerOffset": 0,
+    "innerOffset": 0
+   },
+   "endBevel": {
+    "outerOffset": 0,
+    "innerOffset": 0
+   },
+   "connectedWalls": [],
+   "openings": [],
+   "properties3D": {
+    "height": 2700,
+    "baseElevation": 0,
+    "layerCount": 1,
+    "materialId": "exterior-brick-200",
+    "thermalResistance": 1.2496402877697843,
+    "overallUValue": 0.800230282095567,
+    "thermalAssembly": [
+     {
+      "id": "layer-exterior-brick-200",
+      "materialId": "exterior-brick-200",
+      "thicknessMm": 200,
+      "order": 0
+     },
+     {
+      "id": "layer-interior-drywall-12-5",
+      "materialId": "interior-drywall-12-5",
+      "thicknessMm": 12.5,
+      "order": 1
+     }
+    ],
+    "thermalBreakdown": [
+     {
+      "layerId": "layer-exterior-brick-200",
+      "materialId": "exterior-brick-200",
+      "resistance": 0.8,
+      "uValue": 1.25,
+      "percentage": 64.01842256764536
+     },
+     {
+      "layerId": "layer-interior-drywall-12-5",
+      "materialId": "interior-drywall-12-5",
+      "resistance": 0.4496402877697842,
+      "uValue": 2.2239999999999998,
+      "percentage": 35.981577432354634
+     }
+    ],
+    "exposureAngleFromNorth": 90,
+    "exposureDirection": "E",
+    "exposureOverride": null,
+    "shadingFactor": 1,
+    "shadingContext": "",
+    "computedLength": 24120,
+    "computedVolumeM3": 13.0248
+   }
+  },
+  {
+   "id": "wall-1201-3",
+   "startPoint": {
+    "x": 33138.0,
+    "y": 22923.0
+   },
+   "endPoint": {
+    "x": 1738.0,
+    "y": 22923.0
+   },
+   "thickness": 200,
+   "centerlineOffset": 0,
+   "material": "brick",
+   "layer": "partition",
+   "interiorLine": {
+    "start": {
+     "x": 33138.0,
+     "y": 22823.0
+    },
+    "end": {
+     "x": 1738.0,
+     "y": 22823.0
+    }
+   },
+   "exteriorLine": {
+    "start": {
+     "x": 33138.0,
+     "y": 23023.0
+    },
+    "end": {
+     "x": 1738.0,
+     "y": 23023.0
+    }
+   },
+   "startBevel": {
+    "outerOffset": 0,
+    "innerOffset": 0
+   },
+   "endBevel": {
+    "outerOffset": 0,
+    "innerOffset": 0
+   },
+   "connectedWalls": [],
+   "openings": [],
+   "properties3D": {
+    "height": 2700,
+    "baseElevation": 0,
+    "layerCount": 1,
+    "materialId": "exterior-brick-200",
+    "thermalResistance": 1.2496402877697843,
+    "overallUValue": 0.800230282095567,
+    "thermalAssembly": [
+     {
+      "id": "layer-exterior-brick-200",
+      "materialId": "exterior-brick-200",
+      "thicknessMm": 200,
+      "order": 0
+     },
+     {
+      "id": "layer-interior-drywall-12-5",
+      "materialId": "interior-drywall-12-5",
+      "thicknessMm": 12.5,
+      "order": 1
+     }
+    ],
+    "thermalBreakdown": [
+     {
+      "layerId": "layer-exterior-brick-200",
+      "materialId": "exterior-brick-200",
+      "resistance": 0.8,
+      "uValue": 1.25,
+      "percentage": 64.01842256764536
+     },
+     {
+      "layerId": "layer-interior-drywall-12-5",
+      "materialId": "interior-drywall-12-5",
+      "resistance": 0.4496402877697842,
+      "uValue": 2.2239999999999998,
+      "percentage": 35.981577432354634
+     }
+    ],
+    "exposureAngleFromNorth": 90,
+    "exposureDirection": "E",
+    "exposureOverride": null,
+    "shadingFactor": 1,
+    "shadingContext": "",
+    "computedLength": 24120,
+    "computedVolumeM3": 13.0248
+   }
+  },
+  {
+   "id": "wall-1201-4",
+   "startPoint": {
+    "x": 1738.0,
+    "y": 22923.0
+   },
+   "endPoint": {
+    "x": 1738.0,
+    "y": 1423.0
+   },
+   "thickness": 200,
+   "centerlineOffset": 0,
+   "material": "brick",
+   "layer": "partition",
+   "interiorLine": {
+    "start": {
+     "x": 1838.0,
+     "y": 22923.0
+    },
+    "end": {
+     "x": 1838.0,
+     "y": 1423.0
+    }
+   },
+   "exteriorLine": {
+    "start": {
+     "x": 1638.0,
+     "y": 22923.0
+    },
+    "end": {
+     "x": 1638.0,
+     "y": 1423.0
+    }
+   },
+   "startBevel": {
+    "outerOffset": 0,
+    "innerOffset": 0
+   },
+   "endBevel": {
+    "outerOffset": 0,
+    "innerOffset": 0
+   },
+   "connectedWalls": [],
+   "openings": [],
+   "properties3D": {
+    "height": 2700,
+    "baseElevation": 0,
+    "layerCount": 1,
+    "materialId": "exterior-brick-200",
+    "thermalResistance": 1.2496402877697843,
+    "overallUValue": 0.800230282095567,
+    "thermalAssembly": [
+     {
+      "id": "layer-exterior-brick-200",
+      "materialId": "exterior-brick-200",
+      "thicknessMm": 200,
+      "order": 0
+     },
+     {
+      "id": "layer-interior-drywall-12-5",
+      "materialId": "interior-drywall-12-5",
+      "thicknessMm": 12.5,
+      "order": 1
+     }
+    ],
+    "thermalBreakdown": [
+     {
+      "layerId": "layer-exterior-brick-200",
+      "materialId": "exterior-brick-200",
+      "resistance": 0.8,
+      "uValue": 1.25,
+      "percentage": 64.01842256764536
+     },
+     {
+      "layerId": "layer-interior-drywall-12-5",
+      "materialId": "interior-drywall-12-5",
+      "resistance": 0.4496402877697842,
+      "uValue": 2.2239999999999998,
+      "percentage": 35.981577432354634
+     }
+    ],
+    "exposureAngleFromNorth": 90,
+    "exposureDirection": "E",
+    "exposureOverride": null,
+    "shadingFactor": 1,
+    "shadingContext": "",
+    "computedLength": 24120,
+    "computedVolumeM3": 13.0248
+   }
+  }
+ ],
+ "rooms": [
+  {
+   "id": "room-1201",
+   "name": "Room 1 Dec (rebuilt)",
+   "roomType": "Open Space",
+   "vertices": [
+    {
+     "x": 1838,
+     "y": 1523
+    },
+    {
+     "x": 33038,
+     "y": 1523
+    },
+    {
+     "x": 33038,
+     "y": 22823
+    },
+    {
+     "x": 1838,
+     "y": 22823
+    }
+   ],
+   "wallIds": [
+    "wall-1201-1",
+    "wall-1201-2",
+    "wall-1201-3",
+    "wall-1201-4"
+   ],
+   "area": 664560000,
+   "perimeter": 105000,
+   "centroid": {
+    "x": 17438.0,
+    "y": 12173.0
+   },
+   "finishes": "",
+   "notes": "",
+   "fillColor": "#D8B4FE",
+   "showLabel": true,
+   "adjacentRoomIds": [],
+   "hasWindows": false,
+   "validationWarnings": [],
+   "isExterior": false,
+   "properties3D": {
+    "ceilingHeight": 2700,
+    "floorElevation": 0,
+    "slabThickness": 150,
+    "materialId": "interior-drywall-12-5",
+    "hvacTemplateId": "template-bedroom",
+    "occupantCount": 2,
+    "occupancySchedule": "evening",
+    "lightingLoadWm2": 10,
+    "equipmentLoadWm2": 5,
+    "requiresExhaust": false,
+    "outdoorAirPerPersonLps": 7.5,
+    "outdoorAirPerAreaLpsm2": 0.3,
+    "ventilationOutdoorAirLps": 36.608712,
+    "heatingSetpointC": 21,
+    "coolingSetpointC": 24,
+    "internalGainDiversityFactor": 0.9,
+    "windowShgc": 0.35,
+    "calculatedCoolingLoadW": 1107.39204,
+    "calculatedHeatingLoadW": 2151.88572,
+    "loadBreakdown": {
+     "occupancyW": 150,
+     "lightingW": 720.2904,
+     "equipmentW": 360.1452
+    },
+    "computedAreaM2": 664.56,
+    "computedVolumeM3": 194.478408
+   }
+  }
+ ],
+ "pipeRoutingSettings": {
+  "fittingDisplay": "copper",
+  "minimumFieldBendRadiusMm": 0,
+  "defaultPipeGapMm": 25.4,
+  "minimumPortStubMm": 200,
+  "defaultWallClearanceMm": 50,
+  "defaultUnitClearanceMm": 100,
+  "defaultBranchKitClearanceMm": 300,
+  "minBranchKitSpacingMm": 500,
+  "zOffsetClearanceMm": 75,
+  "zOffsetStartDistanceMm": 60,
+  "bendRadiusFactor": 1,
+  "scaleMmPerPx": 0.26458333333333334,
+  "snapRadiusPx": 15,
+  "defaultPipeElevationMm": 2600,
+  "ceilingLimitMm": 2900,
+  "floorLimitMm": 150,
+  "bypassFittingAngleDeg": 45,
+  "clashMergeWindowMm": 320,
+  "autoBypassOnCommit": false,
+  "enableRealTeeTopology": true,
+  "connectionRatioMinPercent": 50,
+  "connectionRatioMaxPercent": 130,
+  "autoTurnCassettes": true,
+  "cassetteConnectionClearanceMm": 300,
+  "autoTurnMinGainMm": 300,
+  "autoTurnMinGainPercent": 5
+ },
+ "ductSettings": {
+  "gaugeMode": "smacna",
+  "supplyPressureClassPa": 500,
+  "returnPressureClassPa": 250,
+  "sectionLengthMm": 1200,
+  "minMakeUpPieceMm": 200,
+  "availableSheetThicknessesMm": [
+   0.5,
+   0.6,
+   0.7,
+   0.75,
+   1,
+   1.25,
+   1.5
+  ],
+  "jointSystem": "auto",
+  "washersPerBolt": 2,
+  "longitudinalSeam": "pittsburgh",
+  "coilWidthMm": 1250,
+  "elbowStyle": "auto",
+  "elbowCentrelineRatio": 1.5,
+  "elbowNeckMm": 50,
+  "vaneType": "auto",
+  "transitionTaperDeg": 14,
+  "transitionMaxDivergingIncludedDeg": 45,
+  "transitionMaxConvergingIncludedDeg": 60,
+  "transitionMaxEccentricDeg": 30,
+  "aspectRatioAdvisory": 4,
+  "tapCollarMm": 100,
+  "vcdLengthMm": 150,
+  "tapWindowMarginMm": 50,
+  "roundSeam": "spiral",
+  "roundVelocityBand": "medium",
+  "roundSectionLengthMm": 3000,
+  "conicalFlareMm": 50,
+  "flexibleConnectorAtUnit": true,
+  "connectorFabricMm": 102,
+  "connectorMetalMm": 76,
+  "hangerSpacingMm": 2400,
+  "hangerRodOffsetMm": 50,
+  "trapezeOverhangMm": 50,
+  "hangerJointClearanceMm": 150,
+  "hangerFromUnitMm": 300,
+  "minimumRod": "M8",
+  "riserSupportIntervalMm": 3660,
+  "soffitMm": null,
+  "defaultConstruction": "gi-bare",
+  "nbrSupplyThicknessMm": 25,
+  "nbrReturnThicknessMm": 19,
+  "nbrAdhesiveM2PerL": 8,
+  "nbrWastePercent": 10,
+  "flexMaxLengthMm": 1500,
+  "flexType": "nm-il",
+  "flexJacketMm": 25,
+  "terminalHangerWires": false,
+  "autoFrictionSupplyPaPerM": 0.8,
+  "autoFrictionReturnPaPerM": 0.6,
+  "autoMaxVelocityTrunkMs": 5,
+  "autoMaxVelocityBranchMs": 4,
+  "autoMaxVelocityRunoutMs": 3,
+  "autoMaxNeckVelocitySupplyMs": 3,
+  "autoMaxNeckVelocityReturnMs": 3.5,
+  "autoDiffuserDropPa": 15,
+  "autoGrilleDropPa": 10,
+  "filterG4RatedDropPa": 40,
+  "filterM5RatedDropPa": 60,
+  "filterRatedVelocityMs": 2.5,
+  "filterDesignFactor": 1.5,
+  "returnSupplyMinGapMm": 1500,
+  "autoAssignWallPenaltyMm": 4000,
+  "autoAssignOverloadMm": 2500,
+  "farAssignmentExtraMm": 6000,
+  "farAssignmentRatio": 2,
+  "showAirSystems": false,
+  "penetrationClearanceMm": 25,
+  "fireDamperPolicy": "none",
+  "fireDamperSleeveExtensionMm": 100,
+  "autoRoundSizesMm": [
+   100,
+   125,
+   150,
+   160,
+   200,
+   250,
+   300,
+   315,
+   355,
+   400,
+   450,
+   500,
+   560,
+   630,
+   710,
+   800,
+   900,
+   1000
+  ],
+  "autoReducerStepMm": 100,
+  "rectStepMm": 50,
+  "sizeSeries": "metric",
+  "autoExactTerminals": 8,
+  "autoTimeBudgetMs": 20000,
+  "autoChooseSpigotSide": true,
+  "defaultCollarEntry": "side",
+  "autoRoundMainStyles": [
+   "round-conical",
+   "round-tee",
+   "round-lateral"
+  ],
+  "autoAllowWye": true,
+  "autoSizingMethod": "constant-friction",
+  "autoNecksFollowAirflow": true,
+  "unitSystem": "si",
+  "designCriteria": null,
+  "econCurrency": "USD",
+  "econSheetPerKg": 1.6,
+  "econFabricationRectPerM2": 14,
+  "econFabricationSpiralPerM2": 6,
+  "econFittingFactor": 2.5,
+  "econInstallPerM2": 9,
+  "econInsulationPerM2": 18,
+  "econFlexPerM": 7,
+  "econDamperEach": 25,
+  "econPenetrationEach": 40,
+  "econFireDamperEach": 160,
+  "econAccessDoorEach": 45,
+  "econAttenuatorEach": 180,
+  "econFilterEach": 18,
+  "econHangerEach": 14,
+  "econJointPerM": 5,
+  "econElectricityPerKWh": 0.15,
+  "econHoursPerYear": 3000,
+  "econFanEfficiency": 0.45,
+  "econLifeYears": 15,
+  "econDiscountPercent": 6,
+  "econEscalationPercent": 2,
+  "showSizeTags": true,
+  "showJointTicks": true,
+  "showPieceMarks": false,
+  "showSupports": true
+ },
+ "condensateSettings": {
+  "minSlopePercent": 1,
+  "preferredSlopePercent": 2,
+  "pipeSystem": "bs-en-1329",
+  "insulationThicknessMm": 9,
+  "ceilingPlaneMm": null,
+  "soffitMm": null,
+  "envelopeClearanceMm": 25,
+  "refrigerantClearanceMm": 50,
+  "equipmentClearanceMm": 60,
+  "pumpPolicy": "always",
+  "defaultPumpMaxLiftMm": 600,
+  "liftMaxHorizontalMm": 300,
+  "liftMarginMm": 50,
+  "mainBelowPortsMm": 100,
+  "maxUnitRunMm": 20000,
+  "junctionSpacingMm": 300,
+  "joinSocketAllowanceMm": 20,
+  "groupedMainMinOuterDiameterMm": null,
+  "capacityTable": [
+   {
+    "maxCapacityKw": 70.3,
+    "minInnerDiameterMm": 19.05
+   },
+   {
+    "maxCapacityKw": 140.7,
+    "minInnerDiameterMm": 25.4
+   },
+   {
+    "maxCapacityKw": 316.5,
+    "minInnerDiameterMm": 31.75
+   },
+   {
+    "maxCapacityKw": 439.6,
+    "minInnerDiameterMm": 38.1
+   },
+   {
+    "maxCapacityKw": 879.2,
+    "minInnerDiameterMm": 50.8
+   }
+  ],
+  "condensateLitresPerHourPerKw": 0.5,
+  "manningN": 0.009,
+  "maxFillRatio": 0.5,
+  "supportSpacingHorizontalMm": 1000,
+  "supportSpacingVerticalMm": 1500,
+  "supportNearFittingMm": 300,
+  "cleanoutMaxSpacingMm": 15000,
+  "airVentForPumpedMains": true,
+  "trapNegativePressureUnits": true,
+  "trapSealMarginMm": 25,
+  "airBreakMm": 25,
+  "bendPenaltyMm": 400,
+  "wallPenetrationPenaltyMm": 1500,
+  "refrigerantCrossingPenaltyMm": 600,
+  "corridorBonusRatio": 0.12,
+  "gullyCandidateCount": 3,
+  "showFallTags": true,
+  "showLevelTags": true,
+  "showHangers": false
+ }
+}

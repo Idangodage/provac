@@ -63,6 +63,20 @@ const LEAST_LEFT_MS = 80;
 const TIME_LEFT_AFTER_MS = 1200;
 /** A run's length before anything is known of it (reference ms). */
 const UNKNOWN_RUN_MS = 10_000;
+/**
+ * Past its time a duct unit's search has stopped; what follows is bounded work on the designs it has (sizing and checking
+ * them, the tidy pass's own 20 s): at most this long (ms, wall clock).
+ */
+const UNIT_LIMIT_TAIL_MS = 30_000;
+
+/**
+ * The most a duct unit's piece may take (ms, wall clock): what was left of its time (Time per unit) when it was planned,
+ * as the engine says it (ductAutoRoute's `limit`); null where it is not said (recorded runs from before it was).
+ */
+function limitOf(piece: { kind: string; f: WorkFeatures }): number | null {
+  const limit = piece.f.limit;
+  return piece.kind === 'duct-unit' && typeof limit === 'number' && Number.isFinite(limit) ? limit : null;
+}
 
 interface Task { completed: number; total: number; phase?: string; at: number }
 
@@ -364,7 +378,10 @@ export function createAutoRouteProgress(options: AutoRouteProgressOptions = {}):
   function leftOfLeaf(piece: Piece, t: number): number {
     const expectedHere = expected(piece) * pace(paceGroupOf(piece.kind));
     if (piece.tasks.size || piece.kind === 'ref-round') return leftOfRound(piece, t, expectedHere);
-    return leftOfSpan(modelKindOf(piece.kind, piece.f), piece.beganAt ?? t, Math.min(0.999, piece.done), piece.doneAt, expectedHere, t);
+    const left = leftOfSpan(modelKindOf(piece.kind, piece.f), piece.beganAt ?? t, Math.min(0.999, piece.done), piece.doneAt, expectedHere, t);
+    // A duct unit stops searching at the end of its time: never more than that is left of it (and its last checks).
+    const limit = limitOf(piece);
+    return limit === null ? left : Math.min(left, Math.max(LEAST_LEFT_MS, (piece.beganAt ?? t) + limit + UNIT_LIMIT_TAIL_MS - t));
   }
 
   function left(piece: Piece, t: number): number {
@@ -372,8 +389,11 @@ export function createAutoRouteProgress(options: AutoRouteProgressOptions = {}):
       case 'done':
       case 'skipped':
         return 0;
-      case 'planned':
-        return expected(piece) * pace(paceGroupOf(piece.kind)) * likelihoodOf(piece, context);
+      case 'planned': {
+        const limit = limitOf(piece);
+        const expectedHere = expected(piece) * pace(paceGroupOf(piece.kind));
+        return (limit === null ? expectedHere : Math.min(expectedHere, limit + UNIT_LIMIT_TAIL_MS)) * likelihoodOf(piece, context);
+      }
       case 'running': {
         if (!piece.children.length) return leftOfLeaf(piece, t);
         let total = 0;
