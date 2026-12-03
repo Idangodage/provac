@@ -109,6 +109,7 @@ export const DESIGN_CHECK_CATALOG: Readonly<Record<string, CheckCatalogEntry>> =
   DU_AUTO_NO_LAYOUT: D('No duct layout fits'),
   DU_AUTO_NO_PORT: D('Unit not in the drawing'),
   DU_AUTO_OCCUPIED: D('Collar already has a duct'),
+  DU_AUTO_PLAIN_TRUNK: D('Plain trunk: a take-off for each terminal'),
   DU_AUTO_RUNOUT: D('Runout kept at the neck size'),
   DU_AUTO_SHAPE: D('Duct shape'),
   DU_AUTO_SPIGOT: D('Spigot turned'),

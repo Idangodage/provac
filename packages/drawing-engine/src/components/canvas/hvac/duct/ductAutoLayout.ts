@@ -1718,13 +1718,31 @@ const FEWER_BUILDS = 2;
 const BUILDS_PAST_FEWER = 2;
 /** Of the whole-layout search's time, the search itself; the rest is building and checking what it found (progress). */
 const SEARCH_OF_WHOLE_LAYOUT_SHARE = 0.5;
+/** The unit's time kept for the whole-layout search at most (a tenth of the limit where that is less; ms): it takes seconds. */
+const WHOLE_LAYOUT_RESERVE_MS = 30_000;
+/**
+ * ... and its own time where the unit's is spent before it starts (as the tidy pass has TIDY_TIME_MS; ms), a third of
+ * the time per unit where that is less: a project that asks for a quick answer still runs out of time (put-right's
+ * "more time").
+ */
+const WHOLE_LAYOUT_TIME_MS = 20_000;
+/** Searched layouts refused only for the fan's pressure, kept to be weighed with the whole design (the cheapest few). */
+const FAN_ONLY_KEPT = 2;
+
+/** What the whole-layout search offers: layouts that may stand in for today's, and those only the fan rule refused. */
+interface SearchedOptions {
+  standing: ServiceOption[];
+  /** Free of faults and cheaper over their life, but needing more fan pressure than today's while the return is still to come. */
+  fanOnly: ServiceOption[];
+}
 
 /**
- * A large service's whole layouts searched at once (optimizer/layoutSearch.ts), each built, sized and verified as any
- * design is (no turn of it counted as designed): those that may stand in for today's (`mayStand`, layoutChoice.ts),
- * the fewest faults first, then the cheapest over its life. Where none reaches every diffuser without doubling back and
- * today's has faults, those that do are searched too (the user, 23 November: "allow fewer faults"), and theirs are
- * warnings (withToleratedDoublingBack) for the rule to count.
+ * A service's whole layouts searched at once (optimizer/layoutSearch.ts; every service of two or more since the user's
+ * room of 1 December 2026), each built, sized and verified as any design is (no turn of it counted as designed): those
+ * that may stand in for today's (`mayStand`, layoutChoice.ts), the fewest faults first, then the cheapest over its life;
+ * and apart, the few refused only for the fan while the return is still to come (`fanOnly`). Where none reaches every
+ * diffuser without doubling back and today's has faults, those that do are searched too (the user, 23 November: "allow
+ * fewer faults"), and theirs are warnings (withToleratedDoublingBack) for the rule to count.
  *
  * As the tree router's feasibility rounds do, it learns from what is built: the cheapest on the model is built first,
  * and where a fault is found at a terminal that main is solved again without that place and takes its turn at its new
@@ -1741,22 +1759,28 @@ function searchedLayoutOptions(
     mayStand: StandIn; onProgress: (done: number) => void;
     /** Whether layouts with fewer faults are searched where none is free of them (AutoDuctRequest.searchFewerFaults). */
     fewer: boolean;
+    /** Diffusers hung as the tree router hangs them: a service it designs (LayoutSearchOptions.routerTakeOffs). */
+    routerTakeOffs: boolean;
   },
-): ServiceOption[] {
+): SearchedOptions {
+  const none: SearchedOptions = { standing: [], fanOnly: [] };
   const routed = shape === 'optimal' ? 'rect' : shape;
   const search = (reuse?: LayoutSearchWork) => searchLayouts(ctx, {
     shape: routed, basis, unitAirflowM3h: run.unitAirflowM3h, fanOutletMm: run.fanOutletMm, shortOutletPenaltyPa: run.shortOutletPenaltyPa,
-    deadline: run.deadline, onProgress: (done) => run.onProgress(done * SEARCH_OF_WHOLE_LAYOUT_SHARE), ...(reuse ? { allowDoublingBack: true, reuse } : {}),
+    deadline: run.deadline, onProgress: (done) => run.onProgress(done * SEARCH_OF_WHOLE_LAYOUT_SHARE), routerTakeOffs: run.routerTakeOffs,
+    ...(reuse ? { allowDoublingBack: true, reuse } : {}),
   });
   const first = search();
   let { layouts, timeLimited } = first;
   const relaxed = !timeLimited && !layouts.length && run.fewer && run.mayStand.fewerMayDo;
   if (relaxed) ({ layouts, timeLimited } = search(first.worked ?? undefined));
-  if (timeLimited) return [];
+  if (timeLimited) return none;
   /** The builds allowed: fewer where doubling back was searched (each is dear: a large room's), and few once one with fewer faults is found. */
   let buildLimit = relaxed ? FEWER_BUILDS : SEARCHED_BUILDS;
   const lifeCycle = (option: ServiceOption) => option.cost.total + run.pricePerPa * option.espPa;
   const found: Array<{ option: ServiceOption; faults: number; price: number }> = [];
+  /** Free of faults and cheaper than today's over their life, refused only for the fan (the return still to come). */
+  const fanOnly: Array<{ option: ServiceOption; price: number }> = [];
   /** The best found so far: the fewest faults, then the cheapest over its life. */
   let best: { faults: number; price: number; model: number } | null = null;
   const faultless = () => best !== null && best.faults === 0;
@@ -1767,7 +1791,7 @@ function searchedLayoutOptions(
   let builds = 0;
   const buildsOf = new Map<SearchedLayout['main'], number>();
   while (waiting.length && builds < buildLimit) {
-    if (Date.now() > run.deadline) return [];
+    if (Date.now() > run.deadline) return none;
     const layout = waiting.shift()!;
     const ofKind = buildsOf.get(layout.main) ?? 0;
     if (ofKind >= SEARCHED_KIND_BUILDS) continue;
@@ -1782,7 +1806,7 @@ function searchedLayoutOptions(
     let order = -1;
     for (const sized of uncheckedSizes(ctx, layout.design, model, run.budgetPa, failures)) {
       order += 1;
-      if (Date.now() > run.deadline) return [];
+      if (Date.now() > run.deadline) return none;
       const settled = withToleratedDoublingBack(withForcedDoublingBack(ctx, withStubsAtCollars(ctx,
         angledOffsetOption(ctx, constantFrictionOption(ctx, sized, basis, terminalAirflows, true), basis, terminalAirflows))));
       const price = lifeCycle(settled);
@@ -1790,6 +1814,7 @@ function searchedLayoutOptions(
       // (Its other sizes come out within a little of this one: none of them cheaper than the best found.)
       if (best && faultless() && price >= best.price) break;
       const faults = run.mayStand(settled);
+      if (faults === null && run.mayStand.withoutFan(settled) === 0) fanOnly.push({ option: settled, price });
       if (faults !== null && (!best || faults < best.faults || (faults === best.faults && price < best.price))) {
         if (relaxed && !best) buildLimit = Math.min(buildLimit, builds + BUILDS_PAST_FEWER);
         found.push({ option: settled, faults, price });
@@ -1810,17 +1835,24 @@ function searchedLayoutOptions(
     // (How many it takes isn't known: each build takes a share of what is left.)
     run.onProgress(1 - (1 - SEARCH_OF_WHOLE_LAYOUT_SHARE) * 0.7 ** builds);
   }
-  if (!best) return [];
+  // (The fan-only ones better than any that stands, free of faults where it has some or else cheaper: the whole design
+  // weighs them against the unit's fan.)
+  const fanKept = fanOnly.filter((entry) => !best || best.faults > 0 || entry.price < best.price).sort((a, b) => a.price - b.price)
+    .slice(0, FAN_ONLY_KEPT).map((entry) => entry.option);
+  if (!best) return { standing: [], fanOnly: fanKept };
   const fewest = best.faults;
   const kept = found.filter((entry) => entry.faults === fewest).sort((a, b) => a.price - b.price).map((entry) => entry.option);
-  if (!fewest) return kept;
+  if (!fewest) return { standing: kept, fanOnly: fanKept };
   // (Not free of faults: its note says so, and the rectangular design's other is still made: laidWhole.)
-  return kept.map((option) => ({
-    ...option,
-    issues: option.issues.map((issue) => (issue.code === 'DU_AUTO_LAYOUT'
-      ? { ...issue, code: 'DU_AUTO_LAYOUT_FEWER', message: `${issue.message} Not free of faults: ${fewest}, where the route it replaces had ${run.mayStand.todayFaults}.` }
-      : issue)),
-  }));
+  return {
+    standing: kept.map((option) => ({
+      ...option,
+      issues: option.issues.map((issue) => (issue.code === 'DU_AUTO_LAYOUT'
+        ? { ...issue, code: 'DU_AUTO_LAYOUT_FEWER', message: `${issue.message} Not free of faults: ${fewest}, where the route it replaces had ${run.mayStand.todayFaults}.` }
+        : issue)),
+    })),
+    fanOnly: fanKept,
+  };
 }
 
 /** Issues a constant-friction report finds again (the rest of a service's issues stay). */
@@ -2511,6 +2543,12 @@ function designUnitDucts(
     const candidates: Candidate[] = [];
     // More terminals than the tree router takes: a large service, laid by its zoned designs (below).
     const large = terminals.length > GROUPED_MAX_TERMINALS;
+    // Nearby terminals share a branch (the user, 2 December 2026): every service of two or more has its whole layout
+    // searched (below: a main with branches, each terminal on one by its own flexible runout, a short rigid stub, or the
+    // branch's end), wherever a constant-friction basis sizes it. It takes seconds, and that time is kept for it: the
+    // tree router and the zoned designs stop that much before the unit's limit.
+    const searchWhole = terminals.length >= 2 && Boolean(bases[service]) && request.layout !== 'plenum';
+    const routersDeadline = searchWhole ? designDeadline - Math.min(WHOLE_LAYOUT_RESERVE_MS, settings.autoTimeBudgetMs * 0.1) : designDeadline;
     if (request.layout !== 'trunk') {
       const plenum = plenumCandidate(ctx);
       if (plenum) candidates.push(plenum);
@@ -2672,7 +2710,7 @@ function designUnitDucts(
     const searchedTrees: ServiceDesign[] = [];
     const routerCost = (design: ServiceDesign | undefined) => design?.modelCost ?? Number.POSITIVE_INFINITY;
     for (const router of routers) {
-      const deadline = designDeadline;
+      const deadline = routersDeadline;
       const only = new Set([router.shape]);
       const initial = routeRound([1], only, deadline);
       if (!initial.length && Date.now() > deadline) timeLimited = true;
@@ -2726,7 +2764,7 @@ function designUnitDucts(
       const zoned = zonedDesigns(ctx, {
         shapes: shape === 'optimal' ? ['rect'] : shape === 'rectangular' ? ['rectangular'] : [shape],
         unitAirflowM3h: airflow, zoneSize: settings.autoExactTerminals, fanOutletMm: exitLengthMm(port),
-        shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total), espBudgetPa: result.maxEspPa ?? 150, deadline: designDeadline,
+        shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total), espBudgetPa: result.maxEspPa ?? 150, deadline: routersDeadline,
         ...(large ? { onProgress: (done: number) => tickService(service, SERVICE_SEEDS_SHARE + (zonesTo - SERVICE_SEEDS_SHARE) * done, `${service} zones`) } : {}),
       });
       routerMs += zoned.routerMs;
@@ -2746,7 +2784,7 @@ function designUnitDucts(
         for (let pass = 1; pass <= ZONED_ROUNDS; pass += 1) {
           const settled = round.options.some((option) => option.issues.every((issue) => issue.severity !== 'error'
             || (large && (issue.code === 'DU_AUTO_DOUBLE_BACK' || issue.code === 'DU_TERMINAL_APPROACH'))));
-          if (settled || Date.now() > designDeadline) break;
+          if (settled || Date.now() > routersDeadline) break;
           const next = learnZonedDesigns(current, round.failures, round.options);
           if (!next.length) break;
           feasibilityRounds += 1;
@@ -2796,24 +2834,34 @@ function designUnitDucts(
     options = options.map((option) => (offered.has(option) ? angledOffsetOption(ctx, option, basis, airflows) : option));
     // Doubling back is kept only where no design does without it: then it is buildable, and said as a warning.
     options = withUnavoidableDoublingBack(large ? withZonedTolerances(options) : options);
-    // A large service's whole layout searched at once, offered only where it beats what that leaves (layoutChoice.ts:
-    // no fault of the layout's, and cheaper over its life or in the place of one with faults; or fewer faults than that
-    // one's, none of a kind more, and cheaper); else that stands as it is.
-    if (large && basis && request.layout !== 'plenum' && Date.now() < designDeadline) {
+    // The whole layout searched at once (every service of two or more: nearby terminals share a branch), offered only
+    // where it beats what that leaves (layoutChoice.ts: no fault of the layout's, and cheaper over its life, or for a
+    // large service in the place of one with faults; or fewer faults than that one's, none of a kind more, and cheaper);
+    // else that stands as it is. One refused only for its fan pressure while the return is still to be laid stands beside
+    // it: the whole design, both services against the unit's fan, chooses (pickAutoDuctDesigns). It always has its turn:
+    // where the unit's time is spent (the routers stop short of it, but sizing what they found can take the rest), its
+    // own allowance, as the tidy pass has (WHOLE_LAYOUT_TIME_MS). Where it stands in for the tree router (a service of
+    // GROUPED_MAX_TERMINALS or fewer), it hangs the diffusers as that does: rectangular throughout, by the project's
+    // branch ends (routerTakeOffs).
+    if (searchWhole && basis) {
       // (The return still to be laid on the same fan: what the fan has left for the supply is not known yet.)
       const returnToCome = service === 'supply' && request.services.return && requested.some((element) => readDuctTerminalSpec(element)?.service === 'return');
       const laidPa = work.reduce((sum, entry) => sum + (shortlist(entry.options, result.pricePerPa, 1)[0]?.espPa ?? 0), 0);
       const fanLeftPa = result.maxEspPa === null ? Infinity : returnToCome ? null : result.maxEspPa - (result.outsideEspPa ?? 0) - laidPa;
       const searched = searchedLayoutOptions(ctx, shape, basis, airflows, {
         unitAirflowM3h: airflow, budgetPa: result.maxEspPa ?? 150, pricePerPa: result.pricePerPa, fanOutletMm: exitLengthMm(port),
-        shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total), deadline: designDeadline,
-        mayStand: standInRule(ctx, shortlist(options, result.pricePerPa, 1)[0] ?? null, result.pricePerPa, fanLeftPa), fewer: request.searchFewerFaults !== false,
+        shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total),
+        deadline: Math.max(designDeadline, Date.now() + Math.min(WHOLE_LAYOUT_TIME_MS, settings.autoTimeBudgetMs / 3)),
+        mayStand: standInRule(ctx, shortlist(options, result.pricePerPa, 1)[0] ?? null, result.pricePerPa, fanLeftPa, !large), fewer: request.searchFewerFaults !== false,
+        routerTakeOffs: !large,
         onProgress: (done) => tickService(service, WHOLE_LAYOUT_FROM + (1 - WHOLE_LAYOUT_FROM) * done, `${service} whole layout`),
       });
-      if (searched.length) {
-        options = searched;
-        const whole = searched.every((option) => option.issues.some((issue) => issue.code === 'DU_AUTO_LAYOUT'));
+      if (searched.standing.length) {
+        options = [...searched.standing, ...searched.fanOnly];
+        const whole = searched.standing.every((option) => option.issues.some((issue) => issue.code === 'DU_AUTO_LAYOUT'));
         if (whole && returnToCome && shape === 'rectangular' && serviceTerminals.return > GROUPED_MAX_TERMINALS) widenWorkRange(LAID_WHOLE_FIRST_SHARE);
+      } else if (searched.fanOnly.length) {
+        options = [...options, ...searched.fanOnly];
       }
     }
     // Nothing clean: why, from what failed most often across the trees tried.
@@ -2853,6 +2901,14 @@ function designUnitDucts(
     }
     // The best design tidied: a terminal it reaches badly fed again from the nearest duct (optimizer/designTidy.ts).
     options = withTidiedBest(ctx, options, basis, airflows, result.pricePerPa);
+    // A plain trunk (one take-off for each terminal) kept because nothing better could be built: said so, and why (the
+    // user's room of 1 December 2026, laid that way while its diffusers stood in columns).
+    if (routers.length && !options.some((option) => option.source === 'steiner' && option.errors === 0)) {
+      const why = `The optimised tree search found no tree it could build${groups ? ` (${terminals.length} terminals, routed in groups: its exact search takes ${settings.autoExactTerminals})` : ''}${searchWhole && basis ? ', and no layout with shared branches came out cheaper' : ''}.`;
+      options = options.map((option) => (option.design?.kind?.startsWith('trunk-') || option.source === 'v1'
+        ? { ...option, issues: [...option.issues, { code: 'DU_AUTO_PLAIN_TRUNK', severity: 'info' as const, service, message: `Plain trunk: one take-off for each terminal. ${why}` }] }
+        : option));
+    }
     work.push({ ctx, base: serviceResult, options, terminals });
     const bestOption = shortlist(options, result.pricePerPa, 1)[0];
     if (bestOption) context.push(...bestOption.runs);

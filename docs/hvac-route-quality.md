@@ -304,6 +304,87 @@ USD X", with "placeholder rates" until the project's own are in. Amber is advice
   the user's hall of 22 November: "Insulation, supply: none ... 246 m2 ... about USD 4,430" beside installed USD
   10,167, and a silencer of 900 mm in its 950 x 400 main at about 39 Pa of the 327 Pa its fan has left, about USD 773.
 
+## Step 4: nearby diffusers share a branch (the user, 2 December 2026)
+
+**Asked:** the user's room of 1 December (one MHI FDUM140, 9 supply diffusers in staggered rows, 31.2 x 21.3 m) came
+out as a straight trunk with a take-off for every diffuser: 9 branches of 5–12 m, 86 m of rigid duct. "Is it the
+optimum?", then: "if there are diffusers somewhat near and if common duct can served for atleast two maintianing
+possible flexible duct for each diffuer or minimum duct part from those branch duct is managable. please revise the auto
+route engine". Plan: `plans/duct-layout-shared-branches.md`.
+
+**Why it came out so:** the exact tree router takes 8 terminals; with 9 it routes in groups, rows across the collar's
+axis, and the staggered rows put one diffuser left and one right of the trunk in every group, so no branch can serve a
+column. Its 3 x 16 repair rounds found no tree. The whole-layout search (step 2), which lays exactly what was asked, ran
+only above 16 terminals (this record's own "Where" said above the exact limit). So the cheapest clean plain trunk won.
+
+**What changed:**
+- **Every service of two or more terminals has its whole layout searched** (wherever a constant-friction basis sizes it),
+  judged by the same rule. It takes seconds, and it always has its turn: the tree router and the zoned designs stop a
+  tenth of the unit's time (30 s at most) before its limit, and where sizing what they found takes the rest, the search
+  has 20 s of its own, as the tidy pass has (the room at 60 s a unit kept its plain trunk without it: the first of a
+  rectangular unit's two designs has 65 % of the time); a third of the time per unit where that is less, so a project
+  that asks for a quick answer still runs out of time and put-right offers more (found by the suite: at 1 s a unit
+  the search laid the rooftop room in its 20 s). A diffuser hangs on a branch by its own flexible runout
+  (a spin-in collar and damper, flex within the project's limit), by a short rigid stub and flex, or at the branch's
+  end; how many branches and who shares which are chosen by the programme. Price decides between sharing and not.
+- **Rectangular throughout, as the tree router hangs them** (`routerTakeOffs`, for a service of 16 or fewer, where the
+  search stands in for the router's tree): with the project's square-to-round branch ends (the default), no round side
+  collar on a rectangular branch: each diffuser on a short rigid stub (a shoe, its square-to-round, then flex) or at a
+  branch's end; with end-cap branch ends, each on a round side collar of a capped branch, no square-to-round. Found by
+  the suite (`ductSystemShape.test.ts`): the search had put spin-in collars on the rectangular branches of a system
+  rectangular throughout. A large service's search keeps its ways as it had them (the halls, approved so).
+- **Never dearer where today's search lays well:** for a service of up to 16 terminals, a searched layout stands in
+  for an offered route only where it costs less over its life, whatever that route's faults (`standInRule`'s
+  `cheaperOnly`). Found by the golden master: in the two-unit office, insulated, a split trunk with one runout 10 mm
+  over the flex limit (1.51 m) was replaced by a faultless layout at a quarter more (2,154 → 2,668). A large service's
+  faulty route may still be replaced dearer, as approved for the halls.
+- **The fan, judged on the whole design:** where the return is still to be laid, a searched supply may draw no more
+  than today's. One refused for that alone (free of faults, cheaper over its life) is kept beside today's, and the whole
+  design, both services against the unit's fan, chooses (`StandIn.withoutFan`, `pickAutoDuctDesigns`).
+- **Take-offs checked as they will be built** (`LayoutModel.hookFits`): the search assumed one typical branch width, so
+  in rectangular every main across the collar failed when built (a Ø300 spin-in needs a branch 350 high; on the only
+  section that took it the runout bent at 255–295 mm, under its 302). Each flexible stub is now checked by the builder's
+  own rule (`SizingModel.stubRunoutFits`) from the section its stretch will have, each rigid stub for its take-off and
+  its straight; where a branch's own sections refuse one, the branch as tall as its take-offs need is tried too (a
+  spin-in's neck and 50 mm, a rigid stub's own height: the cheapest section from there up), and the cheaper kept. The
+  straight before a branch's end holds the fitting down to the neck from the section that reaches it (a taller one's is
+  longer, and its reducer dearer) and, where no reducer fits there, from the stretch before's.
+- **Found by the saved drawings, put right before it was committed:** the taller branch was first made as tall as the
+  main (600 × 600 for a 2,124 m³/h branch in the 18 November RTU hall). So priced, it lost to short rigid stubs, which
+  could not be built (the builder sizes them flatter, and the fitting down to the neck had no straight). Both builds of
+  the main across the collar failed at the same diffuser, and the hall fell back to its zoned design: 34,841 → 42,641,
+  23 → 80 faults. Room 2 of 18 November lost its supply's search the same way.
+- **A plain trunk kept because nothing better was built says so** (`DU_AUTO_PLAIN_TRUNK`, in the unit's notes).
+
+**The room** (as the app runs it, the drawing's own time a unit; asked rectangular throughout, it is laid with a
+rectangular main and round branches, before and after, as its note says): the unit 9,525 → 8,516 (−11 %), its one
+fault gone; supply rigid duct 86 → 45 m (flex 7.3 → 9.1 m), a main across the unit with 6 branches, every diffuser on
+its own runout; 45 Pa of the fan's 100; 220 s (was 249 s). With 600 s a unit, rectangular throughout, the supply alone
+came out 7,435 → 4,839 (−35 %).
+
+**The golden master** (12 cases; ducts' life-cycle cost a unit, before → after): ducted-3x3, mixed-3x3-c6 and
+mixed-2x3-c4 1,948 → 1,700 a unit (−13 %), ducted-1x11 5,358 → 5,170, building-as-drawn DU-3 1,681 → 1,544,
+building-put-right DU-2 −13 % and DU-3 −2 %, its insulated twin DU-3 −2 %; no unit dearer, no fault more; the
+cassettes and the 5 + 5 unit unchanged; mixed-2x3-c4-insulated changes only by the plain-trunk note. Before the
+`cheaperOnly` rule, two insulated units came out a quarter dearer (above). The router's take-off rule changed none of
+the twelve. Recorded again for the eight that change.
+
+**The saved drawings** (22, as the app runs them; first cost a unit, before → after): the room 9,525 → 8,516;
+building-as-drawn DU-1 and the close-out hall 3,781 → 3,492, DU-3 1,750 → 1,577; building-put-right DU-3 2,046 →
+1,985, its faults 16 → 12 (since the router's take-offs, the same layout at the same price is laid with a rectangular
+main and round branches, as its note says: it had been called rectangular throughout with round side collars on its
+rectangular branches); room 2 of 18 November 18,439 → 18,380. Three within 1 %: the RTU hall 34,841 → 35,180,
+the same main across the collar (the search builds its two best and keeps the cheaper, and a build lands within some
+5 % of its model: the base's own two came out 36,789 and 34,841), TJM 12,629 → 12,655 with a fault fewer, and the
+hall of 22 November 14,763 → 14,774. The rest unchanged, no fault more anywhere; all 22: 344,000 → 342,495.
+Before the taller branch was put right (above), the RTU hall came out 42,641 and room 2 19,735.
+
+**What the pipes do with it** (not changed here, said to the user): the refrigerant router lays its pairs round the
+ducts proposed before it, and in 2 of the 12 cases it took another way round the new ducts: building-put-right 165 →
+170 m, bends 66 → 116, risers 18 → 32 (cost index 259 → 323); mixed-2x3-c4 99.5 → 85.0 m, bends 62 → 87, risers 16 → 25
+(185 → 203). In building-put-right-insulated it came out a little better, elsewhere the same. The duct choice does not
+weigh the pipes; a joint check would route the pairs round both duct sets and keep the cheaper whole.
+
 ## Still open
 
 - **Open Space keeps today's route.** Its search's layouts with fewer faults all had one fault of a kind today's has

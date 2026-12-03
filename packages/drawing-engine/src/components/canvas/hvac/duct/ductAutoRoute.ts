@@ -590,8 +590,9 @@ export function planAutoRouteDucts(
         // (And a zoned design's zones: how many, off which mains.)
         // (And a whole layout that is not free of faults: why it was taken all the same.)
         // (And what the tidy pass fed again from the duct beside it: optimizer/designTidy.ts.)
+        // (And a plain trunk, one take-off a terminal, kept because nothing better could be built: why.)
         .filter((issue) => issue.severity !== 'info' || issue.code === 'DU_AUTO_SPIGOT' || issue.code === 'DU_AUTO_ZONED' || issue.code === 'DU_AUTO_LAYOUT_FEWER'
-          || issue.code === 'DU_AUTO_TIDY')
+          || issue.code === 'DU_AUTO_TIDY' || issue.code === 'DU_AUTO_PLAIN_TRUNK')
         .map((issue) => issue.message))];
       const unitResult: AutoRouteDuctUnit = {
         unitId: unit.id, unitLabel: label, status: 'kept', services: [], requiredEspPa: auto.requiredEspPa, maxEspPa: auto.maxEspPa,

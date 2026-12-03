@@ -238,6 +238,12 @@ export interface StandIn {
   readonly fewerMayDo: boolean;
   /** Today's faults (0: none, or nothing offered). */
   readonly todayFaults: number;
+  /**
+   * The same judgement but for the fan, where the fan alone may refuse: another service is still to be laid on it and
+   * today's is offered, so the layout may draw no more than today's. Null otherwise. The whole design (both services
+   * against the unit's fan) weighs such a layout.
+   */
+  readonly withoutFan: (option: ServiceOption) => number | null;
 }
 
 /**
@@ -245,22 +251,32 @@ export interface StandIn {
  * that would be offered without the search (null: none is clean, so the service has no layout).
  * `fanLeftPa`: what the fan has left for this service; null where another service is still to be laid on it, and then
  * the layout may draw no more than today's.
+ * `cheaperOnly`: one without faults stands in for an offered one only where it costs less over its life, whatever
+ * today's faults: for a service of up to the grouped router's terminals, whose route today's search makes well (the
+ * user's two-unit office, insulated: a split trunk with one runout 10 mm over the flex limit was replaced at a quarter
+ * more). A large service's faulty route may be replaced dearer (the user's halls: dozens of faults).
  */
-export function standInRule(ctx: ServiceCtx, today: ServiceOption | null, pricePerPa: number, fanLeftPa: number | null): StandIn {
+export function standInRule(
+  ctx: ServiceCtx, today: ServiceOption | null, pricePerPa: number, fanLeftPa: number | null, cheaperOnly = false,
+): StandIn {
   const offered = today && today.errors === 0 ? today : null;
   const was = offered ? layoutFaults(ctx, offered) : null;
   const lifeCycle = (option: ServiceOption) => option.cost.total + pricePerPa * option.espPa;
   const cheaper = (option: ServiceOption) => offered !== null && lifeCycle(option) < lifeCycle(offered) - 0.5;
   const withinFan = (option: ServiceOption) => (offered !== null && option.espPa <= offered.espPa + 0.5)
     || (fanLeftPa === null ? offered === null : option.espPa <= fanLeftPa + 1e-6);
-  const judge = (option: ServiceOption): number | null => {
-    if (option.errors !== 0 || !withinFan(option)) return null;
+  const judge = (option: ServiceOption, fan = true): number | null => {
+    if (option.errors !== 0 || (fan && !withinFan(option))) return null;
     const faults = layoutFaults(ctx, option);
-    if (!faults.count) return !offered || was!.count > 0 || cheaper(option) ? 0 : null;
+    if (!faults.count) return !offered || (!cheaperOnly && was!.count > 0) || cheaper(option) ? 0 : null;
     if (!was || faults.count >= was.count || !cheaper(option)) return null;
     return Object.entries(faults.byCode).every(([code, count]) => count <= (was.byCode[code] ?? 0)) ? faults.count : null;
   };
-  return Object.assign(judge, { fewerMayDo: Boolean(was && was.count > 0), todayFaults: was?.count ?? 0 });
+  const fanPending = fanLeftPa === null && offered !== null;
+  return Object.assign((option: ServiceOption) => judge(option), {
+    fewerMayDo: Boolean(was && was.count > 0), todayFaults: was?.count ?? 0,
+    withoutFan: (option: ServiceOption) => (fanPending ? judge(option, false) : null),
+  });
 }
 
 /**

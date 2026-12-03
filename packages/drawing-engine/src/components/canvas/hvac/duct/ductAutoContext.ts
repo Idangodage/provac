@@ -38,6 +38,7 @@ export type AutoDuctIssueCode =
   | 'DU_AUTO_DOUBLE_BACK'
   | 'DU_AUTO_BARE'
   | 'DU_AUTO_TIDY'
+  | 'DU_AUTO_PLAIN_TRUNK'
   | 'DU_TERMINAL_VELOCITY';
 
 export interface AutoDuctIssue {

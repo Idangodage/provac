@@ -50,6 +50,17 @@ describe("what may stand in for today's layout", () => {
     expect(faultless(layout(10_000, 100))).toBeNull();
   });
 
+  it('for a service its own search lays well, never dearer over its life, whatever today\'s faults', () => {
+    // (The two-unit office, insulated: today's split trunk with one runout 10 mm over the flex limit, 2,154 at 33.6 Pa;
+    // the searched layout without a fault, 2,668 at 32.1 Pa.)
+    const today = layout(2154, 33.6, [{ code: 'DU_FLEX_LENGTH', severity: 'warning' }]);
+    expect(standInRule(ctx, today, PRICE_PER_PA, 400)(layout(2668, 32.1))).toBe(0);
+    expect(standInRule(ctx, today, PRICE_PER_PA, 400, true)(layout(2668, 32.1))).toBeNull();
+    expect(standInRule(ctx, today, PRICE_PER_PA, 400, true)(layout(1900, 32.1))).toBe(0);
+    // Nothing buildable today: any without a fault.
+    expect(standInRule(ctx, layout(1500, 30, [CLASH]), PRICE_PER_PA, 400, true)(layout(2668, 32.1))).toBe(0);
+  });
+
   it('what was placed does not decide: a neck too fast is neither its fault nor today\'s', () => {
     const today = standInRule(ctx, layout(10_000, 100, [NECK]), PRICE_PER_PA, 400);
     expect(today(layout(9000, 100, [NECK]))).toBe(0);
@@ -69,6 +80,22 @@ describe("what may stand in for today's layout", () => {
     const mayStand = standInRule(ctx, layout(10_000, 100, [BEND]), PRICE_PER_PA, null);
     expect(mayStand(layout(9000, 101))).toBeNull();
     expect(mayStand(layout(9000, 99))).toBe(0);
+  });
+
+  it('one refused for the fan alone, with the return still to come, is told apart for the whole design to weigh', () => {
+    // (The user's room of 1 December: 5,528 at 32.7 Pa against today's clean 7,435 at 28.7 Pa, on a 100 Pa fan.)
+    const today = layout(7435, 28.7);
+    const pending = standInRule(ctx, today, PRICE_PER_PA, null);
+    const shared = layout(5528, 32.7);
+    expect(pending(shared)).toBeNull();
+    expect(pending.withoutFan(shared)).toBe(0);
+    // Dearer over its life, or with a fault: no better without the fan either.
+    expect(pending.withoutFan(layout(7600, 32.7))).toBeNull();
+    expect(pending.withoutFan(layout(5528, 32.7, [CLASH]))).toBeNull();
+    // Once the return is laid the fan's limit is known: the rule is the whole answer.
+    expect(standInRule(ctx, today, PRICE_PER_PA, 60).withoutFan(shared)).toBeNull();
+    // Nothing laid today: the fan never refused in its place.
+    expect(standInRule(ctx, null, PRICE_PER_PA, null).withoutFan(shared)).toBeNull();
   });
 
   it('where nothing is laid today, any without a fault within the fan', () => {

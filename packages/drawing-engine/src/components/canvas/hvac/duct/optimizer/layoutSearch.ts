@@ -39,7 +39,7 @@ import { planDuctRunSpec } from '../ductFabricationPlanner';
 import { sizeRectangular, sizeRound } from '../ductSizing';
 import { basisLimits, type DuctSizingPart } from '../ductSystemSizing';
 import { approachBehindLimitMm, approachPassLimitMm, terminalApproach } from '../ductTerminalApproach';
-import { isRoundLeg, readDuctRunSpec, type DuctLeg, type DuctSystemSizing } from '../ductTypes';
+import { isRoundLeg, readDuctRunSpec, type DuctLeg, type DuctSystemSizing, type DuctTapStyle } from '../ductTypes';
 
 import { allRuns, computeFlows, type DesignTap, type RunDesign, type ServiceDesign } from './designTree';
 import { insideOutline, layoutGround, runoutInside } from './layoutBounds';
@@ -112,6 +112,13 @@ export interface LayoutSearchOptions {
   allowDoublingBack?: boolean;
   /** What an earlier search of the same service worked out (its result's `worked`): its runouts and ways are reused. */
   reuse?: LayoutSearchWork;
+  /**
+   * Diffusers hung as the tree router hangs them, where the search stands in for its tree (a service it designs): in a
+   * system rectangular throughout, by the project's branch ends (rectangularBranchEnd). A square-to-round before every
+   * runout: no round side collar (spin-in) on a rectangular branch, each diffuser on a short rigid stub or at a
+   * branch's end. Or a round side collar of a capped branch for every runout: no square-to-round.
+   */
+  routerTakeOffs?: boolean;
 }
 
 /** What a search worked out that depends on the places alone, for another search of the same service. */
@@ -209,6 +216,9 @@ interface Hook {
   tailMm: number;
   /** DOUBLE_BACK_WEIGHT where its air's way doubles back (allowDoublingBack), in its cost; else 0. */
   penalty: number;
+  /** Where it leaves the branch's centre line, and the way it leaves (a flexible stub's, checked as built: stubFits). */
+  centre: Point2D;
+  outDir: Point2D;
 }
 
 /** A branch as found for the diffusers it serves. */
@@ -287,8 +297,13 @@ class LayoutModel {
   readonly hangerRoomMm: number;
   readonly ways: Map<number, Way[]>;
   private readonly legs = new Map<number, DuctLeg | null>();
+  private readonly tallLegs = new Map<number, DuctLeg | null>();
   private readonly metre = new Map<number, number>();
   private readonly changes = new Map<number, number>();
+  /** Each hook's verdict on each section it may be taken off (hookFits). */
+  private readonly hookChecks = new WeakMap<Hook, Map<number, boolean>>();
+  /** The ways a diffuser may not hang here (LayoutSearchOptions.routerTakeOffs); null: every way. */
+  readonly barredKinds: ReadonlySet<Way['kind']> | null;
 
   constructor(readonly ctx: ServiceCtx, readonly options: LayoutSearchOptions, readonly heightMm: number, readonly shared: Shared) {
     this.model = new SizingModel(ctx, options.shape, options.unitAirflowM3h);
@@ -297,6 +312,9 @@ class LayoutModel {
     this.behind = ctx.behindCollar ?? new Set([ctx.unitId]);
     this.stubMm = branchStubMm(ctx.settings);
     this.hangerRoomMm = 2 * ctx.settings.hangerJointClearanceMm + 100;
+    this.barredKinds = options.routerTakeOffs && options.shape === 'rectangular'
+      ? new Set<Way['kind']>(ctx.settings.rectangularBranchEnd === 'end-cap-collar' ? ['end', 'branch'] : ['stub'])
+      : null;
     let ways = shared.waysByHeight.get(heightMm);
     if (!ways) shared.waysByHeight.set(heightMm, (ways = new Map()));
     this.ways = ways;
@@ -331,6 +349,82 @@ class LayoutModel {
     }
     this.legs.set(key, found);
     return found;
+  }
+
+  /**
+   * A rectangular branch's section at least `leastMm` tall, for its flow: the cheapest from there up to the main's height
+   * (null: none in the void; a round branch, or one already that tall, as `leg` gives it). Its take-offs then fit where
+   * the branch's own cheapest height would not take them: a spin-in collar needs its neck and 50 mm, a rectangular stub
+   * no taller than the branch. Only as tall as they need, as the builder sizes it (the main's height priced a 2,124 m³/h
+   * branch at 600 × 600 in the 18 November hall, and the rigid way it then chose could not be built). Heights never rise
+   * along a run, so a branch that needs the height somewhere has it from its start.
+   */
+  tallLeg(flowM3h: number, serves: number, neckMm: number, leastMm: number): DuctLeg | null {
+    const plain = this.leg(flowM3h, serves, neckMm);
+    if (!plain || isRoundLeg(plain) || plain.heightMm >= leastMm - 0.5) return plain;
+    const step = this.model.rectStepMm;
+    const least = Math.min(this.heightMm, Math.ceil(leastMm / step - 1e-9) * step);
+    const key = (Math.round(flowM3h) * 2 + (serves < 2 ? 1 : 0)) * 8192 + Math.round(least);
+    let found = this.tallLegs.get(key);
+    if (found === undefined) {
+      const limits = basisLimits(this.options.basis, serves < 2 ? 'branch' : 'trunk');
+      found = null;
+      for (let height = least; height <= this.heightMm + 1e-6; height += step) {
+        const size = sizeRectangular(flowM3h, height, limits, { stepMm: step, minWidthMm: height, maxHeightMm: height });
+        if (size.capped) continue;
+        const leg = { widthMm: size.widthMm, heightMm: size.heightMm };
+        if (!found || this.perMm(leg) < this.perMm(found) - 1e-9) found = leg;
+      }
+      this.tallLegs.set(key, found);
+    }
+    return found;
+  }
+
+  /** The height a branch needs to take a diffuser's every way: its neck's spin-in collar, or its own rigid section. */
+  takeOffHeightMm(neckMm: number, airflowM3h: number): number {
+    const own = this.leg(airflowM3h, 1, neckMm);
+    const rigid = !own ? 0 : isRoundLeg(own) ? own.diameterMm! + 50 : own.heightMm;
+    return Math.max(neckMm + 50, rigid);
+  }
+
+  /**
+   * Whether a diffuser hung by `hook` is made off a branch of section `leg` as the builder makes it (the search's own
+   * checks assume a typical branch: the user's room of 1 December, where every main across the collar failed as built).
+   * A flexible stub: a take-off the section takes, and its runout as SizingModel.stubRunoutFits checks it (its bends,
+   * length and turn from the section's own side, its path clear and on its own side). A short rigid branch: a take-off
+   * the section takes, and the straight its fittings need once the section's width is known. A branch's end takes no
+   * take-off; a round branch keeps the search's checks.
+   */
+  hookFits(hook: Hook, leg: DuctLeg): boolean {
+    if (hook.kind === 'end' || isRoundLeg(leg)) return true;
+    let byLeg = this.hookChecks.get(hook);
+    if (!byLeg) this.hookChecks.set(hook, (byLeg = new Map()));
+    const key = legCode(leg);
+    let fits = byLeg.get(key);
+    if (fits === undefined) {
+      fits = hook.kind === 'stub' ? this.stubFits(hook, leg) : this.rigidFits(hook, leg);
+      byLeg.set(key, fits);
+    }
+    return fits;
+  }
+
+  private stubFits(hook: Hook, leg: DuctLeg): boolean {
+    const neck = hook.terminal.neck;
+    // (The take-offs a round collar has off a rectangular section: sizingDp's tapStyles.)
+    const styles: DuctTapStyle[] = [];
+    if (neck + 50 <= leg.heightMm + 0.5) styles.push('spin-in');
+    if (neck + this.ctx.settings.conicalFlareMm + 20 <= leg.heightMm + 0.5) styles.push('conical');
+    return styles.some((style) => this.model.stubRunoutFits(hook.centre, hook.outDir, leg, style, hook.terminal, this.ctx.bottomZ));
+  }
+
+  private rigidFits(hook: Hook, leg: DuctLeg): boolean {
+    const own = this.leg(hook.terminal.airflowM3h, 1, hook.terminal.neck);
+    if (!own) return false;
+    const takes = isRoundLeg(own) ? own.diameterMm! + 50 <= leg.heightMm + 0.5 : own.heightMm <= leg.heightMm + 0.5;
+    if (!takes) return false;
+    // From the section's side wall to where its rigid duct ends: its collar, damper and end fittings, as waysAt asks.
+    const rigid = Math.hypot(hook.end.x - hook.centre.x, hook.end.y - hook.centre.y) - leg.widthMm / 2;
+    return rigid >= this.stubMm + 100 + this.model.endStraightMm(own, hook.terminal.neck) + 100 - 1e-6;
   }
 
   perMm(leg: DuctLeg): number {
@@ -589,6 +683,7 @@ function hooksAt(
   let ends = 0;
   let others = 0;
   for (const { way, penalty } of ordered) {
+    if (m.barredKinds?.has(way.kind)) continue;
     const atEnd = way.kind === 'end';
     if (atEnd ? ends >= END_HOOKS_KEPT : others >= hooksKept) continue;
     const out = way.outAt - origin;
@@ -598,7 +693,7 @@ function hooksAt(
     if (!relaxed && doubles(way)) continue;
     kept.push({
       terminal: way.spigot, index, kind: way.kind, way: way.way, out, end: way.end, cost: way.cost + penalty, windowMm: way.windowMm, tailMm: way.tailMm,
-      penalty,
+      penalty, centre: way.centre, outDir: { x: line.dir.x * way.way, y: line.dir.y * way.way },
     });
     if (atEnd) ends += 1;
     else others += 1;
@@ -618,39 +713,89 @@ interface Hanging {
   ways: readonly BranchWay[];
 }
 
-/** The cheapest branch for its diffusers (in their order out from the main), by the branch's programme; null: none fits. */
+/** A branch's sections, from the main out: each stretch carries the diffusers from its own out (null: one fits none). */
+function branchSections(
+  m: LayoutModel, ordered: readonly Hanging[], legOf: (flowM3h: number, serves: number, neckMm: number) => DuctLeg | null,
+): DuctLeg[] | null {
+  let carried = 0;
+  for (const entry of ordered) carried += entry.flow;
+  const legs: DuctLeg[] = [];
+  for (let k = 0; k < ordered.length; k += 1) {
+    const leg = legOf(carried, ordered.length - k, ordered[k]!.neck);
+    if (!leg) return null;
+    legs.push(leg);
+    carried -= ordered[k]!.flow;
+  }
+  return legs;
+}
+
+/**
+ * The cheapest branch on the given sections by the branch's programme, each diffuser hung only in the ways its stretch's
+ * section takes as built (LayoutModel.hookFits); null: none fits. `refused`: some way was left out for its section.
+ */
+function branchOn(
+  m: LayoutModel, ordered: readonly Hanging[], legs: readonly DuctLeg[], clearFromMm: number, reachOf: (leg: DuctLeg) => number,
+): { cost: number; hooks: Hook[]; endsOnTerminal: boolean; refused: boolean } | null {
+  let carried = 0;
+  for (const entry of ordered) carried += entry.flow;
+  const perMm: number[] = [];
+  const stepCost: number[] = [];
+  const ways: Array<readonly BranchWay[]> = [];
+  const hooks: Array<readonly Hook[]> = [];
+  let refused = false;
+  for (let k = 0; k < ordered.length; k += 1) {
+    const leg = legs[k]!;
+    stepCost.push(k ? m.change(legs[k - 1]!, leg, carried) : 0);
+    perMm.push(m.perMm(leg));
+    carried -= ordered[k]!.flow;
+    const here = ordered[k]!;
+    const kept = here.hooks.filter((hook) => m.hookFits(hook, leg));
+    if (kept.length < here.hooks.length) refused = true;
+    if (!kept.length) return { cost: Infinity, hooks: [], endsOnTerminal: false, refused };
+    let keptWays = kept.length === here.hooks.length ? here.ways : kept.map((hook) => here.ways[here.hooks.indexOf(hook)]!);
+    // The branch's end: the straight before it holds the fitting down to the neck from the section that reaches it (a
+    // taller one's is longer, and dearer than the diffuser's own section's the way was priced with), and where no
+    // reducer fits before it (the builder's rule: the larger section carries on) that is the stretch before's.
+    if (k === ordered.length - 1 && kept.some((hook) => hook.kind === 'end')) {
+      const neckLeg = { widthMm: here.neck, heightMm: here.neck, diameterMm: here.neck };
+      const own = m.leg(here.flow, 1, here.neck);
+      const dearer = own && legCode(own) !== legCode(leg) ? m.change(leg, neckLeg, here.flow) - m.change(own, neckLeg, here.flow) : 0;
+      const carriedOn = Math.max(m.model.endStraightMm(leg, here.neck), k > 0 ? m.model.endStraightMm(legs[k - 1]!, here.neck) : 0) + 100;
+      keptWays = keptWays.map((way, w) => (kept[w]!.kind !== 'end' ? way
+        : { ...way, window: Math.max(way.window, carriedOn), cost: way.cost + Math.max(0, dearer) }));
+    }
+    ways.push(keptWays);
+    hooks.push(kept);
+  }
+  const best = bestBranchWays({ ways, clearFrom: clearFromMm, reach: reachOf(legs[0]!), perMm, stepCost, capCost: m.model.capCost(legs[legs.length - 1]!) });
+  if (!best) return { cost: Infinity, hooks: [], endsOnTerminal: false, refused };
+  const picked = best.picks.map((pick, k) => hooks[k]![pick]!);
+  return { cost: best.cost, hooks: picked, endsOnTerminal: picked[picked.length - 1]!.kind === 'end', refused };
+}
+
+/**
+ * The cheapest branch for its diffusers (in their order out from the main), by the branch's programme; null: none fits.
+ * On its own cheapest sections, each diffuser hung only as those sections take it; where they refuse a way, also on
+ * sections as tall as its diffusers' take-offs need (LayoutModel.tallLeg), which take more: whichever costs less.
+ */
 function bestBranch(
   m: LayoutModel,
   ordered: readonly Hanging[],
   clearFromMm: number,
   reachOf: (leg: DuctLeg) => number,
 ): { cost: number; hooks: Hook[]; endsOnTerminal: boolean } | null {
-  let carried = 0;
-  for (const entry of ordered) carried += entry.flow;
-  const perMm: number[] = [];
-  const stepCost: number[] = [];
-  let first: DuctLeg | null = null;
-  let previous: DuctLeg | null = null;
-  for (let k = 0; k < ordered.length; k += 1) {
-    const leg = m.leg(carried, ordered.length - k, ordered[k]!.neck);
-    if (!leg) return null;
-    stepCost.push(previous ? m.change(previous, leg, carried) : 0);
-    perMm.push(m.perMm(leg));
-    first ??= leg;
-    previous = leg;
-    carried -= ordered[k]!.flow;
+  const plain = branchSections(m, ordered, (flow, serves, neck) => m.leg(flow, serves, neck));
+  if (!plain) return null;
+  const own = branchOn(m, ordered, plain, clearFromMm, reachOf);
+  let best = own && Number.isFinite(own.cost) ? own : null;
+  if (own?.refused) {
+    let need = 0;
+    for (const entry of ordered) need = Math.max(need, m.takeOffHeightMm(entry.neck, entry.flow));
+    const tall = branchSections(m, ordered, (flow, serves, neck) => m.tallLeg(flow, serves, neck, need));
+    const taller = tall ? branchOn(m, ordered, tall, clearFromMm, reachOf) : null;
+    if (taller && Number.isFinite(taller.cost) && (!best || taller.cost < best.cost)) best = taller;
   }
-  const best = bestBranchWays({
-    ways: ordered.map((entry) => entry.ways),
-    clearFrom: clearFromMm,
-    reach: reachOf(first!),
-    perMm,
-    stepCost,
-    capCost: m.model.capCost(previous!),
-  });
-  if (!best) return null;
-  const hooks = best.picks.map((pick, k) => ordered[k]!.hooks[pick]!);
-  return { cost: best.cost, hooks, endsOnTerminal: hooks[hooks.length - 1]!.kind === 'end' };
+  return best ? { cost: best.cost, hooks: best.hooks, endsOnTerminal: best.endsOnTerminal } : null;
 }
 
 /** A side's branches at every station: for each, every stretch of neighbours it can serve. */
