@@ -29,6 +29,7 @@ import {
 } from '../../../../vrf/interaction/interaction-coordinate-service';
 import { resolveViewManipulationPolicy, type InteractionViewMode } from '../../../../vrf/interaction/view-manipulation-policy';
 import type { HybridViewportController } from '../../hybrid/hybridViewportController';
+import { modelChromeOpacity, modelRevealScaleForPolar, revealedModelPointToWorld } from '../../hybrid/planSheetTransform';
 import { modelPointToWorld, worldPointToModel } from '../../modelSpace';
 import { isCondensatePipe } from '../condensate/condensateTypes';
 import { isDuctElement, readDuctRunSpec } from '../duct/ductTypes';
@@ -46,6 +47,8 @@ interface Projection {
   tips: Record<Axis, { x: number; y: number }>;
   /** The rotation ring: a level circle round the turn's pivot, projected (null: nothing to turn). */
   ring: Array<{ x: number; y: number }> | null;
+  /** How strongly it shows: it fades in as the plan, with its own grips, fades out (planSheetTransform.modelChromeOpacity). */
+  opacity: number;
 }
 
 const AXIS_PX = 70;
@@ -124,15 +127,19 @@ export function HvacMoveGizmo3D(props: {
     let previous = '';
     const draw = () => {
       frame = requestAnimationFrame(draw);
-      const camera = controllerRef.current?.camera;
+      const controller = controllerRef.current;
+      const camera = controller?.camera;
       const { centre: at, width: w, height: h, pivot: about } = live.current;
-      if (!camera || !at) return;
+      if (!controller || !camera || !at) return;
       camera.updateMatrixWorld();
-      const key = JSON.stringify([camera.matrixWorld.elements, camera.projectionMatrix.elements, at, w, h, about]);
+      // On the selection as the view draws it: flat while the plan fades, rising with the model after.
+      const reveal = modelRevealScaleForPolar(controller.polar);
+      const opacity = modelChromeOpacity(controller.polar, controller.azimuthWrapped);
+      const key = JSON.stringify([camera.matrixWorld.elements, camera.projectionMatrix.elements, at, w, h, about, reveal, opacity]);
       if (key === previous) return;
       previous = key;
       const project = (point: Vec3) => {
-        const clip = modelPointToWorld({ x: point.x, y: point.y }, point.z).project(camera);
+        const clip = revealedModelPointToWorld(point, reveal).project(camera);
         return { x: (clip.x + 1) * w / 2, y: (1 - clip.y) * h / 2 };
       };
       const origin = project(at);
@@ -156,13 +163,14 @@ export function HvacMoveGizmo3D(props: {
           z: project({ ...at, z: at.z + length }),
         },
         ring,
+        opacity,
       });
     };
     draw();
     return () => cancelAnimationFrame(frame);
   }, [centre, controllerRef]);
 
-  if (!enabled || hidden || !centre || !projection || selected.length === 0) return null;
+  if (!enabled || hidden || !centre || !projection || selected.length === 0 || projection.opacity <= 0.001) return null;
 
   /** Start a move of the selection along an axis or across a plane through the gizmo's centre. */
   const start = (event: ReactPointerEvent, constraint: Axis | Plane) => {
@@ -231,7 +239,8 @@ export function HvacMoveGizmo3D(props: {
   const label = selected.length === 1 ? (selected[0]!.label || 'the selection') : `${selected.length} items`;
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-[23]" data-testid="hvac-move-gizmo" data-pipe-edit-gizmo="move">
+    <div className="pointer-events-none absolute inset-0 z-[23]" data-testid="hvac-move-gizmo" data-pipe-edit-gizmo="move"
+      style={projection.opacity < 1 ? { opacity: projection.opacity } : undefined}>
       <svg ref={svgRef} width={width} height={height} className="absolute left-0 top-0" style={{ pointerEvents: 'none', overflow: 'visible' }}>
         {projection.ring && (
           <g style={{ pointerEvents: 'auto', cursor: 'grab' }} data-hvac-rotate-ring="1" onPointerDown={startRotate}>

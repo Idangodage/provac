@@ -260,8 +260,8 @@ export function OptionRow<O extends SegmentOptionLike, E extends SegmentEvaluati
       data-option-row={option.id}
       aria-disabled={disabled || undefined}
       aria-current={option.current ? 'true' : undefined}
-      className={`group flex w-full items-center gap-2 rounded-lg px-2 py-[5px] text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${option.current
-        ? 'bg-violet-50 ring-1 ring-inset ring-violet-200' : reason ? 'cursor-not-allowed opacity-45' : 'hover:bg-slate-50 focus-visible:bg-slate-50'}`}
+      className={`group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${option.current
+        ? 'bg-teal-50/80 ring-1 ring-inset ring-teal-200' : reason ? 'cursor-not-allowed opacity-45' : 'hover:bg-slate-50 focus-visible:bg-slate-50'}`}
       title={reason ?? option.detail}
       onPointerEnter={() => onHover({ option, evaluation })}
       onPointerLeave={() => onHover(null)}
@@ -269,7 +269,7 @@ export function OptionRow<O extends SegmentOptionLike, E extends SegmentEvaluati
       onBlur={() => onHover(null)}
       onClick={() => (disabled ? undefined : onApply(option))}
     >
-      <span className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md ${option.current ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-500 group-hover:bg-violet-100 group-hover:text-violet-700'}`}>
+      <span className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md transition-colors ${option.current ? 'bg-teal-100 text-teal-800' : 'bg-slate-100 text-slate-500 group-hover:bg-teal-100 group-hover:text-teal-800'}`}>
         {glyph}
       </span>
       <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-slate-800">{option.title}</span>
@@ -282,7 +282,7 @@ export function OptionRow<O extends SegmentOptionLike, E extends SegmentEvaluati
           </span>
         );
       })}
-      {option.current ? <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-violet-600">current</span> : null}
+      {option.current ? <span className="shrink-0 rounded-full bg-teal-100/80 px-1.5 py-[1px] text-[9.5px] font-semibold uppercase tracking-wide text-teal-800">current</span> : null}
       {!option.current && evaluation && !evaluation.refused ? chips(evaluation) : null}
     </button>
   );
@@ -309,9 +309,9 @@ export function OptionTile<O extends SegmentOptionLike, E extends SegmentEvaluat
       data-option-tile=""
       aria-disabled={disabled || undefined}
       aria-current={option.current ? 'true' : undefined}
-      className={`flex min-w-0 flex-col rounded-[10px] px-[5px] pb-[5px] pt-[3px] text-left ring-1 ring-inset transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${option.current
-        ? 'bg-violet-50 text-violet-700 ring-violet-200' : reason ? 'cursor-not-allowed text-slate-400 opacity-60 ring-slate-200'
-          : 'bg-white text-slate-600 ring-slate-200 hover:text-violet-700 hover:shadow-[0_6px_16px_-8px_rgba(124,58,237,0.55)] hover:ring-2 hover:ring-violet-600 focus-visible:text-violet-700'}`}
+      className={`flex min-w-0 flex-col rounded-xl px-1.5 pb-1.5 pt-1 text-left ring-1 ring-inset transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${option.current
+        ? 'bg-teal-50/80 text-teal-800 ring-teal-300' : reason ? 'cursor-not-allowed text-slate-400 opacity-60 ring-slate-200'
+          : 'bg-white text-slate-600 ring-slate-200/90 hover:text-teal-800 hover:shadow-[0_8px_18px_-8px_rgba(13,148,136,0.45)] hover:ring-2 hover:ring-teal-600 focus-visible:text-teal-800'}`}
       title={reason ?? option.detail}
       onPointerEnter={() => onHover({ option, evaluation })}
       onPointerLeave={() => onHover(null)}
@@ -333,7 +333,7 @@ export function OptionTile<O extends SegmentOptionLike, E extends SegmentEvaluat
         })}
       </span>
       <span className="mt-[2px] flex min-h-[15px] items-center">
-        {option.current ? <span className="text-[9.5px] font-semibold uppercase tracking-wide text-violet-600">current</span> : null}
+        {option.current ? <span className="text-[9.5px] font-semibold uppercase tracking-wide text-teal-700">current</span> : null}
         {!option.current && evaluation && !evaluation.refused ? chips(evaluation) : null}
       </span>
     </button>
@@ -358,9 +358,9 @@ export function ChipRow<O extends SegmentOptionLike, E extends SegmentEvaluation
         return (
           <button key={option.id} type="button" data-option-row={option.id} aria-disabled={disabled || undefined} aria-current={option.current ? 'true' : undefined}
             title={reason ?? option.detail}
-            className={`rounded-full px-2 py-[2px] text-[11px] tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${option.current
-              ? 'bg-violet-600 font-semibold text-white' : reason ? 'cursor-not-allowed bg-slate-50 text-slate-300' : errors
-                ? 'bg-red-50 text-red-700 ring-1 ring-inset ring-red-200 hover:bg-red-100' : 'bg-slate-100 text-slate-700 hover:bg-violet-100 hover:text-violet-800'}`}
+            className={`rounded-full px-2.5 py-[2px] text-[11px] tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${option.current
+              ? 'bg-teal-700 font-semibold text-white shadow-sm' : reason ? 'cursor-not-allowed bg-slate-50 text-slate-300' : errors
+                ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200 hover:bg-rose-100' : 'bg-slate-100 text-slate-700 hover:bg-teal-50 hover:text-teal-900'}`}
             onPointerEnter={() => onHover({ option, evaluation })}
             onPointerLeave={() => onHover(null)}
             onFocus={() => onHover({ option, evaluation })}
@@ -485,14 +485,14 @@ export function Stepper({ label, value, onChange, onEnter, step, fineStep, min, 
     onChange(decimals ? next.toFixed(decimals) : String(Math.round(next)));
   };
   return (
-    <span className="inline-flex items-center rounded-lg border border-slate-200 bg-white shadow-sm focus-within:border-violet-400 focus-within:ring-2 focus-within:ring-violet-100">
+    <span className="inline-flex items-center rounded-lg border border-slate-200/90 bg-white shadow-sm focus-within:border-teal-600 focus-within:ring-2 focus-within:ring-teal-600/15">
       {scrubLabel ? (
-        <span className={`cursor-ew-resize select-none pl-1.5 text-[10.5px] font-semibold ${scrub.scrubbing ? 'text-violet-700' : 'text-slate-400 hover:text-violet-700'}`}
+        <span className={`cursor-ew-resize select-none pl-1.5 text-[10.5px] font-semibold ${scrub.scrubbing ? 'text-teal-700' : 'text-slate-400 hover:text-teal-700'}`}
           title={`Drag sideways to change the ${label.toLowerCase()} (Shift: 5 steps; Alt: 1 mm)`} data-scrub={label} {...scrub.handlers}>
           {scrubLabel}
         </span>
       ) : null}
-      <button type="button" className="px-1 py-0.5 text-slate-400 hover:text-violet-700" aria-label={`${label} smaller`} onClick={() => bump(-step)}><Minus size={11} /></button>
+      <button type="button" className="px-1 py-0.5 text-slate-400 transition-colors hover:text-teal-700" aria-label={`${label} smaller`} onClick={() => bump(-step)}><Minus size={11} /></button>
       <input
         type="text"
         inputMode="decimal"
@@ -511,7 +511,7 @@ export function Stepper({ label, value, onChange, onEnter, step, fineStep, min, 
           event.stopPropagation();
         }}
       />
-      <button type="button" className="px-1 py-0.5 text-slate-400 hover:text-violet-700" aria-label={`${label} larger`} onClick={() => bump(step)}><Plus size={11} /></button>
+      <button type="button" className="px-1 py-0.5 text-slate-400 transition-colors hover:text-teal-700" aria-label={`${label} larger`} onClick={() => bump(step)}><Plus size={11} /></button>
     </span>
   );
 }
@@ -519,7 +519,7 @@ export function Stepper({ label, value, onChange, onEnter, step, fineStep, min, 
 export function ApplyButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
   return (
     <button type="button" disabled={disabled} onClick={onClick}
-      className="ml-auto shrink-0 rounded-lg bg-violet-600 px-2.5 py-[3px] text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-violet-700 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 disabled:shadow-none">
+      className="ml-auto shrink-0 rounded-lg bg-teal-700 px-2.5 py-[3px] text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 disabled:shadow-none">
       Apply
     </button>
   );
@@ -595,7 +595,7 @@ export function ValueField<O extends SegmentOptionLike, E extends SegmentEvaluat
     <div className="rounded-lg px-1 py-1" data-testid={testId} onPointerEnter={enter} onPointerLeave={leave} onFocus={enter} onBlur={leave}>
       <div className="flex items-center gap-2">
         {scrub ? (
-          <span className={`w-[68px] shrink-0 cursor-ew-resize select-none text-[11px] font-medium ${scrubbing.scrubbing ? 'text-violet-700' : 'text-slate-500 hover:text-violet-700'}`}
+          <span className={`w-[68px] shrink-0 cursor-ew-resize select-none text-[11px] font-medium ${scrubbing.scrubbing ? 'text-teal-700' : 'text-slate-500 hover:text-teal-700'}`}
             title={`Drag sideways to change the ${label.toLowerCase()} (Shift: 5 steps; Alt: 1 ${unit}); release applies it`} data-scrub={label} {...scrubbing.handlers}>
             {label} <span aria-hidden="true" className="text-[9px] text-slate-300">⇔</span>
           </span>
@@ -607,7 +607,7 @@ export function ValueField<O extends SegmentOptionLike, E extends SegmentEvaluat
         {extra}
       </div>
       {changed && evaluation ? <ResultRow evaluation={evaluation} result={host.result} onApply={apply} />
-        : !valid ? <div className="mt-0.5 pl-[76px] text-[10.5px] text-red-600">{format(min)}–{format(max)} {unit}</div>
+        : !valid ? <div className="mt-0.5 pl-[76px] text-[10.5px] text-rose-600">{format(min)}–{format(max)} {unit}</div>
           : hint ? <div className="mt-0.5 pl-[76px] text-[10.5px] text-slate-400">{hint}</div> : null}
     </div>
   );

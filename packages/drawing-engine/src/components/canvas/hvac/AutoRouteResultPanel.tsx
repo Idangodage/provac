@@ -33,6 +33,7 @@ import { requestHvacRotate } from './move/hvacMoveBus';
 import { PutRightChanges } from './putRight/PutRightPanel';
 import { RouteAssistantCard } from './putRight/RouteAssistantCard';
 import { plainProblems } from './putRight/plainReasons';
+import { applyOptimalRoomLayout } from './putRight/putRightRoomLayout';
 import { faultCount } from './routeFaults';
 import type { UnifiedAutoRouteResult } from './unifiedAutoRoute';
 import { unitTurnText } from './unitOrientation';
@@ -408,8 +409,28 @@ export function AutoRouteResultPanel({ result, approved, toggleHop, onRouteAgain
               {unit.lifeCycleCost !== null && <span>Life cycle {formatCost(unit.lifeCycleCost, unit.currency)}</span>}
             </div>}
             {isDesigned ? <DuctUnitAccessoriesList unit={unit} /> : null}
-            <button type="button" onClick={() => inspect([unit.unitId])} className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-teal-800 hover:bg-teal-50">
-              <Focus size={12} aria-hidden="true" /> Unit settings</button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(!isDesigned || faulty > 0) ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const outcome = applyOptimalRoomLayout(unit.unitId, { includeRoomMates: true });
+                    if (!outcome.ok) {
+                      useCondensatePreviewStore.getState().setMessage(outcome.reason);
+                      return;
+                    }
+                    onRouteAgain?.();
+                  }}
+                  data-testid="auto-route-optimize-room-layout"
+                  title="Relocate the unit and arrange its supply diffusers and return grilles into balanced, non-short-circuiting ceiling zones (one undo step), then route again"
+                  className="inline-flex items-center gap-1 rounded-md bg-teal-700 px-2.5 py-1 text-[11px] font-medium text-white shadow-sm transition-colors hover:bg-teal-800"
+                >
+                  <LayoutGrid size={12} aria-hidden="true" /> Propose room layout &amp; route
+                </button>
+              ) : null}
+              <button type="button" onClick={() => inspect([unit.unitId])} className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-teal-800 hover:bg-teal-50">
+                <Focus size={12} aria-hidden="true" /> Unit settings</button>
+            </div>
           </div>
         </div>;
       })}

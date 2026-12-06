@@ -78,27 +78,35 @@ export const BoardCursorHud: React.FC<BoardCursorHudProps> = ({
       style={{
         position: 'absolute',
         left: screenX + (flipX ? -14 : 14),
-        top: screenY + (flipY ? -46 : 18),
+        top: screenY + (flipY ? -48 : 18),
         transform: `translate(${flipX ? '-100%' : '0'}, 0)`,
         pointerEvents: 'none',
         zIndex: 30,
-        padding: '3px 8px',
-        borderRadius: 6,
-        background: 'rgba(30, 41, 59, 0.82)',
+        padding: '4px 9px',
+        borderRadius: 8,
+        background: 'rgba(15, 23, 42, 0.88)',
+        backdropFilter: 'blur(8px)',
+        border: '1px solid rgba(255, 255, 255, 0.12)',
         color: '#f8fafc',
-        fontSize: 10,
+        fontSize: 10.5,
         fontFamily:
           'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
-        lineHeight: 1.5,
+        fontVariantNumeric: 'tabular-nums',
+        lineHeight: 1.45,
         whiteSpace: 'nowrap',
-        boxShadow: '0 2px 8px rgba(15, 23, 42, 0.25)',
+        boxShadow: '0 8px 20px -4px rgba(15, 23, 42, 0.32)',
       }}
     >
-      <div>
-        {snapped && <span style={{ color: '#4ade80', marginRight: 4 }}>⌖</span>}
-        X {formatLength(cursorMm.x)}  Y {formatLength(cursorMm.y)}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        {snapped && <span style={{ color: '#2dd4bf', fontWeight: 700 }}>⌖</span>}
+        <span>
+          <span style={{ color: '#94a3b8' }}>X</span> {formatLength(cursorMm.x)}
+        </span>
+        <span>
+          <span style={{ color: '#94a3b8' }}>Y</span> {formatLength(cursorMm.y)}
+        </span>
       </div>
-      {deltaLine && <div style={{ color: '#93c5fd' }}>{deltaLine}</div>}
+      {deltaLine && <div style={{ color: '#5eead4', fontWeight: 600 }}>{deltaLine}</div>}
     </div>
   );
 };

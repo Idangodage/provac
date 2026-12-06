@@ -154,7 +154,9 @@ const TEE_GRIP_CLEARANCE_PX = 18;
 /**
  * A segment's box (its anchor piece's, when the focus has one) as `camera`
  * sees it, in client pixels of a canvas whose client rect is `host`; null when
- * it is wholly behind the camera or off the drawing.
+ * it is wholly behind the camera or off the drawing. `revealScale` is the
+ * view's height reveal (planSheetTransform.modelRevealScaleForPolar): through
+ * the 2D -> 3D handover the duct is drawn flatter than it is.
  */
 export function segmentClientRect3D(
   scene: readonly HvacElement[],
@@ -162,6 +164,7 @@ export function segmentClientRect3D(
   focus: Pick<DuctSegmentFocus, 'runId' | 'key' | 'anchorMark'>,
   camera: THREE.Camera,
   host: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>,
+  revealScale = 1,
 ): ScreenRect | null {
   const element = scene.find((candidate) => candidate.id === focus.runId);
   const plan = element ? getDuctRunPlan(element, scene, settings) : null;
@@ -173,7 +176,7 @@ export function segmentClientRect3D(
   for (const x of [bounds.min.x, bounds.max.x]) {
     for (const y of [bounds.min.y, bounds.max.y]) {
       for (const z of [bounds.min.z, bounds.max.z]) {
-        const clip = modelPointToWorld({ x, y }, z).project(camera);
+        const clip = modelPointToWorld({ x, y }, z * revealScale).project(camera);
         if (!Number.isFinite(clip.x) || !Number.isFinite(clip.y) || clip.z < -1 || clip.z > 1) continue;
         xs.push(host.left + ((clip.x + 1) / 2) * host.width);
         ys.push(host.top + ((1 - clip.y) / 2) * host.height);
@@ -188,7 +191,7 @@ export function segmentClientRect3D(
   const tee = focus.key === 'start:takeoff' ? ductTeeFigures(scene, settings, focus.runId) : null;
   if (tee) {
     const around = teeJointPoints(tee).flatMap((point) => {
-      const clipped = modelPointToWorld({ x: point.x, y: point.y }, point.z).project(camera);
+      const clipped = modelPointToWorld({ x: point.x, y: point.y }, point.z * revealScale).project(camera);
       return Number.isFinite(clipped.x) && Number.isFinite(clipped.y) && clipped.z >= -1 && clipped.z <= 1
         ? [{ x: host.left + ((clipped.x + 1) / 2) * host.width, y: host.top + ((1 - clipped.y) / 2) * host.height }] : [];
     });
@@ -202,7 +205,7 @@ export function segmentClientRect3D(
   // The leader line ends on the piece itself: inside its outline, half way up it.
   const mark = focus.anchorMark ?? (plan ? ductSegmentOf(plan, focus.key)?.marks[0] ?? null : null);
   const point = plan && mark ? pieceHotspot3D(plan, mark) : null;
-  const clip = point ? modelPointToWorld({ x: point.x, y: point.y }, point.z).project(camera) : null;
+  const clip = point ? modelPointToWorld({ x: point.x, y: point.y }, point.z * revealScale).project(camera) : null;
   if (clip && Number.isFinite(clip.x) && Number.isFinite(clip.y) && clip.z >= -1 && clip.z <= 1) {
     rect.pinX = host.left + ((clip.x + 1) / 2) * host.width;
     rect.pinY = host.top + ((1 - clip.y) / 2) * host.height;

@@ -19,13 +19,13 @@ import { allLayersOn, usePlanLayersStore, type PlanLayer } from './planLayersSto
 function Row({ label, hint, checked, onChange, icon }: { label: string; hint: string; checked: boolean; onChange: () => void; icon: ReactNode }) {
   return (
     <button type="button" role="menuitemcheckbox" aria-checked={checked} onClick={onChange}
-      className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none">
+      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none">
       <span className="flex h-5 w-6 shrink-0 items-center justify-center" aria-hidden="true">{icon}</span>
       <span className="min-w-0 flex-1">
-        <span className={`block text-[12px] font-medium ${checked ? 'text-slate-800' : 'text-slate-400'}`}>{label}</span>
+        <span className={`block text-[12px] font-medium ${checked ? 'text-slate-900' : 'text-slate-400'}`}>{label}</span>
         <span className="block text-[10.5px] text-slate-400">{hint}</span>
       </span>
-      <span className={`relative inline-block h-4 w-7 shrink-0 rounded-full transition-colors ${checked ? 'bg-sky-600' : 'bg-slate-300'}`} aria-hidden="true">
+      <span className={`relative inline-block h-4 w-7 shrink-0 rounded-full transition-colors ${checked ? 'bg-teal-600' : 'bg-slate-300'}`} aria-hidden="true">
         <span className={`absolute left-0 top-0.5 h-3 w-3 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-3.5' : 'translate-x-0.5'}`} />
       </span>
     </button>
@@ -78,17 +78,17 @@ export function PlanLayersMenu({ onClose }: { onClose: () => void }) {
   ] : [];
   return (
     <div ref={ref} role="menu" aria-label="Plan layers" data-testid="plan-layers-menu"
-      className="pointer-events-auto absolute right-3 top-[62px] z-[31] w-64 rounded-xl border border-slate-200 bg-white p-1.5 text-slate-700 shadow-xl"
+      className="pointer-events-auto absolute right-3 top-[68px] z-[32] w-64 rounded-2xl border border-slate-200/90 bg-white/96 p-1.5 text-slate-700 shadow-[0_20px_48px_-12px_rgba(15,23,42,0.22)] backdrop-blur-xl"
       onPointerDown={(event) => event.stopPropagation()}>
-      <p className="px-2 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">Show</p>
+      <p className="px-2.5 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Show</p>
       {rows.map((row) => <Row key={row.layer} label={row.label} hint={row.hint} icon={row.icon} checked={layers[row.layer]} onChange={() => toggle(row.layer)} />)}
-      {buildingRows.length ? <p className="mt-1 border-t border-slate-100 px-2 pb-1 pt-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">Building</p> : null}
+      {buildingRows.length ? <p className="mt-1 border-t border-slate-100 px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Building</p> : null}
       {buildingRows.map((row) => <Row key={row.layer} label={row.label} hint={row.hint} icon={row.icon} checked={layers[row.layer]} onChange={() => toggle(row.layer)} />)}
       {buildingRows.length && layers.roof ? (
-        <div className="flex items-center gap-1 px-2 pb-1 pl-[42px]" role="radiogroup" aria-label="Roof and slab in 3D">
+        <div className="flex items-center gap-1 px-2.5 pb-1 pl-[42px]" role="radiogroup" aria-label="Roof and slab in 3D">
           {(['solid', 'see-through'] as const).map((value) => (
             <button key={value} type="button" role="radio" aria-checked={roofLook === value} onClick={() => setRoofLook(value)}
-              className={`rounded px-1.5 py-0.5 text-[10.5px] ${roofLook === value ? 'bg-sky-600 text-white' : 'text-slate-500 hover:bg-slate-100'}`}>
+              className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors ${roofLook === value ? 'bg-teal-700 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-100'}`}>
               {value === 'see-through' ? 'See-through' : 'Solid'}
             </button>
           ))}
@@ -100,10 +100,10 @@ export function PlanLayersMenu({ onClose }: { onClose: () => void }) {
           icon={<span className="flex gap-px" aria-hidden="true"><span className="h-3 w-1.5 rounded-sm bg-red-500" /><span className="h-3 w-1.5 rounded-sm bg-amber-500" /><span className="h-3 w-1.5 rounded-sm bg-green-500" /></span>} />
       ) : null}
       <Row label="Check signs" hint="Design-check signs (plan)" icon={<CheckGlyph level="warning" size={15} />} checked={showSigns} onChange={() => setShowSigns(!showSigns)} />
-      <div className="mt-1 flex items-center justify-between border-t border-slate-100 px-2 pt-1.5">
-        <span className="text-[10.5px] text-slate-400">Plan and 3D.</span>
+      <div className="mt-1 flex items-center justify-between border-t border-slate-100 px-2.5 pt-1.5 pb-0.5">
+        <span className="text-[10.5px] text-slate-400">Plan and 3D</span>
         <button type="button" onClick={() => { showAll(); setShowSigns(true); }} disabled={allLayersOn(layers) && showSigns}
-          className="rounded px-1.5 py-0.5 text-[11px] font-medium text-sky-700 hover:bg-sky-50 disabled:text-slate-300 disabled:hover:bg-transparent">Show all</button>
+          className="rounded-md px-2 py-0.5 text-[11px] font-semibold text-teal-700 transition-colors hover:bg-teal-50 disabled:text-slate-300 disabled:hover:bg-transparent">Show all</button>
       </div>
     </div>
   );

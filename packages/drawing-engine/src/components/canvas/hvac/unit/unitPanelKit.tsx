@@ -32,7 +32,7 @@ const clamp01 = (value: number) => (Number.isFinite(value) ? Math.min(1, Math.ma
 export function PanelCard({ children, label, testId, className = '' }: { children: ReactNode; label?: string; testId?: string; className?: string }) {
   return (
     <section aria-label={label} data-testid={testId}
-      className={`overflow-hidden rounded-xl border border-amber-200/80 bg-white shadow-[0_1px_2px_rgba(120,53,15,0.05)] ${className}`}>
+      className={`overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${className}`}>
       {children}
     </section>
   );
@@ -138,10 +138,10 @@ export interface SegmentedOption<T extends string> {
 
 const SEGMENTED_STYLES = {
   tabs: {
-    frame: 'gap-0.5 rounded-[10px] bg-[#efe6d0] p-0.5',
+    frame: 'gap-0.5 rounded-[10px] bg-slate-200/75 p-0.5',
     button: 'rounded-lg py-[5px] text-[11.5px] font-medium',
-    on: 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(120,53,15,0.12)]',
-    off: 'text-stone-500 hover:text-stone-800',
+    on: 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08),0_0_0_1px_rgba(15,23,42,0.04)]',
+    off: 'text-slate-500 hover:text-slate-800',
   },
   plain: {
     frame: 'gap-0.5 rounded-[9px] bg-slate-100 p-0.5',
@@ -152,7 +152,7 @@ const SEGMENTED_STYLES = {
   speed: {
     frame: 'gap-0.5 rounded-[9px] bg-slate-100 p-0.5',
     button: 'flex-col gap-0 rounded-[7px] pb-1 pt-[3px] leading-tight',
-    on: 'bg-white text-sky-800 shadow-[0_0_0_1.5px_#38bdf8]',
+    on: 'bg-white text-teal-800 shadow-[0_0_0_1.5px_#14b8a6]',
     off: 'text-slate-500 hover:text-slate-800',
   },
 } as const;
@@ -197,11 +197,11 @@ export function Segmented<T extends string>({ options, value, onChange, label, v
           <button key={option.value} ref={(node) => { refs.current[index] = node; }} type="button" role={itemRole} {...state}
             aria-label={option.ariaLabel} tabIndex={option.value === tabStop ? 0 : -1} disabled={option.disabled} title={option.title} data-testid={option.testId}
             onClick={() => { if (!on) onChange(option.value); }}
-            className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 disabled:cursor-not-allowed disabled:text-slate-300 ${style.button} ${on ? style.on : style.off}`}>
+            className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 disabled:cursor-not-allowed disabled:text-slate-300 ${style.button} ${on ? style.on : style.off}`}>
             {variant === 'speed' ? (
               <>
                 <span className="text-[11px] font-semibold">{option.label}</span>
-                {option.sub !== undefined ? <span className={`text-[9.5px] tabular-nums ${on ? 'text-sky-600' : 'text-slate-400'}`}>{option.sub}</span> : null}
+                {option.sub !== undefined ? <span className={`text-[9.5px] tabular-nums ${on ? 'text-teal-600' : 'text-slate-400'}`}>{option.sub}</span> : null}
               </>
             ) : (
               <>
@@ -222,7 +222,7 @@ export function Segmented<T extends string>({ options, value, onChange, label, v
 export function Switch({ checked, onChange, label, testId }: { checked: boolean; onChange: (checked: boolean) => void; label: string; testId?: string }) {
   return (
     <button type="button" role="switch" aria-checked={checked} aria-label={label} data-testid={testId} onClick={() => onChange(!checked)}
-      className={`relative h-4 w-7 shrink-0 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 ${checked ? 'bg-sky-600' : 'bg-slate-300'}`}>
+      className={`relative h-4 w-7 shrink-0 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${checked ? 'bg-teal-600' : 'bg-slate-300'}`}>
       <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.25)] transition-[left] ${checked ? 'left-[14px]' : 'left-0.5'}`} />
     </button>
   );
@@ -231,7 +231,7 @@ export function Switch({ checked, onChange, label, testId }: { checked: boolean;
 export type PanelButtonTone = 'primary' | 'neutral' | 'warn' | 'ghost';
 
 const BUTTON_TONES: Record<PanelButtonTone, string> = {
-  primary: 'border-sky-700 bg-sky-700 text-white hover:bg-sky-800',
+  primary: 'border-teal-700 bg-teal-700 text-white hover:bg-teal-800',
   neutral: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50',
   warn: 'border-amber-300 bg-white text-amber-900 hover:bg-amber-50',
   ghost: 'border-transparent bg-transparent text-slate-600 hover:bg-slate-100',
@@ -242,7 +242,7 @@ export function PanelButton({ onClick, children, title, testId, tone = 'neutral'
 }) {
   return (
     <button type="button" onClick={onClick} title={title} data-testid={testId} disabled={disabled}
-      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-[7px] border px-2 py-[3px] text-[11px] font-medium leading-4 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 disabled:cursor-not-allowed disabled:opacity-40 ${BUTTON_TONES[tone]} ${className}`}>
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-[7px] border px-2 py-[3px] text-[11px] font-medium leading-4 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 disabled:cursor-not-allowed disabled:opacity-40 ${BUTTON_TONES[tone]} ${className}`}>
       {children}
     </button>
   );

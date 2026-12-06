@@ -23,11 +23,11 @@ export interface BoardGridProps {
   testId?: string;
 }
 
-const DEFAULT_SUB = 'rgba(100, 116, 139, 0.10)';
-const DEFAULT_MINOR = 'rgba(100, 116, 139, 0.22)';
-const DEFAULT_MAJOR = 'rgba(51, 65, 85, 0.42)';
-const DEFAULT_X_AXIS = 'rgba(220, 68, 68, 0.55)';
-const DEFAULT_Y_AXIS = 'rgba(34, 160, 90, 0.55)';
+const DEFAULT_SUB = 'rgba(148, 163, 184, 0.12)';
+const DEFAULT_MINOR = 'rgba(148, 163, 184, 0.24)';
+const DEFAULT_MAJOR = 'rgba(71, 85, 105, 0.36)';
+const DEFAULT_X_AXIS = 'rgba(225, 29, 72, 0.48)';
+const DEFAULT_Y_AXIS = 'rgba(13, 148, 136, 0.52)';
 
 const MAX_LINES_PER_AXIS = 4000;
 

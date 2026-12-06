@@ -75,7 +75,7 @@ export function DrawToolsSection({ onKeyDown }: { onKeyDown?: (event: React.Keyb
   };
 
   return (
-    <section className="rounded-xl border border-amber-200/80 bg-white/80 p-2" aria-label="Ducts and pipes" data-testid="draw-tools">
+    <section className="rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]" aria-label="Ducts and pipes" data-testid="draw-tools">
       <header className="mb-1.5 flex items-center gap-1.5 px-0.5 text-slate-600">
         <EquipmentIcon kind="pipe-pair" size={14} />
         <span className="text-[11px] font-semibold uppercase tracking-wide">Ducts &amp; pipes</span>
@@ -99,18 +99,18 @@ export function DrawToolsSection({ onKeyDown }: { onKeyDown?: (event: React.Keyb
               title={isActive ? `${title}: the tool is out (click to put it down)`
                 : isSelected ? `${title}: draw exactly what is selected (${selected!.chips.join(', ')})` : `${title}: ${tile.hint}`}
               onClick={() => onTile(tile.kind)}
-              className={`group relative flex min-h-[74px] flex-col items-center justify-start gap-1 rounded-lg border px-1 pb-1.5 pt-2 text-center outline-none transition-[background-color,border-color,box-shadow] focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-1 ${
+              className={`group relative flex min-h-[74px] flex-col items-center justify-start gap-1 rounded-lg border px-1 pb-1.5 pt-2 text-center outline-none transition-[background-color,border-color,box-shadow] focus-visible:ring-2 focus-visible:ring-teal-500/40 focus-visible:ring-offset-1 ${
                 isActive
-                  ? 'border-amber-500 bg-amber-100/80 text-amber-900 shadow-[0_0_0_1px_rgba(245,158,11,0.6)]'
+                  ? 'border-teal-600 bg-teal-50/90 text-teal-900 shadow-[0_0_0_1px_rgba(13,148,136,0.35)]'
                   : isSelected
-                    ? 'border-sky-400 bg-sky-50 text-sky-900 shadow-[0_0_0_1px_rgba(56,189,248,0.5)]'
-                    : 'border-amber-200/60 bg-white text-slate-700 hover:border-amber-300 hover:bg-amber-50/70 hover:shadow-sm'
+                    ? 'border-slate-400 bg-slate-100/90 text-slate-900 shadow-[0_0_0_1px_rgba(100,116,139,0.25)]'
+                    : 'border-slate-200/80 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:shadow-sm'
               }`}
             >
               {isSelected ? (
-                <span className="absolute right-1 top-1 rounded-full bg-sky-500 px-1 text-[8.5px] font-semibold uppercase leading-[14px] tracking-wide text-white">sel</span>
+                <span className="absolute right-1 top-1 rounded-full bg-slate-700 px-1 text-[8.5px] font-semibold uppercase leading-[14px] tracking-wide text-white">sel</span>
               ) : null}
-              <EquipmentIcon kind={tile.icon} size={26} className={isActive ? 'text-amber-800' : isSelected ? 'text-sky-800' : 'text-slate-600 group-hover:text-slate-800'} />
+              <EquipmentIcon kind={tile.icon} size={26} className={isActive ? 'text-teal-800' : isSelected ? 'text-slate-800' : 'text-slate-600 group-hover:text-slate-800'} />
               <span className="w-full truncate text-[11px] font-medium leading-[14px]">{title}</span>
               <span className="flex w-full items-center justify-center gap-1 text-[9.5px] leading-3 text-slate-400">
                 {tile.dot ? <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: serviceDotColor(tile.dot) }} data-service-dot={tile.dot} aria-hidden="true" /> : null}

@@ -7,6 +7,7 @@ import {
   beginDrag, createWorkplane, updateDrag, type FrozenDragContext, type TransformConstraint,
 } from '../../../vrf/interaction/interaction-coordinate-service';
 import type { HybridViewportController } from '../hybrid/hybridViewportController';
+import { modelRevealScaleForPolar, revealedModelPointToWorld } from '../hybrid/planSheetTransform';
 import { modelPointToWorld, worldPointToModel } from '../modelSpace';
 import type { LinearUnit } from '../scale';
 
@@ -78,22 +79,24 @@ export function PipeEditGizmo(props: Props) {
     let previousInput: unknown[] = [];
     let previousCamera: number[] = [];
     const draw = () => {
-      const current = live.current; const camera = current.controllerRef.current?.camera;
-      if (camera) {
+      const current = live.current; const controller = current.controllerRef.current; const camera = controller?.camera;
+      if (controller && camera) {
         camera.updateMatrixWorld();
+        // On the pipe as the view draws it: flat while the plan fades into 3D, rising with the model after.
+        const reveal = modelRevealScaleForPolar(controller.polar);
         const input = [current.nodes, current.previewNodes, current.frame, current.pivot.x, current.pivot.y, current.pivot.z,
-          current.movingPort?.x, current.movingPort?.y, current.movingPort?.z, current.width, current.height, current.showTransform, current.mode];
+          current.movingPort?.x, current.movingPort?.y, current.movingPort?.z, current.width, current.height, current.showTransform, current.mode, reveal];
         const matrices = [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements];
         if (input.every((value, index) => value === previousInput[index]) && matrices.every((value, index) => value === previousCamera[index])) {
           frameId = requestAnimationFrame(draw); return;
         }
         previousInput = input; previousCamera = matrices;
         const project = (point: PipeRouteNode3D): Point => {
-          const world = modelWorld(point); const clip = world.clone().project(camera);
+          const clip = revealedModelPointToWorld(point, reveal).project(camera);
           return { x: (clip.x + 1) * current.width / 2, y: (1 - clip.y) * current.height / 2,
             visible: Number.isFinite(clip.x) && Number.isFinite(clip.y) && clip.z >= -1 && clip.z <= 1 };
         };
-        const pivotClip = modelWorld(current.pivot).project(camera);
+        const pivotClip = revealedModelPointToWorld(current.pivot, reveal).project(camera);
         const atPivot = pivotClip.clone().unproject(camera);
         const beside = pivotClip.clone().add(new THREE.Vector3(160 / Math.max(1, current.width), 0, 0)).unproject(camera);
         const size = Math.max(0.001, beside.distanceTo(atPivot));

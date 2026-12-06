@@ -186,22 +186,24 @@ export function DuctGapChip({ enabled, toClient, hostRef, onDraw }: DuctGapChipP
   const candidate = proposals.candidates[index] ?? null;
   const gaps = openGapIds().length;
   const pair = proposals.domain === 'refrigerant' && (candidate?.updates.length ?? 0) > 1;
-  const button = 'inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium transition-colors';
+  const button = 'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500';
   return (
     <div ref={chipRef} role="dialog" aria-label="Reconnect the gap" data-testid="duct-gap-chip" data-hvac-overlay-ui="" data-gap={gapId} data-domain={proposals.domain} data-way={candidate?.key ?? ''}
-      className="pointer-events-auto absolute left-0 top-0 z-[30] flex max-w-[30rem] items-center gap-2 rounded-2xl border border-teal-200 bg-white/95 py-1.5 pl-3 pr-1.5 text-xs text-slate-700 shadow-lg backdrop-blur"
+      className="pointer-events-auto absolute left-0 top-0 z-[30] flex max-w-[32rem] items-center gap-2.5 rounded-2xl border border-slate-200/90 bg-white/96 py-2 pl-3.5 pr-2 text-xs text-slate-700 shadow-[0_18px_42px_-12px_rgba(15,23,42,0.24)] backdrop-blur-xl"
       style={{ visibility: 'hidden' }}>
-      <Workflow size={14} className="shrink-0 text-teal-600" aria-hidden="true" />
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-200/80" aria-hidden="true">
+        <Workflow size={13} />
+      </span>
       {candidate ? (
         <div className="min-w-0">
-          <div className="truncate font-semibold text-slate-800" data-testid="duct-gap-way">
+          <div className="truncate font-semibold text-slate-900" data-testid="duct-gap-way">
             Reconnect · {candidate.label}
-            {proposals.candidates.length > 1 ? <span className="ml-1 font-normal text-slate-400">{index + 1}/{proposals.candidates.length}</span> : null}
+            {proposals.candidates.length > 1 ? <span className="ml-1 font-normal tabular-nums text-slate-400">{index + 1}/{proposals.candidates.length}</span> : null}
           </div>
-          <div className="text-[11px] text-slate-500" data-testid="duct-gap-figures">
+          <div className="text-[11px] tabular-nums text-slate-500" data-testid="duct-gap-figures">
             {(candidate.lengthMm / 1000).toFixed(2)} m · {candidate.elbows} {turnsLabel(proposals.domain, candidate.elbows)}{pair ? ' · gas + liquid' : ''}
           </div>
-          {candidate.note ? <div className="text-[11px] text-sky-700" data-testid="duct-gap-note">{candidate.note}</div> : null}
+          {candidate.note ? <div className="text-[11px] text-teal-700" data-testid="duct-gap-note">{candidate.note}</div> : null}
         </div>
       ) : (
         <div className="max-w-[16rem] text-[11px] text-amber-800" data-testid="duct-gap-reason">{proposals.reason}</div>
@@ -209,19 +211,19 @@ export function DuctGapChip({ enabled, toClient, hostRef, onDraw }: DuctGapChipP
       <div className="ml-1 flex items-center gap-1">
         {candidate ? (
           <button type="button" data-testid="duct-gap-apply" title="Apply this way (Enter)" onClick={() => applyGapWay()}
-            className={`${button} bg-teal-600 text-white hover:bg-teal-700`}>
+            className={`${button} bg-teal-700 text-white shadow-sm hover:bg-teal-800`}>
             <CornerDownLeft size={12} aria-hidden="true" />Apply
           </button>
         ) : null}
         {proposals.candidates.length > 1 ? (
           <button type="button" data-testid="duct-gap-next" title="Another way (Tab)" onClick={() => nextGapWay()}
-            className={`${button} border border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}>
+            className={`${button} border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900`}>
             <Repeat2 size={12} aria-hidden="true" />Other
           </button>
         ) : null}
         {onDraw ? (
           <button type="button" data-testid="duct-gap-draw" title={`Draw it with the ${proposals.domain === 'duct' ? 'duct' : proposals.domain === 'condensate' ? 'drain' : 'pipe'} tool from its open end`} onClick={() => onDraw(gapId, proposals.domain)}
-            className={`${button} border border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}>
+            className={`${button} border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900`}>
             <Spline size={12} aria-hidden="true" />Draw
           </button>
         ) : null}
@@ -232,7 +234,7 @@ export function DuctGapChip({ enabled, toClient, hostRef, onDraw }: DuctGapChipP
           </button>
         ) : null}
         <button type="button" data-testid="duct-gap-dismiss" title="Dismiss (Esc)" aria-label="Dismiss" onClick={() => dismissGap()}
-          className="rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600">
+          className="rounded-full p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700">
           <X size={13} aria-hidden="true" />
         </button>
       </div>

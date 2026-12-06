@@ -350,7 +350,7 @@ export function DuctTerminalInspector({ element }: { element: HvacElement }) {
     <div className="space-y-1" data-testid="duct-terminal-inspector">
       <Row label="Label">
         <input type="text" value={element.label} onChange={(event) => updateHvacElement(element.id, { label: event.target.value })}
-          className="w-36 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400" />
+          className="w-36 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm text-slate-800 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15" />
       </Row>
       <Row label="Terminal">
         <span className="text-xs">{terminalLabel(spec)} · {spec.mount}</span>
@@ -398,11 +398,11 @@ export function DuctTerminalInspector({ element }: { element: HvacElement }) {
       </Row>
       <Row label="Collar">
         <div className="flex items-center gap-1">
-          <div role="radiogroup" aria-label="Terminal collar" className="inline-flex rounded border border-slate-200 bg-white p-0.5">
+          <div role="radiogroup" aria-label="Terminal collar" className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5">
             {(['side', 'top'] as const).map((option) => (
               <button key={option} type="button" role="radio" aria-checked={entry === option}
                 title={option === 'top' ? 'On the box\'s top: the runout comes down into it (it needs room above the box)' : 'On a side of the box: the runout comes in level (a shallow void)'}
-                className={`rounded px-1.5 py-[1px] text-[11px] ${entry === option ? 'bg-sky-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                className={`rounded px-1.5 py-[1px] text-[11px] font-medium transition-colors ${entry === option ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
                 onClick={() => setCollar(option)}>
                 {option === 'top' ? 'Top' : 'Side'}
               </button>
@@ -457,7 +457,7 @@ function SystemLine({ element }: { element: HvacElement }) {
       </span>
       {unit ? (
         <button type="button" onClick={() => { selectElement(unitId); openUnitPanel(); }} title="Select the unit: the unit panel (left) sizes the ducts on it"
-          className="ml-1 rounded border border-sky-200 bg-sky-50 px-1 text-[10px] text-sky-800 hover:bg-sky-100">
+          className="ml-1 rounded-md border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-medium text-teal-800 hover:bg-teal-100">
           Size this system
         </button>
       ) : null}
@@ -534,9 +534,9 @@ export function DuctRunInspector({ element }: { element: HvacElement }) {
     commit({ ...spec, nodeOverrides }, `Duct elbow ${node}`);
   };
   const elbows = plan.pieces.filter((piece) => piece.kind === 'elbow' && piece.nodeIndex !== undefined);
-  const select = 'min-w-0 max-w-full rounded border border-slate-200 px-1 py-0.5 text-xs';
+  const select = 'min-w-0 max-w-full rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs focus:border-teal-600 focus:outline-none';
   // The segment whose card is pinned is marked here; a row's caption pins its segment.
-  const focusRow = (key: string) => (pinnedKey === key ? ' rounded bg-violet-50 ring-1 ring-violet-300' : '');
+  const focusRow = (key: string) => (pinnedKey === key ? ' rounded-md bg-teal-50 px-1 ring-1 ring-teal-300' : '');
   const pinSegment = (key: string) => {
     const segment = ductSegmentOf(plan, key);
     if (segment) pinFocus({ runId: element.id, key, anchorMark: segment.marks[0] ?? null, view: '2d' });
@@ -548,7 +548,7 @@ export function DuctRunInspector({ element }: { element: HvacElement }) {
           type="text"
           value={element.label}
           onChange={(event) => updateHvacElement(element.id, { label: event.target.value })}
-          className="w-36 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400"
+          className="w-36 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm text-slate-800 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
         />
       </Row>
       <Row label="Service"><span className="capitalize">{spec.service}</span>{spec.legacy ? <span className="ml-1 text-xs text-slate-400">(old stub)</span> : null}</Row>
@@ -584,12 +584,12 @@ export function DuctRunInspector({ element }: { element: HvacElement }) {
         <span className="text-xs" data-testid="duct-supports-summary">{supportSummary(getDuctSupportPlan(plan, hvacElements, ductSettings))}</span>
       </Row>
       {!spec.legacy ? (
-        <div className="rounded border border-slate-100 px-2 py-1" data-testid="duct-leg-sizes">
+        <div className="rounded-lg border border-slate-200/80 bg-slate-50/50 px-2 py-1.5" data-testid="duct-leg-sizes">
           <div className="text-xs text-slate-500">Each straight: length (centreline, corner to corner, mm) · clear section W × D {units.unit('size')} (a change adds a transition)</div>
           {spec.legs.map((leg, index) => (
             <div key={index} data-segment-key={`leg:${index}`} className={`flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 py-0.5 text-xs${focusRow(`leg:${index}`)}`}>
               <span className="text-slate-500">
-                <button type="button" className="hover:text-violet-700 hover:underline" title="Show this leg's card on the drawing" onClick={() => pinSegment(`leg:${index}`)}>
+                <button type="button" className="hover:text-teal-700 hover:underline" title="Show this leg's card on the drawing" onClick={() => pinSegment(`leg:${index}`)}>
                   {legCaption(spec, index)}
                 </button>
                 {riseOf(spec, index) !== null ? (
@@ -659,7 +659,7 @@ export function DuctRunInspector({ element }: { element: HvacElement }) {
         </select>
       </Row>
       {elbows.length > 0 ? (
-        <div className="rounded border border-slate-100 px-2 py-1" data-testid="duct-elbows">
+        <div className="rounded-lg border border-slate-200/80 bg-slate-50/50 px-2 py-1.5" data-testid="duct-elbows">
           <div className="text-xs text-slate-500">Elbows (SMACNA Fig. 2-2 / 2-3)</div>
           {elbows.map((piece) => {
             const node = piece.nodeIndex!;
@@ -667,7 +667,7 @@ export function DuctRunInspector({ element }: { element: HvacElement }) {
             const elbow = piece.elbow!;
             return (
               <div key={node} data-segment-key={`node:${node}`} className={`flex flex-wrap items-center justify-between gap-1 py-0.5 text-xs${focusRow(`node:${node}`)}`}>
-                <button type="button" className="text-slate-500 hover:text-violet-700 hover:underline" title="Show this elbow's card on the drawing"
+                <button type="button" className="text-slate-500 hover:text-teal-700 hover:underline" title="Show this elbow's card on the drawing"
                   onClick={() => pinSegment(`node:${node}`)}>{piece.mark} · {Math.round(elbow.angleDeg)}°</button>
                 <select value={override.elbowStyle ?? 'auto'} aria-label={`Elbow ${node} style`} className={select}
                   onChange={(event) => setNode(node, { elbowStyle: event.target.value === 'auto' ? undefined : (event.target.value as 'radius' | 'square-vaned') })}>

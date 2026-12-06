@@ -34,10 +34,10 @@ function PresetButton({
     <button
       type="button"
       onClick={onClick}
-      className={`shrink-0 rounded-md border px-1.5 py-1 text-[11px] font-medium transition-colors ${
+      className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium tabular-nums transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
         active
-          ? 'border-amber-400 bg-amber-200 text-amber-900'
-          : 'border-amber-200/80 bg-white text-slate-600 hover:bg-amber-50'
+          ? 'border-teal-600 bg-teal-700 text-white shadow-sm'
+          : 'border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900'
       }`}
     >
       {label}
@@ -136,8 +136,8 @@ export function AttributeQuickToolbar({
 
   return (
     <div className={`h-full px-2 ${className}`}>
-      <div className="flex h-full items-center gap-1.5 overflow-x-auto whitespace-nowrap scrollbar-thin scrollbar-thumb-amber-300">
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Height</span>
+      <div className="flex h-full items-center gap-1.5 overflow-x-auto whitespace-nowrap scrollbar-thin scrollbar-thumb-slate-300">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">Height</span>
         {HEIGHT_PRESETS.map((heightMm) => (
           <PresetButton
             key={heightMm}
@@ -158,19 +158,19 @@ export function AttributeQuickToolbar({
           }}
         />
 
-        <span className="mx-0.5 h-4 w-px bg-amber-200/80" />
+        <span className="mx-1 h-4 w-px bg-slate-200" />
 
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Material</span>
+        <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">Material</span>
         {DEFAULT_ARCHITECTURAL_MATERIALS.map((material) => (
           <button
             key={material.id}
             type="button"
             onClick={() => applyMaterial(material.id)}
             title={`${material.name} (${material.defaultThicknessMm}mm, R-${material.thermalResistance})`}
-            className={`shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors ${
+            className={`shrink-0 inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
               currentMaterialId === material.id
-                ? 'border-amber-400 bg-amber-200 text-amber-900'
-                : 'border-amber-200/80 bg-white text-slate-600 hover:bg-amber-50'
+                ? 'border-teal-500 bg-teal-50 text-teal-900 shadow-sm'
+                : 'border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900'
             }`}
           >
             <span
@@ -181,9 +181,9 @@ export function AttributeQuickToolbar({
           </button>
         ))}
 
-        <span className="mx-0.5 h-4 w-px bg-amber-200/80" />
+        <span className="mx-1 h-4 w-px bg-slate-200" />
 
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Thickness</span>
+        <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">Thickness</span>
         {THICKNESS_PRESETS.map((thicknessMm) => (
           <PresetButton
             key={thicknessMm}

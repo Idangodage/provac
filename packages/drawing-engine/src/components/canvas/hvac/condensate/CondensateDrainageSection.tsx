@@ -68,7 +68,7 @@ function SettingRow({ label, value, unit, step, modified, source, onCommit }: {
             setDraft(null);
           }}
           onKeyDown={(event) => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); }}
-          className="w-20 rounded border border-amber-200/80 bg-white px-2 py-1 text-right text-sm focus:outline-none focus:ring-1 focus:ring-amber-400"
+          className="w-20 rounded-md border border-slate-200 bg-white px-2 py-1 text-right text-sm text-slate-800 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
         />
         <span className="min-w-6 text-xs text-slate-500">{unit}</span>
       </span>
@@ -120,13 +120,13 @@ function DrainPipeSeries() {
         </select>
       </label>
       {offered ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-sky-50 p-2 text-xs text-sky-900" data-testid="condensate-pipe-series-offer">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200/80 bg-teal-50/80 p-2 text-xs text-teal-900" data-testid="condensate-pipe-series-offer">
           <span>{offered === 'astm-sch40' ? 'Inch drain pipe too? PVC Schedule 40, sized by the inch.' : 'Metric drain pipe too? uPVC waste (BS EN 1329).'}</span>
           <span className="flex gap-1.5">
-            <button type="button" onClick={() => setSettings({ pipeSystem: offered })} className="rounded bg-sky-700 px-2 py-0.5 font-medium text-white hover:bg-sky-800">
+            <button type="button" onClick={() => setSettings({ pipeSystem: offered })} className="rounded-md bg-teal-700 px-2 py-0.5 font-medium text-white hover:bg-teal-800">
               Use {offered === 'astm-sch40' ? 'Schedule 40' : 'metric'}
             </button>
-            <button type="button" onClick={() => setDeclined(`${system}:${pipeSystem}`)} className="rounded px-1.5 py-0.5 text-sky-800 hover:bg-sky-100">Keep</button>
+            <button type="button" onClick={() => setDeclined(`${system}:${pipeSystem}`)} className="rounded-md px-1.5 py-0.5 text-teal-800 hover:bg-teal-100">Keep</button>
           </span>
         </div>
       ) : null}
@@ -176,25 +176,25 @@ export function CondensateDrainageSection({ profile }: { profile?: ManufacturerR
 
   return (
     <div className="space-y-3 text-sm">
-      <div className="rounded-lg bg-sky-50 p-2 text-xs leading-5 text-sky-900">
+      <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5 text-xs leading-5 text-slate-700">
         {building && (building.voidBottomMm !== null || building.soffitMm !== null) ? (
           <div data-testid="drain-void-from-building">
-            <p className="font-medium">Ceiling void {Math.round(building.voidBottomMm ?? envelope.ceilingPlaneMm)}–{Math.round(building.soffitMm ?? envelope.soffitMm)} mm · from the building</p>
-            <p className="text-sky-800/80">{building.summary}. Auto route keeps drains inside it; change the roof, slab or ceiling in Building → Roof, slab &amp; ceiling.</p>
+            <p className="font-semibold text-slate-800">Ceiling void {Math.round(building.voidBottomMm ?? envelope.ceilingPlaneMm)}–{Math.round(building.soffitMm ?? envelope.soffitMm)} mm · from the building</p>
+            <p className="text-slate-500">{building.summary}. Auto route keeps drains inside it; change the roof, slab or ceiling in Building → Roof, slab &amp; ceiling.</p>
           </div>
         ) : (<>
-        <p className="font-medium">Ceiling void {Math.round(envelope.ceilingPlaneMm)}–{Math.round(envelope.soffitMm)} mm</p>
-        <p className="text-sky-800/80">{envelope.derivation}</p>
+        <p className="font-semibold text-slate-800">Ceiling void {Math.round(envelope.ceilingPlaneMm)}–{Math.round(envelope.soffitMm)} mm</p>
+        <p className="text-slate-500">{envelope.derivation}</p>
         <div className="mt-1.5 grid grid-cols-2 gap-2">
           <label className="flex min-w-0 flex-col gap-1">Ceiling
             <input type="number" step={10} placeholder="auto" value={settings.ceilingPlaneMm ?? ''}
               onChange={(event) => setSettings({ ceilingPlaneMm: event.target.value.trim() === '' ? null : Number.parseFloat(event.target.value) })}
-              className="min-w-0 w-full rounded border border-sky-200 bg-white px-1.5 py-0.5 text-right" />
+              className="min-w-0 w-full rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-right focus:border-teal-600 focus:outline-none" />
           </label>
           <label className="flex min-w-0 flex-col gap-1">Soffit
             <input type="number" step={10} placeholder="auto" value={settings.soffitMm ?? ''}
               onChange={(event) => setSettings({ soffitMm: event.target.value.trim() === '' ? null : Number.parseFloat(event.target.value) })}
-              className="min-w-0 w-full rounded border border-sky-200 bg-white px-1.5 py-0.5 text-right" />
+              className="min-w-0 w-full rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-right focus:border-teal-600 focus:outline-none" />
           </label>
         </div>
         </>)}
@@ -202,13 +202,13 @@ export function CondensateDrainageSection({ profile }: { profile?: ManufacturerR
 
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={running || !gullyCount} onClick={() => runAutoRoute({ services: { gas: false, liquid: false, condensate: true }, scope: 'drawing', profile })}
-          className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-40">
+          className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-40">
           {running ? 'Calculating…' : preview ? 'Regenerate' : 'Generate network'}
         </button>
         {preview && !running ? (
           <>
             <button type="button" onClick={() => applyAutoRoutePreview()} disabled={Boolean(applyIssue)} title={applyIssue}
-              className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-40">Apply</button>
+              className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-40">Apply</button>
             <button type="button" onClick={discardAutoRoutePreview} className="rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-100">Discard</button>
           </>
         ) : null}
@@ -264,7 +264,7 @@ export function CondensateDrainageSection({ profile }: { profile?: ManufacturerR
 
       <details>
         <summary className="cursor-pointer py-1 text-xs font-medium text-slate-700">Design rules</summary>
-        <div className="divide-y divide-amber-100/70">
+        <div className="divide-y divide-slate-100">
           {NUMBER_ROWS.map((row) => {
             // In IP a fall is typed in in/ft and a thickness in inches (to the thousandth); the settings keep % and mm.
             const asIp = ip && row.ip ? row.ip : null;
@@ -283,7 +283,7 @@ export function CondensateDrainageSection({ profile }: { profile?: ManufacturerR
                 const typed = Number.parseFloat(event.target.value);
                 setSettings({ groupedMainMinOuterDiameterMm: event.target.value.trim() === '' || !Number.isFinite(typed) ? null : ip ? Math.round(typed * 25.4 * 100) / 100 : typed });
               }}
-              className="w-20 rounded border border-amber-200/80 bg-white px-2 py-1 text-right text-sm" />
+              className="w-20 rounded-md border border-slate-200 bg-white px-2 py-1 text-right text-sm text-slate-800 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15" />
           </label>
           {([
             ['airVentForPumpedMains', 'Air vent at head of pumped mains'],
@@ -293,13 +293,13 @@ export function CondensateDrainageSection({ profile }: { profile?: ManufacturerR
             ['showHangers', 'Show hangers'],
           ] as const).map(([key, label]) => (
             <label key={key} className="flex items-center justify-between py-1.5 text-sm text-slate-600">{label}
-              <input type="checkbox" checked={settings[key]} onChange={(event) => setSettings({ [key]: event.target.checked } as Partial<CondensateDesignSettings>)} />
+              <input type="checkbox" checked={settings[key]} onChange={(event) => setSettings({ [key]: event.target.checked } as Partial<CondensateDesignSettings>)} className="accent-teal-700" />
             </label>
           ))}
           <p className="py-2 text-[11px] leading-4 text-slate-400">
             Sizing: {CONDENSATE_RULE_SOURCES.capacityTable?.source} — {CONDENSATE_RULE_SOURCES.capacityTable?.note}
           </p>
-          <button type="button" onClick={() => setSettings({ ...DEFAULT_CONDENSATE_SETTINGS })} className="py-1 text-xs text-sky-700 hover:underline">Reset to defaults</button>
+          <button type="button" onClick={() => setSettings({ ...DEFAULT_CONDENSATE_SETTINGS })} className="py-1 text-xs font-medium text-teal-700 hover:underline">Reset to defaults</button>
         </div>
       </details>
 

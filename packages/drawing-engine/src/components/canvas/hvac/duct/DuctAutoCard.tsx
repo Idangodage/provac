@@ -381,14 +381,14 @@ export function DuctAutoCard() {
     if (canGenerate && validFields()) void generateAutoDuctPreview(intendedRequest);
   };
   return (
-    <div ref={cardRef} className="mb-2 space-y-1.5 rounded-lg border border-sky-200 bg-sky-50/60 p-2" data-testid="duct-auto-card" aria-busy={busy || resizing}>
+    <div ref={cardRef} className="mb-2.5 space-y-2 rounded-xl border border-slate-200/90 bg-slate-50/70 p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]" data-testid="duct-auto-card" aria-busy={busy || resizing}>
       <div className="flex items-center justify-between">
-        <span className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-sky-800"><Wand2 size={12} />Auto duct</span>
-        <span className="text-[11px] text-slate-600" title={`${counts.supply} supply and ${counts.return} return terminal(s)`} data-testid="duct-auto-counts">
+        <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-teal-800"><Wand2 size={12} />Auto duct</span>
+        <span className="text-[11px] font-medium tabular-nums text-slate-600" title={`${counts.supply} supply and ${counts.return} return terminal(s)`} data-testid="duct-auto-counts">
           {systemTag} · {counts.supply} supply · {counts.return} return
         </span>
       </div>
-      <p className="text-[10px] text-slate-500" data-testid="duct-auto-source">
+      <p className="text-[10px] leading-relaxed text-slate-500" data-testid="duct-auto-source">
         {selection.source === 'selection' ? `Using the ${terminals.length} terminal${terminals.length === 1 ? '' : 's'} selected with the unit.`
           : selection.source === 'system' && !terminals.length ? `Every terminal of ${systemTag}'s air system is ducted. Tick Rebuild existing to design them again.`
           : selection.source === 'system' ? `Designing ${systemTag}'s own terminals (its air system)${rebuild ? ', those its ducts serve included' : ''}${selection.roomExtras ? ` and the ${selection.roomExtras} unassigned in its room` : ''}.`
@@ -397,7 +397,7 @@ export function DuctAutoCard() {
       </p>
       {selection.source === 'room' && selection.unassignedIds.length ? (
         <button type="button" onClick={() => assignTerminalsToUnit(unit.id, selection.unassignedIds)}
-          className="w-full rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700 hover:bg-slate-50">
+          className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50">
           Dedicate them to {systemTag}
         </button>
       ) : null}
@@ -406,20 +406,20 @@ export function DuctAutoCard() {
           Left out (another unit&apos;s): {selection.otherSystems.map(({ terminal, unitId }) => `${terminal.label} (${airSystemTags(hvacElements).get(unitId) ?? 'another unit'})`).join(', ')}.
         </p>
       ) : null}
-      <div className="grid grid-cols-2 gap-0.5 rounded-md border border-slate-200 bg-white p-0.5" role="radiogroup" aria-label="Auto duct shape">
+      <div className="grid grid-cols-2 gap-0.5 rounded-lg bg-slate-200/70 p-0.5" role="radiogroup" aria-label="Auto duct shape">
         {AUTO_DUCT_SHAPE_OPTIONS.map((option) => (
           <button key={option.key} type="button" role="radio" aria-checked={shape === option.key} title={option.hint} onClick={() => setShape(option.key)}
-            className={`flex items-center justify-center gap-1 rounded px-1 py-0.5 text-[11px] ${shape === option.key ? 'bg-sky-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+            className={`flex items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors ${shape === option.key ? 'bg-white text-teal-800 shadow-[0_1px_2px_rgba(15,23,42,0.08)]' : 'text-slate-600 hover:text-slate-900'}`}>
             {option.icon}{option.label}
           </button>
         ))}
       </div>
       <Line label="Diffuser collars">
-        <div className="grid grid-cols-3 gap-0.5 rounded-md border border-slate-200 bg-white p-0.5" role="radiogroup" aria-label="Auto duct diffuser collars">
+        <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-slate-200/70 p-0.5" role="radiogroup" aria-label="Auto duct diffuser collars">
           {([['as-set', 'As set', 'Each terminal\'s collar as it is set'], ['side', 'Side', 'Every collar on a side of its box: the runouts come in level (a shallow void)'],
             ['top', 'Top', 'Every collar on its box\'s top: the runouts come down into them (room above the boxes needed)']] as const).map(([key, label, hint]) => (
             <button key={key} type="button" role="radio" aria-checked={collarEntry === key} title={hint} onClick={() => setCollarEntry(key)}
-              className={`rounded px-1 py-0.5 text-[11px] ${collarEntry === key ? 'bg-sky-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+              className={`rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors ${collarEntry === key ? 'bg-white text-teal-800 shadow-[0_1px_2px_rgba(15,23,42,0.08)]' : 'text-slate-600 hover:text-slate-900'}`}>
               {label}
             </button>
           ))}
@@ -433,11 +433,11 @@ export function DuctAutoCard() {
         </select>
       </Line>
       <Line label="Ducts">
-        <label className="flex items-center gap-1"><input type="checkbox" checked={services.supply} onChange={(event) => setServices({ ...services, supply: event.target.checked })} aria-label="Auto duct supply" /><span className="inline-block h-2 w-3 rounded-[2px] border-[1.5px] border-blue-700 bg-blue-500/15" aria-hidden="true" />Supply</label>
-        <label className="ml-1 flex items-center gap-1"><input type="checkbox" checked={services.return} onChange={(event) => setServices({ ...services, return: event.target.checked })} aria-label="Auto duct return" /><span className="inline-block h-2 w-3 rounded-[2px] border-[1.5px] border-teal-700 bg-teal-500/15" aria-hidden="true" />Return</label>
+        <label className="flex items-center gap-1"><input type="checkbox" checked={services.supply} onChange={(event) => setServices({ ...services, supply: event.target.checked })} aria-label="Auto duct supply" className="accent-teal-700" /><span className="inline-block h-2 w-3 rounded-[2px] border-[1.5px] border-blue-700 bg-blue-500/15" aria-hidden="true" />Supply</label>
+        <label className="ml-1 flex items-center gap-1"><input type="checkbox" checked={services.return} onChange={(event) => setServices({ ...services, return: event.target.checked })} aria-label="Auto duct return" className="accent-teal-700" /><span className="inline-block h-2 w-3 rounded-[2px] border-[1.5px] border-teal-700 bg-teal-500/15" aria-hidden="true" />Return</label>
       </Line>
       {!occupied || rebuild || current ? (
-        <div className="overflow-hidden rounded-[10px] border border-sky-100 bg-white" data-testid="duct-sizing">
+        <div className="overflow-hidden rounded-[10px] border border-slate-200/90 bg-white" data-testid="duct-sizing">
           <div className="space-y-1.5 px-2.5 pb-2 pt-2">
             <Caption aside={<span className="text-slate-400">
               {method === 'constant-friction' ? (current ? 'changes resize the preview live' : 'Generate sizes at this basis') : 'least first cost + fan energy'}
@@ -477,20 +477,20 @@ export function DuctAutoCard() {
       {occupied ? (
         <div>
           <Line label="Rebuild existing">
-            <input type="checkbox" checked={rebuild} onChange={(event) => setRebuild(event.target.checked)} aria-label="Auto duct rebuild existing" />
+            <input type="checkbox" checked={rebuild} onChange={(event) => setRebuild(event.target.checked)} aria-label="Auto duct rebuild existing" className="accent-teal-700" />
           </Line>
           {rebuild ? <p className="text-[10px] text-slate-500">Apply replaces the selected services’ ducts and keeps the change in one undo step.</p> : null}
         </div>
       ) : null}
-      <div className="flex gap-1 pt-0.5">
+      <div className="flex gap-1.5 pt-0.5">
         {busy ? (
           <button type="button" onClick={cancelAutoDuctPreview} aria-label="Cancel duct generation"
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-slate-700 px-2 py-1 text-xs font-medium text-white hover:bg-slate-800">
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-900">
             <Loader2 size={12} className="animate-spin" />Routing and sizing… Cancel <X size={12} />
           </button>
         ) : (
           <button type="button" disabled={!canGenerate} onClick={generate}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-sky-700 px-2 py-1 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-40">
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-teal-700 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-teal-800 disabled:opacity-40">
             <Wand2 size={12} />{current || stale ? 'Regenerate ducts' : 'Generate ducts'}
           </button>
         )}
@@ -498,18 +498,18 @@ export function DuctAutoCard() {
           <button type="button" disabled={Boolean(running) || resizing || inputsChanged || Boolean(airflowError) || flawed > 0}
             title={flawed > 0 ? 'This design has problems: for study only' : undefined}
             onClick={() => { if (validFields()) applyAutoDuctPreview(); }}
-            className="rounded-md bg-emerald-700 px-2 py-1 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-40">
+            className="rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-800 disabled:opacity-40">
             Apply ducts
           </button>
         ) : null}
         {current ? (
-          <button type="button" onClick={() => discardAutoDuctPreview()} className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600 hover:bg-slate-50">
+          <button type="button" onClick={() => discardAutoDuctPreview()} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50">
             Discard
           </button>
         ) : null}
       </div>
       {generateProblem && !busy ? <p className="text-[10px] text-amber-700" role="status">{generateProblem}</p> : null}
-      {resizing && current ? <p className="text-[10px] text-sky-700" role="status">Updating duct sizes and design costs…</p> : null}
+      {resizing && current ? <p className="text-[10px] text-teal-700" role="status">Updating duct sizes and design costs…</p> : null}
       {inputsChanged && !resizing ? <p className="text-[10px] text-amber-700" role="status">Inputs changed. Regenerate ducts to review and apply a matching design.</p> : null}
       {stale ? <p className="text-[10px] text-amber-700" role="status">The drawing or duct settings changed since the preview. Regenerate ducts.</p> : null}
       {current && flawed > 0 && !stale ? (

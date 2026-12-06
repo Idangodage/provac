@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import type { HvacElement, Point2D } from '../../../../types';
 import { beginDrag, createWorkplane, updateDrag, type TransformConstraint } from '../../../../vrf/interaction/interaction-coordinate-service';
 import type { HybridViewportController } from '../../hybrid/hybridViewportController';
+import { modelChromeOpacity, modelRevealScaleForPolar, revealedModelPointToWorld } from '../../hybrid/planSheetTransform';
 import { modelPointToWorld, worldPointToModel } from '../../modelSpace';
 import { domainOf, focusId, useSegmentUiStore } from '../segments/segmentUiStore';
 
@@ -51,6 +52,8 @@ interface Projection {
   origin: ScreenPoint | null;
   mmPerPx: number;
   surface: Surface;
+  /** How strongly it shows: it fades in as the plan, with its own drain handles, fades out (planSheetTransform.modelChromeOpacity). */
+  opacity: number;
 }
 
 const AXIS_PX = 64;
@@ -136,19 +139,23 @@ export function CondensateEditGizmo3D(props: {
     const draw = () => {
       frame = requestAnimationFrame(draw);
       const { api: current, pipe: selected, active: activeKey, width: w, height: h } = live.current;
-      const camera = controllerRef.current?.camera;
+      const controller = controllerRef.current;
+      const camera = controller?.camera;
       const model = current.model;
-      if (!camera || !selected || !model) return;
+      if (!controller || !camera || !selected || !model) return;
       camera.updateMatrixWorld();
+      // On the run as the view draws it: flat while the plan fades, rising with the model after.
+      const reveal = modelRevealScaleForPolar(controller.polar);
+      const opacity = modelChromeOpacity(controller.polar, controller.azimuthWrapped);
       const previewElement = current.preview?.result?.ok ? current.preview.result.elements.find((element) => element.id === selected.id) : undefined;
       const spec = readCondensatePipeSpec(previewElement ?? selected);
       const route = current.preview?.routes.get(selected.id) ?? model.routes.get(selected.id);
       if (!route || spec.routeNodes3d.length < 2) return;
-      const key = JSON.stringify([camera.matrixWorld.elements, camera.projectionMatrix.elements, spec.routeNodes3d, route, activeKey, w, h]);
+      const key = JSON.stringify([camera.matrixWorld.elements, camera.projectionMatrix.elements, spec.routeNodes3d, route, activeKey, w, h, reveal, opacity]);
       if (key === previous) return;
       previous = key;
       const project = (point: Point3): ScreenPoint => {
-        const clip = modelWorld(point).project(camera);
+        const clip = revealedModelPointToWorld(point, reveal).project(camera);
         return { x: (clip.x + 1) * w / 2, y: (1 - clip.y) * h / 2, visible: Number.isFinite(clip.x) && Number.isFinite(clip.y) && clip.z >= -1 && clip.z <= 1 };
       };
       const nodes = spec.routeNodes3d;
@@ -211,14 +218,14 @@ export function CondensateEditGizmo3D(props: {
       }
       setProjection({
         handles: projected, run: nodes.map(project), runModel: nodes.map((node) => ({ ...node })), axes,
-        origin: activeHandle?.screen ?? null, mmPerPx: mmPerPxRef.current, surface,
+        origin: activeHandle?.screen ?? null, mmPerPx: mmPerPxRef.current, surface, opacity,
       });
     };
     draw();
     return () => cancelAnimationFrame(frame);
   }, [pipe, controllerRef]);
 
-  if (!pipe || !api.model || !projection) return null;
+  if (!pipe || !api.model || !projection || projection.opacity <= 0.001) return null;
 
   const start = (event: ReactPointerEvent, handle: HandleSpec, constraint: Constraint) => {
     if (event.button !== 0 || !svgRef.current) return;
@@ -277,7 +284,8 @@ export function CondensateEditGizmo3D(props: {
 
   return (
     // data-pipe-edit-gizmo: the 3D layer leaves these pointer events to the editor.
-    <div className="pointer-events-none absolute inset-0 z-[24]" data-testid="condensate-edit-3d" data-pipe-edit-gizmo="condensate">
+    <div className="pointer-events-none absolute inset-0 z-[24]" data-testid="condensate-edit-3d" data-pipe-edit-gizmo="condensate"
+      style={projection.opacity < 1 ? { opacity: projection.opacity } : undefined}>
       <svg ref={svgRef} width={width} height={height} className="absolute left-0 top-0" style={{ pointerEvents: 'none', overflow: 'visible' }}
         onPointerMove={(event) => {
           // Resting on the run or a handle peeks the card of the piece there (the 3D layer does not see these pointers).

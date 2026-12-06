@@ -23,6 +23,7 @@ import { liveWorkspace, type DrawingWorkspace } from './drawingWorkspace';
 import type { PutRightChange } from './putRightFixes';
 import type { DuctTrial } from './putRightMoves';
 import { putRightProblems, putRightScore, scoreImproves, type PutRightProblem } from './putRightProblems';
+import { replaceableServiceRunIds, staleReplaceableIdsForMovedUnits } from './putRightRoomLayout';
 
 /** How far a unit may move (mm), and the step of its places. */
 export const UNIT_MOVE_LIMIT_MM = 3000;
@@ -104,14 +105,18 @@ export async function moveUnitsForServices(best: UnifiedAutoRouteResult, tried: 
     tried.add(key);
     const state = ws.state();
     const unit = state.hvacElements.find((element) => element.id === unitId);
-    if (!unit || unit.properties?.locked === true || isPackagedUnit(unit) || unitRuns(state.hvacElements, unit.id).length) continue;
+    const replaceable = replaceableServiceRunIds(state, best.services);
+    if (!unit || unit.properties?.locked === true || isPackagedUnit(unit) || unitRuns(state.hvacElements, unit.id).some((run) => !replaceable.has(run.id))) continue;
     const room = roomAt(state.rooms, centreOf(unit));
     if (!room) continue;
+    const staleIds = staleReplaceableIdsForMovedUnits(state.hvacElements, new Set([unit.id]), replaceable);
+    const staleSet = new Set(staleIds);
+    const baseElements = staleSet.size ? state.hvacElements.filter((element) => !staleSet.has(element.id)) : state.hvacElements;
     const ductUnit = best.ducts?.units.find((entry) => entry.unitId === unitId);
     const terminalIds = ductUnit?.terminalIds ?? [];
-    const terminals = state.hvacElements.filter((element) => terminalIds.includes(element.id));
+    const terminals = baseElements.filter((element) => terminalIds.includes(element.id));
     const ductsFail = own.some((problem) => problem.kind === 'ducts');
-    const obstacles = unitBandObstacles(state.hvacElements, unit, ductWallsFromWalls(state.walls));
+    const obstacles = unitBandObstacles(baseElements, unit, ductWallsFromWalls(state.walls));
     // The collars that carry ducts: those of the services its terminals are (a cassette: none).
     const ducted = new Set(terminals.map((terminal) => readDuctTerminalSpec(terminal)?.service).filter((service): service is 'supply' | 'return' => Boolean(service)));
     // Every place within reach, every quarter turn: those a unit may take, judged.
@@ -146,7 +151,7 @@ export async function moveUnitsForServices(best: UnifiedAutoRouteResult, tried: 
     const tries = places.slice(0, ductsFail ? DUCT_TRIES : WHOLE_TRIES);
     for (const [index, place] of tries.entries()) {
       if (Date.now() > context.deadline) break;
-      const scene = state.hvacElements.map((element) => (element.id === unit.id ? place.pose : element));
+      const scene = baseElements.map((element) => (element.id === unit.id ? place.pose : element));
       const words = `trying place ${index + 1} of ${tries.length} for ${label}`;
       if (ductsFail) {
         const result = await context.ductTrial([...scene, ...proposed], unit.id, terminalIds, words);
@@ -163,6 +168,7 @@ export async function moveUnitsForServices(best: UnifiedAutoRouteResult, tried: 
     context.say(`Moving ${label}`);
     ws.commitHvac('Move a unit', {
       updates: [{ id: unit.id, updates: { position: chosen.pose.position, rotation: chosen.pose.rotation, properties: chosen.pose.properties } }],
+      ...(staleIds.length ? { removeIds: staleIds } : {}),
     });
     const moved = Math.round(Math.hypot(chosen.dx, chosen.dy) / 10) * 10;
     const what = [moved ? `${moved} mm ${direction(chosen.dx, chosen.dy)}` : null, chosen.turn ? `turned ${chosen.turn}°` : null].filter(Boolean).join(' and ');

@@ -10,15 +10,11 @@
 import {
   booleanPointInPolygon,
   centroid as turfCentroid,
-  featureCollection as turfFeatureCollection,
   kinks as turfKinks,
   lineIntersect,
   lineOverlap,
   lineString as turfLineString,
-  nearestPoint,
-  nearestPointOnLine,
   point as turfPoint,
-  pointOnFeature as turfPointOnFeature,
   polygon as turfPolygon,
 } from '@turf/turf';
 
@@ -32,12 +28,15 @@ import {
   polylineLength,
   segmentsIntersect,
 } from './geometry';
+import { polygonVisualCenter, signedDistanceToPolygon } from './polygonVisualCenter';
 
 type WallLike = Pick<Wall, 'startPoint' | 'endPoint'>;
 type RoomLike = Pick<Room, 'vertices'> & { holes?: Point2D[][] };
 
 const EPSILON = 0.000001;
 const ROOM_MIN_AREA_M2 = 2;
+/** A room's corner average stands "well inside" at least this share of its largest inscribed circle's radius from the walls. */
+const ROOM_CENTROID_WELL_INSIDE = 0.5;
 type Coordinate2D = [number, number];
 
 function dedupePoints(points: Point2D[], tolerance = 0.001): Point2D[] {
@@ -120,30 +119,19 @@ export class GeometryEngine {
     return Math.hypot(p2.x - p1.x, p2.y - p1.y);
   }
 
+  /** The candidate nearest the target, in plane millimetres (turf's nearestPoint measures great circles). */
   static nearestPoint(target: Point2D, candidates: Point2D[]): Point2D {
     if (candidates.length === 0) return { ...target };
-    try {
-      const targetPt = turfPoint([target.x, target.y]);
-      const points = turfFeatureCollection(
-        candidates.map((candidate) => turfPoint([candidate.x, candidate.y]))
-      );
-      const nearest = nearestPoint(targetPt, points);
-      return {
-        x: nearest.geometry.coordinates[0],
-        y: nearest.geometry.coordinates[1],
-      };
-    } catch {
-      let best = candidates[0];
-      let bestDistance = this.distance(target, best);
-      for (let i = 1; i < candidates.length; i += 1) {
-        const candidateDistance = this.distance(target, candidates[i]);
-        if (candidateDistance < bestDistance) {
-          bestDistance = candidateDistance;
-          best = candidates[i];
-        }
+    let best = candidates[0];
+    let bestDistance = this.distance(target, best);
+    for (let i = 1; i < candidates.length; i += 1) {
+      const candidateDistance = this.distance(target, candidates[i]);
+      if (candidateDistance < bestDistance) {
+        bestDistance = candidateDistance;
+        best = candidates[i];
       }
-      return { ...best };
     }
+    return { ...best };
   }
 
   static wallToLineString(wall: WallLike): ReturnType<typeof turfLineString> {
@@ -165,19 +153,13 @@ export class GeometryEngine {
     );
   }
 
+  /**
+   * The point of the wall's line segment nearest `point`, in plane millimetres. (turf's
+   * nearestPointOnLine works on the sphere: on millimetres it lands metres away, so the
+   * perpendicular snap built on it could never fire.)
+   */
   static snapToWall(point: Point2D, wall: WallLike): Point2D {
-    const line = this.wallToLineString(wall);
-    const target = turfPoint([point.x, point.y]);
-    try {
-      const snapped = nearestPointOnLine(line, target);
-      return {
-        x: snapped.geometry.coordinates[0],
-        y: snapped.geometry.coordinates[1],
-      };
-    } catch {
-      const projected = distancePointToSegment(point, wall.startPoint, wall.endPoint);
-      return projected.projection;
-    }
+    return distancePointToSegment(point, wall.startPoint, wall.endPoint).projection;
   }
 
   static wallLength(wall: WallLike): number {
@@ -240,27 +222,29 @@ export class GeometryEngine {
     }, 0);
   }
 
+  /**
+   * The point a room's own grip, labels and pivot stand on: the average of its corners wherever that
+   * stands well inside the room (every rectangle, most rooms), otherwise the room's visual centre. A
+   * concave room's average can fall outside it or hard against a wall.
+   */
   static findRoomCentroid(room: RoomLike): Point2D {
     const { outer, holes } = normalizeRoomGeometry(room);
     if (outer.length === 0) return { x: 0, y: 0 };
+    if (outer.length < 3) return calculateCentroid(outer);
+    const center = polygonVisualCenter(outer, holes);
     try {
-      const polygon = this.roomToPolygon({ vertices: outer, holes });
-      const roomCentroid = turfCentroid(polygon);
-      const centroidPoint = {
+      const roomCentroid = turfCentroid(this.roomToPolygon({ vertices: outer, holes }));
+      const average = {
         x: roomCentroid.geometry.coordinates[0],
         y: roomCentroid.geometry.coordinates[1],
       };
-      if (booleanPointInPolygon(turfPoint([centroidPoint.x, centroidPoint.y]), polygon, { ignoreBoundary: false })) {
-        return centroidPoint;
+      if (signedDistanceToPolygon(average, outer, holes) >= center.distance * ROOM_CENTROID_WELL_INSIDE) {
+        return average;
       }
-      const fallbackPoint = turfPointOnFeature(polygon);
-      return {
-        x: fallbackPoint.geometry.coordinates[0],
-        y: fallbackPoint.geometry.coordinates[1],
-      };
     } catch {
-      return calculateCentroid(outer);
+      // A ring turf refuses still has a visual centre.
     }
+    return center.point;
   }
 
   static pointInRoom(point: Point2D, room: RoomLike): boolean {

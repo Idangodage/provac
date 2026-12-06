@@ -370,8 +370,8 @@ export default function DrawingEditorWrapper({
           : "Ready to draw";
   const disabled = isSaving || !draftChecked || !!recovery;
   return (
-    <div className="fixed inset-0 z-[60] flex h-dvh w-screen flex-col overflow-hidden bg-[#f6f1e7]">
-      <header className="shrink-0 border-b border-slate-200 bg-white px-3 py-2 sm:px-4">
+    <div className="fixed inset-0 z-[60] flex h-dvh w-screen flex-col overflow-hidden bg-slate-100">
+      <header className="shrink-0 border-b border-slate-200/90 bg-white px-3 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button

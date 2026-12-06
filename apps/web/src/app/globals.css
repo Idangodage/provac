@@ -121,22 +121,33 @@
     background: #9ca3af;
   }
   
-  /* Amber scrollbar theme - for drawing editor */
+  /* Studio slate scrollbar theme - for drawing & CAD editors */
+  .scrollbar-thin.scrollbar-thumb-slate-300,
   .scrollbar-thin.scrollbar-thumb-amber-300 {
-    scrollbar-color: #fcd34d #fef3c7;
+    scrollbar-color: #cbd5e1 transparent;
   }
   
+  .scrollbar-thin.scrollbar-thumb-slate-300::-webkit-scrollbar,
+  .scrollbar-thin.scrollbar-thumb-amber-300::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  
+  .scrollbar-thin.scrollbar-thumb-slate-300::-webkit-scrollbar-track,
   .scrollbar-thin.scrollbar-thumb-amber-300::-webkit-scrollbar-track {
-    background: #fef3c7;
+    background: transparent;
   }
   
+  .scrollbar-thin.scrollbar-thumb-slate-300::-webkit-scrollbar-thumb,
   .scrollbar-thin.scrollbar-thumb-amber-300::-webkit-scrollbar-thumb {
-    background: #fcd34d;
-    border: 2px solid #fef3c7;
+    background: #cbd5e1;
+    border-radius: 9999px;
+    border: 1px solid transparent;
   }
   
+  .scrollbar-thin.scrollbar-thumb-slate-300::-webkit-scrollbar-thumb:hover,
   .scrollbar-thin.scrollbar-thumb-amber-300::-webkit-scrollbar-thumb:hover {
-    background: #f59e0b;
+    background: #94a3b8;
   }
   
   /* Gray scrollbar theme - for BOQ/Document editor */

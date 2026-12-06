@@ -141,3 +141,43 @@ export function wallRiseForPolar(polar: number): number {
   const t = (polar - WALL_RISE_START_RAD) / (WALL_RISE_END_RAD - WALL_RISE_START_RAD);
   return t * t * (3 - 2 * t);
 }
+
+/** The reveal never squashes heights to nothing: the flattened model stays just above the room-floor fills. */
+export const MODEL_REVEAL_MIN_SCALE = 0.002;
+
+/**
+ * The height scale the 3D view draws every model point with at this tilt: walls, units, runs, and so the tools
+ * and cards drawn on them too. A tool placed at a point's real height would float off its flattened object.
+ */
+export function modelRevealScaleForPolar(polar: number): number {
+  return Math.max(wallRiseForPolar(polar), MODEL_REVEAL_MIN_SCALE);
+}
+
+/** A model point (mm, z up) in world space where the 3D view draws it under the reveal scale. */
+export function revealedModelPointToWorld(point: { x: number; y: number; z: number }, revealScale: number): THREE.Vector3 {
+  return modelPointToWorld({ x: point.x, y: point.y }, point.z * revealScale);
+}
+
+/**
+ * A view turned further than this about the vertical stays turned when it settles flat; a smaller turn squares
+ * back to the plan (the camera's magnetic band).
+ */
+export const PLAN_SQUARE_UP_AZIMUTH_RAD = THREE.MathUtils.degToRad(5);
+
+/**
+ * How strongly the 3D view's own tools show (the move gizmo, its grips and handles, the selection outline). They
+ * take over from the plan's own tools in the band the sheet fades in: none while the sheet is on screen, fully once
+ * it has gone. A turned plan has no plan tools (editing on it is locked), so there they show at once.
+ */
+export function modelChromeOpacity(polar: number, azimuthWrapped = 0): number {
+  if (Math.abs(azimuthWrapped) > PLAN_SQUARE_UP_AZIMUTH_RAD) return 1;
+  return 1 - planSheetOpacityForPolar(polar);
+}
+
+/**
+ * Whether the plan's own tools (its grips, badges and colour key) are drawn: while the sheet is on screen, so they
+ * fade out with it (without input: the tilting sheet takes none) instead of vanishing at the first degree.
+ */
+export function planChromeShown(polar: number, azimuthWrapped = 0): boolean {
+  return Math.abs(azimuthWrapped) <= PLAN_SQUARE_UP_AZIMUTH_RAD && planSheetOpacityForPolar(polar) > 0;
+}

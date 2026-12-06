@@ -172,8 +172,10 @@ const ROW_STEP_MM = 50;
 /** The step of the candidate positions (a ceiling-tile module). */
 const GRID_STEP_MM = TERMINAL_GRID_STEP_MM;
 /** Laid out for the air: up to this many more diffusers than the necks need, in up to this many rows. */
-const EXTRA_FOR_AIR = 4;
-const ROWS_FOR_AIR = 3;
+const EXTRA_FOR_AIR = 6;
+const ROWS_FOR_AIR = 8;
+/** Half-width of the central street kept clear along the collar axis on wide rooms so mains never run over terminals (mm). */
+const TRUNK_STREET_HALF_MM = 1650;
 
 /**
  * The terminals one service of a unit needs for its airflow, at a usual neck
@@ -424,9 +426,32 @@ function rowsLayout(collar: DuctAirPort, room: Room, existing: readonly Point2D[
       } else run = null;
     }
     if (!best || best.to <= best.from || row.count < 1) return null;
-    const spacing = (best.to - best.from) / row.count;
-    for (let index = 0; index < row.count; index += 1) slots.push({ row: lines.length, across: best.from + (index + 0.5) * spacing });
-    lines.push({ ahead: row.ahead, spacing });
+    const totalNeeded = existing.length + count;
+    const leftTo = Math.min(best.to, -TRUNK_STREET_HALF_MM);
+    const rightFrom = Math.max(best.from, TRUNK_STREET_HALF_MM);
+    const dualBankFits = totalNeeded >= 6 && row.count >= 2
+      && leftTo - best.from >= Math.max(0, Math.ceil(row.count / 2) - 1) * gap
+      && best.to - rightFrom >= Math.max(0, Math.floor(row.count / 2) - 1) * gap;
+    if (dualBankFits) {
+      const leftCount = Math.floor(row.count / 2) + (row.count % 2 === 1 ? (lines.length % 2 === 0 ? 1 : 0) : 0);
+      const rightCount = row.count - leftCount;
+      const bankStations = (from: number, to: number, nSlots: number): number[] => {
+        if (nSlots <= 0) return [];
+        if (nSlots === 1) return [(from + to) / 2];
+        const step = (to - from) / nSlots;
+        return step >= gap
+          ? Array.from({ length: nSlots }, (_, idx) => from + (idx + 0.5) * step)
+          : Array.from({ length: nSlots }, (_, idx) => from + (idx * (to - from)) / (nSlots - 1));
+      };
+      const stations = [...bankStations(best.from, leftTo, leftCount), ...bankStations(rightFrom, best.to, rightCount)];
+      const approxSpacing = Math.max(gap, (best.to - best.from - TRUNK_STREET_HALF_MM * 2) / Math.max(1, row.count));
+      for (const across of stations) slots.push({ row: lines.length, across });
+      lines.push({ ahead: row.ahead, spacing: approxSpacing });
+    } else {
+      const spacing = (best.to - best.from) / row.count;
+      for (let index = 0; index < row.count; index += 1) slots.push({ row: lines.length, across: best.from + (index + 0.5) * spacing });
+      lines.push({ ahead: row.ahead, spacing });
+    }
   }
   // The terminals near a row onto their nearest free places (where they fit there), nearest first.
   const taken = new Set<number>();

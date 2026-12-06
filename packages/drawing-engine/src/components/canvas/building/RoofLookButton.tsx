@@ -44,7 +44,7 @@ export function RoofLookChoice() {
         return (
           <button key={choice.value} type="button" role="radio" aria-checked={active} title={choice.hint} data-roof-look={choice.value}
             onClick={() => setShow(choice.value)}
-            className={`flex flex-col items-center gap-0.5 whitespace-nowrap rounded-lg border px-1 py-1 text-[10.5px] font-medium transition-colors ${active ? 'border-sky-500 bg-sky-50 text-sky-800' : 'border-slate-200 bg-white text-slate-600 hover:border-amber-300 hover:bg-amber-50/60'}`}>
+            className={`flex flex-col items-center gap-0.5 whitespace-nowrap rounded-lg border px-1 py-1 text-[10.5px] font-medium transition-colors ${active ? 'border-teal-500 bg-teal-50 text-teal-800 shadow-sm' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'}`}>
             <Swatch value={choice.value} />
             {choice.label}
           </button>
@@ -91,14 +91,14 @@ export function RoofLookButton({ viewStyle }: { viewStyle: 'solid' | 'xray' | 'w
     <>
       <button ref={buttonRef} type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}
         title={`Roof and slab: ${current.label} (Solid, See-through or Hidden)`} data-roof-look-button
-        className={`inline-flex shrink-0 items-center gap-1 border-l border-slate-300 px-2.5 py-1 transition-colors ${open ? 'bg-slate-100' : 'hover:bg-slate-100'}`}>
+        className={`inline-flex shrink-0 items-center gap-1 rounded-lg border-l border-slate-200/80 px-2.5 py-1 transition-colors ${open ? 'bg-teal-50 text-teal-800' : 'hover:bg-slate-100 hover:text-slate-900'}`}>
         <Swatch value={show} />
         Roof: <span className="font-medium text-slate-800">{current.label}</span>
         <ChevronDown size={11} aria-hidden="true" />
       </button>
       {open && anchor && typeof document !== 'undefined' ? createPortal(
         <div ref={menuRef} role="menu" aria-label="Roof and slab" data-testid="roof-look-menu"
-          className="fixed z-[1000] w-56 rounded-xl border border-slate-200 bg-white p-1.5 text-left text-[11px] font-normal normal-case text-slate-700 shadow-xl"
+          className="fixed z-[1000] w-60 rounded-2xl border border-slate-200/90 bg-white/96 p-1.5 text-left text-[11px] font-normal normal-case text-slate-700 shadow-[0_20px_48px_-12px_rgba(15,23,42,0.22)] backdrop-blur-xl"
           style={{ right: anchor.right, top: anchor.top }}>
           {!hasCover ? (
             <p className="mb-1 rounded-lg bg-amber-50 px-2 py-1.5 text-[10.5px] leading-snug text-amber-900" data-testid="roof-look-no-cover">
@@ -108,10 +108,10 @@ export function RoofLookButton({ viewStyle }: { viewStyle: 'solid' | 'xray' | 'w
           {CHOICES.map((choice) => (
             <button key={choice.value} type="button" role="menuitemradio" aria-checked={show === choice.value}
               onClick={() => { setShow(choice.value); setOpen(false); }}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left ${show === choice.value ? 'bg-sky-50' : 'hover:bg-slate-50'}`}>
+              className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors ${show === choice.value ? 'bg-teal-50' : 'hover:bg-slate-50'}`}>
               <Swatch value={choice.value} />
               <span className="min-w-0 flex-1">
-                <span className={`block text-[12px] ${show === choice.value ? 'font-semibold text-sky-800' : 'font-medium text-slate-800'}`}>{choice.label}</span>
+                <span className={`block text-[12px] ${show === choice.value ? 'font-semibold text-teal-800' : 'font-medium text-slate-800'}`}>{choice.label}</span>
                 <span className="block text-[10.5px] leading-snug text-slate-500">{choice.hint}</span>
               </span>
             </button>

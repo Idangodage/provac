@@ -1,10 +1,37 @@
+/**
+ * A selected room's sides: which wall each stretch of the room's outline runs along.
+ *
+ * A room's outline lies on its walls' faces. Each side of it is covered by the walls whose face lies
+ * on that side's line: their centre-line extents, projected on the side, split it where one wall hands
+ * over to the next (a straight wall split into pieces by a junction on its far face), and the first
+ * and last reach the side's ends (at an inside corner the face runs on past the junction by the other
+ * wall's thickness). Every stretch becomes one segment: grips and edits act on its host wall over the
+ * stretch, and the selection band is drawn from the segments (roomBoundaryBand).
+ */
 import type { Point2D, Room, Wall } from '../../../types';
 import { MIN_WALL_LENGTH } from '../../../types/wall';
-import { GeometryEngine } from '../../../utils/geometry-engine';
+import { halfWidths } from '../../../wallcore/wallSolver';
 
 import { projectPointToSegment, refreshOffsetLines } from './WallGeometry';
 
 const ROOM_BOUNDARY_SELECTION_TOLERANCE_MM = 2;
+/** |sin| of the largest angle between a wall and a room side still taken as parallel (about 1.1 degrees). */
+const PARALLEL_SINE_TOLERANCE = 0.02;
+/**
+ * How far a side may run past the end of its wall's line, in thicknesses of the widest wall: at an
+ * inside corner the face goes on past the junction by the other wall's thickness, more at sharp angles.
+ */
+const CORNER_REACH_IN_THICKNESSES = 3;
+
+/** One room's side along a segment's stretch of wall, in that room's own terms. */
+export interface RoomBoundarySide {
+  roomId: string;
+  faceStartPoint: Point2D;
+  faceEndPoint: Point2D;
+  /** The room's corner at the face start / end, by index into its vertices, or null mid-side. */
+  startCornerIndex: number | null;
+  endCornerIndex: number | null;
+}
 
 export interface RoomBoundarySelectionSegment {
   key: string;
@@ -18,159 +45,145 @@ export interface RoomBoundarySelectionSegment {
   endDistance: number;
   startCornerIndex: number | null;
   endCornerIndex: number | null;
+  /**
+   * Every selected room's side this stretch of wall is (the first is the one above): a wall between
+   * two selected rooms is one segment, so its grips are not doubled, yet each room keeps its corners.
+   */
+  sides: RoomBoundarySide[];
+  /**
+   * The host's look over this stretch, for laying out grips. It never carries the host's graph
+   * identity: it is only part of the host, and a solve places a node where the first wall naming it
+   * says, so a copy of the host's identity puts corners at the wrong ends.
+   */
   virtualWall: Wall;
+}
+
+/** A wall's two faces as signed offsets from its line along its left normal (−dy, dx), as the plan draws them. */
+export function wallFaceOffsets(wall: Wall): [number, number] {
+  if (wall.graph) {
+    const { hl, hr } = halfWidths({ thickness: wall.thickness, justification: wall.graph.justification });
+    return [hl, -hr];
+  }
+  // A wall outside the graph is drawn about its centre line moved by its offset (computeOffsetLines).
+  const offset = wall.centerlineOffset ?? 0;
+  return [offset + wall.thickness / 2, offset - wall.thickness / 2];
 }
 
 function clampValue(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-function pointsNear(a: Point2D, b: Point2D, tolerance: number = ROOM_BOUNDARY_SELECTION_TOLERANCE_MM): boolean {
-  return Math.hypot(a.x - b.x, a.y - b.y) <= tolerance;
-}
-
 function wallLengthMm(start: Point2D, end: Point2D): number {
   return Math.hypot(end.x - start.x, end.y - start.y);
 }
 
-function crossPoints(a: Point2D, b: Point2D): number {
-  return a.x * b.y - a.y * b.x;
+interface SidePiece {
+  wall: Wall;
+  /** Along the side from its start, mm. */
+  from: number;
+  to: number;
 }
 
-function subtractPoints(a: Point2D, b: Point2D): Point2D {
-  return { x: a.x - b.x, y: a.y - b.y };
+interface SideCandidate extends SidePiece {
+  /** The length of side the wall's centre line runs beside. */
+  overlap: number;
+  preferred: boolean;
 }
 
-function segmentMidpoint(start: Point2D, end: Point2D): Point2D {
-  return {
-    x: (start.x + end.x) / 2,
-    y: (start.y + end.y) / 2,
-  };
-}
-
-function projectPointParameter(point: Point2D, start: Point2D, end: Point2D): number {
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  const lengthSq = dx * dx + dy * dy;
-  if (lengthSq < 0.000001) {
-    return 0;
-  }
-
-  return clampValue(
-    ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSq,
-    0,
-    1
-  );
-}
-
-function pointLiesOnSegment(
-  point: Point2D,
+/**
+ * The walls along one side of a room, in order: which wall owns which stretch of it. A stretch no
+ * wall's face lies on (the face of a junction cut, say) is left out.
+ */
+function coverRoomSide(
   start: Point2D,
-  end: Point2D,
-  tolerance: number = ROOM_BOUNDARY_SELECTION_TOLERANCE_MM
-): boolean {
-  return projectPointToSegment(point, start, end).distance <= tolerance;
-}
-
-function addUniqueSplitPoint(
-  points: Point2D[],
-  point: Point2D,
-  tolerance: number = ROOM_BOUNDARY_SELECTION_TOLERANCE_MM
-): void {
-  if (!points.some((existing) => pointsNear(existing, point, tolerance))) {
-    points.push({ ...point });
-  }
-}
-
-function wallsAreParallelToSegment(wall: Wall, start: Point2D, end: Point2D): boolean {
-  const wallVector = subtractPoints(wall.endPoint, wall.startPoint);
-  const edgeVector = subtractPoints(end, start);
-  const wallLength = Math.hypot(wallVector.x, wallVector.y);
-  const edgeLength = Math.hypot(edgeVector.x, edgeVector.y);
-  if (wallLength < 0.000001 || edgeLength < 0.000001) {
-    return false;
-  }
-
-  const crossNormalized = Math.abs(crossPoints(wallVector, edgeVector)) / (wallLength * edgeLength);
-  return crossNormalized <= 0.02;
-}
-
-function collectRoomBoundarySplitPoints(
-  start: Point2D,
-  end: Point2D,
-  walls: Wall[]
-): Point2D[] {
-  const splitPoints: Point2D[] = [{ ...start }, { ...end }];
-  const edgeLength = wallLengthMm(start, end);
-
+  direction: Point2D,
+  length: number,
+  walls: readonly Wall[],
+  preferredWallIds: ReadonlySet<string>,
+  reach: number
+): SidePiece[] {
+  const tolerance = ROOM_BOUNDARY_SELECTION_TOLERANCE_MM;
+  const candidates: SideCandidate[] = [];
   for (const wall of walls) {
-    [wall.startPoint, wall.endPoint].forEach((endpoint) => {
-      if (!pointLiesOnSegment(endpoint, start, end, ROOM_BOUNDARY_SELECTION_TOLERANCE_MM)) {
-        return;
-      }
-      if (
-        pointsNear(endpoint, start, ROOM_BOUNDARY_SELECTION_TOLERANCE_MM) ||
-        pointsNear(endpoint, end, ROOM_BOUNDARY_SELECTION_TOLERANCE_MM)
-      ) {
-        return;
-      }
-      addUniqueSplitPoint(splitPoints, endpoint);
-    });
+    const wallLength = wallLengthMm(wall.startPoint, wall.endPoint);
+    if (wallLength < 1e-6) continue;
+    const along = {
+      x: (wall.endPoint.x - wall.startPoint.x) / wallLength,
+      y: (wall.endPoint.y - wall.startPoint.y) / wallLength,
+    };
+    if (Math.abs(along.x * direction.y - along.y * direction.x) > PARALLEL_SINE_TOLERANCE) continue;
 
-    GeometryEngine.findIntersections(
-      { startPoint: start, endPoint: end },
-      wall
-    ).forEach((intersection) => {
-      if (!pointLiesOnSegment(intersection, start, end, ROOM_BOUNDARY_SELECTION_TOLERANCE_MM)) {
-        return;
-      }
-      if (
-        pointsNear(intersection, start, ROOM_BOUNDARY_SELECTION_TOLERANCE_MM) ||
-        pointsNear(intersection, end, ROOM_BOUNDARY_SELECTION_TOLERANCE_MM)
-      ) {
-        return;
-      }
-      addUniqueSplitPoint(splitPoints, intersection);
-    });
+    // The wall's centre-line extent, measured along the side.
+    const a = (wall.startPoint.x - start.x) * direction.x + (wall.startPoint.y - start.y) * direction.y;
+    const b = (wall.endPoint.x - start.x) * direction.x + (wall.endPoint.y - start.y) * direction.y;
+    const from = Math.min(a, b);
+    const to = Math.max(a, b);
+    const near = Math.max(from, 0);
+    const far = Math.min(to, length);
+    if (far - near <= tolerance) continue;
+
+    // The side must lie on one of the wall's faces all along the stretch they share.
+    const normal = { x: -along.y, y: along.x };
+    const offsetAt = (t: number) =>
+      (start.x + direction.x * t - wall.startPoint.x) * normal.x +
+      (start.y + direction.y * t - wall.startPoint.y) * normal.y;
+    const onFace = wallFaceOffsets(wall).some((face) =>
+      Math.abs(offsetAt(near) - face) <= tolerance && Math.abs(offsetAt(far) - face) <= tolerance);
+    if (!onFace) continue;
+
+    candidates.push({ wall, from, to, overlap: far - near, preferred: preferredWallIds.has(wall.id) });
   }
 
-  const ordered = splitPoints
-    .map((point) => ({
-      point,
-      distance: clampValue(projectPointParameter(point, start, end) * edgeLength, 0, edgeLength),
-    }))
-    .sort((left, right) => left.distance - right.distance);
+  // Two walls on the same stretch of face (one drawn over the other): the room's own wall, else the longer.
+  candidates.sort((x, y) =>
+    Number(y.preferred) - Number(x.preferred) ||
+    y.overlap - x.overlap ||
+    (x.wall.id < y.wall.id ? -1 : x.wall.id > y.wall.id ? 1 : 0));
+  const clipped = (candidate: SidePiece): [number, number] => [Math.max(candidate.from, 0), Math.min(candidate.to, length)];
+  const accepted: SideCandidate[] = [];
+  for (const candidate of candidates) {
+    const [lo, hi] = clipped(candidate);
+    const shared = accepted.reduce((sum, other) => {
+      const [otherLo, otherHi] = clipped(other);
+      return sum + Math.max(0, Math.min(hi, otherHi) - Math.max(lo, otherLo));
+    }, 0);
+    if (shared < (hi - lo) / 2) accepted.push(candidate);
+  }
+  accepted.sort((x, y) => x.from - y.from || x.to - y.to);
 
-  return ordered.map((entry) => entry.point);
-}
+  // Neighbours hand over halfway between their ends; the first and last reach the side's ends.
+  const pieces: SidePiece[] = [];
+  accepted.forEach((candidate, index) => {
+    const previous = accepted[index - 1];
+    const next = accepted[index + 1];
+    const from = Math.max(0, candidate.from - reach, previous ? (previous.to + candidate.from) / 2 : -Infinity);
+    const to = Math.min(length, candidate.to + reach, next ? (candidate.to + next.from) / 2 : Infinity);
+    if (to - from > tolerance) pieces.push({ wall: candidate.wall, from, to });
+  });
 
-function findWallForRoomBoundarySubEdge(
-  start: Point2D,
-  end: Point2D,
-  walls: Wall[],
-  preferredWallIds: Set<string>
-): Wall | null {
-  const midpoint = segmentMidpoint(start, end);
-  const pointLiesWithinWallBand = (point: Point2D, wall: Wall) => {
-    const projection = projectPointToSegment(point, wall.startPoint, wall.endPoint);
-    return projection.distance <= wall.thickness / 2 + ROOM_BOUNDARY_SELECTION_TOLERANCE_MM;
-  };
-  const matches = (wall: Wall) =>
-    wallsAreParallelToSegment(wall, start, end) &&
-    pointLiesWithinWallBand(midpoint, wall);
-
-  for (const wall of walls) {
-    if (preferredWallIds.has(wall.id) && matches(wall)) {
-      return wall;
+  // A stretch too short to be a side of its own (a stub of wall between a junction and a corner)
+  // joins the neighbour it touches.
+  for (let index = 0; index < pieces.length;) {
+    const piece = pieces[index]!;
+    if (piece.to - piece.from >= MIN_WALL_LENGTH) {
+      index += 1;
+      continue;
     }
+    const previous = pieces[index - 1];
+    const next = pieces[index + 1];
+    const touchesPrevious = previous && Math.abs(previous.to - piece.from) <= tolerance;
+    const touchesNext = next && Math.abs(piece.to - next.from) <= tolerance;
+    const into = touchesPrevious && touchesNext
+      ? (previous!.to - previous!.from >= next!.to - next!.from ? previous : next)
+      : touchesPrevious ? previous : touchesNext ? next : undefined;
+    if (into) {
+      into.from = Math.min(into.from, piece.from);
+      into.to = Math.max(into.to, piece.to);
+    }
+    pieces.splice(index, 1);
+    index = Math.max(0, index - 1);
   }
-
-  return walls.find((wall) => matches(wall)) ?? null;
-}
-
-function projectDistanceAlongWall(point: Point2D, wall: Wall): number {
-  const projection = projectPointToSegment(point, wall.startPoint, wall.endPoint);
-  return wallLengthMm(wall.startPoint, wall.endPoint) * projection.t;
+  return pieces;
 }
 
 function buildRoomBoundaryVirtualWall(
@@ -179,23 +192,14 @@ function buildRoomBoundaryVirtualWall(
   faceStartPoint: Point2D,
   faceEndPoint: Point2D,
   startCornerIndex: number | null,
-  endCornerIndex: number | null,
-  startPoint: Point2D,
-  endPoint: Point2D
+  endCornerIndex: number | null
 ): RoomBoundarySelectionSegment | null {
-  const projectedStart = projectPointToSegment(startPoint, hostWall.startPoint, hostWall.endPoint);
-  const projectedEnd = projectPointToSegment(endPoint, hostWall.startPoint, hostWall.endPoint);
-  const maxProjectionDistance = hostWall.thickness / 2 + ROOM_BOUNDARY_SELECTION_TOLERANCE_MM;
-  if (
-    projectedStart.distance > maxProjectionDistance ||
-    projectedEnd.distance > maxProjectionDistance
-  ) {
-    return null;
-  }
-
+  // On the host, never past its ends: an edit of this side acts on the host over this stretch.
+  const projectedStart = projectPointToSegment(faceStartPoint, hostWall.startPoint, hostWall.endPoint);
+  const projectedEnd = projectPointToSegment(faceEndPoint, hostWall.startPoint, hostWall.endPoint);
   const wallLength = wallLengthMm(hostWall.startPoint, hostWall.endPoint);
-  const startDistance = clampValue(projectDistanceAlongWall(projectedStart.closest, hostWall), 0, wallLength);
-  const endDistance = clampValue(projectDistanceAlongWall(projectedEnd.closest, hostWall), 0, wallLength);
+  const startDistance = clampValue(wallLength * projectedStart.t, 0, wallLength);
+  const endDistance = clampValue(wallLength * projectedEnd.t, 0, wallLength);
   const intervalStart = Math.min(startDistance, endDistance);
   const intervalEnd = Math.max(startDistance, endDistance);
   if (intervalEnd - intervalStart < MIN_WALL_LENGTH) {
@@ -213,6 +217,7 @@ function buildRoomBoundaryVirtualWall(
     id: key,
     startPoint: { ...projectedStart.closest },
     endPoint: { ...projectedEnd.closest },
+    graph: undefined,
     connectedWalls: [],
     openings: [],
   };
@@ -230,6 +235,13 @@ function buildRoomBoundaryVirtualWall(
     endDistance: intervalEnd,
     startCornerIndex,
     endCornerIndex,
+    sides: [{
+      roomId,
+      faceStartPoint: { ...faceStartPoint },
+      faceEndPoint: { ...faceEndPoint },
+      startCornerIndex,
+      endCornerIndex,
+    }],
     virtualWall,
   };
 }
@@ -241,61 +253,50 @@ export function resolveRoomBoundarySelectionSegments(
 ): RoomBoundarySelectionSegment[] {
   const roomsById = new Map(rooms.map((room) => [room.id, room]));
   const segments = new Map<string, RoomBoundarySelectionSegment>();
+  const reach = CORNER_REACH_IN_THICKNESSES * walls.reduce((widest, wall) => Math.max(widest, wall.thickness), 0);
+  const tolerance = ROOM_BOUNDARY_SELECTION_TOLERANCE_MM;
 
   roomIds.forEach((roomId) => {
     const room = roomsById.get(roomId);
-    if (!room || room.vertices.length < 2) {
+    if (!room || room.vertices.length < 3) {
       return;
     }
 
-    for (let index = 0; index < room.vertices.length; index += 1) {
+    const preferredWallIds = new Set(room.wallIds);
+    const count = room.vertices.length;
+    for (let index = 0; index < count; index += 1) {
       const edgeStart = room.vertices[index];
-      const edgeEnd = room.vertices[(index + 1) % room.vertices.length];
+      const nextIndex = (index + 1) % count;
+      const edgeEnd = room.vertices[nextIndex];
       if (!edgeStart || !edgeEnd) {
         continue;
       }
+      const length = wallLengthMm(edgeStart, edgeEnd);
+      if (length < MIN_WALL_LENGTH) {
+        continue;
+      }
+      const direction = { x: (edgeEnd.x - edgeStart.x) / length, y: (edgeEnd.y - edgeStart.y) / length };
+      const pointAt = (t: number): Point2D => ({ x: edgeStart.x + direction.x * t, y: edgeStart.y + direction.y * t });
 
-      const subEdgePoints = collectRoomBoundarySplitPoints(edgeStart, edgeEnd, walls);
-      for (let subIndex = 0; subIndex < subEdgePoints.length - 1; subIndex += 1) {
-        const subStart = subEdgePoints[subIndex];
-        const subEnd = subEdgePoints[subIndex + 1];
-        if (wallLengthMm(subStart, subEnd) < MIN_WALL_LENGTH) {
-          continue;
-        }
-
-        const boundaryWall = findWallForRoomBoundarySubEdge(
-          subStart,
-          subEnd,
-          walls,
-          new Set(room.wallIds)
-        );
-        if (!boundaryWall) {
-          continue;
-        }
-
-        const nextVertexIndex = (index + 1) % room.vertices.length;
-        const startCornerIndex = pointsNear(subStart, edgeStart, ROOM_BOUNDARY_SELECTION_TOLERANCE_MM)
-          ? index
-          : null;
-        const endCornerIndex = pointsNear(subEnd, edgeEnd, ROOM_BOUNDARY_SELECTION_TOLERANCE_MM)
-          ? nextVertexIndex
-          : null;
-        const selectionSegment = buildRoomBoundaryVirtualWall(
+      for (const piece of coverRoomSide(edgeStart, direction, length, walls, preferredWallIds, reach)) {
+        const atStart = piece.from <= tolerance;
+        const atEnd = piece.to >= length - tolerance;
+        const segment = buildRoomBoundaryVirtualWall(
           room.id,
-          boundaryWall,
-          subStart,
-          subEnd,
-          startCornerIndex,
-          endCornerIndex,
-          subStart,
-          subEnd
+          piece.wall,
+          atStart ? edgeStart : pointAt(piece.from),
+          atEnd ? edgeEnd : pointAt(piece.to),
+          atStart ? index : null,
+          atEnd ? nextIndex : null
         );
-        if (!selectionSegment) {
+        if (!segment) {
           continue;
         }
-
-        if (!segments.has(selectionSegment.key)) {
-          segments.set(selectionSegment.key, selectionSegment);
+        const existing = segments.get(segment.key);
+        if (existing) {
+          existing.sides.push(...segment.sides);
+        } else {
+          segments.set(segment.key, segment);
         }
       }
     }

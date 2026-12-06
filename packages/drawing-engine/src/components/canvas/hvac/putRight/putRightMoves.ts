@@ -252,7 +252,9 @@ export async function moveTerminalsForDucts(best: UnifiedAutoRouteResult, tried:
     // No single move did: the failing service's terminals laid out again in rows ahead of the collar (one change).
     const airflow = basisAirflowM3h(unit, { airflowM3h: null, fanSpeed: 'hi' }).airflowM3h ?? 0;
     const services = [...new Set((unitResult.diagnosis ?? []).map((entry) => entry.service))];
-    for (const service of services.length ? services : (['supply', 'return'] as const)) {
+    const candidatesToTry = services.length ? services : (['supply', 'return'] as const);
+    let relaidSolved = false;
+    for (const service of candidatesToTry) {
       if (Date.now() > context.deadline) break;
       const relaid = relayTerminals(state.hvacElements, state.rooms, unit.id, own.map((terminal) => terminal.id), service, airflow);
       if (!relaid || [...relaid].some(([id]) => state.hvacElements.find((element) => element.id === id)?.properties?.locked === true)) continue;
@@ -269,7 +271,32 @@ export async function moveTerminalsForDucts(best: UnifiedAutoRouteResult, tried:
         title: `Laid ${label}'s ${relaid.size} ${kind} out again in rows ahead of its collar`,
         why: `No single move of a terminal let a duct reach them all; in rows, ${label}'s ducts are laid.`,
       });
+      relaidSolved = true;
       break;
+    }
+    // When both supply and return had scattered terminals, try laying both services out in rows together.
+    if (!relaidSolved && Date.now() <= context.deadline) {
+      const supplyRelay = relayTerminals(state.hvacElements, state.rooms, unit.id, own.map((terminal) => terminal.id), 'supply', airflow);
+      if (supplyRelay && ![...supplyRelay].some(([id]) => state.hvacElements.find((element) => element.id === id)?.properties?.locked === true)) {
+        const afterSupply = withPlaces(state.hvacElements, supplyRelay);
+        const returnRelay = relayTerminals(afterSupply, state.rooms, unit.id, own.map((terminal) => terminal.id), 'return', airflow);
+        if (returnRelay && ![...returnRelay].some(([id]) => state.hvacElements.find((element) => element.id === id)?.properties?.locked === true)) {
+          const combined = new Map<string, Point2D>([...supplyRelay, ...returnRelay]);
+          const result = await context.trial([...withPlaces(state.hvacElements, combined), ...proposed], unit.id, own.map((terminal) => terminal.id),
+            `laying ${label}'s diffusers and return grilles out again in rows`);
+          if (result === 'stop') return 'stop';
+          if (result?.status === 'designed') {
+            context.say(`Laying ${label}'s diffusers and return grilles out again`);
+            const before = movePlaces(combined);
+            changes.push({
+              key: `relay:${unit.id}:both`, kind: 'relay-terminals', elementIds: [...combined.keys()], unitIds: [unit.id], tag: 'moved',
+              before: [...before.values()],
+              title: `Laid ${label}'s ${supplyRelay.size} diffusers and ${returnRelay.size} return grilles out again in rows ahead of its collars`,
+              why: `Both supply and return had terminals no duct could reach together; in rows, ${label}'s ducts are laid.`,
+            });
+          }
+        }
+      }
     }
   }
   return changes;

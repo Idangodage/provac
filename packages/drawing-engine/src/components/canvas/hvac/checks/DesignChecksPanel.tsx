@@ -32,14 +32,14 @@ export function DesignChecksPill({ counts, onOpen, buttonRef }: {
   const total = counts.error + counts.warning + counts.advisory;
   return (
     <button ref={buttonRef} type="button" data-testid="design-checks-pill"
-      className="pointer-events-auto absolute right-3 top-16 flex items-center gap-2 rounded-full border border-slate-200 bg-white/95 py-1 pl-3 pr-1.5 text-[11.5px] font-semibold text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+      className="pointer-events-auto absolute right-3 top-[72px] flex items-center gap-2 rounded-full border border-slate-200/90 bg-white/94 py-1 pl-3 pr-1.5 text-[11.5px] font-semibold text-slate-800 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.14)] backdrop-blur-md transition-all hover:border-slate-300 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
       onClick={(event) => { event.stopPropagation(); onOpen(); }}
       aria-expanded={false} aria-controls="design-checks-panel"
       aria-label={`Design checks: ${countsText(counts)}. Show them.`}>
       Design checks
-      {total === 0 ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] text-emerald-700">All clear</span> : null}
+      {total === 0 ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200/80">All clear</span> : null}
       {LEVELS.filter((level) => counts[level] > 0).map((level) => (
-        <span key={level} className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10.5px] tabular-nums"
+        <span key={level} className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums"
           style={{ background: DESIGN_CHECK_COLORS[level].soft, color: DESIGN_CHECK_COLORS[level].text }}>
           <CheckGlyph level={level} size={12} /> {counts[level]}
         </span>
@@ -51,8 +51,8 @@ export function DesignChecksPill({ counts, onOpen, buttonRef }: {
 function Switch({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
   return (
     <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
-      className="inline-flex items-center gap-1.5 rounded text-[11px] text-slate-600 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500">
-      <span className={`relative inline-block h-4 w-7 rounded-full transition-colors ${checked ? 'bg-sky-600' : 'bg-slate-300'}`} aria-hidden="true">
+      className="inline-flex items-center gap-1.5 rounded text-[11px] font-medium text-slate-600 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
+      <span className={`relative inline-block h-4 w-7 rounded-full transition-colors ${checked ? 'bg-teal-600' : 'bg-slate-300'}`} aria-hidden="true">
         <span className={`absolute left-0 top-0.5 h-3 w-3 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-3.5' : 'translate-x-0.5'}`} />
       </span>
       {label}
@@ -68,7 +68,7 @@ function RuleRows({ rule, open, onToggle, text, onPick, onFix }: {
   return (
     <div>
       <button type="button" data-check-row aria-expanded={open} onClick={onToggle}
-        className="flex w-full items-center gap-2 px-3.5 py-1.5 text-left hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none">
+        className="flex w-full items-center gap-2 px-3.5 py-1.5 text-left transition-colors hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none">
         <CheckGlyph level={rule.level} size={14} className="shrink-0" />
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-slate-800">{rule.title}</span>
         <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[10.5px] font-semibold tabular-nums leading-[18px] text-slate-600">
@@ -85,7 +85,7 @@ function RuleRows({ rule, open, onToggle, text, onPick, onFix }: {
               <li key={issue.id} className="flex items-start gap-1 pr-2">
                 <button type="button" data-check-row disabled={!element} onClick={() => element && onPick(element)}
                   title={text(issue.suggestedFix ?? issue.message)}
-                  className="flex min-w-0 flex-1 flex-col py-1 pl-9 pr-1.5 text-left hover:bg-sky-50/70 focus-visible:bg-sky-50/70 focus-visible:outline-none disabled:cursor-default">
+                  className="flex min-w-0 flex-1 flex-col rounded-lg py-1 pl-9 pr-1.5 text-left transition-colors hover:bg-teal-50/60 focus-visible:bg-teal-50/60 focus-visible:outline-none disabled:cursor-default">
                   <span className="truncate text-[11.5px] font-medium text-slate-800">{element?.label || 'Drawing'}</span>
                   <span className="text-[11px] leading-4 text-slate-500" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                     {text(messageWithoutLabel(issue.message, element?.label))}
@@ -93,7 +93,7 @@ function RuleRows({ rule, open, onToggle, text, onPick, onFix }: {
                 </button>
                 {issue.fix && onFix ? (
                   <button type="button" onClick={() => onFix(issue)} aria-label={`Fix: ${rule.title}${element ? ` on ${element.label}` : ''}`}
-                    className="mt-1.5 inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-50 px-2 py-0.5 text-[10.5px] font-semibold text-sky-800 hover:bg-sky-100">
+                    className="mt-1.5 inline-flex shrink-0 items-center gap-1 rounded-md bg-teal-50 px-2 py-0.5 text-[10.5px] font-semibold text-teal-800 ring-1 ring-inset ring-teal-200/80 transition-colors hover:bg-teal-100">
                     <Wrench size={11} aria-hidden="true" /> Fix
                   </button>
                 ) : null}
@@ -153,25 +153,25 @@ export function DesignChecksPanel({ issues, resolve, height, text, onClose, onSe
 
   return (
     <section id="design-checks-panel" role="dialog" aria-label="Design checks" data-testid="design-checks-panel"
-      className="pointer-events-auto absolute right-3 top-16 flex w-[380px] max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-700 shadow-xl"
-      style={{ maxHeight: Math.max(240, Math.min(height * 0.62, height - 80)) }}
+      className="pointer-events-auto absolute right-3 top-[72px] flex w-[384px] max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white/96 text-slate-700 shadow-[0_22px_52px_-14px_rgba(15,23,42,0.26),0_4px_14px_-2px_rgba(15,23,42,0.08)] backdrop-blur-xl"
+      style={{ maxHeight: Math.max(240, Math.min(height * 0.62, height - 88)) }}
       onPointerDown={(event) => event.stopPropagation()} onKeyDown={onKeyDown}>
       <header className="flex items-start justify-between gap-2 border-b border-slate-100 px-3.5 py-2.5">
         <div className="min-w-0">
-          <h2 className="text-[13px] font-semibold text-slate-900">Design checks</h2>
+          <h2 className="text-[13px] font-semibold tracking-tight text-slate-900">Design checks</h2>
           <p className="text-[11px] text-slate-500">{countsText(counts)}</p>
         </div>
         <button ref={closeButtonRef} type="button" onClick={onClose} aria-label="Close design checks"
-          className="-mr-1 inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500">
+          className="-mr-1 inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
           <X size={15} />
         </button>
       </header>
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 px-3.5 py-2" role="group" aria-label="Levels shown">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 bg-slate-50/50 px-3.5 py-2" role="group" aria-label="Levels shown">
         {LEVELS.map((level) => {
           const on = levels[level];
           return (
             <button key={level} type="button" aria-pressed={on} disabled={counts[level] === 0} onClick={() => toggleLevel(level)}
-              className={`inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[11px] font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-40 ${on
+              className={`inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium tabular-nums transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 disabled:opacity-40 ${on
                 ? 'border-slate-300 bg-white text-slate-800 shadow-sm' : 'border-transparent bg-slate-100 text-slate-400'}`}>
               <CheckGlyph level={level} size={12} className={on ? '' : 'opacity-50'} />
               {LEVEL_PLURAL[level]} {counts[level]}
@@ -179,7 +179,7 @@ export function DesignChecksPanel({ issues, resolve, height, text, onClose, onSe
           );
         })}
       </div>
-      <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto pb-1">
+      <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto pb-1 scrollbar-thin scrollbar-thumb-slate-300">
         {groups.length === 0 ? (
           <div className="flex flex-col items-center gap-1.5 px-6 py-8 text-center text-[12px] text-slate-500">
             <CheckCircle2 size={22} className="text-emerald-600" aria-hidden="true" />

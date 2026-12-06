@@ -84,7 +84,7 @@ export function RoomHeightField({ room, unit, minMm, onPlainHeight }: {
           setPlainDraft(null);
         }
       }}
-      className="w-24 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400"
+      className="w-24 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm text-slate-800 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
     />
   );
 }

@@ -79,15 +79,15 @@ export function PlanLegend({ hvacElements }: { hvacElements: readonly HvacElemen
     }
   };
   return (
-    <div className="pointer-events-auto absolute bottom-3 left-3 z-[13] max-w-[calc(100%-24px)] rounded-lg border border-slate-200 bg-white/95 text-[11px] text-slate-600 shadow-sm backdrop-blur"
+    <div className="pointer-events-auto absolute bottom-3 left-3 z-[13] max-w-[calc(100%-24px)] rounded-xl border border-slate-200/90 bg-white/94 text-[11px] text-slate-600 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] backdrop-blur-md"
       data-testid="plan-legend" onPointerDown={(event) => event.stopPropagation()}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5">
         <button type="button" onClick={toggle} aria-expanded={open} aria-label={open ? 'Fold the colour key' : 'Show the colour key'}
-          className="-ml-1 inline-flex items-center gap-1 rounded px-1 font-semibold text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500">
+          className="-ml-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold text-slate-800 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
           Key {open ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronUp size={12} aria-hidden="true" />}
         </button>
         {open ? services.map((service) => (
-          <span key={service} className="inline-flex items-center gap-1.5 whitespace-nowrap"><Swatch service={service} />{TITLES[service]}</span>
+          <span key={service} className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium text-slate-700"><Swatch service={service} />{TITLES[service]}</span>
         )) : null}
       </div>
       {open && previewing ? (

@@ -234,11 +234,11 @@ function ToolButton({
     : "h-8 w-8";
   const variantStyles = {
     default: active
-      ? "bg-blue-600 text-white border-blue-600 shadow-sm"
-      : "bg-white text-gray-700 border-gray-200 hover:bg-gray-100",
+      ? "bg-teal-700 text-white border-teal-700 shadow-sm"
+      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-slate-300",
     toolbox: active
-      ? "bg-amber-400 text-amber-950 border-amber-400 shadow-sm"
-      : "bg-white text-slate-700 border-amber-200 hover:bg-amber-50",
+      ? "bg-teal-700 text-white border-teal-700 shadow-sm"
+      : "bg-white text-slate-700 border-slate-200/90 hover:bg-slate-50 hover:border-slate-300",
     ribbon: active
       ? "bg-slate-900 text-white border-slate-900 shadow-sm"
       : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50",
@@ -286,10 +286,10 @@ function ToolbarSeparator({
 }) {
   const tone =
     variant === "toolbox"
-      ? "bg-amber-200"
+      ? "bg-slate-200"
       : variant === "ribbon"
         ? "bg-slate-200"
-        : "bg-gray-300";
+        : "bg-slate-200";
   return (
     <div
       className={`
@@ -371,10 +371,10 @@ export function Toolbar({
   const isCompactGrid = isGrid && showLabels;
   const containerTone =
     variant === "toolbox"
-      ? "bg-[#fffaf0] border-amber-200 shadow-sm"
+      ? "bg-slate-50/80 border-slate-200/80"
       : variant === "ribbon"
         ? "bg-white border-slate-200"
-        : "bg-white border-gray-200 shadow-sm";
+        : "bg-white border-slate-200 shadow-sm";
 
   return (
     <div

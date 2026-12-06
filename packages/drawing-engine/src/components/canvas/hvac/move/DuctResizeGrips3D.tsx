@@ -22,6 +22,7 @@ import type { HvacElement } from '../../../../types';
 import { beginDrag, updateDrag } from '../../../../vrf/interaction/interaction-coordinate-service';
 import type { InteractionViewMode } from '../../../../vrf/interaction/view-manipulation-policy';
 import type { HybridViewportController } from '../../hybrid/hybridViewportController';
+import { modelChromeOpacity, modelRevealScaleForPolar, revealedModelPointToWorld } from '../../hybrid/planSheetTransform';
 import { modelPointToWorld, worldPointToModel } from '../../modelSpace';
 import { ductLegs } from '../duct/ductGeometry';
 import { domainOf, useDuctSegmentUiStore } from '../duct/ductSegmentUiStore';
@@ -89,6 +90,8 @@ function dimensionOf(scene: readonly HvacElement[], preview: DuctResizePreview, 
 interface Projected {
   items: Array<{ grip: DuctResizeGrip; at: { x: number; y: number }; angle: number; cursor: string }>;
   dimension: { a: { x: number; y: number }; b: { x: number; y: number }; label: string } | null;
+  /** How strongly they show: they fade in as the plan, with its own grips, fades out (planSheetTransform.modelChromeOpacity). */
+  opacity: number;
 }
 
 export function DuctResizeGrips3D(props: {
@@ -136,15 +139,19 @@ export function DuctResizeGrips3D(props: {
     let previous = '';
     const draw = () => {
       frame = requestAnimationFrame(draw);
-      const camera = controllerRef.current?.camera;
-      if (!camera) return;
+      const controller = controllerRef.current;
+      const camera = controller?.camera;
+      if (!controller || !camera) return;
       camera.updateMatrixWorld();
+      // On the duct as the view draws it: flat while the plan fades, rising with the model after.
+      const reveal = modelRevealScaleForPolar(controller.polar);
+      const opacity = modelChromeOpacity(controller.polar, controller.azimuthWrapped);
       const { shown: list, dimension: wanted, width: w, height: h } = live.current;
-      const key = JSON.stringify([camera.matrixWorld.elements, camera.projectionMatrix.elements, list.map((grip) => [grip.kind, grip.side, grip.point, grip.value]), wanted, w, h]);
+      const key = JSON.stringify([camera.matrixWorld.elements, camera.projectionMatrix.elements, list.map((grip) => [grip.kind, grip.side, grip.point, grip.value]), wanted, w, h, reveal, opacity]);
       if (key === previous) return;
       previous = key;
       const project = (point: Vec3) => {
-        const clip = modelPointToWorld({ x: point.x, y: point.y }, point.z).project(camera);
+        const clip = revealedModelPointToWorld(point, reveal).project(camera);
         return { x: ((clip.x + 1) * w) / 2, y: ((1 - clip.y) * h) / 2, visible: Number.isFinite(clip.x) && clip.z >= -1 && clip.z <= 1 };
       };
       const items = list.flatMap((grip) => {
@@ -165,13 +172,14 @@ export function DuctResizeGrips3D(props: {
       setProjected({
         items,
         dimension: wanted && ends && ends[0]!.visible && ends[1]!.visible ? { a: ends[0]!, b: ends[1]!, label: wanted.label } : null,
+        opacity,
       });
     };
     draw();
     return () => cancelAnimationFrame(frame);
   }, [focus, controllerRef]);
 
-  if (!focus || !projected || projected.items.length === 0) return null;
+  if (!focus || !projected || projected.items.length === 0 || projected.opacity <= 0.001) return null;
 
   const press = (event: ReactPointerEvent<SVGGElement>, grip: DuctResizeGrip) => {
     if (event.button !== 0 || !svgRef.current || !onBeginResize) return;
@@ -211,7 +219,8 @@ export function DuctResizeGrips3D(props: {
   if (angle <= -90) angle += 180;
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-[24]" data-testid="duct-resize-grips-3d" data-pipe-edit-gizmo="resize">
+    <div className="pointer-events-none absolute inset-0 z-[24]" data-testid="duct-resize-grips-3d" data-pipe-edit-gizmo="resize"
+      style={projected.opacity < 1 ? { opacity: projected.opacity } : undefined}>
       <svg ref={svgRef} width={width} height={height} className="absolute left-0 top-0" style={{ pointerEvents: 'none', overflow: 'visible' }}>
         {drawn ? (
           <g data-testid="duct-resize-dimension">

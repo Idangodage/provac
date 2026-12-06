@@ -276,7 +276,7 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
           <button type="button" onClick={() => applyAutoRoutePreview()} disabled={!hasChanges || Boolean(applyReason) || reworking !== null}
             title={reworking ?? applyReason ?? (hasChanges ? 'Commit every ticked service (and the approved hops) as one undo step' : 'Nothing to apply — open the status for the reason')}
             className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 disabled:opacity-40 ${review?.state === 'faults'
-              ? 'bg-amber-600 hover:bg-amber-700 focus-visible:ring-amber-600' : 'bg-sky-700 hover:bg-sky-800 focus-visible:ring-sky-600'}`}>
+              ? 'bg-amber-600 hover:bg-amber-700 focus-visible:ring-amber-600' : 'bg-teal-700 hover:bg-teal-800 focus-visible:ring-teal-600'}`}>
             <Check size={13} /> {review?.state === 'faults' ? `Apply with ${faultCount(review.faults.length)}` : 'Apply'}
           </button>
           <button type="button" onClick={discardAutoRoutePreview}
@@ -310,7 +310,7 @@ export function AutoRouteAction({ profile, disabled = false, docked = false }: {
             className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-teal-700 px-2 text-[11px] font-semibold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
             <Wand2 size={11} aria-hidden="true" /> Put it right</button> : null}
           <button type="button" onClick={() => { setShowOptions(false); openAutoRouteReview(); }} data-testid="auto-route-open-review"
-            className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-full px-2 text-[11px] font-medium text-sky-800 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
+            className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-full px-2 text-[11px] font-medium text-teal-800 hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
             Review <ChevronRight size={12} aria-hidden="true" />
           </button>
         </span>

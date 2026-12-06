@@ -93,3 +93,16 @@ in `duct/ductSupports.test.ts`. The HVAC suite, type-check and lint.
 - **Layers in 3D too:** ducts (with their terminals), refrigerant lines and drains follow the Layers menu in the 3D
   views as on the plan (the 3D scene gets the very same elements while every layer is on, so it is not rebuilt); the
   tags and the check signs are the plan's.
+
+## A turned unit in the preview (5 December)
+
+- **The plan drew the proposed pipes into the unit's old connections:** an Auto route preview that turns a cassette
+  showed it as placed with a dashed outline of the turn, while its proposed pipes start at the turned unit's
+  connections. The plan's pipe layer joined each pipe end to the connection of the unit as placed, so the pair ran
+  straight across the unit's body to its old stubs (the 3D view, which shows the unit turned, drew it right).
+- **Now the plan draws the turned units as the preview would leave them,** as the 3D view does: the units are given
+  turned to the plan's unit renderer and to its pipe, duct and drain layers (`hvacPlanElements` in DrawingCanvas.tsx),
+  so the proposed pipes, ducts and drains meet the turned unit's stubs. The dashed outline, the turn arrow and the
+  "FDT28KXZE1 · turned 90° left" tag still mark the turn. Discard puts the unit back as placed; Apply leaves the
+  picture the preview showed. Checked on the canvas with `D:\claude-tmp-vrf-check\turn-pipes.mjs` (TT_DISCARD=1 for
+  the discard): before/after in `shots\turn-pipes-before-after.png`.

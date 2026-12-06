@@ -38,23 +38,23 @@ const LEVEL_PRESETS: Record<HvacUnitSystem, number[]> = { si: [2400, 2700, 3000]
 const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
 
 function Chip({ children }: { children: React.ReactNode }) {
-  return <span data-testid="draw-bar-chip" className="shrink-0 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700">{children}</span>;
+  return <span data-testid="draw-bar-chip" className="shrink-0 rounded-md border border-slate-200/90 bg-white px-2 py-0.5 text-[11px] font-medium tabular-nums text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">{children}</span>;
 }
 
 function Choice({ label, active, onClick, title, testId }: { label: string; active: boolean; onClick: () => void; title?: string; testId?: string }) {
   return (
     <button type="button" onClick={onClick} title={title} aria-pressed={active} data-testid={testId}
-      className={`shrink-0 rounded-md border px-1.5 py-1 text-[11px] font-medium transition-colors ${
-        active ? 'border-amber-400 bg-amber-200 text-amber-900' : 'border-amber-200/80 bg-white text-slate-600 hover:bg-amber-50'
+      className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+        active ? 'border-teal-600 bg-teal-700 text-white shadow-sm' : 'border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900'
       }`}>
       {label}
     </button>
   );
 }
 
-const Divider = () => <span className="mx-0.5 h-4 w-px shrink-0 bg-amber-200/80" />;
+const Divider = () => <span className="mx-1 h-4 w-px shrink-0 bg-slate-200" />;
 const Label = ({ children }: { children: React.ReactNode }) => (
-  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-slate-500">{children}</span>
+  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">{children}</span>
 );
 
 /** A figure asked for in the display unit (a prompt, as the wall bar's Custom), back in mm; null when cancelled or not a number. */
@@ -210,7 +210,7 @@ export function HvacDrawBar({ className = '', keepSpaceWhenHidden = false }: Hva
         <button type="button" data-testid="draw-like-this" onClick={() => armDrawSpec(spec)}
           title={spec.arm.tool === 'drain' ? 'Take the drain tool out: drains drawn by hand, levels solved for this fall'
             : `Take the ${spec.arm.tool === 'duct' ? 'duct' : 'pipe'} tool out to draw exactly this`}
-          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-400 bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-200">
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-teal-600 bg-teal-700 px-2.5 py-0.5 text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
           <PencilLine size={12} aria-hidden="true" />Draw like this
         </button>
       </>
@@ -219,7 +219,7 @@ export function HvacDrawBar({ className = '', keepSpaceWhenHidden = false }: Hva
   if (!body && !reconnect) return keepSpaceWhenHidden ? <div className={`h-full ${className}`} aria-hidden="true" /> : null;
   return (
     <div className={`h-full px-2 ${className}`}>
-      <div className="flex h-full items-center gap-1 overflow-x-auto whitespace-nowrap scrollbar-thin scrollbar-thumb-amber-300" data-testid="hvac-draw-bar" data-mode={mode}>
+      <div className="flex h-full items-center gap-1.5 overflow-x-auto whitespace-nowrap scrollbar-thin scrollbar-thumb-slate-300" data-testid="hvac-draw-bar" data-mode={mode}>
         {body}
         {reconnect}
       </div>

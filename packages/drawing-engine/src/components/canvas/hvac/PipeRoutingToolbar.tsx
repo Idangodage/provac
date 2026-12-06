@@ -129,24 +129,24 @@ export function PipeRoutingToolbar(props: PipeRoutingToolbarProps) {
   return (
     <div
       className={props.docked
-        ? 'w-full min-w-0 border-b border-slate-200 bg-white text-slate-700'
-        : 'absolute left-3 top-12 max-w-[calc(100%-24px)] rounded-xl border border-slate-200 bg-white/95 text-slate-700 shadow-sm backdrop-blur'}
+        ? 'w-full min-w-0 border-b border-slate-200/90 bg-white text-slate-700'
+        : 'absolute left-10 top-12 max-w-[calc(100%-48px)] rounded-2xl border border-slate-200/90 bg-white/95 text-slate-700 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.16)] backdrop-blur-md'}
       style={{ pointerEvents: 'auto', zIndex: 20 }}
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
       data-testid="pipe-routing-toolbar"
     >
-      <div className={props.docked ? 'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1' : ''}>
+      <div className={props.docked ? 'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1' : ''}>
       <div role="toolbar" aria-label="Refrigerant routing" className={props.docked ? 'flex max-w-full flex-wrap items-center gap-1' : 'flex flex-wrap items-center gap-1 p-1.5'}>
-        <span className="px-1 text-xs font-semibold">{props.docked ? 'Routing' : 'Refrigerant'}</span>
+        <span className="px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">{props.docked ? 'Routing' : 'Refrigerant'}</span>
         {props.drawing ? <PipeDrawingControls /> : null}
         <button type="button" aria-expanded={showDefaults} aria-controls="pipe-route-defaults" onClick={() => setShowDefaults(!showDefaults)}
-          className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${showDefaults ? 'bg-slate-100 text-slate-900' : 'hover:bg-slate-100'}`}>
+          className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${showDefaults ? 'border-teal-500 bg-teal-50 text-teal-800' : 'border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900'}`}>
           Route defaults <span aria-hidden="true">{showDefaults ? '▴' : '▾'}</span>
         </button>
         <button type="button" aria-pressed={props.placingKit} onClick={props.onPlaceKit}
           title="Place a copper branch fitting at an open compatible pipe end"
-          className={`inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${props.placingKit ? 'bg-teal-700 text-white' : 'bg-amber-50 text-amber-800 hover:bg-amber-100'}`}>
+          className={`inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${props.placingKit ? 'border-teal-700 bg-teal-700 text-white shadow-sm' : 'border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`}>
           {props.placingKit ? 'Cancel placement' : 'Branch kit'}
         </button>
         {props.placingKit ? (

@@ -123,3 +123,86 @@ renderer until in-scene parity lands):
   tilts with content glued, walls rise, no jump at any polar angle; pan/zoom in 2D:
   pipes track walls with zero lag; toggle button animates 2D↔3D↔2D repeatedly with
   zero drift.
+
+## The crossfade needs the same picture in both views (2026-12-05)
+
+The sheet matrix glues the plan to the 3D view exactly, so the fade 1.5°→12° is
+invisible only if both views draw each object in the same place. Walls and pipes
+always did; an AC unit did not.
+
+The plan draws a unit as one Fabric group whose children are authored about the
+model origin, the footprint centre (the 3D anchor, ports, pipes and drains all use
+that point). Fabric lays a group out about the centre of ALL its children, hidden
+ones included, and a unit's children are not symmetric: the title, a drain hose, and
+the connection tags a selected unit shows (hidden until then) in a column about a
+metre beyond its stubs. From 29 Oct (e062bc5, the tags column) the plan therefore
+drew an FDT28 cassette ~470 mm off its own position: its pipes stopped short of it
+in plan, and during the fade the plan cassette slid across to the 3D one. The offset
+fix of 2 Nov (0f43b91) covered ducted units only.
+
+Rule: `HvacPlanRenderer.buildGroup` keeps `modelCenterOffsetPx` (the content centre
+about the model origin) for EVERY element, and `placeGroupAtElement` puts the origin,
+not the content centre, on the footprint centre at every turn.
+`hvac/unitPlanModelOrigin.test.ts` checks every library unit (placed, previewed,
+selected; 0/30/90/180/270°) against its data and against the 3D mesh, and the
+cassette's drawn stubs against its maker tips; on the old code 53 of its 112 cases
+fail. On the canvas: `D:\claude-tmp-vrf-check\tilt-orbit.mjs` steps the polar angle
+and shoots each step (before/after sheet `shots\tilt-before-after-cassette.png`).
+
+The hidden tags also widened the group's hit box (a click on empty floor up to
+~0.9 m beyond a cassette's or ducted unit's stubs picked the unit). Fixed the same
+day: a unit's group is laid out on what it draws (`DrawnContentLayout` in
+HvacPlanRenderer.ts), its hidden children stay out of its bounds.
+
+## One picture through the whole handover: colours and tools (2026-12-05)
+
+The sheet matrix keeps positions; the user then saw two more jumps.
+
+1. **The model showed at full strength from 0.03°.** The plan sheet is transparent
+   where nothing is drawn (room floors, background) and only 12% tinted inside
+   ducts, so the 3D floors (grey-green) and ducts (grey or black insulation)
+   appeared the moment the tilt began, while the sheet was still at 99%. The
+   sheet's fade only hid this under solid symbols. Measured at fixed model points:
+   ducts jumped by ~96 of 255 at 2°, floors 55, units 47-59.
+2. **The 3D tools jumped.** The move gizmo and its siblings were drawn at the
+   real heights while the model lay flat (15-30 px off the unit), at full
+   strength from the first degree, while the plan's own grips, badges and colour
+   key vanished at that degree.
+
+Rules now (pure curves in planSheetTransform.ts, property-tested):
+
+- **The model wears the plan's colours until it rises** (planToneMorph.ts,
+  planTone.ts). While the sheet fades (1.5°-12°) every lit material is drawn flat
+  at its own colour (an ambient light of π replaces the rig: three.js lights are
+  physical, irradiance/π x albedo), and parts the plan colours differently wear the
+  plan's colour: ducts their service tint, refrigerant lines their insulation/core
+  colours, drains green, the ducted unit its body grey, other units and terminals
+  their palette tint; a cassette is built in its plan colours already. Floors,
+  page, slabs, roofs and ceilings are not drawn on the plan: unseen until the model
+  rises. Walls keep their plan-coloured caps. As the model rises (12°-26°) the
+  copies and the lights ease into the model's own look, so colour and height
+  change together. Colours come from hvacServiceColors.ts and hvacPlanPalette.ts
+  (shared with the plan renderer), never restated.
+- **Mechanism:** per-mesh copies of materials (one per material and tone, so
+  shared materials stay shared), as the faded runs do; only uniforms differ, so no
+  new shaders (the building's opaque parts fade through transparent copies whose
+  shaders are compiled at idle time). The originals go back exactly once the model
+  stands or the view is flat, and before any rebuild or restyle: every code path
+  that rebuilds the scene or swaps materials calls `planTone.undress()` first;
+  `refreshSceneContentBounds` bumps `contentVersion` so new parts are dressed.
+  Copies are made at idle time after each rebuild (with the hidden model's shaders,
+  which used to compile on the first frame of a tilt); a frame of the handover
+  costs ~0.2 ms on 20,000 parts.
+- **Tools hand over with the sheet.** Every 3D overlay drawn from model points
+  (move gizmo, 3D duct grips, drain gizmo, pipe edit gizmo, 3D piece cards)
+  projects at `z x modelRevealScaleForPolar(polar)` and the 3D-only ones fade in
+  with `modelChromeOpacity` (1 - sheet opacity; 1 on a plan turned past the 5°
+  square-up band, which has no plan tools); the selection outline too. The plan's
+  own tools stay mounted while `planChromeShown` and fade with the sheet, which is
+  `inert` while tilted or turned. The rulers fade with the sheet.
+
+Checks: `planToneMorph.test.ts`, `planTone.test.ts`, `planSheetTransform.test.ts`,
+`unitPlanModelOrigin.test.ts` (click area). On the canvas (`D:\claude-tmp-vrf-check`):
+`tilt-colours.mjs` (TC_INSULATE, TC_SCENARIO=clay-roof-board, TC_ROTATED),
+`tilt-pixels.mjs` + `tilt-pixels.py` (every probe within 21 of 255 of the flat
+plan through the fade), `tilt-perf.mjs`, `tilt-hit.mjs`.

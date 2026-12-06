@@ -41,6 +41,7 @@ import {
   resolveWallVisualStyleForMaterial,
 } from '../../../attributes';
 import type { Point2D, Room, Wall, WallColorMode, WallMaterial, JoinData, SymbolInstance2D } from '../../../types';
+import { createEditGrip, resizeCursorForAngle } from '../editGrip';
 import { endDragPerfTimer, startDragPerfTimer } from '../perf/dragPerf';
 import { MM_TO_PX } from '../scale';
 
@@ -66,6 +67,8 @@ import {
   refreshPartialWallGeometry,
   validateWallPolygon, // [PATCH APPLIED]
 } from './WallUpdatePipeline';
+import { roomBoundaryBand } from './roomBoundaryBand';
+import { getWallGripLayout } from './wallGripLayout';
 import { createWallPatternCanvas } from './wallPatternCanvas';
 import { anchorWallPatternToModel, wallPatternTransform } from './wallPatternPlacement';
 import { primeWallSelectionGeometryInBackground } from './wallSelectionWorkerClient';
@@ -99,6 +102,9 @@ type WallControlType =
 type WallControlObject = NamedObject & {
   isWallControl?: boolean;
   isRoomControl?: boolean;
+  isWallControlDecoration?: boolean;
+  isRoomControlDecoration?: boolean;
+  roomCornerPoint?: Point2D;
   controlType?: WallControlType;
   isControlHitTarget?: boolean;
   roomId?: string;
@@ -147,52 +153,8 @@ export const VISUAL_CONFIG = {
   hoverStrokeWidth: 1.2,
   hoverFill: 'rgba(79, 140, 255, 0.06)',
 
-  // Control handles — all sizes in screen pixels (zoom-independent)
-  endpointRadius: 8,
-  endpointStroke: 2.2,
-  endpointFill: '#1D4ED8',
-  endpointStrokeColor: '#FFFFFF',
-  endpointShadow: 'rgba(37, 99, 235, 0.34)',
-
-  thicknessRadius: 8,
-  thicknessFill: '#FFFFFF',
-  thicknessStroke: '#2563EB',
-  thicknessStrokeWidth: 1.8,
-  thicknessIconStroke: '#2563EB',
-  thicknessIconOutline: '#1E3A8A',
-  thicknessIconOutlineWidth: 1.1,
-  thicknessInnerRingStroke: 'rgba(37, 99, 235, 0.35)',
-  thicknessArrowShaftHalf: 4.8,
-  thicknessArrowHeadLength: 3.8,
-  thicknessArrowHeadHalfWidth: 2.9,
-  minThicknessHandleDistancePx: 18,
-
-  centerHandleRadius: 10,
-  centerHandleSize: 16,
-  centerHandleFill: '#FFFFFF',
-  centerHandleInnerFill: 'rgba(37, 99, 235, 0.12)',
-  centerHandleStroke: '#1D4ED8',
-  centerHandleInnerStroke: 'rgba(37, 99, 235, 0.45)',
-  crossHalf: 4.5,
-  crossStroke: '#1D4ED8',
-  crossStrokeWidth: 1.5,
-  moveArrowAxisHalf: 3.6,
-  moveArrowHeadLength: 2.8,
-  moveArrowHeadHalfWidth: 1.8,
-
-  rotationRadius: 7.5,
-  rotationStroke: '#15803D',
-  rotationLabelColor: '#166534',
-  rotationStemStroke: 1.2,
-  rotationStemDash: 4,
-  rotationDistanceMm: 300,
-
-  // Hit target radii (screen pixels)
-  endpointHitRadius: 16,
-  bevelHitRadius: 13,
-  thicknessHitRadius: 20,
-  centerHitRadius: 20,
-  rotationHitRadius: 16,
+  gripHitRadius: 12,
+  gripLeaderStroke: '#90a9cc',
 
   // [NEW] Dimension labels
   dimensionFontSize: 11,
@@ -916,6 +878,22 @@ export class WallRenderer {
     });
   }
 
+  /** The selected rooms' band (polygons with holes) in the selection style: one fill, one outline per ring. */
+  private renderRoomBand(polygons: Point2D[][][]): void {
+    const rings = polygons.flatMap((polygon) => polygon.filter((ring) => ring.length >= 3));
+    if (rings.length === 0) return;
+    this.renderOverlayComponent(
+      { id: 'room-boundary-band', kind: 'room', wallIds: [], outlineRings: rings, fillRings: rings },
+      {
+        fill: VISUAL_CONFIG.selectionFill,
+        stroke: VISUAL_CONFIG.selectionStroke,
+        strokeWidth: VISUAL_CONFIG.selectionStrokeWidth,
+      },
+      this.selectionComponentObjects,
+      'selection'
+    );
+  }
+
   private renderHoverComponents(selectionPlan: WallSelectionPlan): void {
     const style: SelectionOverlayStyle = {
       fill: VISUAL_CONFIG.hoverFill,
@@ -1554,6 +1532,7 @@ export class WallRenderer {
     typed.wallId = wallId;
     typed.controlType = controlType;
     typed.isWallControl = true;
+    typed.isWallControlDecoration = true;
     typed.selectable = false;
     typed.evented = false;
     typed.hasControls = false;
@@ -1653,80 +1632,27 @@ export class WallRenderer {
     }
 
     const point = this.resolveBoundaryRoomCornerPoint(boundarySelection);
-    const endpointRadius = this.toSceneSize(VISUAL_CONFIG.endpointRadius);
-    const endpointStroke = this.toSceneSize(VISUAL_CONFIG.endpointStroke);
-    const hitRadius = this.toSceneSize(VISUAL_CONFIG.endpointHitRadius);
-
-    const dot = new fabric.Circle({
-      left: point.x * MM_TO_PX,
-      top: this.toCanvasY(point.y),
-      radius: endpointRadius,
-      fill: VISUAL_CONFIG.endpointFill,
-      stroke: VISUAL_CONFIG.endpointStrokeColor,
-      strokeWidth: endpointStroke,
-      originX: 'center',
-      originY: 'center',
-      hoverCursor: 'move',
-      selectable: true,
-      evented: true,
-      hasControls: false,
-      hasBorders: false,
-      shadow: new fabric.Shadow({
-        color: VISUAL_CONFIG.endpointShadow,
-        blur: this.toSceneSize(6),
-        offsetX: 0,
-        offsetY: this.toSceneSize(1),
-      }),
-    });
-    const typedDot = dot as WallControlObject;
-    typedDot.name = 'room-corner-handle';
-    typedDot.id = boundarySelection.roomId;
-    typedDot.wallId = hostWallId;
-    typedDot.roomId = boundarySelection.roomId;
-    typedDot.cornerIndex = boundarySelection.startCornerIndex;
-    typedDot.controlType = 'room-corner-handle';
-    typedDot.isRoomControl = true;
-    typedDot.selectable = true;
-    typedDot.evented = true;
-    typedDot.hasControls = false;
-    typedDot.hasBorders = false;
-    this.applyBoundarySelectionMetadata(dot, boundarySelection);
-
-    const hit = new fabric.Circle({
-      left: point.x * MM_TO_PX,
-      top: this.toCanvasY(point.y),
-      radius: hitRadius,
-      fill: 'rgba(0,0,0,0.001)',
-      strokeWidth: 0,
-      originX: 'center',
-      originY: 'center',
-      hoverCursor: 'move',
-      lockMovementX: true,
-      lockMovementY: true,
-      selectable: true,
-      evented: true,
-      hasControls: false,
-      hasBorders: false,
-    });
-    const typedHit = hit as WallControlObject;
-    typedHit.name = 'room-corner-handle-hit';
-    typedHit.id = boundarySelection.roomId;
-    typedHit.wallId = hostWallId;
-    typedHit.roomId = boundarySelection.roomId;
-    typedHit.cornerIndex = boundarySelection.startCornerIndex;
-    typedHit.controlType = 'room-corner-handle';
-    typedHit.isRoomControl = true;
-    typedHit.isControlHitTarget = true;
-    this.applyBoundarySelectionMetadata(hit, boundarySelection);
-
-    return [hit, dot];
+    const cornerIndex = boundarySelection.startCornerIndex;
+    const visual = createEditGrip('corner', this.toCanvasPoint(point), this.toSceneSize(1));
+    const hit = this.createControlHitTarget(
+      point, hostWallId, 'room-corner-handle', 'crosshair', VISUAL_CONFIG.gripHitRadius, boundarySelection,
+    );
+    for (const control of [visual, hit]) {
+      const typed = control as WallControlObject;
+      typed.name = 'room-corner-handle';
+      typed.id = boundarySelection.roomId;
+      typed.wallId = hostWallId;
+      typed.roomId = boundarySelection.roomId;
+      typed.cornerIndex = cornerIndex;
+      typed.roomCornerPoint = point;
+      typed.controlType = 'room-corner-handle';
+      typed.isWallControl = false;
+      typed.isRoomControl = control === hit;
+      typed.isRoomControlDecoration = control === visual;
+    }
+    return [visual, hit];
   }
 
-  /**
-   * Create control points for selected walls.
-   * (Abbreviated from original — full version has endpoint, bevel,
-   *  thickness, center, and rotation controls.)
-   */
   private createControlPointsForWall(
     wall: Wall,
     controlKey: string,
@@ -1739,473 +1665,64 @@ export class WallRenderer {
     }
 
     const hostWallId = boundarySelection?.hostWallId ?? wall.id;
-    const endpointRadius = this.toSceneSize(VISUAL_CONFIG.endpointRadius);
-    const endpointStroke = this.toSceneSize(VISUAL_CONFIG.endpointStroke);
-    const rotationRadius = this.toSceneSize(VISUAL_CONFIG.rotationRadius);
-    const crossStroke = this.toSceneSize(VISUAL_CONFIG.crossStrokeWidth);
-    const stemStroke = this.toSceneSize(VISUAL_CONFIG.rotationStemStroke);
-    const showAdvancedControls = this.selectedWallIds.size + this.selectedRoomBoundarySegments.length === 1;
-    const suppressStartEndpoint = boundarySelection?.startCornerIndex !== null && boundarySelection?.startCornerIndex !== undefined;
-    const suppressEndEndpoint = boundarySelection?.endCornerIndex !== null && boundarySelection?.endCornerIndex !== undefined;
-    const boundaryRoomCornerControls = boundarySelection
-      ? this.createBoundaryRoomCornerControls(hostWallId, boundarySelection)
-      : [];
-
-    const mp = {
-      x: (wall.startPoint.x + wall.endPoint.x) / 2,
-      y: (wall.startPoint.y + wall.endPoint.y) / 2,
-    };
-    const dir = {
-      x: wall.endPoint.x - wall.startPoint.x,
-      y: wall.endPoint.y - wall.startPoint.y,
-    };
-    const dirLength = Math.hypot(dir.x, dir.y) || 1;
-    const unitDir = { x: dir.x / dirLength, y: dir.y / dirLength };
-    const rotationPoint = {
-      x: mp.x - unitDir.y * VISUAL_CONFIG.rotationDistanceMm,
-      y: mp.y + unitDir.x * VISUAL_CONFIG.rotationDistanceMm,
-    };
-    const interiorMid = {
-      x: (wall.interiorLine.start.x + wall.interiorLine.end.x) / 2,
-      y: (wall.interiorLine.start.y + wall.interiorLine.end.y) / 2,
-    };
-    const exteriorMid = {
-      x: (wall.exteriorLine.start.x + wall.exteriorLine.end.x) / 2,
-      y: (wall.exteriorLine.start.y + wall.exteriorLine.end.y) / 2,
-    };
-
-    // Build control point handles (same visual approach as original,
-    // but using VISUAL_CONFIG constants instead of magic numbers)
-    const startControls: fabric.FabricObject[] = suppressStartEndpoint
-      ? []
-      : (() => {
-        const startHandle = new fabric.Circle({
-          left: wall.startPoint.x * MM_TO_PX,
-          top: this.toCanvasY(wall.startPoint.y),
-          radius: endpointRadius,
-          fill: VISUAL_CONFIG.endpointFill,
-          stroke: VISUAL_CONFIG.endpointStrokeColor,
-          strokeWidth: endpointStroke,
-          originX: 'center', originY: 'center',
-          hoverCursor: 'crosshair',
-          lockMovementX: true, lockMovementY: true,
-          selectable: false, evented: false,
-          shadow: new fabric.Shadow({
-            color: VISUAL_CONFIG.endpointShadow,
-            blur: this.toSceneSize(6),
-            offsetX: 0, offsetY: this.toSceneSize(1),
-          }),
-        });
-        this.annotateControlTarget(startHandle, hostWallId, 'wall-endpoint-start', boundarySelection);
-
-        const startHandleHit = this.createControlHitTarget(
-          wall.startPoint,
-          hostWallId,
-          'wall-endpoint-start',
-          'crosshair',
-          VISUAL_CONFIG.endpointHitRadius,
-          boundarySelection
-        );
-
-        return [startHandleHit, startHandle];
-      })();
-
-    const endControls: fabric.FabricObject[] = suppressEndEndpoint
-      ? []
-      : (() => {
-        const endHandle = new fabric.Circle({
-          left: wall.endPoint.x * MM_TO_PX,
-          top: this.toCanvasY(wall.endPoint.y),
-          radius: endpointRadius,
-          fill: VISUAL_CONFIG.endpointFill,
-          stroke: VISUAL_CONFIG.endpointStrokeColor,
-          strokeWidth: endpointStroke,
-          originX: 'center', originY: 'center',
-          hoverCursor: 'crosshair',
-          lockMovementX: true, lockMovementY: true,
-          selectable: false, evented: false,
-          shadow: new fabric.Shadow({
-            color: VISUAL_CONFIG.endpointShadow,
-            blur: this.toSceneSize(6),
-            offsetX: 0, offsetY: this.toSceneSize(1),
-          }),
-        });
-        this.annotateControlTarget(endHandle, hostWallId, 'wall-endpoint-end', boundarySelection);
-
-        const endHandleHit = this.createControlHitTarget(
-          wall.endPoint,
-          hostWallId,
-          'wall-endpoint-end',
-          'crosshair',
-          VISUAL_CONFIG.endpointHitRadius,
-          boundarySelection
-        );
-
-        return [endHandleHit, endHandle];
-      })();
-
-    // Thickness handles: small solid directional arrows for independent face resize.
-    // Keep them pushed away from center at low zoom so they don't overlap the move handle.
-    const wallNormalVector = { x: -unitDir.y, y: unitDir.x };
-    const baseInteriorDistance = Math.hypot(interiorMid.x - mp.x, interiorMid.y - mp.y);
-    const baseExteriorDistance = Math.hypot(exteriorMid.x - mp.x, exteriorMid.y - mp.y);
-    const minThicknessHandleDistance = this.toSceneSize(VISUAL_CONFIG.minThicknessHandleDistancePx) / MM_TO_PX;
-    const thicknessHandleDistance = Math.max(
-      baseInteriorDistance,
-      baseExteriorDistance,
-      minThicknessHandleDistance
+    const scenePerPixel = this.toSceneSize(1);
+    const unitsPerPixel = scenePerPixel / MM_TO_PX;
+    const layout = getWallGripLayout(
+      wall.startPoint, wall.endPoint, wall.thickness, wall.centerlineOffset ?? 0, unitsPerPixel,
     );
-    const interiorHandlePoint = {
-      x: mp.x + wallNormalVector.x * thicknessHandleDistance,
-      y: mp.y + wallNormalVector.y * thicknessHandleDistance,
-    };
-    const exteriorHandlePoint = {
-      x: mp.x - wallNormalVector.x * thicknessHandleDistance,
-      y: mp.y - wallNormalVector.y * thicknessHandleDistance,
-    };
-
-    const createThicknessArrow = (
+    const controls: fabric.FabricObject[] = [];
+    const addGrip = (
+      type: WallControlType,
+      kind: Parameters<typeof createEditGrip>[0],
       point: Point2D,
-      direction: Point2D,
-      controlType: 'wall-thickness-interior' | 'wall-thickness-exterior'
-    ): { visuals: fabric.FabricObject[]; hit: fabric.Circle } => {
+      cursor: string,
+      angle = 0,
+      anchor?: Point2D,
+    ) => {
       const center = this.toCanvasPoint(point);
-      const directionLength = Math.hypot(direction.x, direction.y) || 1;
-      const ux = direction.x / directionLength;
-      const uy = direction.y / directionLength;
-      const px = -uy;
-      const py = ux;
-      const badgeRadius = this.toSceneSize(VISUAL_CONFIG.thicknessRadius);
-      const shaftHalf = this.toSceneSize(VISUAL_CONFIG.thicknessArrowShaftHalf);
-      const headLength = this.toSceneSize(VISUAL_CONFIG.thicknessArrowHeadLength);
-      const headHalfWidth = this.toSceneSize(VISUAL_CONFIG.thicknessArrowHeadHalfWidth);
-
-      const badge = new fabric.Circle({
-        left: center.x,
-        top: center.y,
-        radius: badgeRadius,
-        fill: VISUAL_CONFIG.thicknessFill,
-        stroke: VISUAL_CONFIG.thicknessStroke,
-        strokeWidth: this.toSceneSize(VISUAL_CONFIG.thicknessStrokeWidth),
-        originX: 'center',
-        originY: 'center',
-        hoverCursor: 'ew-resize',
-        selectable: false,
-        evented: false,
-        lockMovementX: true,
-        lockMovementY: true,
-        shadow: new fabric.Shadow({
-          color: 'rgba(29, 78, 216, 0.35)',
-          blur: this.toSceneSize(6),
-          offsetX: 0,
-          offsetY: this.toSceneSize(1),
-        }),
-      });
-      this.annotateControlTarget(badge, hostWallId, controlType, boundarySelection);
-      const badgeRing = new fabric.Circle({
-        left: center.x,
-        top: center.y,
-        radius: Math.max(badgeRadius - this.toSceneSize(1.8), this.toSceneSize(2.1)),
-        fill: 'rgba(0,0,0,0)',
-        stroke: VISUAL_CONFIG.thicknessInnerRingStroke,
-        strokeWidth: this.toSceneSize(1),
-        originX: 'center',
-        originY: 'center',
-        selectable: false,
-        evented: false,
-      });
-      this.annotateControlVisual(badgeRing, hostWallId, controlType, boundarySelection);
-
-      const shaftOutline = new fabric.Line(
-        [
-          center.x - ux * shaftHalf,
-          center.y - uy * shaftHalf,
-          center.x + ux * shaftHalf,
-          center.y + uy * shaftHalf,
-        ],
-        {
-          stroke: VISUAL_CONFIG.thicknessIconOutline,
-          strokeWidth: this.toSceneSize(2.6),
-          strokeLineCap: 'round',
-          selectable: false,
-          evented: false,
-        }
-      );
-      this.annotateControlVisual(shaftOutline, hostWallId, controlType, boundarySelection);
-
-      const shaft = new fabric.Line(
-        [
-          center.x - ux * shaftHalf,
-          center.y - uy * shaftHalf,
-          center.x + ux * shaftHalf,
-          center.y + uy * shaftHalf,
-        ],
-        {
-          stroke: VISUAL_CONFIG.thicknessIconStroke,
-          strokeWidth: this.toSceneSize(1.45),
-          strokeLineCap: 'round',
-          selectable: false,
-          evented: false,
-        }
-      );
-      this.annotateControlVisual(shaft, hostWallId, controlType, boundarySelection);
-
-      const createHead = (sign: 1 | -1): fabric.Polygon => {
-        const headBase = {
-          x: center.x + ux * shaftHalf * sign,
-          y: center.y + uy * shaftHalf * sign,
-        };
-        const headTip = {
-          x: headBase.x + ux * headLength * sign,
-          y: headBase.y + uy * headLength * sign,
-        };
-        const headLeft = {
-          x: headBase.x + px * headHalfWidth,
-          y: headBase.y + py * headHalfWidth,
-        };
-        const headRight = {
-          x: headBase.x - px * headHalfWidth,
-          y: headBase.y - py * headHalfWidth,
-        };
-        return new fabric.Polygon([headTip, headLeft, headRight], {
-          fill: VISUAL_CONFIG.thicknessIconStroke,
-          stroke: VISUAL_CONFIG.thicknessIconOutline,
-          strokeWidth: this.toSceneSize(VISUAL_CONFIG.thicknessIconOutlineWidth),
+      if (anchor && Math.hypot(anchor.x - point.x, anchor.y - point.y) > 2 * unitsPerPixel) {
+        const from = this.toCanvasPoint(anchor);
+        const leader = new fabric.Line([from.x, from.y, center.x, center.y], {
+          stroke: VISUAL_CONFIG.gripLeaderStroke,
+          strokeWidth: scenePerPixel,
           selectable: false,
           evented: false,
         });
-      };
-      const headForward = createHead(1);
-      const headBackward = createHead(-1);
-      this.annotateControlVisual(headForward, hostWallId, controlType, boundarySelection);
-      this.annotateControlVisual(headBackward, hostWallId, controlType, boundarySelection);
-
-      const hit = this.createControlHitTarget(
-        point,
-        hostWallId,
-        controlType,
-        'ew-resize',
-        VISUAL_CONFIG.thicknessHitRadius,
-        boundarySelection
-      );
-      return { visuals: [badge, badgeRing, shaftOutline, shaft, headForward, headBackward], hit };
+        this.annotateControlVisual(leader, hostWallId, type, boundarySelection);
+        controls.push(leader);
+      }
+      const visual = createEditGrip(kind, center, scenePerPixel, angle);
+      this.annotateControlVisual(visual, hostWallId, type, boundarySelection);
+      controls.push(visual, this.createControlHitTarget(
+        point, hostWallId, type, cursor, VISUAL_CONFIG.gripHitRadius, boundarySelection,
+      ));
     };
 
-    const interiorThickness = createThicknessArrow(
-      interiorHandlePoint,
-      wallNormalVector,
-      'wall-thickness-interior'
-    );
-    const exteriorThickness = createThicknessArrow(
-      exteriorHandlePoint,
-      { x: -wallNormalVector.x, y: -wallNormalVector.y },
-      'wall-thickness-exterior'
-    );
-    const interiorThicknessVisuals = interiorThickness.visuals;
-    const interiorThicknessHit = interiorThickness.hit;
-    const exteriorThicknessVisuals = exteriorThickness.visuals;
-    const exteriorThicknessHit = exteriorThickness.hit;
+    if (boundarySelection?.startCornerIndex == null) {
+      addGrip('wall-endpoint-start', 'corner', layout.start, 'crosshair', 0, wall.startPoint);
+    }
+    if (boundarySelection?.endCornerIndex == null) {
+      addGrip('wall-endpoint-end', 'corner', layout.end, 'crosshair', 0, wall.endPoint);
+    }
 
-    // Mid-thickness move handle
-    const centerX = mp.x * MM_TO_PX;
-    const centerY = this.toCanvasY(mp.y);
-    const wallAngleDeg = (Math.atan2(unitDir.y, unitDir.x) * 180) / Math.PI;
-    const moveHandleSize = this.toSceneSize(VISUAL_CONFIG.centerHandleSize);
-    const centerHandle = new fabric.Rect({
-      left: centerX,
-      top: centerY,
-      width: moveHandleSize,
-      height: moveHandleSize,
-      rx: this.toSceneSize(3.5),
-      ry: this.toSceneSize(3.5),
-      fill: VISUAL_CONFIG.centerHandleFill,
-      stroke: VISUAL_CONFIG.centerHandleStroke,
-      strokeWidth: endpointStroke,
-      originX: 'center',
-      originY: 'center',
-      hoverCursor: 'move',
-      lockMovementX: true,
-      lockMovementY: true,
-      angle: wallAngleDeg,
-      selectable: false,
-      evented: false,
-      shadow: new fabric.Shadow({
-        color: 'rgba(37, 99, 235, 0.25)',
-        blur: this.toSceneSize(8),
-        offsetX: 0,
-        offsetY: this.toSceneSize(1),
-      }),
-    });
-    this.annotateControlTarget(centerHandle, hostWallId, 'wall-center-handle', boundarySelection);
-    const centerHandleInner = new fabric.Rect({
-      left: centerX,
-      top: centerY,
-      width: Math.max(moveHandleSize - this.toSceneSize(4.2), this.toSceneSize(8)),
-      height: Math.max(moveHandleSize - this.toSceneSize(4.2), this.toSceneSize(8)),
-      rx: this.toSceneSize(2.6),
-      ry: this.toSceneSize(2.6),
-      fill: VISUAL_CONFIG.centerHandleInnerFill,
-      stroke: VISUAL_CONFIG.centerHandleInnerStroke,
-      strokeWidth: this.toSceneSize(0.9),
-      originX: 'center',
-      originY: 'center',
-      angle: wallAngleDeg,
-      selectable: false,
-      evented: false,
-    });
-    this.annotateControlVisual(centerHandleInner, hostWallId, 'wall-center-handle', boundarySelection);
-    const centerHandleHit = this.createControlHitTarget(
-      mp,
-      hostWallId,
-      'wall-center-handle',
-      'move',
-      VISUAL_CONFIG.centerHitRadius,
-      boundarySelection
-    );
-    const moveAxisHalf = this.toSceneSize(VISUAL_CONFIG.moveArrowAxisHalf);
-    const moveHeadLength = this.toSceneSize(VISUAL_CONFIG.moveArrowHeadLength);
-    const moveHeadHalfWidth = this.toSceneSize(VISUAL_CONFIG.moveArrowHeadHalfWidth);
-    const wallAxis = { x: unitDir.x, y: unitDir.y };
-    const wallPerp = { x: -unitDir.y, y: unitDir.x };
-    const moveGlyphH = new fabric.Line(
-      [
-        centerX - wallAxis.x * moveAxisHalf,
-        centerY - wallAxis.y * moveAxisHalf,
-        centerX + wallAxis.x * moveAxisHalf,
-        centerY + wallAxis.y * moveAxisHalf,
-      ],
-      {
-        stroke: VISUAL_CONFIG.crossStroke,
-        strokeWidth: crossStroke,
-        selectable: false,
-        evented: false,
+    const normalCursor = resizeCursorForAngle(layout.tangentAngle + 90);
+    const singleSelection = this.selectedWallIds.size + this.selectedRoomBoundarySegments.length === 1;
+    if (singleSelection) {
+      addGrip('wall-thickness-interior', 'face', layout.interior, normalCursor, layout.tangentAngle + 180, layout.interiorAnchor);
+      addGrip('wall-thickness-exterior', 'face', layout.exterior, normalCursor, layout.tangentAngle, layout.exteriorAnchor);
+      if (this.canRotateWall(wall)) {
+        addGrip('wall-rotation-handle', 'rotate', layout.rotation, 'grab', 0, layout.rotationAnchor);
       }
-    );
-    this.annotateControlVisual(moveGlyphH, hostWallId, 'wall-center-handle', boundarySelection);
-    const moveGlyphV = new fabric.Line(
-      [
-        centerX - wallPerp.x * moveAxisHalf,
-        centerY - wallPerp.y * moveAxisHalf,
-        centerX + wallPerp.x * moveAxisHalf,
-        centerY + wallPerp.y * moveAxisHalf,
-      ],
-      {
-        stroke: VISUAL_CONFIG.crossStroke,
-        strokeWidth: crossStroke,
-        selectable: false,
-        evented: false,
-      }
-    );
-    this.annotateControlVisual(moveGlyphV, hostWallId, 'wall-center-handle', boundarySelection);
+    }
 
-    const createMoveHead = (dir: Point2D): fabric.Polygon => {
-      const tip = {
-        x: centerX + dir.x * (moveAxisHalf + moveHeadLength),
-        y: centerY + dir.y * (moveAxisHalf + moveHeadLength),
-      };
-      const base = {
-        x: centerX + dir.x * moveAxisHalf,
-        y: centerY + dir.y * moveAxisHalf,
-      };
-      const perp = { x: -dir.y, y: dir.x };
-      const left = {
-        x: base.x + perp.x * moveHeadHalfWidth,
-        y: base.y + perp.y * moveHeadHalfWidth,
-      };
-      const right = {
-        x: base.x - perp.x * moveHeadHalfWidth,
-        y: base.y - perp.y * moveHeadHalfWidth,
-      };
-      return new fabric.Polygon([tip, left, right], {
-        fill: VISUAL_CONFIG.crossStroke,
-        stroke: VISUAL_CONFIG.crossStroke,
-        strokeWidth: this.toSceneSize(0.8),
-        selectable: false,
-        evented: false,
-      });
-    };
-    const moveHeadAlong = createMoveHead(wallAxis);
-    const moveHeadAgainst = createMoveHead({ x: -wallAxis.x, y: -wallAxis.y });
-    const moveHeadPerp = createMoveHead(wallPerp);
-    const moveHeadPerpOpposite = createMoveHead({ x: -wallPerp.x, y: -wallPerp.y });
-    const moveHeadRight = moveHeadAlong;
-    const moveHeadLeft = moveHeadAgainst;
-    const moveHeadDown = moveHeadPerp;
-    const moveHeadUp = moveHeadPerpOpposite;
-    this.annotateControlVisual(moveHeadRight, hostWallId, 'wall-center-handle', boundarySelection);
-    this.annotateControlVisual(moveHeadLeft, hostWallId, 'wall-center-handle', boundarySelection);
-    this.annotateControlVisual(moveHeadDown, hostWallId, 'wall-center-handle', boundarySelection);
-    this.annotateControlVisual(moveHeadUp, hostWallId, 'wall-center-handle', boundarySelection);
-
-    // Rotation handle
-    const rotationStem = new fabric.Line(
-      [mp.x * MM_TO_PX, this.toCanvasY(mp.y),
-       rotationPoint.x * MM_TO_PX, this.toCanvasY(rotationPoint.y)],
-      {
-        stroke: VISUAL_CONFIG.rotationStroke,
-        strokeWidth: stemStroke,
-        strokeDashArray: [this.toSceneSize(VISUAL_CONFIG.rotationStemDash), this.toSceneSize(VISUAL_CONFIG.rotationStemDash)],
-        selectable: false, evented: false,
-      }
-    );
-    this.annotateControlVisual(rotationStem, hostWallId, 'wall-rotation-handle', boundarySelection);
-    const rotationHandle = new fabric.Circle({
-      left: rotationPoint.x * MM_TO_PX, top: this.toCanvasY(rotationPoint.y),
-      radius: rotationRadius,
-      fill: '#FFFFFF', stroke: VISUAL_CONFIG.rotationStroke,
-      strokeWidth: endpointStroke,
-      originX: 'center', originY: 'center',
-      hoverCursor: 'alias',
-      lockMovementX: true, lockMovementY: true,
-      selectable: false, evented: false,
-    });
-    this.annotateControlTarget(rotationHandle, hostWallId, 'wall-rotation-handle', boundarySelection);
-    const rotationHandleHit = this.createControlHitTarget(
-      rotationPoint,
-      hostWallId,
-      'wall-rotation-handle',
-      'alias',
-      VISUAL_CONFIG.rotationHitRadius,
-      boundarySelection
-    );
-    const rotationLabel = new fabric.Text('R', {
-      left: rotationPoint.x * MM_TO_PX, top: this.toCanvasY(rotationPoint.y),
-      fill: VISUAL_CONFIG.rotationLabelColor,
-      fontSize: this.toSceneSize(10), fontFamily: 'Arial', fontWeight: 'bold',
-      originX: 'center', originY: 'center',
-      selectable: false, evented: false,
-    });
-    this.annotateControlVisual(rotationLabel, hostWallId, 'wall-rotation-handle', boundarySelection);
-
-    const showRotation = showAdvancedControls && this.canRotateWall(wall);
-
-    const centerControls: fabric.FabricObject[] = [
-      centerHandleHit,
-      centerHandle,
-      centerHandleInner,
-      moveGlyphH,
-      moveGlyphV,
-      moveHeadRight,
-      moveHeadLeft,
-      moveHeadDown,
-      moveHeadUp,
-    ];
-
-    const controls: fabric.FabricObject[] = [
-      ...startControls,
-      ...endControls,
-      ...(showAdvancedControls
-        ? [
-          interiorThicknessHit,
-          ...interiorThicknessVisuals,
-          exteriorThicknessHit,
-          ...exteriorThicknessVisuals,
-        ]
-        : []),
-      ...(showRotation ? [rotationStem, rotationHandleHit, rotationHandle, rotationLabel] : []),
-      ...centerControls,
-      ...boundaryRoomCornerControls,
-    ];
+    if (boundarySelection || this.selectedWallIds.size <= 1) {
+      addGrip('wall-center-handle', 'edge', layout.center, normalCursor, layout.tangentAngle, layout.mid);
+    } else {
+      addGrip('wall-center-handle', 'move', layout.center, 'move', 0, layout.mid);
+    }
+    if (boundarySelection) {
+      controls.push(...this.createBoundaryRoomCornerControls(hostWallId, boundarySelection));
+    }
 
     controls.forEach((control) => this.canvas.add(control));
     if (boundarySelection) {
@@ -2258,10 +1775,10 @@ export class WallRenderer {
       this.rooms,
       selectedWallIds
     );
-    const boundaryWalls = this.selectedRoomBoundarySegments.map((selection) => selection.virtualWall);
-    const boundarySelectionPlan = boundaryWalls.length > 0
-      ? resolveWallSelectionPlan(boundaryWalls, [], boundaryWalls.map((wall) => wall.id))
-      : { individualWallIds: [], mergedComponents: [] };
+    // Selected rooms: the walls along their sides as one band, solved like the plan's walls (roomBoundaryBand).
+    const roomBand = this.selectedRoomBoundarySegments.length > 0
+      ? roomBoundaryBand(this.selectedRoomBoundarySegments, this.wallData)
+      : [];
 
     this.wallObjects.forEach((group) => {
       const outline = group.getObjects().find((obj) => (obj as NamedObject).name === 'selectionOutline');
@@ -2283,7 +1800,7 @@ export class WallRenderer {
 
     this.clearSelectionComponents();
     this.renderSelectionComponents(selectionPlan);
-    this.renderSelectionComponents(boundarySelectionPlan);
+    this.renderRoomBand(roomBand);
     this.syncHoverPreview();
 
     selectedWallIds.forEach((wallId) => {

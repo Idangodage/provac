@@ -12,6 +12,7 @@ import * as fabric from 'fabric';
 import type { HvacElement, Point2D, Room, Wall } from '../../../types';
 import { distancePointToSegment } from '../../../utils/geometry';
 import { GeometryEngine } from '../../../utils/geometry-engine';
+import { createEditGrip } from '../editGrip';
 import { MM_TO_PX } from '../scale';
 import {
   getCanvasViewportBounds,
@@ -21,6 +22,7 @@ import {
 } from '../viewportVisibility';
 
 import { isRoomIsolatedFromAttachments } from './roomIsolation';
+import { roomScaleGeometry } from './roomEditGeometry';
 
 type NamedObject = fabric.Object & {
   id?: string;
@@ -35,7 +37,6 @@ type NamedObject = fabric.Object & {
 
 type RoomGroup = fabric.Group & { roomId?: string; id?: string; name?: string };
 type RoomLabelGroup = fabric.Group & { roomId?: string; id?: string; name?: string };
-type RoomControlGroup = fabric.Group & { roomId?: string; id?: string; name?: string };
 
 interface AreaTag {
   id: string;
@@ -131,7 +132,8 @@ function distanceToRingEdges(point: Point2D, ring: Point2D[]): number {
 export class RoomRenderer {
   private canvas: fabric.Canvas;
   private roomGroups = new Map<string, RoomGroup>();
-  private roomControlGroups = new Map<string, RoomControlGroup>();
+  private roomControls = new Map<string, fabric.FabricObject[]>();
+  private settledZoom = 1;
   private areaTagGroups = new Map<string, RoomLabelGroup>();
   private areaTagData = new Map<string, AreaTag>();
   private roomData = new Map<string, Room>();
@@ -194,14 +196,15 @@ export class RoomRenderer {
       applyLabelScaling = true,
     } = options;
     const nextZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
-    const prevZoom = this.viewportZoom;
     this.viewportZoom = nextZoom;
 
     if (
       applyLabelScaling &&
-      Math.abs(nextZoom - prevZoom) / Math.max(prevZoom, 0.01) >= 0.005
+      Math.abs(nextZoom - this.settledZoom) / this.settledZoom >= 0.005
     ) {
-      this.applyLabelZoomScaling();
+      this.settledZoom = nextZoom;
+      this.roomControls.forEach((_, id) => this.removeRoomControls(id));
+      this.syncRoomVisualState();
     }
     if (refreshVisibility) {
       this.refreshViewportVisibility();
@@ -259,18 +262,29 @@ export class RoomRenderer {
     return named.name?.startsWith('room-rotation-handle') ?? false;
   }
 
-  private updateRoomControlGroupVisibility(group: RoomControlGroup, roomId: string): void {
-    const visible = this.isRoomControlVisible(roomId);
-    const rotationVisible = visible && this.canShowRoomRotationControl(roomId);
-    group.getObjects().forEach((object) => {
-      object.set('visible', this.isRotationControlObject(object) ? rotationVisible : visible);
-      object.setCoords();
-    });
-    group.set('dirty', true);
-    group.setCoords();
-    if (visible) {
-      this.canvas.bringObjectToFront(group);
+  private removeRoomControls(roomId: string): void {
+    const controls = this.roomControls.get(roomId);
+    if (controls) this.canvas.remove(...controls);
+    this.roomControls.delete(roomId);
+  }
+
+  private syncRoomControls(room: Room): void {
+    if (!this.isRoomControlVisible(room.id) || room.id === this.activeDragRoomId) {
+      this.removeRoomControls(room.id);
+      return;
     }
+    let controls = this.roomControls.get(room.id);
+    if (!controls) {
+      controls = this.createRoomControls(room);
+      this.roomControls.set(room.id, controls);
+      this.canvas.add(...controls);
+    }
+    const visible = this.roomGroups.get(room.id)?.visible ?? true;
+    const canRotate = this.canShowRoomRotationControl(room.id);
+    controls.forEach((object) => {
+      object.set('visible', visible && (!this.isRotationControlObject(object) || canRotate));
+      this.canvas.bringObjectToFront(object);
+    });
   }
 
   setWallContext(walls: Wall[]): void {
@@ -327,15 +341,15 @@ export class RoomRenderer {
         return;
       }
       const visible = this.isObjectVisibleInViewport(roomGroup, visibleBounds);
-      const controlGroup = this.roomControlGroups.get(roomId);
 
       if (roomGroup.visible !== visible) {
         roomGroup.set('visible', visible);
         roomGroup.set('dirty', true);
       }
-      if (controlGroup && controlGroup.visible !== visible) {
-        controlGroup.set('visible', visible);
-        controlGroup.set('dirty', true);
+      const controls = this.roomControls.get(roomId);
+      if (controls) {
+        const canRotate = this.canShowRoomRotationControl(roomId);
+        controls.forEach((control) => control.set('visible', visible && (!this.isRotationControlObject(control) || canRotate)));
       }
     });
 
@@ -368,22 +382,11 @@ export class RoomRenderer {
       group.set('dirty', true);
     });
 
-    this.roomControlGroups.forEach((group, roomId) => {
-      this.updateRoomControlGroupVisibility(group, roomId);
-    });
-
     this.areaTagGroups.forEach((group) => {
       this.applyZoomScaleToLabelGroup(group);
-      group.set('dirty', true);
       this.canvas.bringObjectToFront(group);
     });
-
-    if (this.persistentControlRoomId) {
-      const controlGroup = this.roomControlGroups.get(this.persistentControlRoomId);
-      if (controlGroup) {
-        this.canvas.bringObjectToFront(controlGroup);
-      }
-    }
+    this.roomData.forEach((room) => this.syncRoomControls(room));
   }
 
   private doesLabelRectFitArea(
@@ -650,8 +653,16 @@ export class RoomRenderer {
 
   private applyZoomScaleToLabelGroup(group: RoomLabelGroup): void {
     const areaTag = group.roomId ? this.areaTagData.get(group.roomId) : null;
-    const placement = areaTag
-      ? this.getAreaTagPlacement(areaTag, group.width ?? 0, group.height ?? 0)
+    let placementArea = areaTag;
+    if (areaTag && this.isRoomControlVisible(areaTag.roomId)) {
+      const center = toCanvasPoint(areaTag.centroid);
+      const pad = this.sp(19);
+      placementArea = { ...areaTag, obstacles: [...areaTag.obstacles, {
+        left: center.x - pad, top: center.y - pad, right: center.x + pad, bottom: center.y + pad,
+      }] };
+    }
+    const placement = placementArea
+      ? this.getAreaTagPlacement(placementArea, group.width ?? 0, group.height ?? 0)
       : { center: { x: 0, y: 0 }, scale: this.getBaseLabelScale() };
     if (areaTag) {
       const center = toCanvasPoint(placement.center);
@@ -851,355 +862,54 @@ export class RoomRenderer {
     return group;
   }
 
-  private createRoomControlGroup(room: Room): RoomControlGroup {
-    const centroidCanvas = toCanvasPoint(room.centroid);
-    const controlsVisible = this.isRoomControlVisible(room.id);
-    const rotationControlsVisible = controlsVisible && this.canShowRoomRotationControl(room.id);
-    const bounds = roomBounds(room.vertices);
-    const boundsCenter = {
-      x: (bounds.minX + bounds.maxX) / 2,
-      y: (bounds.minY + bounds.maxY) / 2,
+  private createRoomControls(room: Room): fabric.FabricObject[] {
+    const controls: fabric.FabricObject[] = [];
+    // WallRenderer owns the individual sides and their shared junctions. Keep whole-room
+    // transform targets independent so the space between them remains pickable.
+    const addGrip = (
+      kind: 'move' | 'rotate' | 'scale',
+      type: string,
+      center: Point2D,
+      cursor: string
+    ) => {
+      const hit = new fabric.Circle({
+        left: center.x, top: center.y, radius: this.sp(14),
+        originX: 'center', originY: 'center', strokeWidth: 0,
+        fill: 'rgba(0,0,0,0.001)', hoverCursor: cursor,
+        selectable: false, evented: true, excludeFromExport: true,
+      }) as NamedObject;
+      this.annotate(hit, room.id, type);
+      hit.controlType = type;
+      hit.isRoomControl = true;
+      if (kind === 'scale') hit.scaleDirection = 'SE';
+      const visual = createEditGrip(kind, center, this.sp(1));
+      this.annotateDecoration(visual, room.id, type + '-visual');
+      controls.push(hit, visual);
     };
-    const boundsTopCanvas = bounds.minY * MM_TO_PX;
-    const centerHandleSize = this.sp(controlsVisible ? 24 : 22);
-    const centerHandleInnerSize = Math.max(centerHandleSize - this.sp(4), this.sp(10));
-    const centerHandleHit = new fabric.Circle({
-      left: centroidCanvas.x,
-      top: centroidCanvas.y,
-      radius: this.sp(18),
-      fill: 'rgba(37,99,235,0.001)',
-      stroke: 'rgba(37,99,235,0.001)',
-      strokeWidth: 1,
-      originX: 'center',
-      originY: 'center',
-      selectable: true,
-      evented: true,
-      hoverCursor: 'move',
-      hasControls: false,
-      hasBorders: false,
-      visible: controlsVisible,
-    });
-    this.annotate(centerHandleHit, room.id, 'room-center-handle-hit');
-    (centerHandleHit as NamedObject).controlType = 'room-center-handle';
-    (centerHandleHit as NamedObject).isRoomControl = true;
-    const centerHandle = new fabric.Rect({
-      left: centroidCanvas.x,
-      top: centroidCanvas.y,
-      width: centerHandleSize,
-      height: centerHandleSize,
-      rx: this.sp(4),
-      ry: this.sp(4),
-      fill: '#FFFFFF',
-      stroke: '#2563EB',
-      strokeWidth: this.sp(2.2),
-      originX: 'center',
-      originY: 'center',
-      selectable: true,
-      evented: true,
-      hoverCursor: 'move',
-      hasControls: false,
-      hasBorders: false,
-      visible: controlsVisible,
-      shadow: new fabric.Shadow({
-        color: 'rgba(37, 99, 235, 0.2)',
-        blur: this.sp(8),
-        offsetX: 0,
-        offsetY: this.sp(1),
-      }),
-    });
-    this.annotate(centerHandle, room.id, 'room-center-handle');
-    (centerHandle as NamedObject).controlType = 'room-center-handle';
-    (centerHandle as NamedObject).isRoomControl = true;
-
-    const centerHandleInner = new fabric.Rect({
-      left: centroidCanvas.x,
-      top: centroidCanvas.y,
-      width: centerHandleInnerSize,
-      height: centerHandleInnerSize,
-      rx: this.sp(2.8),
-      ry: this.sp(2.8),
-      fill: '#EFF6FF',
-      stroke: '#BFDBFE',
-      strokeWidth: this.sp(1),
-      originX: 'center',
-      originY: 'center',
-      visible: controlsVisible,
-    });
-    this.annotateDecoration(centerHandleInner, room.id, 'room-center-handle-inner');
-
-    const moveAxisHalf = this.sp(4.8);
-    const moveHeadLength = this.sp(3.6);
-    const moveHeadHalfWidth = this.sp(2.5);
-    const moveGlyphH = new fabric.Line(
-      [
-        centroidCanvas.x - moveAxisHalf,
-        centroidCanvas.y,
-        centroidCanvas.x + moveAxisHalf,
-        centroidCanvas.y,
-      ],
-      {
-        stroke: '#2563EB',
-        strokeWidth: this.sp(1.5),
-        visible: controlsVisible,
-      }
-    );
-    this.annotateDecoration(moveGlyphH, room.id, 'room-center-glyph-h');
-    const moveGlyphV = new fabric.Line(
-      [
-        centroidCanvas.x,
-        centroidCanvas.y - moveAxisHalf,
-        centroidCanvas.x,
-        centroidCanvas.y + moveAxisHalf,
-      ],
-      {
-        stroke: '#2563EB',
-        strokeWidth: this.sp(1.5),
-        visible: controlsVisible,
-      }
-    );
-    this.annotateDecoration(moveGlyphV, room.id, 'room-center-glyph-v');
-    const createMoveHead = (dx: number, dy: number) =>
-      new fabric.Polygon(
-        [
-          {
-            x: centroidCanvas.x + dx * (moveAxisHalf + moveHeadLength),
-            y: centroidCanvas.y + dy * (moveAxisHalf + moveHeadLength),
-          },
-          {
-            x: centroidCanvas.x + dx * moveAxisHalf - dy * moveHeadHalfWidth,
-            y: centroidCanvas.y + dy * moveAxisHalf + dx * moveHeadHalfWidth,
-          },
-          {
-            x: centroidCanvas.x + dx * moveAxisHalf + dy * moveHeadHalfWidth,
-            y: centroidCanvas.y + dy * moveAxisHalf - dx * moveHeadHalfWidth,
-          },
-        ],
-        {
-          fill: '#2563EB',
-          stroke: '#2563EB',
-          strokeWidth: this.sp(0.8),
-          visible: controlsVisible,
-        }
-      );
-    const moveHeadRight = createMoveHead(1, 0);
-    const moveHeadLeft = createMoveHead(-1, 0);
-    const moveHeadDown = createMoveHead(0, 1);
-    const moveHeadUp = createMoveHead(0, -1);
-    this.annotateDecoration(moveHeadRight, room.id, 'room-center-glyph-right');
-    this.annotateDecoration(moveHeadLeft, room.id, 'room-center-glyph-left');
-    this.annotateDecoration(moveHeadDown, room.id, 'room-center-glyph-down');
-    this.annotateDecoration(moveHeadUp, room.id, 'room-center-glyph-up');
-
-    // Keep room rotation axis visually vertical: handle is always above centroid X.
-    const rotationPoint = {
-      x: centroidCanvas.x,
-      y: boundsTopCanvas - this.sp(40),
-    };
-    const rotationHandleHit = new fabric.Circle({
-      left: rotationPoint.x,
-      top: rotationPoint.y,
-      radius: this.sp(18),
-      fill: 'rgba(21,128,61,0.001)',
-      stroke: 'rgba(21,128,61,0.001)',
-      strokeWidth: 1,
-      originX: 'center',
-      originY: 'center',
-      selectable: true,
-      evented: true,
-      hoverCursor: 'alias',
-      hasControls: false,
-      hasBorders: false,
-      visible: rotationControlsVisible,
-    });
-    this.annotate(rotationHandleHit, room.id, 'room-rotation-handle-hit');
-    (rotationHandleHit as NamedObject).controlType = 'room-rotation-handle';
-    (rotationHandleHit as NamedObject).isRoomControl = true;
-    const rotationStem = new fabric.Line(
-      [
-        centroidCanvas.x,
-        centroidCanvas.y,
-        rotationPoint.x,
-        rotationPoint.y,
-      ],
-      {
-        stroke: '#15803D',
-        strokeWidth: this.sp(1.3),
-        strokeDashArray: [this.sp(4), this.sp(3)],
-        visible: rotationControlsVisible,
-      }
-    );
-    this.annotateDecoration(rotationStem, room.id, 'room-rotation-handle-stem');
-    const rotationHandle = new fabric.Circle({
-      left: rotationPoint.x,
-      top: rotationPoint.y,
-      radius: this.sp(8),
-      fill: '#FFFFFF',
-      stroke: '#15803D',
-      strokeWidth: this.sp(2.2),
-      originX: 'center',
-      originY: 'center',
-      selectable: true,
-      evented: true,
-      hoverCursor: 'alias',
-      hasControls: false,
-      hasBorders: false,
-      visible: rotationControlsVisible,
-    });
-    this.annotate(rotationHandle, room.id, 'room-rotation-handle');
-    (rotationHandle as NamedObject).controlType = 'room-rotation-handle';
-    (rotationHandle as NamedObject).isRoomControl = true;
-    const rotationLabel = new fabric.Text('R', {
-      left: rotationPoint.x,
-      top: rotationPoint.y,
-      fontSize: this.sp(10),
-      fontWeight: 'bold',
-      fill: '#166534',
-      fontFamily: 'Arial',
-      originX: 'center',
-      originY: 'center',
-      selectable: false,
-      evented: false,
-      visible: rotationControlsVisible,
-    });
-    this.annotateDecoration(rotationLabel, room.id, 'room-rotation-handle-label');
-
-    const cornerHandles = room.vertices.map((vertex, index) => {
-      const cornerPoint = toCanvasPoint(vertex);
-      const corner = new fabric.Rect({
-        left: cornerPoint.x,
-        top: cornerPoint.y,
-        width: 12,
-        height: 12,
-        fill: '#EFF6FF',
-        stroke: '#1D4ED8',
-        strokeWidth: 2.5,
-        originX: 'center',
-        originY: 'center',
-        selectable: true,
-        evented: true,
-        hoverCursor: 'move',
-        visible: controlsVisible,
-        hasControls: false,
-        hasBorders: false,
-      });
-      this.annotate(corner, room.id, 'room-corner-handle');
-      (corner as NamedObject).controlType = 'room-corner-handle';
-      (corner as NamedObject).isRoomControl = true;
-      (corner as NamedObject).cornerIndex = index;
-      return corner;
-    });
-
-    const edgeMidHandles = room.vertices.map((vertex, index) => {
-      const next = room.vertices[(index + 1) % room.vertices.length];
-      const edgePoint = toCanvasPoint(midpoint(vertex, next));
-      const edgeHandle = new fabric.Circle({
-        left: edgePoint.x,
-        top: edgePoint.y,
-        radius: 6,
-        fill: '#EFF6FF',
-        stroke: '#1D4ED8',
-        strokeWidth: 2,
-        originX: 'center',
-        originY: 'center',
-        selectable: false,
-        evented: false,
-        visible: controlsVisible,
-      });
-      this.annotateDecoration(edgeHandle, room.id, 'room-edge-mid-handle');
-      return edgeHandle;
-    });
-
-    const scaleHandleSpecs: Array<{
-      direction: 'NW' | 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W';
-      point: Point2D;
-      cursor: string;
-    }> = [
-      { direction: 'NW', point: { x: bounds.minX, y: bounds.minY }, cursor: 'nwse-resize' },
-      { direction: 'N', point: { x: boundsCenter.x, y: bounds.minY }, cursor: 'ns-resize' },
-      { direction: 'NE', point: { x: bounds.maxX, y: bounds.minY }, cursor: 'nesw-resize' },
-      { direction: 'E', point: { x: bounds.maxX, y: boundsCenter.y }, cursor: 'ew-resize' },
-      { direction: 'SE', point: { x: bounds.maxX, y: bounds.maxY }, cursor: 'nwse-resize' },
-      { direction: 'S', point: { x: boundsCenter.x, y: bounds.maxY }, cursor: 'ns-resize' },
-      { direction: 'SW', point: { x: bounds.minX, y: bounds.maxY }, cursor: 'nesw-resize' },
-      { direction: 'W', point: { x: bounds.minX, y: boundsCenter.y }, cursor: 'ew-resize' },
-    ];
-
-    const scaleHandles = scaleHandleSpecs.map((spec) => {
-      const scalePoint = toCanvasPoint(spec.point);
-      const scaleHandle = new fabric.Rect({
-        left: scalePoint.x,
-        top: scalePoint.y,
-        width: 11,
-        height: 11,
-        fill: '#ECFDF5',
-        stroke: '#15803D',
-        strokeWidth: 2.4,
-        originX: 'center',
-        originY: 'center',
-        selectable: true,
-        evented: true,
-        hoverCursor: spec.cursor,
-        visible: controlsVisible,
-        hasControls: false,
-        hasBorders: false,
-      });
-      this.annotate(scaleHandle, room.id, 'room-scale-handle');
-      (scaleHandle as NamedObject).controlType = 'room-scale-handle';
-      (scaleHandle as NamedObject).isRoomControl = true;
-      (scaleHandle as NamedObject).scaleDirection = spec.direction;
-      return scaleHandle;
-    });
-
-    const group = new fabric.Group(
-      [
-        ...edgeMidHandles,
-        ...cornerHandles,
-        ...scaleHandles,
-        rotationHandleHit,
-        rotationStem,
-        rotationHandle,
-        rotationLabel,
-        centerHandleHit,
-        centerHandle,
-        centerHandleInner,
-        moveGlyphH,
-        moveGlyphV,
-        moveHeadRight,
-        moveHeadLeft,
-        moveHeadDown,
-        moveHeadUp,
-      ],
-      {
-        selectable: true,
-        evented: true,
-        subTargetCheck: true,
-        hasControls: false,
-        hasBorders: false,
-        lockMovementX: true,
-        lockMovementY: true,
-        objectCaching: true,
-      }
-    ) as RoomControlGroup;
-
-    group.id = room.id;
-    group.roomId = room.id;
-    group.name = `room-controls-${room.id}`;
-    return group;
+    addGrip('move', 'room-center-handle', toCanvasPoint(room.centroid), 'grab');
+    const walls = room.wallIds.map((id) => this.wallData.get(id)).filter((wall): wall is Wall => Boolean(wall));
+    const { bounds } = roomScaleGeometry(room, walls);
+    const right = bounds.maxX * MM_TO_PX;
+    const top = bounds.minY * MM_TO_PX;
+    const bottom = bounds.maxY * MM_TO_PX;
+    // Leave the side measurements at their midpoints clear.
+    const gap = this.sp(24);
+    addGrip('rotate', 'room-rotation-handle', { x: right + gap, y: top - gap }, 'grab');
+    addGrip('scale', 'room-scale-handle', { x: right + gap, y: bottom + gap }, 'nwse-resize');
+    return controls;
   }
 
   renderRoom(room: Room): void {
-    this.removeRoom(room.id);
+    const previous = this.roomGroups.get(room.id);
+    if (previous) this.canvas.remove(previous);
+    this.removeRoomControls(room.id);
     this.roomData.set(room.id, room);
 
     const group = this.createRoomGroup(room);
     this.roomGroups.set(room.id, group);
     this.canvas.add(group);
     this.canvas.sendObjectToBack(group);
-
-    const controlGroup = this.createRoomControlGroup(room);
-    this.roomControlGroups.set(room.id, controlGroup);
-    this.canvas.add(controlGroup);
-    this.canvas.bringObjectToFront(controlGroup);
+    this.syncRoomControls(room);
   }
 
   renderAllRooms(rooms: Room[]): void {
@@ -1220,9 +930,7 @@ export class RoomRenderer {
 
     rooms.forEach((room) => {
       const previousRoom = this.roomData.get(room.id);
-      const hasRequiredGroups =
-        this.roomGroups.has(room.id) &&
-        this.roomControlGroups.has(room.id);
+      const hasRequiredGroups = this.roomGroups.has(room.id);
       if (!force && hasRequiredGroups && !this.roomNeedsRerender(previousRoom, room)) {
         return;
       }
@@ -1260,6 +968,7 @@ export class RoomRenderer {
   }
 
   setHoveredRoom(roomId: string | null): void {
+    if (this.hoveredRoomId === roomId) return;
     this.hoveredRoomId = roomId;
     this.syncRoomVisualState();
     this.canvas.requestRenderAll();
@@ -1292,11 +1001,7 @@ export class RoomRenderer {
       this.canvas.remove(group);
       this.roomGroups.delete(roomId);
     }
-    const controlGroup = this.roomControlGroups.get(roomId);
-    if (controlGroup) {
-      this.canvas.remove(controlGroup);
-      this.roomControlGroups.delete(roomId);
-    }
+    this.removeRoomControls(roomId);
     this.roomData.delete(roomId);
     this.selectedRoomIds.delete(roomId);
     if (this.activeDragRoomId === roomId) {
@@ -1312,10 +1017,9 @@ export class RoomRenderer {
 
   clearAllRooms(): void {
     this.roomGroups.forEach((group) => this.canvas.remove(group));
-    this.roomControlGroups.forEach((group) => this.canvas.remove(group));
+    this.roomControls.forEach((_, id) => this.removeRoomControls(id));
     this.areaTagGroups.forEach((group) => this.canvas.remove(group));
     this.roomGroups.clear();
-    this.roomControlGroups.clear();
     this.areaTagGroups.clear();
     this.areaTagData.clear();
     this.roomData.clear();

@@ -309,7 +309,7 @@ function SizeEditor({ host, segment, spec, voidHeightMm }: { host: FieldHost; se
         <span className="inline-flex rounded-lg bg-slate-100 p-0.5" role="radiogroup" aria-label="Shape">
           {(['rect', 'round'] as const).map((value) => (
             <button key={value} type="button" role="radio" aria-checked={shape === value}
-              className={`rounded-md px-2 py-[1px] text-[11px] font-medium transition-colors ${shape === value ? 'bg-white text-violet-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              className={`rounded-md px-2 py-[1px] text-[11px] font-medium transition-colors ${shape === value ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
               onClick={() => switchShape(value)}>{value === 'rect' ? '▭ Rect' : '◯ Round'}</button>
           ))}
         </span>
@@ -332,7 +332,7 @@ function SizeEditor({ host, segment, spec, voidHeightMm }: { host: FieldHost; se
         <div className="mt-1 flex items-center gap-3 pl-[76px] text-[11px] text-slate-500" role="radiogroup" aria-label="Apply to">
           {(['leg', 'size'] as const).map((value) => (
             <label key={value} className="inline-flex cursor-pointer items-center gap-1">
-              <input type="radio" name={`scope-${focus.runId}-${focus.key}`} checked={scope === value} onChange={() => setScope(value)} className="accent-violet-600" />
+              <input type="radio" name={`scope-${focus.runId}-${focus.key}`} checked={scope === value} onChange={() => setScope(value)} className="accent-teal-700" />
               {value === 'leg' ? 'This leg' : `All ${sameSize} of ${units.section(current)}`}
             </label>
           ))}
@@ -411,7 +411,7 @@ function RatioEditor({ host, label, now, resting, min, sliderMax, max, ratioName
         <input
           type="range" min={min} max={sliderMax} step={0.05} value={Math.min(value, sliderMax)} aria-label={ariaName}
           aria-valuetext={`throat radius ${throat} millimetres, ${ratioName} ${value.toFixed(2)}`}
-          className="h-1.5 min-w-0 flex-1 cursor-pointer accent-violet-600"
+          className="h-1.5 min-w-0 flex-1 cursor-pointer accent-teal-700"
           onChange={(event) => {
             const next = Number.parseFloat(event.target.value);
             setRatio(next, 'slider');
@@ -499,7 +499,7 @@ function TakeoffRadiusEditor({ host, start, widthMm, picks }: { host: FieldHost;
           edit: { kind: 'tap', runId: host.focus.runId, style: 'radius', radiusRatio: ratio },
         })}
         figure={(ratio) => (
-          <div className="mb-1.5 rounded-lg bg-slate-50 text-violet-700 ring-1 ring-inset ring-slate-100">
+          <div className="mb-1.5 rounded-lg bg-slate-50 text-teal-700 ring-1 ring-inset ring-slate-200/70">
             {ratio === null ? <DuctTakeoffSketch style={start.style} widthMm={widthMm} view="edit" length={length} className="block h-[118px] w-full" />
               : <DuctTakeoffSketch style="radius" widthMm={widthMm} radiusRatio={ratio} view="edit" length={length} className="block h-[118px] w-full" />}
           </div>
@@ -541,7 +541,7 @@ function TeeSizeEditor({ host }: { host: FieldHost }) {
         <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Tee size</span>
         {set ? (
           <button type="button" data-testid="duct-segment-tee-auto" title="Back to where the run's sections put its joints"
-            className="rounded-md px-1.5 py-[1px] text-[10.5px] font-semibold text-violet-700 ring-1 ring-inset ring-violet-200 hover:bg-violet-50"
+            className="rounded-md px-1.5 py-[1px] text-[10.5px] font-semibold text-teal-800 ring-1 ring-inset ring-teal-300/80 hover:bg-teal-50"
             onPointerEnter={() => { host.onPreview(auto); host.onHover({ option: auto, evaluation: host.evaluate(auto) }); }}
             onPointerLeave={() => { host.onPreview(null); host.onHover(null); }}
             onClick={() => host.onApply(auto)}>Auto</button>
@@ -549,14 +549,14 @@ function TeeSizeEditor({ host }: { host: FieldHost }) {
           <span className="rounded-md bg-slate-100 px-1.5 py-[1px] text-[10.5px] font-medium text-slate-500" title="Its joints are where the run's sections put them">Auto</span>
         )}
       </div>
-      <div className="mx-1 rounded-lg bg-slate-50 text-violet-700 ring-1 ring-inset ring-slate-100">
+      <div className="mx-1 rounded-lg bg-slate-50 text-teal-700 ring-1 ring-inset ring-slate-200/70">
         <DuctTeeSketch widthMm={figures.firstLeg.widthMm} mainWidthMm={figures.mainSection.widthMm} radiusRatio={figures.start.radiusRatio}
           beforeMm={figures.beforeMm} afterMm={figures.afterMm} branchMm={figures.branchMm} className="block h-[112px] w-full" />
       </div>
       {field('beforeMm', 'A', 'main')}
       {field('afterMm', 'B', 'main')}
       {field('branchMm', 'C', 'branch')}
-      <div className="mx-1 rounded-lg bg-violet-50 px-2 py-1 text-[11px] font-semibold tabular-nums text-violet-700" data-testid="duct-segment-tee-total">
+      <div className="mx-1 rounded-lg bg-teal-50/80 px-2 py-1 text-[11px] font-semibold tabular-nums text-teal-900 ring-1 ring-inset ring-teal-200/70" data-testid="duct-segment-tee-total">
         Main part {mm(figures.beforeMm + figures.afterMm)} · one piece with the tee
       </div>
     </div>

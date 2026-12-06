@@ -14,6 +14,7 @@ uniform vec3 focusAccent;
 uniform bool hoverActive;
 uniform bool selectedActive;
 uniform bool focusActive;
+uniform float strength;
 float visibleEdgeAt(sampler2D maskTexture, vec2 uv, float spread) {
   vec2 step = texelSize * spread;
   vec2 c0 = texture2D(maskTexture, uv + vec2(step.x, 0.0)).rg;
@@ -37,20 +38,20 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   vec3 color = inputColor.rgb;
   float alpha = inputColor.a;
   if (hoverActive) {
-    float edge = visibleEdge(hoverMask, uv) * 3.5;
+    float edge = visibleEdge(hoverMask, uv) * 3.5 * strength;
     vec3 edgeColor = accent * edge;
     color = mix(color, color + edgeColor - min(color * edgeColor, 1.0), 0.55);
     alpha = mix(alpha, max(alpha, edge), 0.55);
   }
   if (selectedActive) {
-    float edge = visibleEdge(selectedMask, uv) * 8.0;
+    float edge = visibleEdge(selectedMask, uv) * 8.0 * strength;
     vec3 edgeColor = accent * edge;
     color = color + edgeColor - min(color * edgeColor, 1.0);
     alpha = max(alpha, edge);
   }
   if (focusActive) {
     // A thick edge: the mask's step sampled at one, two and three texels.
-    float edge = clamp(max(max(visibleEdgeAt(focusMask, uv, 1.0), visibleEdgeAt(focusMask, uv, 2.0)), visibleEdgeAt(focusMask, uv, 3.0)) * 2.6, 0.0, 1.0);
+    float edge = clamp(max(max(visibleEdgeAt(focusMask, uv, 1.0), visibleEdgeAt(focusMask, uv, 2.0)), visibleEdgeAt(focusMask, uv, 3.0)) * 2.6, 0.0, 1.0) * strength;
     color = mix(color, focusAccent, edge);
     alpha = max(alpha, edge);
   }
@@ -89,6 +90,7 @@ export class HybridOutlineEffect extends Effect {
         ['hoverActive', new THREE.Uniform(false)],
         ['selectedActive', new THREE.Uniform(false)],
         ['focusActive', new THREE.Uniform(false)],
+        ['strength', new THREE.Uniform(1)],
       ]),
     });
     this.hoverTarget.texture.name = 'HybridOutline.Hover';
@@ -104,6 +106,14 @@ export class HybridOutlineEffect extends Effect {
     this.maskPass.skipShadowMapUpdate = true;
     this.maskPass.clearPass.overrideClearColor = new THREE.Color(0xffffff);
     this.maskPass.clearPass.overrideClearAlpha = 1;
+  }
+
+  /**
+   * How strongly the outlines show (0..1): they fade in with the 3D view through the 2D -> 3D handover, as the plan's
+   * own selection fades out.
+   */
+  setStrength(value: number): void {
+    this.uniforms.get('strength')!.value = Math.min(Math.max(value, 0), 1);
   }
 
   override setDepthTexture(texture: THREE.Texture, packing: THREE.DepthPackingStrategies = THREE.BasicDepthPacking): void {

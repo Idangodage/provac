@@ -5,11 +5,18 @@ import { modelPointToWorld } from '../modelSpace';
 import { MM_TO_PX } from '../scale';
 
 import {
+  MODEL_REVEAL_MIN_SCALE,
+  PLAN_SQUARE_UP_AZIMUTH_RAD,
   SHEET_FADE_END_RAD,
+  SHEET_FADE_START_RAD,
   WALL_RISE_END_RAD,
   computePlanSheetCssMatrix,
   isApproximatelyIdentity,
+  modelChromeOpacity,
+  modelRevealScaleForPolar,
+  planChromeShown,
   planSheetOpacityForPolar,
+  revealedModelPointToWorld,
   wallRiseForPolar,
   type PlanSheetCssMatrix,
 } from './planSheetTransform';
@@ -166,5 +173,50 @@ describe('plan sheet CSS matrix', () => {
     }
     expect(wallRiseForPolar(WALL_RISE_END_RAD)).toBe(1);
     expect(wallRiseForPolar(THREE.MathUtils.degToRad(58))).toBe(1);
+  });
+});
+
+describe('the tools and cards drawn on the model through the 2D -> 3D handover', () => {
+  const degrees = (value: number) => THREE.MathUtils.degToRad(value);
+  const sweep = Array.from({ length: 121 }, (_, index) => degrees(index * 0.5));
+
+  it('draw on the model as the view does: flat while the sheet fades, rising with the walls after', () => {
+    for (const polar of sweep) {
+      const scale = modelRevealScaleForPolar(polar);
+      expect(scale).toBe(Math.max(wallRiseForPolar(polar), MODEL_REVEAL_MIN_SCALE));
+      if (polar <= SHEET_FADE_END_RAD) expect(scale).toBe(MODEL_REVEAL_MIN_SCALE);
+      if (polar >= WALL_RISE_END_RAD) expect(scale).toBe(1);
+    }
+    const point = { x: 1250, y: -340, z: 2700 };
+    for (const scale of [MODEL_REVEAL_MIN_SCALE, 0.4, 1]) {
+      const world = revealedModelPointToWorld(point, scale);
+      const expected = modelPointToWorld({ x: point.x, y: point.y }, point.z * scale);
+      expect(world.distanceTo(expected)).toBeLessThan(1e-9);
+    }
+  });
+
+  it('hand the selection over from the plan tools to the 3D tools in the band the sheet fades in', () => {
+    for (const polar of sweep) {
+      const sheet = planSheetOpacityForPolar(polar);
+      // The two always add up: a tool never pops in or out while the other is still there.
+      expect(modelChromeOpacity(polar) + sheet).toBeCloseTo(1, 12);
+      expect(planChromeShown(polar)).toBe(sheet > 0);
+    }
+    expect(modelChromeOpacity(0)).toBe(0);
+    expect(modelChromeOpacity(SHEET_FADE_START_RAD)).toBe(0);
+    expect(modelChromeOpacity(SHEET_FADE_END_RAD)).toBe(1);
+    expect(planChromeShown(degrees(11.9))).toBe(true);
+    expect(planChromeShown(SHEET_FADE_END_RAD)).toBe(false);
+  });
+
+  it('show the 3D tools at once on a turned plan, which has no plan tools of its own', () => {
+    const turned = PLAN_SQUARE_UP_AZIMUTH_RAD + degrees(1);
+    for (const azimuth of [turned, -turned, degrees(90), degrees(-135)]) {
+      expect(modelChromeOpacity(0, azimuth)).toBe(1);
+      expect(planChromeShown(0, azimuth)).toBe(false);
+    }
+    // A small drift while tilting still squares up: the hand-over follows the sheet.
+    expect(modelChromeOpacity(degrees(6), degrees(3))).toBeCloseTo(1 - planSheetOpacityForPolar(degrees(6)), 12);
+    expect(planChromeShown(degrees(6), degrees(-3))).toBe(true);
   });
 });

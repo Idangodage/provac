@@ -287,9 +287,9 @@ export function PipeEditingTools(props: Props) {
         const focus = refrigerantFocusAtPoint(props.elements, selected.id, point, props.cardView ?? '2d');
         if (focus) useSegmentUiStore.getState().pin(focus);
       }} />}
-    <div className="pointer-events-none absolute left-3 right-3 top-12 z-[25] text-slate-700"
+    <div className="pointer-events-none absolute left-10 right-3 top-12 z-[25] text-slate-700"
       data-testid="pipe-editing-tools" onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-      <div role="toolbar" aria-label={props.drawing ? 'Draw refrigerant pipe' : 'Edit refrigerant pipe'} className="pointer-events-auto flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white/95 p-2 shadow-sm backdrop-blur">
+      <div role="toolbar" aria-label={props.drawing ? 'Draw refrigerant pipe' : 'Edit refrigerant pipe'} className="pointer-events-auto flex w-fit max-w-full flex-wrap items-center gap-2 rounded-2xl border border-slate-200/90 bg-white/95 p-2 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.16)] backdrop-blur-md">
         <span className="max-w-36 truncate px-1 text-xs font-semibold" title={selected?.label}>{props.drawing ? 'Draw pipe' : selected?.label || 'Pipe'}{lock ? ' · Locked' : ''}</span>
         {active && <><select aria-label="Edit scope" className={`${inputClass} !w-auto`} value={bendIndex !== null || connected || selection.kind === 'section' ? 'advanced' : selection.kind}
           onChange={event => { if (event.target.value === 'advanced') { setExpanded(true); return; }

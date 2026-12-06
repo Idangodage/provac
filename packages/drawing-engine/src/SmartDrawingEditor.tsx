@@ -157,9 +157,9 @@ function RibbonButton({
   tone?: RibbonTone;
 }) {
   const toneClasses: Record<RibbonTone, string> = {
-    default: 'bg-white border-amber-200/80 text-slate-700 hover:bg-amber-50',
-    accent: 'bg-amber-400 border-amber-400 text-amber-950 hover:bg-amber-300',
-    ghost: 'bg-transparent border-transparent text-slate-600 hover:bg-amber-50',
+    default: 'bg-white border-slate-200/90 text-slate-700 hover:border-slate-300 hover:bg-slate-50 shadow-[0_1px_2px_rgba(15,23,42,0.04)]',
+    accent: 'bg-teal-700 border-teal-700 text-white hover:bg-teal-800 hover:border-teal-800 shadow-sm',
+    ghost: 'bg-transparent border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900',
   };
 
   return (
@@ -168,8 +168,8 @@ function RibbonButton({
       onClick={onClick}
       disabled={disabled}
       className={
-        `inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ` +
-        `${toneClasses[tone]} ${disabled ? 'opacity-60 cursor-not-allowed' : ''}`
+        `inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ` +
+        `${toneClasses[tone]} ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`
       }
     >
       {icon}
@@ -198,9 +198,9 @@ function ToggleChip({
       disabled={disabled}
       aria-pressed={active}
       className={
-        `inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ` +
-        `${active ? 'bg-amber-200 text-amber-900 border-amber-300' : 'bg-white text-slate-600 border-amber-200/80 hover:bg-amber-50'} ` +
-        `${disabled ? 'opacity-60 cursor-not-allowed' : ''}`
+        `inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ` +
+        `${active ? 'bg-white text-teal-800 shadow-[0_1px_2px_rgba(15,23,42,0.08),0_0_0_1px_rgba(13,148,136,0.22)] font-semibold' : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'} ` +
+        `${disabled ? 'opacity-50 cursor-not-allowed' : ''}`
       }
     >
       {icon}
@@ -212,11 +212,13 @@ function ToggleChip({
 function RibbonIconButton({
   icon,
   label,
+  shortBadge,
   onClick,
   disabled,
 }: {
   icon: React.ReactNode;
   label: string;
+  shortBadge?: string;
   onClick: () => void;
   disabled?: boolean;
 }) {
@@ -226,11 +228,12 @@ function RibbonIconButton({
       onClick={onClick}
       disabled={disabled}
       title={label}
-      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-amber-200/80 bg-white text-slate-700 transition-colors hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
-        disabled ? 'opacity-60 cursor-not-allowed' : ''
+      className={`inline-flex h-6 ${shortBadge ? 'px-1.5 gap-1' : 'w-6'} shrink-0 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-white hover:text-slate-900 hover:shadow-[0_1px_2px_rgba(15,23,42,0.06)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+        disabled ? 'opacity-40 cursor-not-allowed hover:bg-transparent hover:shadow-none' : ''
       }`}
     >
       {icon}
+      {shortBadge ? <span aria-hidden="true" className="text-[10px] font-semibold tracking-tight">{shortBadge}</span> : null}
       <span className="sr-only">{label}</span>
     </button>
   );
@@ -255,9 +258,9 @@ function QuickActionButton({
       onClick={onClick}
       disabled={disabled}
       className={
-        `flex items-center gap-1.5 px-2 py-1.5 min-h-[36px] rounded-md border text-[11px] font-medium transition-colors ` +
-        `${active ? 'bg-amber-200 text-amber-900 border-amber-300' : 'bg-white text-slate-600 border-amber-200/80 hover:bg-amber-50'} ` +
-        `${disabled ? 'opacity-60 cursor-not-allowed' : ''}`
+        `flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-lg border text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ` +
+        `${active ? 'bg-teal-700 text-white border-teal-700 shadow-sm' : 'bg-white text-slate-700 border-slate-200/90 hover:border-slate-300 hover:bg-slate-50'} ` +
+        `${disabled ? 'opacity-50 cursor-not-allowed' : ''}`
       }
     >
       {icon}
@@ -313,7 +316,7 @@ function BoardGridSettings({
   };
 
   const selectClass =
-    'h-6 rounded border border-amber-200/80 bg-white px-1 text-[10px] text-slate-600 focus:outline-none focus:ring-1 focus:ring-amber-300';
+    'h-7 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15';
 
   return (
     <div ref={containerRef} className="relative">
@@ -321,19 +324,20 @@ function BoardGridSettings({
         type="button"
         onClick={() => setOpen((value) => !value)}
         disabled={disabled}
-        className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[10px] font-medium transition-colors ${
+        className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
           open
-            ? 'border-amber-300 bg-amber-100 text-amber-900'
-            : 'border-amber-200/80 bg-white text-slate-600 hover:bg-amber-50'
+            ? 'border-teal-500 bg-teal-50 text-teal-800'
+            : 'border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
         }`}
         title="Grid & ruler settings"
       >
-        <Grid3X3 size={12} />
+        <Grid3X3 size={13} />
         Grid
       </button>
       {open && (
-        <div className="absolute left-0 top-8 z-50 w-60 rounded-lg border border-amber-200/80 bg-white p-3 shadow-lg">
-          <div className="space-y-2 text-[11px] text-slate-600">
+        <div className="absolute right-0 top-8 z-50 w-64 rounded-xl border border-slate-200/90 bg-white/98 p-3.5 shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] backdrop-blur-md">
+          <p className="mb-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Grid &amp; Ruler Calibration</p>
+          <div className="space-y-2.5 text-[11.5px] text-slate-600">
             <div className="flex items-center justify-between gap-2">
               <span>Grid mode</span>
               <select
@@ -353,7 +357,7 @@ function BoardGridSettings({
                 step={boardSettings.gridMode === 'real' ? 100 : 1}
                 value={Number.isFinite(majorValue) ? Number(majorValue.toFixed(3)) : 0}
                 onChange={(e) => applyMajorValue(e.target.value)}
-                className="h-6 w-20 rounded border border-amber-200/80 bg-white px-1 text-right text-[10px] text-slate-600 focus:outline-none focus:ring-1 focus:ring-amber-300"
+                className="h-7 w-20 rounded-md border border-slate-200 bg-white px-2 text-right text-[11px] font-medium tabular-nums text-slate-700 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
               />
             </div>
             <div className="flex items-center justify-between gap-2">
@@ -368,7 +372,7 @@ function BoardGridSettings({
                 ))}
               </select>
             </div>
-            <div className="rounded bg-amber-50 px-2 py-1 text-[10px] text-amber-800">
+            <div className="rounded-lg border border-teal-100 bg-teal-50/70 px-2.5 py-1.5 text-[10.5px] font-medium tabular-nums text-teal-900">
               Snap step: {Number(minorValue.toFixed(3))} {getUnitLabel(gridUnit)}
               {boardSettings.gridMode === 'paper' &&
                 ` (paper) = ${Number(
@@ -379,7 +383,7 @@ function BoardGridSettings({
                   ).toFixed(3),
                 )} ${getUnitLabel(displayUnit)} real`}
             </div>
-            <div className="flex items-center justify-between gap-2 border-t border-amber-100 pt-2">
+            <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
               <span>Rulers read</span>
               <select
                 value={boardSettings.rulerMode}
@@ -473,46 +477,55 @@ function EditorRibbon({
   const pageHeightMm = Math.round((pageConfig.height / PX_PER_INCH) * MM_PER_INCH);
 
   return (
-    <div aria-label="Drawing controls" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-amber-200/70 bg-[#fff3d6] px-2 py-1">
+    <div aria-label="Drawing controls" className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-slate-200/90 bg-white px-3 py-1.5">
       <div className="flex items-center gap-1">
-        <RibbonButton icon={<Upload size={14} />} label="Import" onClick={onImport} />
-        <RibbonButton icon={<Download size={14} />} label="JSON" onClick={onExportJSON} />
-        <RibbonIconButton icon={<Download size={14} />} label="Export SVG" onClick={onExportSVG} />
-        <RibbonIconButton icon={<Download size={14} />} label="Export PNG" onClick={onExportPNG} />
+        <RibbonButton icon={<Upload size={13} />} label="Import" onClick={onImport} />
+        <div className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-slate-200/90 bg-slate-50/80 p-0.5">
+          <RibbonIconButton icon={<Download size={12} />} label="JSON" shortBadge="JSON" onClick={onExportJSON} />
+          <RibbonIconButton icon={<Download size={12} />} label="Export SVG" shortBadge="SVG" onClick={onExportSVG} />
+          <RibbonIconButton icon={<Download size={12} />} label="Export PNG" shortBadge="PNG" onClick={onExportPNG} />
+        </div>
         {onSave && (
           <RibbonButton
-            icon={<Save size={14} />}
-            label={saveState === 'saving' ? 'Saving' : 'Save'}
+            icon={<Save size={13} />}
+            label={saveState === 'saving' ? 'Saving…' : 'Save'}
             onClick={onSave}
             disabled={readOnly || saveState === 'saving'}
             tone="accent"
           />
         )}
-        {saveState === 'saved' && lastSavedAt && <span className="px-1 text-[10px] text-slate-500" title={`Saved ${lastSavedAt}`}>Saved</span>}
-        {saveState === 'error' && <span className="px-1 text-[10px] text-red-600">Save failed</span>}
+        {saveState === 'saved' && lastSavedAt && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700" title={`Saved ${lastSavedAt}`}>Saved</span>}
+        {saveState === 'error' && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-medium text-rose-700">Save failed</span>}
       </div>
 
-      <div className="flex items-center gap-1 border-l border-amber-200/80 pl-2">
-        <RibbonIconButton icon={<RotateCcw size={14} />} label="Undo" onClick={onUndo} disabled={!canUndo} />
-        <RibbonIconButton icon={<RotateCw size={14} />} label="Redo" onClick={onRedo} disabled={!canRedo} />
-        <RibbonIconButton icon={<ZoomOut size={14} />} label="Zoom out" onClick={onZoomOut} />
-        <RibbonIconButton icon={<ZoomIn size={14} />} label="Zoom in" onClick={onZoomIn} />
-        <RibbonIconButton icon={<Home size={14} />} label="Reset view" onClick={onResetView} />
-        <span className="min-w-9 px-1 text-[11px] font-semibold tabular-nums text-slate-600">{Math.round(zoomLevel * 100)}%</span>
+      <div className="flex items-center gap-1.5 border-l border-slate-200/90 pl-2.5">
+        <div className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-slate-200/90 bg-slate-50/80 p-0.5">
+          <RibbonIconButton icon={<RotateCcw size={13} />} label="Undo" onClick={onUndo} disabled={!canUndo} />
+          <RibbonIconButton icon={<RotateCw size={13} />} label="Redo" onClick={onRedo} disabled={!canRedo} />
+        </div>
+        <div className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-slate-200/90 bg-slate-50/80 p-0.5">
+          <RibbonIconButton icon={<ZoomOut size={13} />} label="Zoom out" onClick={onZoomOut} />
+          <span className="min-w-[42px] px-1 text-center text-[11px] font-semibold tabular-nums text-slate-700">{Math.round(zoomLevel * 100)}%</span>
+          <RibbonIconButton icon={<ZoomIn size={13} />} label="Zoom in" onClick={onZoomIn} />
+          <span className="mx-0.5 h-3.5 w-px bg-slate-200" aria-hidden="true" />
+          <RibbonIconButton icon={<Home size={13} />} label="Reset view" onClick={onResetView} />
+        </div>
       </div>
 
-      <div className="flex items-center gap-1 border-l border-amber-200/80 pl-2">
-        <ToggleChip icon={<Grid3X3 size={14} />} label="Grid" active={showGrid} onClick={onToggleGrid} />
-        <ToggleChip icon={<Move size={14} />} label="Snap" active={snapToGrid} onClick={onToggleSnap} />
-        <ToggleChip icon={<Ruler size={14} />} label="Rulers" active={showRulers} onClick={onToggleRulers} />
+      <div className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-slate-200/90 bg-slate-100/80 p-0.5">
+        <ToggleChip icon={<Grid3X3 size={13} />} label="Grid" active={showGrid} onClick={onToggleGrid} />
+        <ToggleChip icon={<Move size={13} />} label="Snap" active={snapToGrid} onClick={onToggleSnap} />
+        <ToggleChip icon={<Ruler size={13} />} label="Rulers" active={showRulers} onClick={onToggleRulers} />
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-l border-amber-200/80 pl-2">
+
+      <div className="ml-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <label className="flex min-w-0 items-center gap-1.5">
-          <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500">Page</span>
+          <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">Sheet</span>
           <select
             value={currentLayoutId}
             onChange={(e) => onPageChange(e.target.value)}
-            className="h-7 w-44 min-w-0 max-w-full rounded-md border border-amber-200/80 bg-white px-1.5 text-[11px] font-medium text-slate-600 focus:outline-none focus:ring-1 focus:ring-amber-300"
+            aria-label="Page"
+            className="h-7 w-44 min-w-0 max-w-full rounded-lg border border-slate-200/90 bg-white px-2 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
           >
             {pageLayouts.map((layout) => (
               <option key={layout.id} value={layout.id}>
@@ -523,11 +536,11 @@ function EditorRibbon({
           </select>
         </label>
         <label className="flex items-center gap-1.5">
-          <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500">Scale</span>
+          <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">Scale</span>
           <select
             value={scalePreset}
             onChange={(e) => onScaleChange(e.target.value)}
-            className="h-7 rounded-md border border-amber-200/80 bg-white px-1.5 text-[11px] font-medium text-slate-600 focus:outline-none focus:ring-1 focus:ring-amber-300"
+            className="h-7 rounded-lg border border-slate-200/90 bg-white px-2 text-[11px] font-medium tabular-nums text-slate-700 transition-colors hover:border-slate-300 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
           >
             {SCALE_PRESETS.map((preset) => (
               <option key={preset} value={preset}>
@@ -537,11 +550,11 @@ function EditorRibbon({
           </select>
         </label>
         <label className="flex items-center gap-1.5">
-          <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500">Unit</span>
+          <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">Unit</span>
           <select
             value={displayUnit}
             onChange={(e) => onDisplayUnitChange(e.target.value as DisplayUnit)}
-            className="h-7 rounded-md border border-amber-200/80 bg-white px-1.5 text-[11px] font-medium text-slate-600 focus:outline-none focus:ring-1 focus:ring-amber-300"
+            className="h-7 rounded-lg border border-slate-200/90 bg-white px-2 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
           >
             <option value="mm">mm</option>
             <option value="cm">cm</option>
@@ -587,29 +600,34 @@ function EditorFooter({
   const cursorY = fromMillimeters(mousePosition.y * PX_TO_MM, displayUnit);
 
   return (
-    <div className="flex h-6 shrink-0 items-center justify-between border-t border-amber-200/70 bg-[#fffaf0] px-2 text-[11px] text-slate-600">
-      <div className="flex items-center gap-3">
-        <span>Elements: {elementCount}</span>
-        <span>|</span>
-        <span className="hidden xl:inline">
-          Total: {areaSummary.totalFloorArea.toFixed(1)} m2 | Usable: {areaSummary.usableArea.toFixed(1)} m2
+    <div className="flex h-7 shrink-0 items-center justify-between border-t border-slate-200/90 bg-white px-3 text-[11px] text-slate-600">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span className="inline-flex items-center gap-1.5 font-medium tabular-nums text-slate-700">
+          <span className="h-1.5 w-1.5 rounded-full bg-teal-600" aria-hidden="true" />
+          {elementCount} {elementCount === 1 ? 'element' : 'elements'}
         </span>
-        <span className="hidden xl:inline">|</span>
+        <span className="hidden h-3.5 w-px bg-slate-200 xl:inline-block" aria-hidden="true" />
+        <span className="hidden tabular-nums text-slate-500 xl:inline">
+          Floor <span className="font-medium text-slate-700">{areaSummary.totalFloorArea.toFixed(1)} m²</span>
+          <span className="mx-1.5 text-slate-300">·</span>
+          Usable <span className="font-medium text-slate-700">{areaSummary.usableArea.toFixed(1)} m²</span>
+        </span>
+        <span className="h-3.5 w-px bg-slate-200" aria-hidden="true" />
         <CoordinatesDisplay
           x={cursorX}
           y={cursorY}
           unit={getUnitLabel(displayUnit)}
-          className="!px-0 !py-0 !border-0 !shadow-none !bg-transparent text-xs"
+          className="!px-0 !py-0 !border-0 !shadow-none !bg-transparent text-[11px] tabular-nums"
         />
         {statusMessage && (
           <>
-            <span>|</span>
-            <span className="truncate text-blue-700">{statusMessage}</span>
+            <span className="h-3.5 w-px bg-slate-200" aria-hidden="true" />
+            <span className="truncate rounded-md bg-teal-50 px-2 py-0.5 text-[10.5px] font-medium text-teal-800">{statusMessage}</span>
           </>
         )}
       </div>
-      <div className="flex items-center gap-3">
-        <ZoomIndicator className="!px-0 !py-0 !border-0 !shadow-none !bg-transparent text-xs" />
+      <div className="flex shrink-0 items-center gap-2">
+        <ZoomIndicator className="!rounded-md !border-slate-200/80 !bg-slate-50 !px-2 !py-0.5 !text-[11px] !font-semibold !tabular-nums !shadow-none" />
       </div>
     </div>
   );
@@ -1312,7 +1330,7 @@ export function SmartDrawingEditor({
   }, [loadData]);
 
   return (
-    <div className={`flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[#f6f1e7] ${className}`}>
+    <div className={`flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-slate-100 ${className}`}>
       <EditorRibbon
         onExportJSON={handleExportJSON}
         onExportSVG={handleExportSVG}
@@ -1374,7 +1392,7 @@ export function SmartDrawingEditor({
           <aside
             ref={leftPanelRef}
             data-testid="left-panel"
-            className={`relative shrink-0 bg-[#fbf7ee] border-r border-amber-200/70 ${
+            className={`relative shrink-0 bg-slate-50/95 border-r border-slate-200/90 ${
               isResizingLeft ? 'transition-none' : 'transition-[width] duration-200'
             }`}
             style={{ width: leftPanelWidth }}
@@ -1382,14 +1400,14 @@ export function SmartDrawingEditor({
             {isLeftCompact ? (
               <div className="flex h-full flex-col items-center justify-between py-3">
                 <div className="flex flex-col items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400 text-[10px] font-bold text-amber-950">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-800 text-[10px] font-bold tracking-wider text-white shadow-sm">
                     PX
                   </div>
                   <div className="flex flex-col items-center gap-2 text-slate-600">
                     <button
                       type="button"
                       onClick={handleShowBuildingPanel}
-                      className={`flex h-10 w-10 items-center justify-center rounded-xl border border-amber-200/80 bg-white/80 ${leftPanelMode === 'building' ? 'text-amber-700' : ''}`}
+                      className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-all ${leftPanelMode === 'building' ? 'border-teal-500 bg-teal-50 text-teal-800 shadow-sm' : 'border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'}`}
                       title="Building tools"
                     >
                       <Layers size={18} />
@@ -1397,7 +1415,7 @@ export function SmartDrawingEditor({
                     <button
                       type="button"
                       onClick={handleShowEquipmentPanel}
-                      className={`flex h-10 w-10 items-center justify-center rounded-xl border border-amber-200/80 bg-white/80 ${leftPanelMode === 'ac-equipment' ? 'text-amber-700' : ''}`}
+                      className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-all ${leftPanelMode === 'ac-equipment' ? 'border-teal-500 bg-teal-50 text-teal-800 shadow-sm' : 'border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'}`}
                       title="AC equipment tools"
                     >
                       <Fan size={18} />
@@ -1405,16 +1423,16 @@ export function SmartDrawingEditor({
                     <button
                       type="button"
                       onClick={handleShowUnitPanel}
-                      className={`relative flex h-10 w-10 items-center justify-center rounded-xl border border-amber-200/80 bg-white/80 ${leftPanelMode === 'unit' ? 'text-amber-700' : ''}`}
+                      className={`relative flex h-10 w-10 items-center justify-center rounded-xl border transition-all ${leftPanelMode === 'unit' ? 'border-teal-500 bg-teal-50 text-teal-800 shadow-sm' : 'border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'}`}
                       title="Unit design (specification and duct sizing of the selected unit)"
                     >
                       <Gauge size={18} />
-                      {selectedAcUnitId ? <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-sky-600" aria-hidden="true" /> : null}
+                      {selectedAcUnitId ? <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-teal-600 ring-2 ring-white" aria-hidden="true" /> : null}
                     </button>
                     <button
                       type="button"
                       onClick={() => setShowGrid(!showGrid)}
-                      className={`flex h-10 w-10 items-center justify-center rounded-xl border border-amber-200/80 bg-white/80 ${showGrid ? 'text-amber-700' : ''}`}
+                      className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-all ${showGrid ? 'border-teal-500 bg-teal-50 text-teal-800 shadow-sm' : 'border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'}`}
                       title="Toggle grid"
                     >
                       <Grid3X3 size={18} />
@@ -1422,7 +1440,7 @@ export function SmartDrawingEditor({
                     <button
                       type="button"
                       onClick={() => setShowRulers(!showRulers)}
-                      className={`flex h-10 w-10 items-center justify-center rounded-xl border border-amber-200/80 bg-white/80 ${showRulers ? 'text-amber-700' : ''}`}
+                      className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-all ${showRulers ? 'border-teal-500 bg-teal-50 text-teal-800 shadow-sm' : 'border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'}`}
                       title="Toggle rulers"
                     >
                       <Ruler size={18} />
@@ -1430,7 +1448,7 @@ export function SmartDrawingEditor({
                     <button
                       type="button"
                       onClick={() => setLeftPanelTab((prev) => (prev === 'symbols' ? 'objects' : 'symbols'))}
-                      className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-200/80 bg-white/80"
+                      className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200/90 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:opacity-40"
                       title={leftPanelMode === 'building' ? 'Toggle library tab' : 'Building libraries'}
                       disabled={leftPanelMode !== 'building'}
                     >
@@ -1439,7 +1457,7 @@ export function SmartDrawingEditor({
                     <button
                       type="button"
                       onClick={() => setShowRightPanel(true)}
-                      className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-200/80 bg-white/80"
+                      className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200/90 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50"
                       title="Open properties"
                     >
                       <Settings size={18} />
@@ -1449,7 +1467,7 @@ export function SmartDrawingEditor({
                 <button
                   type="button"
                   onClick={() => setShowLeftPanel(false)}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-200/80 bg-white/80 text-slate-600 hover:bg-amber-50"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200/90 bg-white text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
                   title="Hide toolbox"
                 >
                   <PanelLeftClose size={16} />
@@ -1457,24 +1475,24 @@ export function SmartDrawingEditor({
               </div>
             ) : (
               <div className="flex h-full flex-col overflow-hidden">
-                <div className="shrink-0 border-b border-amber-200/70 px-3 py-2">
-                  <div className="flex items-center justify-between">
+                <div className="shrink-0 border-b border-slate-200/90 bg-white px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-[11px] uppercase tracking-wide text-slate-500">Toolbox</p>
-                      <h2 className="text-xs font-semibold text-slate-800">
-                        {leftPanelMode === 'ac-equipment' ? 'AC Planning Tools' : leftPanelMode === 'unit' ? 'Unit design' : 'Drawing Tools'}
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Toolbox</p>
+                      <h2 className="text-xs font-semibold text-slate-900">
+                        {leftPanelMode === 'ac-equipment' ? 'AC Planning Tools' : leftPanelMode === 'unit' ? 'Unit Design' : 'Drawing Tools'}
                       </h2>
                     </div>
-                    <div className="text-[11px] text-slate-500">{elementCount} elements</div>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-slate-600">{elementCount}</span>
                   </div>
-                  <div className="mt-2 inline-flex rounded-md border border-amber-200/80 bg-white p-0.5">
+                  <div className="mt-2.5 grid grid-cols-3 gap-0.5 rounded-lg bg-slate-100 p-0.5">
                     <button
                       type="button"
                       onClick={handleShowBuildingPanel}
-                      className={`rounded px-2 py-1 text-[11px] ${
+                      className={`rounded-md px-2 py-1 text-[11px] font-medium transition-all ${
                         leftPanelMode === 'building'
-                          ? 'bg-amber-200 text-amber-900'
-                          : 'text-slate-600 hover:bg-amber-50'
+                          ? 'bg-white text-teal-800 shadow-[0_1px_2px_rgba(15,23,42,0.08)] font-semibold'
+                          : 'text-slate-500 hover:text-slate-800'
                       }`}
                     >
                       Building
@@ -1482,35 +1500,35 @@ export function SmartDrawingEditor({
                     <button
                       type="button"
                       onClick={handleShowEquipmentPanel}
-                      className={`rounded px-2 py-1 text-[11px] ${
+                      className={`truncate rounded-md px-1.5 py-1 text-[11px] font-medium transition-all ${
                         leftPanelMode === 'ac-equipment'
-                          ? 'bg-amber-200 text-amber-900'
-                          : 'text-slate-600 hover:bg-amber-50'
+                          ? 'bg-white text-teal-800 shadow-[0_1px_2px_rgba(15,23,42,0.08)] font-semibold'
+                          : 'text-slate-500 hover:text-slate-800'
                       }`}
                     >
-                      AC Equipment
+                      AC Equip
                     </button>
                     <button
                       type="button"
                       onClick={handleShowUnitPanel}
                       title="Specification and duct sizing of the selected unit"
-                      className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] ${
+                      className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-all ${
                         leftPanelMode === 'unit'
-                          ? 'bg-amber-200 text-amber-900'
-                          : 'text-slate-600 hover:bg-amber-50'
+                          ? 'bg-white text-teal-800 shadow-[0_1px_2px_rgba(15,23,42,0.08)] font-semibold'
+                          : 'text-slate-500 hover:text-slate-800'
                       }`}
                     >
                       Unit
-                      {selectedAcUnitId ? <span className="h-1.5 w-1.5 rounded-full bg-sky-600" aria-hidden="true" /> : null}
+                      {selectedAcUnitId ? <span className="h-1.5 w-1.5 rounded-full bg-teal-600" aria-hidden="true" /> : null}
                     </button>
                   </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain scrollbar-thin scrollbar-thumb-amber-300">
+                <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain scrollbar-thin scrollbar-thumb-slate-300">
                   {leftPanelMode === 'building' ? (
                     <div className="space-y-2.5 p-2.5">
-                      <div className="rounded-xl border border-amber-200/80 bg-white/80 p-2.5">
-                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">Core Tools</p>
+                      <div className="rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                        <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400">Core Tools</p>
                         <div className="mt-2">
                           <Toolbar
                             orientation="vertical"
@@ -1524,8 +1542,8 @@ export function SmartDrawingEditor({
                         </div>
                       </div>
 
-                      <div className="rounded-xl border border-amber-200/80 bg-white/80 p-2.5">
-                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">Quick Actions</p>
+                      <div className="rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                        <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400">Quick Actions</p>
                         <div className="mt-2 grid grid-cols-2 gap-1.5">
                           {quickActions.map((action) => (
                             <QuickActionButton
@@ -1549,17 +1567,17 @@ export function SmartDrawingEditor({
 
                       <BuildingPanel readOnly={readOnly} />
 
-                      <div className="rounded-xl border border-amber-200/80 bg-white/80 p-2.5">
+                      <div className="rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                         <div className="mb-2 flex items-center justify-between">
-                          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">Libraries</p>
-                          <div className="inline-flex rounded-md border border-amber-200/80 bg-white p-0.5">
+                          <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400">Libraries</p>
+                          <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
                             <button
                               type="button"
                               onClick={() => setLeftPanelTab('symbols')}
-                              className={`rounded px-2 py-1 text-[11px] ${
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-all ${
                                 leftPanelTab === 'symbols'
-                                  ? 'bg-amber-200 text-amber-900'
-                                  : 'text-slate-600 hover:bg-amber-50'
+                                  ? 'bg-white text-teal-800 shadow-sm font-semibold'
+                                  : 'text-slate-500 hover:text-slate-800'
                               }`}
                             >
                               Symbols
@@ -1567,17 +1585,17 @@ export function SmartDrawingEditor({
                             <button
                               type="button"
                               onClick={() => setLeftPanelTab('objects')}
-                              className={`rounded px-2 py-1 text-[11px] ${
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-all ${
                                 leftPanelTab === 'objects'
-                                  ? 'bg-amber-200 text-amber-900'
-                                  : 'text-slate-600 hover:bg-amber-50'
+                                  ? 'bg-white text-teal-800 shadow-sm font-semibold'
+                                  : 'text-slate-500 hover:text-slate-800'
                               }`}
                             >
                               Objects
                             </button>
                           </div>
                         </div>
-                        <div className="h-[420px] overflow-hidden rounded-lg border border-amber-200/80 bg-white">
+                        <div className="h-[420px] overflow-hidden rounded-lg border border-slate-200/80 bg-white">
                           {leftPanelTab === 'symbols' ? (
                             <SymbolPalette
                               variant="embedded"
@@ -1620,14 +1638,14 @@ export function SmartDrawingEditor({
                   )}
                 </div>
 
-                <div className="shrink-0 border-t border-amber-200/70 p-2.5">
+                <div className="shrink-0 border-t border-slate-200/90 bg-white p-2">
                   <button
                     type="button"
                     onClick={() => setShowLeftPanel(false)}
-                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-amber-200/80 bg-white/80 py-1.5 text-xs font-medium text-slate-600 hover:bg-amber-50"
+                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200/90 bg-slate-50/70 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
                     title="Hide toolbox"
                   >
-                    <PanelLeftClose size={16} />
+                    <PanelLeftClose size={15} />
                     Hide toolbox
                   </button>
                 </div>
@@ -1635,7 +1653,7 @@ export function SmartDrawingEditor({
             )}
 
             <div
-              className="absolute right-0 top-0 h-full w-2 cursor-col-resize bg-amber-200/40 hover:bg-amber-200 z-20"
+              className="absolute right-0 top-0 z-20 h-full w-1.5 cursor-col-resize transition-colors hover:bg-teal-500/35"
               onPointerDown={(event) => {
                 event.preventDefault();
                 setIsResizingLeft(true);
@@ -1648,15 +1666,15 @@ export function SmartDrawingEditor({
         {!showLeftPanel && (
           <button
             onClick={() => setShowLeftPanel(true)}
-            className="flex w-6 items-center justify-center border-r border-amber-200/70 bg-[#f2e3c3] transition-colors hover:bg-amber-200"
+            className="flex w-6 shrink-0 items-center justify-center border-r border-slate-200 bg-slate-100 transition-colors hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-500"
             title="Show toolbox"
           >
-            <PanelLeftClose size={16} className="text-slate-700 rotate-180" />
+            <PanelLeftClose size={16} className="rotate-180 text-slate-700" />
           </button>
         )}
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="shrink-0 border-b border-amber-200/70 bg-[#fef9ec] px-2 empty:hidden" data-testid="drawing-context-toolbar">
+          <div className="shrink-0 border-b border-slate-200/90 bg-slate-50/90 px-2 empty:hidden" data-testid="drawing-context-toolbar">
             <AttributeQuickToolbar className="!h-8 w-full !px-0" />
           </div>
 

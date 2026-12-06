@@ -55,14 +55,14 @@ function SymbolItem({
       onClick={() => onSelect?.(symbol)}
       className="
         flex items-center gap-2 p-1.5
-        bg-white border border-amber-200/70 rounded-lg
+        bg-white border border-slate-200/90 rounded-lg
         cursor-grab active:cursor-grabbing
-        hover:border-amber-300 hover:bg-amber-50
+        hover:border-slate-300 hover:bg-slate-50
         transition-colors shadow-sm
       "
     >
       {/* Symbol Preview */}
-      <div className="flex h-8 w-8 items-center justify-center rounded border border-amber-100 bg-[#fff7e6]">
+      <div className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200/80 bg-slate-50">
         <svg
           width="26"
           height="26"
@@ -114,7 +114,7 @@ function CategorySection({
   onSymbolDragStart?: (symbol: SymbolDefinition, event: React.DragEvent) => void;
 }) {
   return (
-    <div className="border-b border-amber-100/70 last:border-0">
+    <div className="border-b border-slate-200/80 last:border-0">
       {/* Category Header */}
       <button
         onClick={onToggle}
@@ -122,7 +122,7 @@ function CategorySection({
           flex items-center justify-between w-full
           px-3 py-2
           text-left text-xs font-semibold text-slate-700
-          hover:bg-amber-50
+          hover:bg-slate-100/70
           transition-colors
         "
       >
@@ -193,12 +193,12 @@ export function SymbolPalette({
     <div
       className={`
         flex flex-col
-        ${variant === 'panel' ? 'w-64 bg-[#fffaf0] border-r border-amber-200/70' : 'w-full bg-transparent'}
+        ${variant === 'panel' ? 'w-64 bg-slate-50 border-r border-slate-200/90' : 'w-full bg-transparent'}
         ${className}
       `}
     >
       {/* Header */}
-      <div className="border-b border-amber-200/70 px-3 py-2">
+      <div className="border-b border-slate-200/80 px-3 py-2">
         <h2 className="mb-2 text-xs font-semibold text-slate-800">Symbols</h2>
         
         {/* Search */}
@@ -215,16 +215,16 @@ export function SymbolPalette({
             className="
               w-full py-1.5 pl-8 pr-3
               text-xs
-              border border-amber-200/80 rounded-md
+              border border-slate-200 rounded-lg
               bg-white placeholder:text-slate-400
-              focus:outline-none focus:ring-1 focus:ring-amber-400 focus:border-amber-400
+              focus:outline-none focus:ring-2 focus:ring-teal-600/15 focus:border-teal-600
             "
           />
         </div>
       </div>
 
       {/* Symbol List */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-amber-300">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-slate-300">
         {filteredSymbols ? (
           // Search Results
           <div className="p-2 space-y-1.5">
@@ -265,7 +265,7 @@ export function SymbolPalette({
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-2 border-t border-amber-200/70">
+      <div className="px-4 py-2 border-t border-slate-200/80">
         <p className="text-xs text-slate-500">
           {SYMBOL_LIBRARY.length} symbols available
         </p>

@@ -39,6 +39,7 @@ import {
   type DerivedBoardView,
   type HybridCameraView,
 } from './hybridViewportMath';
+import { PLAN_SQUARE_UP_AZIMUTH_RAD } from './planSheetTransform';
 
 CameraControls.install({ THREE });
 
@@ -50,8 +51,8 @@ export type { HybridCameraView } from './hybridViewportMath';
 
 const TILT_MAX_POLAR = THREE.MathUtils.degToRad(58);
 const PLAN_SNAP_POLAR = THREE.MathUtils.degToRad(5);
-/** Magnetic azimuth squaring: releasing within this of square snaps to 0. */
-const PLAN_SNAP_AZIMUTH = THREE.MathUtils.degToRad(5);
+/** Magnetic azimuth squaring: releasing within this of square snaps to 0 (the plan's tools key off the same band). */
+const PLAN_SNAP_AZIMUTH = PLAN_SQUARE_UP_AZIMUTH_RAD;
 const FLAT_POLAR_EPSILON = THREE.MathUtils.degToRad(0.02);
 
 export class HybridViewportController {

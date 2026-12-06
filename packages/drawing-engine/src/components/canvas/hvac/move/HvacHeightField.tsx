@@ -73,7 +73,7 @@ export function HvacHeightField({ element, toDisplay, fromDisplay, step, unitLab
     return (
       <span className="text-sm tabular-nums text-slate-700" data-testid="hvac-height-with-ceiling"
         title="Flush with its ceiling: raise or lower the ceiling (Building → Roof, slab & ceiling, its level tag on the plan, or its handle in 3D) and it goes with it.">
-        {shown} {unitLabel} <span className="text-xs text-sky-700">· with its ceiling</span>
+        {shown} {unitLabel} <span className="text-xs text-teal-700">· with its ceiling</span>
       </span>
     );
   }
@@ -81,7 +81,7 @@ export function HvacHeightField({ element, toDisplay, fromDisplay, step, unitLab
     <button type="button" aria-label={direction > 0 ? 'Raise 10 mm (Shift: 50)' : 'Lower 10 mm (Shift: 50)'} data-height-step={direction > 0 ? 'up' : 'down'}
       title={direction > 0 ? 'Raise 10 mm (Shift: 50 mm)' : 'Lower 10 mm (Shift: 50 mm)'}
       onClick={(event) => moveBy(direction * (event.shiftKey ? SHIFT_STEP_MM : STEP_MM))}
-      className="flex h-3.5 w-5 items-center justify-center rounded-sm text-slate-500 hover:bg-amber-100 hover:text-slate-800">
+      className="flex h-3.5 w-5 items-center justify-center rounded-sm text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800">
       {direction > 0 ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
     </button>
   );
@@ -95,7 +95,7 @@ export function HvacHeightField({ element, toDisplay, fromDisplay, step, unitLab
           if (event.key === 'Escape') { event.preventDefault(); setDraft(shown); }
         }}
         title={MOVED_IN_Z.has(element.type) ? 'Raised or lowered with its ducts, pipes and drains following (Enter)' : undefined}
-        className="w-24 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400" />
+        className="w-24 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm text-slate-800 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15" />
       {MOVED_IN_Z.has(element.type) || flush ? <span className="flex flex-col">{stepper(1)}{stepper(-1)}</span> : null}
       <span className="text-xs text-slate-500">{unitLabel}</span>
     </>

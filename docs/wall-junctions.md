@@ -93,6 +93,26 @@ list, shared by the 2D body, selection and click areas, and the 3D prisms. Rooms
   hit areas; together the walls' outlines cover the drawn body.
 - A wall's Fabric group is hit by its bounding box, which for an angled wall spans its neighbours and empty floor. Only the
   real shape decides what a click hit (`WallRenderer.getWallIdAtPoint`).
+- **A wall derived from another never carries its `graph` identity into a solve.** `wallGraphFromLegacyWalls` places each
+  node where the first wall naming it says. A copy covering only part of its host, or running the other way, then moves
+  its neighbours' corners: room sides copied as `{ ...hostWall }` drew a selected room's band from corner to corner across
+  the floor (fixed 2026-12-05). Give a derived wall its own node ids, keyed by position (`roomBoundaryBand`), or none.
+
+## A selected room (`wall/RoomBoundarySelection.ts`, `wall/roomBoundaryBand.ts`)
+
+- **Sides.** Each side of the room's outline is covered by the walls whose *face* lies on it: the face offsets come from
+  the wall's justification (`wallFaceOffsets`; legacy walls from `centerlineOffset`). Their centre-line extents split the
+  side where one wall hands over to the next, and the first and last reach the side's ends: at an inside corner the face
+  runs on past the junction. A wall between two selected rooms is one segment listing both rooms' `sides`, so grips are
+  not doubled and each room keeps its corners.
+- **Band.** Each side becomes a band wall on its host's line with the host's thickness and justification, from junction
+  to junction (room corners: where the two sides' wall lines cross). `computeWallUnionRenderData` solves and unions them
+  as the plan draws walls: one seamless ring per room, true corners, junction cores included.
+- **Room centre.** `GeometryEngine.findRoomCentroid` keeps the corner average wherever it stands well inside the room
+  (every rectangle); otherwise it returns the visual centre (`utils/polygonVisualCenter.ts`). The grip, labels, rotate
+  pivot and criteria inheritance stand on it.
+- **No turf distances on millimetres.** turf's `nearestPoint`, `nearestPointOnLine`, `lineOverlap` and the fallback of
+  `pointOnFeature` measure great circles: on millimetres a point beside a wall "snaps" metres away. Use plane geometry.
 
 ## One exact union (`wallcore/wallUnion.ts`)
 
@@ -184,4 +204,9 @@ build should be faster if a drawing that size ever needs it, but it would have t
   the old code.
 - `D:\claude-tmp-vrf-check\wall-junctions.mjs`: real keyboard and mouse on the running app, with `WJ_TAG` naming the run
   and `WJ_ONLY` choosing scenes. Solid-wall checks read canvas pixels at the old defect points.
+- `wall/roomBoundaryBand.test.ts`: rooms drawn either way round, turned, sharing walls, L/U/T shaped, on justified walls,
+  alone and together: every side covered, the band on every side's wall, never on the floor, inside the drawn walls.
+  `utils/polygonVisualCenter.test.ts`: the room centre and the plane-millimetre snaps.
+- `D:\claude-tmp-vrf-check\room-selection.mjs` (`RS_TAG`, `RS_ONLY`): the same rooms selected with real clicks on the
+  running app; canvas pixels show the band on every side and no long blue line on the floor (46 checks).
 - `__PROVACX_DEBUG__.getWallReport()` shows bodies, cores and each wall's selection shape in a development build.

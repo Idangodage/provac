@@ -71,6 +71,23 @@ function isWallBodyGroup(target: fabric.Object | null | undefined): boolean {
   return Boolean((target as { name?: string } | null | undefined)?.name?.startsWith("wall-"));
 }
 
+type EditGripTarget = fabric.Object & { controlType?: string };
+
+function gripHint(target: EditGripTarget): string | undefined {
+  switch (target.controlType) {
+    case "wall-endpoint-start": return "Move wall start";
+    case "wall-endpoint-end": return "Move wall end";
+    case "wall-center-handle": return target.hoverCursor === "move" ? "Move selected walls" : "Move wall perpendicular to its length";
+    case "wall-thickness-interior": return "Resize inside face · Shift snaps thickness";
+    case "wall-thickness-exterior": return "Resize outside face · Shift snaps thickness";
+    case "wall-rotation-handle": return "Rotate wall · Shift snaps to 15°";
+    case "room-center-handle": return "Move room";
+    case "room-corner-handle": return "Move room corner";
+    case "room-scale-handle": return "Resize room";
+    case "room-rotation-handle": return "Rotate room";
+  }
+}
+
 // =============================================================================
 // Options
 // =============================================================================
@@ -378,20 +395,58 @@ export function useCanvasEventBinding(
     if (!canvas) return;
 
     const upperCanvasEl = canvas.upperCanvasEl;
+    let hoveredGrip: EditGripTarget | null = null;
+    let originalFill: EditGripTarget["fill"] = null;
+    let activeGripCursor: string | null = null;
+    const showGripHint = (target: EditGripTarget | null) => {
+      if (hoveredGrip === target) return;
+      if (hoveredGrip) {
+        hoveredGrip.set("fill", originalFill);
+        upperCanvasEl.removeAttribute("title");
+      }
+      hoveredGrip = target;
+      if (target) {
+        originalFill = target.fill;
+        target.set("fill", "rgba(37,99,235,0.12)");
+        upperCanvasEl.title = gripHint(target) ?? "";
+      }
+      canvas.requestRenderAll();
+    };
+    const handleRemovedGrip = ({ target }: fabric.CanvasEvents["object:removed"]) => {
+      if (target === hoveredGrip) showGripHint(null);
+    };
     const handleMouseDownProxy = (
       event: fabric.TPointerEventInfo<fabric.TPointerEvent>,
     ) => {
+      showGripHint(null);
       latestOptionsRef.current.handleMouseDown(event);
     };
     const handleMouseMoveProxy = (
       event: fabric.TPointerEventInfo<fabric.TPointerEvent>,
     ) => {
-      latestOptionsRef.current.handleMouseMove(event);
+      const current = latestOptionsRef.current;
+      current.handleMouseMove(event);
+      if (activeGripCursor && current.isWallHandleDraggingRef.current) {
+        canvas.setCursor(activeGripCursor);
+        return;
+      }
+      const target = event.target as EditGripTarget | undefined;
+      const canHover = current.tool === "select" && !current.isSpacePressed && !current.projectionViewOnly
+        && !current.pendingPlacementDefinition && !current.pendingPlacementEquipmentDefinition
+        && !current.isWallHandleDraggingRef.current && !(event.e as MouseEvent).buttons;
+      const grip = canHover && target && gripHint(target) ? target : null;
+      showGripHint(grip);
+      if (grip?.hoverCursor) canvas.setCursor(grip.hoverCursor);
     };
     const handleMouseUpProxy = () => {
       latestOptionsRef.current.handleMouseUp();
+      if (activeGripCursor) {
+        activeGripCursor = null;
+        canvas.setCursor(canvas.defaultCursor);
+      }
     };
     const handleWheelProxy = (event: fabric.TPointerEventInfo<WheelEvent>) => {
+      showGripHint(null);
       latestOptionsRef.current.handleWheel(event);
     };
     const handleMiddleMouseDownProxy = (event: MouseEvent) => {
@@ -972,6 +1027,33 @@ export function useCanvasEventBinding(
         return;
       }
 
+      const prioritizedControlTarget =
+        candidateTargets.find((target) => {
+          const meta = getTargetMeta(
+            target as fabric.Object | null | undefined,
+          );
+          return Boolean(
+            meta.isWallControl || meta.isRoomControl || meta.isPipeControl,
+          );
+        }) ?? null;
+
+      if (prioritizedControlTarget) {
+        suppressNextFabricSelectionSync();
+        if (!wallPoint) {
+          updateSelectionFromTarget(prioritizedControlTarget);
+          return;
+        }
+        const meta = getTargetMeta(prioritizedControlTarget);
+        setPersistentRoomControlId(meta.roomId ?? null);
+        handleSelectMouseDown(prioritizedControlTarget, wallPoint, addToSelection);
+        if (latestOptionsRef.current.isWallHandleDraggingRef.current && gripHint(prioritizedControlTarget)) {
+          const cursor = prioritizedControlTarget.hoverCursor || "move";
+          activeGripCursor = cursor === "grab" ? "grabbing" : cursor;
+          canvas.setCursor(activeGripCursor);
+        }
+        return;
+      }
+
       const inferredOpening = wallPoint ? findOpeningAtPoint(wallPoint) : null;
       const openingVisualId =
         candidateTargets
@@ -1083,41 +1165,11 @@ export function useCanvasEventBinding(
         return;
       }
 
-      const prioritizedControlTarget =
-        candidateTargets.find((target) => {
-          const meta = getTargetMeta(
-            target as fabric.Object | null | undefined,
-          );
-          return Boolean(
-            meta.isWallControl || meta.isRoomControl || meta.isPipeControl,
-          );
-        }) ?? null;
-
-      if (!scenePoint) {
-        updateSelectionFromTarget(prioritizedControlTarget ?? hitTarget);
+      if (!wallPoint) {
+        updateSelectionFromTarget(hitTarget);
         return;
       }
-
-      const wallPointMm = {
-        x: scenePoint.x / MM_TO_PX,
-        y: scenePoint.y / MM_TO_PX,
-      };
-
-      if (prioritizedControlTarget) {
-        suppressNextFabricSelectionSync();
-        const prioritizedMeta = getTargetMeta(prioritizedControlTarget);
-        if (prioritizedMeta.roomId) {
-          setPersistentRoomControlId(prioritizedMeta.roomId);
-        } else if (!prioritizedMeta.isRoomControl) {
-          setPersistentRoomControlId(null);
-        }
-        handleSelectMouseDown(
-          prioritizedControlTarget,
-          wallPointMm,
-          addToSelection,
-        );
-        return;
-      }
+      const wallPointMm = wallPoint;
 
       const hvacId =
         candidateTargets
@@ -1717,6 +1769,9 @@ export function useCanvasEventBinding(
     };
 
     const handleWindowBlur = () => {
+      showGripHint(null);
+      if (activeGripCursor) canvas.setCursor(canvas.defaultCursor);
+      activeGripCursor = null;
       latestOptionsRef.current.hvacRendererRef.current?.clearSceneElementOverrides();
       latestOptionsRef.current.stopMiddlePan();
       latestOptionsRef.current.finalizeHandleDrag();
@@ -1746,11 +1801,13 @@ export function useCanvasEventBinding(
     };
 
     const handleCanvasMouseLeave = () => {
+      showGripHint(null);
       const { wallRenderer, setHoveredElement } = latestOptionsRef.current;
       wallRenderer?.setHoveredWall(null);
       setHoveredElement(null);
     };
 
+    canvas.on("object:removed", handleRemovedGrip);
     canvas.on("mouse:down", handleMouseDownProxy);
     canvas.on("mouse:move", handleMouseMoveProxy);
     canvas.on("mouse:up", handleMouseUpProxy);
@@ -1779,6 +1836,8 @@ export function useCanvasEventBinding(
     window.addEventListener("keyup", handleWallKeyUp);
 
     return () => {
+      showGripHint(null);
+      canvas.off("object:removed", handleRemovedGrip);
       canvas.off("mouse:down", handleMouseDownProxy);
       canvas.off("mouse:move", handleMouseMoveProxy);
       canvas.off("mouse:up", handleMouseUpProxy);

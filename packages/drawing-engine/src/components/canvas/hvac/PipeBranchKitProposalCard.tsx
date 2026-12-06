@@ -25,7 +25,7 @@ export interface PipeBranchKitProposalCardProps {
 }
 
 const BASE_BUTTON_CLASS =
-  'flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2';
+  'flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-[11.5px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-1';
 
 function draftAdjustmentHint(violations: string[]): string {
   const reason = violations[0] ?? '';
@@ -77,7 +77,7 @@ export function PipeBranchKitProposalCard({
       ref={cardRef}
       role="group"
       aria-label="Gas and liquid branch proposal"
-      className="pointer-events-auto absolute z-[32] max-h-[calc(100%-16px)] w-[280px] max-w-[calc(100%-16px)] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg"
+      className="pointer-events-auto absolute z-[32] max-h-[calc(100%-16px)] w-[292px] max-w-[calc(100%-16px)] overflow-y-auto rounded-2xl border border-slate-200/90 bg-white/96 shadow-[0_20px_48px_-12px_rgba(15,23,42,0.26),0_4px_12px_-2px_rgba(15,23,42,0.08)] backdrop-blur-xl"
       style={{ left: screenX, top: screenY + 12 }}
       onPointerDown={(event) => event.stopPropagation()}
       onMouseDown={(event) => event.stopPropagation()}
@@ -91,23 +91,27 @@ export function PipeBranchKitProposalCard({
         }
       }}
     >
-      <div className="flex items-start justify-between gap-2 px-3 pt-2.5">
-        <div>
-          <p className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-800">
-            <GitBranchPlus size={13} className={canAccept ? 'text-sky-600' : 'text-slate-400'} />
-            {canAccept ? 'Gas + liquid branch' : 'Adjust branch position'}
-          </p>
-          <p className="mt-1 text-[11px] leading-snug text-slate-600">
-            {canAccept
-              ? (!orientationLocked ? 'Check the inlet direction in Details.'
-                : validity === 'needs-nudge' ? 'Position adjusted for clearance.' : 'Ready to connect.')
-              : draftAdjustmentHint(violations)}
-          </p>
+      <div className="flex items-start justify-between gap-2.5 px-3.5 pt-3">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${canAccept ? 'bg-teal-50 text-teal-700 ring-teal-200/80' : 'bg-amber-50 text-amber-700 ring-amber-200/80'}`} aria-hidden="true">
+            <GitBranchPlus size={13} />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[12.5px] font-semibold leading-tight text-slate-900">
+              {canAccept ? 'Gas + liquid branch' : 'Adjust branch position'}
+            </p>
+            <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+              {canAccept
+                ? (!orientationLocked ? 'Check the inlet direction in Details.'
+                  : validity === 'needs-nudge' ? 'Position adjusted for clearance.' : 'Ready to connect.')
+                : draftAdjustmentHint(violations)}
+            </p>
+          </div>
         </div>
         <button
           type="button"
           aria-label="Dismiss branch kit proposal"
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
           onClick={onDismiss}
         >
           <X size={14} />
@@ -115,24 +119,24 @@ export function PipeBranchKitProposalCard({
       </div>
 
       {canAccept && levelSummary && (
-        <div className="px-3 pt-2">
-          <p className="flex flex-wrap gap-x-3 gap-y-1 text-[10.5px] tabular-nums">
-            <span className="text-sky-700">Gas {(levelSummary.gasElevationMm / 1000).toFixed(3)} m</span>
-            <span className="text-amber-700">Liquid {(levelSummary.liquidElevationMm / 1000).toFixed(3)} m</span>
+        <div className="mx-3 mt-2.5 rounded-xl border border-slate-100 bg-slate-50/90 px-2.5 py-2">
+          <p className="flex flex-wrap gap-1.5 text-[10.5px] font-medium tabular-nums">
+            <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-sky-800 ring-1 ring-inset ring-sky-200/70">Gas {(levelSummary.gasElevationMm / 1000).toFixed(3)} m</span>
+            <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-amber-800 ring-1 ring-inset ring-amber-200/70">Liquid {(levelSummary.liquidElevationMm / 1000).toFixed(3)} m</span>
           </p>
           {levelSummary.requiresCoordination && (
-            <p className="mt-1.5 text-[10.5px] leading-snug text-slate-600">
+            <p className="mt-1.5 text-[10.5px] leading-snug text-slate-500">
               Also updates {levelSummary.coordinatedRunCount} existing runs. One undo restores all.
             </p>
           )}
         </div>
       )}
 
-      <div className="flex gap-1.5 px-3 py-2">
+      <div className="flex gap-2 px-3.5 py-2.5">
         {canAccept && (
           <button
             type="button"
-            className={`${BASE_BUTTON_CLASS} flex-1 border-sky-500 bg-sky-50 text-sky-700 hover:bg-sky-100`}
+            className={`${BASE_BUTTON_CLASS} flex-1 border-teal-700 bg-teal-700 text-white shadow-sm hover:bg-teal-800`}
             onClick={onAccept}
           >
             <Check size={14} />
@@ -143,7 +147,7 @@ export function PipeBranchKitProposalCard({
           type="button"
           className={`${BASE_BUTTON_CLASS} ${canAccept
             ? 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
-            : 'flex-1 border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100'}`}
+            : 'flex-1 border-slate-900 bg-slate-900 text-white hover:bg-slate-800'}`}
           onClick={onDismiss}
         >
           <span>Keep drawing</span>
@@ -151,38 +155,38 @@ export function PipeBranchKitProposalCard({
       </div>
 
       <details
-        className="group px-3 pb-2.5 text-[10.5px] text-slate-600"
+        className="group border-t border-slate-100 px-3.5 py-2 text-[10.5px] text-slate-600"
         open={detailsOpen}
         onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
       >
-        <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-slate-500 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
+        <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded font-medium text-slate-500 transition-colors hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500">
           <ChevronDown size={12} className="transition-transform group-open:rotate-180" />
           Details
         </summary>
-        <div className="mt-2 border-t border-slate-100 pt-2">
-          <p className="text-slate-500">{connectionLabel}</p>
-          {violations.map((violation, index) => <p key={`violation:${index}`} className="mt-1.5 leading-snug">{violation}</p>)}
+        <div className="mt-2 space-y-1.5 pt-1">
+          <p className="font-medium text-slate-700">{connectionLabel}</p>
+          {violations.map((violation, index) => <p key={`violation:${index}`} className="leading-snug text-amber-800">{violation}</p>)}
           {levelSummary && (
             <>
-              {!canAccept && <p className="mt-2 text-slate-500">Draft levels — connection needs adjustment</p>}
-              <dl className="mt-1.5 grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 tabular-nums">
-                <dt>Gas centreline</dt><dd>{(levelSummary.gasElevationMm / 1000).toFixed(3)} m</dd>
-                <dt>Liquid centreline</dt><dd>{(levelSummary.liquidElevationMm / 1000).toFixed(3)} m</dd>
-                <dt>Gap outside insulation</dt><dd>{levelSummary.clearGapMm.toFixed(0)} mm</dd>
-                <dt>Connected indoor / outdoor</dt><dd>{levelSummary.connectedIndoorCount} / {levelSummary.connectedOutdoorCount}</dd>
-                <dt>Estimated terminal transitions</dt><dd>{levelSummary.transitionCount}</dd>
-                <dt>Estimated vertical travel</dt><dd>{(levelSummary.verticalTravelMm / 1000).toFixed(2)} m</dd>
+              {!canAccept && <p className="text-slate-500">Draft levels — connection needs adjustment</p>}
+              <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 rounded-lg bg-slate-50/90 p-2 tabular-nums">
+                <dt className="text-slate-500">Gas centreline</dt><dd className="font-medium text-slate-800">{(levelSummary.gasElevationMm / 1000).toFixed(3)} m</dd>
+                <dt className="text-slate-500">Liquid centreline</dt><dd className="font-medium text-slate-800">{(levelSummary.liquidElevationMm / 1000).toFixed(3)} m</dd>
+                <dt className="text-slate-500">Gap outside insulation</dt><dd className="font-medium text-slate-800">{levelSummary.clearGapMm.toFixed(0)} mm</dd>
+                <dt className="text-slate-500">Connected indoor / outdoor</dt><dd className="font-medium text-slate-800">{levelSummary.connectedIndoorCount} / {levelSummary.connectedOutdoorCount}</dd>
+                <dt className="text-slate-500">Estimated terminal transitions</dt><dd className="font-medium text-slate-800">{levelSummary.transitionCount}</dd>
+                <dt className="text-slate-500">Estimated vertical travel</dt><dd className="font-medium text-slate-800">{(levelSummary.verticalTravelMm / 1000).toFixed(2)} m</dd>
               </dl>
-              {levelSummary.notes.map((note, index) => <p key={`level:${index}`} className="mt-1.5 leading-snug">{note}</p>)}
+              {levelSummary.notes.map((note, index) => <p key={`level:${index}`} className="leading-snug">{note}</p>)}
             </>
           )}
-          <div className="mt-2 flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 pt-0.5">
             {orientationLocked ? (
-              <><Lock size={11} /><span>Inlet follows outdoor connection</span></>
+              <><Lock size={11} className="text-slate-400" /><span>Inlet follows outdoor connection</span></>
             ) : (
               <button
                 type="button"
-                className="flex items-center gap-1 rounded text-slate-600 hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                className="flex items-center gap-1 rounded-md bg-teal-50 px-2 py-1 font-medium text-teal-800 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
                 title="Outdoor side is unresolved. Reverse the proposed inlet orientation."
                 onClick={onFlip}
               >
@@ -191,7 +195,7 @@ export function PipeBranchKitProposalCard({
             )}
           </div>
           {(notes?.length ? notes : ['Kit sizing and system compatibility need manufacturer verification.'])
-            .map((note, index) => <p key={`note:${index}`} className="mt-2 leading-snug text-slate-500">{note}</p>)}
+            .map((note, index) => <p key={`note:${index}`} className="leading-snug text-slate-400">{note}</p>)}
         </div>
       </details>
     </div>

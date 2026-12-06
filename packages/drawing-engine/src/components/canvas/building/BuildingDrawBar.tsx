@@ -50,12 +50,12 @@ export function BuildingDrawBar({ threeD }: { threeD: boolean }) {
   const canFinish = (draw.shape === 'polygon' && draw.points.length >= 3) || (draw.shape === 'rooms' && draw.roomIds.length > 0);
   return (
     // Top left, clear of the view buttons (top right) and the key (bottom left).
-    <div className="pointer-events-auto absolute left-10 top-8 z-[33] flex max-w-[min(580px,calc(100%-280px))] flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-slate-200 bg-white/95 px-3 py-1.5 text-[11.5px] text-slate-700 shadow-lg" data-testid="building-draw-bar">
-      <span className="font-semibold">Draw a {BUILDING_KIND_LABEL[draw.kind]}</span>
-      <span className="inline-flex rounded-md border border-slate-200 p-0.5" role="radiogroup" aria-label="How to draw">
+    <div className="pointer-events-auto absolute left-10 top-8 z-[33] flex max-w-[min(580px,calc(100%-280px))] flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-xl border border-slate-200/90 bg-white/95 px-3 py-1.5 text-[11.5px] text-slate-700 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] backdrop-blur-md" data-testid="building-draw-bar">
+      <span className="font-semibold text-slate-900">Draw a {BUILDING_KIND_LABEL[draw.kind]}</span>
+      <span className="inline-flex rounded-lg bg-slate-100 p-0.5" role="radiogroup" aria-label="How to draw">
         {(draw.kind === 'ceiling' ? ['rooms', 'rect', 'polygon'] as const : ['rect', 'polygon'] as const).map((shape) => (
           <button key={shape} type="button" role="radio" aria-checked={draw.shape === shape} onClick={() => draw.setShape(shape)}
-            className={`rounded px-1.5 py-0.5 text-[11px] ${draw.shape === shape ? 'bg-sky-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+            className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-all ${draw.shape === shape ? 'bg-teal-700 text-white shadow-sm' : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'}`}>
             {shape === 'rect' ? 'Rectangle' : shape === 'polygon' ? 'Polygon' : 'Rooms'}
           </button>
         ))}
@@ -65,9 +65,9 @@ export function BuildingDrawBar({ threeD }: { threeD: boolean }) {
         {threeD && draw.shape !== 'rooms' ? ` Drawn at the level it sits at; right-drag to turn the view.` : ''}
       </span>
       {canFinish ? (
-        <button type="button" onClick={() => finishBuildingDrawShape()} className="rounded-md bg-sky-700 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-sky-800">Done</button>
+        <button type="button" onClick={() => finishBuildingDrawShape()} className="rounded-lg bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-teal-800">Done</button>
       ) : null}
-      <button type="button" onClick={() => draw.cancel()} className="rounded-md px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100">Cancel</button>
+      <button type="button" onClick={() => draw.cancel()} className="rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800">Cancel</button>
     </div>
   );
 }

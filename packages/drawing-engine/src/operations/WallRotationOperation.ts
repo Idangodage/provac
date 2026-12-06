@@ -30,13 +30,18 @@ function rotateAround(point: Point2D, center: Point2D, angleRad: number): Point2
 }
 
 export class WallRotationOperation {
-  private wall: Wall;
+  private wall: Pick<Wall, 'id' | 'startPoint' | 'endPoint'>;
   private deps: WallRotationDependencies;
   private center: Point2D;
   private initialAngleDeg: number;
+  private pointerOffsetDeg: number;
   private preview: RotationPreview | null = null;
 
-  constructor(wall: Wall, deps: WallRotationDependencies) {
+  constructor(
+    wall: Pick<Wall, 'id' | 'startPoint' | 'endPoint'>,
+    deps: WallRotationDependencies,
+    startPointer?: Point2D,
+  ) {
     this.wall = wall;
     this.deps = deps;
     this.center = {
@@ -48,11 +53,17 @@ export class WallRotationOperation {
         wall.endPoint.y - wall.startPoint.y,
         wall.endPoint.x - wall.startPoint.x
       ) * 180) / Math.PI;
+    this.pointerOffsetDeg = startPointer
+      ? this.pointerAngle(startPointer) - this.initialAngleDeg
+      : 0;
+  }
+
+  private pointerAngle(point: Point2D): number {
+    return Math.atan2(point.y - this.center.y, point.x - this.center.x) * 180 / Math.PI;
   }
 
   onDrag(mousePoint: Point2D, modifiers: RotationModifiers): RotationPreview {
-    const rawAngle =
-      (Math.atan2(mousePoint.y - this.center.y, mousePoint.x - this.center.x) * 180) / Math.PI;
+    const rawAngle = this.pointerAngle(mousePoint) - this.pointerOffsetDeg;
     let targetAngle = rawAngle;
 
     if (modifiers.shift || modifiers.ctrl) {
@@ -60,7 +71,7 @@ export class WallRotationOperation {
       targetAngle = Math.round(rawAngle / increment) * increment;
     }
 
-    const delta = targetAngle - this.initialAngleDeg;
+    const delta = ((targetAngle - this.initialAngleDeg + 540) % 360) - 180;
     const angleRad = (delta * Math.PI) / 180;
     const startPoint = rotateAround(this.wall.startPoint, this.center, angleRad);
     const endPoint = rotateAround(this.wall.endPoint, this.center, angleRad);
@@ -69,7 +80,7 @@ export class WallRotationOperation {
       wallId: this.wall.id,
       startPoint,
       endPoint,
-      absoluteAngleDeg: targetAngle,
+      absoluteAngleDeg: ((targetAngle + 540) % 360) - 180,
       deltaAngleDeg: delta,
     };
     return this.preview;

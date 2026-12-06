@@ -35,7 +35,7 @@ function Row({ label, value }: { label: string; value: string }) {
   return (
     <>
       <dt className="text-slate-400">{label}</dt>
-      <dd className="text-slate-700">{value}</dd>
+      <dd className="font-medium tabular-nums text-slate-700">{value}</dd>
     </>
   );
 }
@@ -53,18 +53,18 @@ function SplitPairingSection({ element }: { element: HvacElement }) {
   const kind = element.type === 'air-handler' ? 'condensing unit' : 'air handler';
   const name = (unit: HvacElement) => `${typeof unit.properties.modelCode === 'string' ? unit.properties.modelCode : unit.modelLabel}${splitSystemTagOf(unit) ? ` (${splitSystemTagOf(unit)})` : ''}`;
   return (
-    <div className="mt-1.5 text-[11px]" data-testid="split-pairing">
+    <div className="mt-2 rounded-lg border border-slate-200/80 bg-white p-2 text-[11px]" data-testid="split-pairing">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-semibold text-slate-700">System {tag ?? '—'}</span>
-        <span className={partner ? 'text-emerald-700' : 'text-amber-700'} data-testid="split-partner">
+        <span className="font-semibold text-slate-800">System {tag ?? '—'}</span>
+        <span className={`font-medium ${partner ? 'text-emerald-700' : 'text-amber-700'}`} data-testid="split-partner">
           {partner ? `with ${name(partner)}` : `its ${wanted ?? kind} not placed yet`}
         </span>
       </div>
       {candidates.length ? (
-        <label className="mt-1 flex items-center justify-between gap-2">
+        <label className="mt-1.5 flex items-center justify-between gap-2">
           <span className="text-slate-400">Paired with</span>
           <select
-            className="h-6 min-w-0 flex-1 rounded border border-slate-200 bg-white px-1 text-[11px] text-slate-700"
+            className="h-6 min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50/70 px-1.5 text-[11px] text-slate-700 focus:border-teal-600 focus:outline-none"
             value={partner?.id ?? ''}
             data-testid="split-partner-select"
             onChange={(event) => {
@@ -105,9 +105,9 @@ function AirHandlerCard({ element }: { element: HvacElement }) {
   const pair = model.pair;
   return (
     <>
-      <p className="text-[11px] font-semibold text-slate-700">{spec?.range ?? 'Air handler of its own size'}{pair ? ` · ${pair.label}` : ''}</p>
+      <p className="border-b border-slate-200/70 pb-1.5 text-[11.5px] font-semibold text-slate-900">{spec?.range ?? 'Air handler of its own size'}{pair ? ` · ${pair.label}` : ''}</p>
       <SplitPairingSection element={element} />
-      <div className="mt-1.5 flex flex-wrap gap-1" role="group" aria-label="Arrangement" data-testid="split-arrangement">
+      <div className="mt-2 flex flex-wrap gap-1" role="group" aria-label="Arrangement" data-testid="split-arrangement">
         {ARRANGEMENTS.map((option) => {
           const active = option.arrangement === arrangement;
           return (
@@ -117,7 +117,7 @@ function AirHandlerCard({ element }: { element: HvacElement }) {
               data-arrangement={option.arrangement}
               aria-pressed={active}
               title={option.title}
-              className={`h-6 rounded border px-2 text-[11px] ${active ? 'border-blue-500 bg-blue-50 font-medium text-blue-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}
+              className={`h-6 rounded-md border px-2 text-[11px] font-medium transition-colors ${active ? 'border-teal-500 bg-teal-50 text-teal-800 shadow-sm' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'}`}
               onClick={() => { if (!active) setArrangement(option.arrangement); }}
             >
               {option.label}
@@ -125,9 +125,9 @@ function AirHandlerCard({ element }: { element: HvacElement }) {
           );
         })}
       </div>
-      {ducted ? <p className="mt-0.5 text-[10px] leading-4 text-amber-700">Its ducts stay where they are when it is turned: design them again (Auto route) after.</p> : null}
+      {ducted ? <p className="mt-1 text-[10px] leading-4 text-amber-700">Its ducts stay where they are when it is turned: design them again (Auto route) after.</p> : null}
       {spec ? (
-        <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px]">
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
           <Row label="Cooling" value={`${units.fmt('capacity', pair?.coolingKw ?? spec.coolingKw)} (${spec.nominalTons} TR)${pair ? `${BASIS_NOTE[pair.coolingBasis]}, ${pair.ratingConditions}` : ''}`} />
           <Row label="Airflow" value={`${units.fmt('airflow', spec.airflow.nominalLs * 3.6)} (${units.num('airflow', spec.airflow.minLs * 3.6)}–${units.num('airflow', spec.airflow.maxLs * 3.6)})`} />
           <Row label="External static" value={`up to ${units.fmt('pressure', spec.maxEspPa.value)} at its airflow${BASIS_NOTE[spec.maxEspPa.basis]}`} />
@@ -139,18 +139,18 @@ function AirHandlerCard({ element }: { element: HvacElement }) {
         </dl>
       ) : <p className="py-1 text-xs text-slate-500">No maker data: its openings and connections planning.</p>}
       {arrangement === 'vertical' ? <PackagedSupportSection element={element} /> : (
-        <div className="mt-2 border-t border-blue-100 pt-1.5" data-testid="split-hung">
+        <div className="mt-2.5 border-t border-slate-100 pt-2" data-testid="split-hung">
           <p className="text-[10px] leading-4 text-slate-600">
             Hung on a trapeze: {model.trapeze.length} galvanised strut channels under it, {model.hangers.length} M12 rods beside it with spring hangers, its top {units.fmt('size', HUNG_TOP_UNDER_SOFFIT_MM)} under the structure.
           </p>
           {element.elevation - TRAPEZE_STRUT_MM < HEADROOM_MM - 0.5 ? (
-            <p className="mt-0.5 text-[10px] leading-4 text-amber-700" data-testid="split-hung-low">
+            <p className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-[10px] leading-4 text-amber-800" data-testid="split-hung-low">
               Its trapeze is {units.fmt('size', element.elevation - TRAPEZE_STRUT_MM)} above the floor, under the {units.fmt('size', HEADROOM_MM)} headroom (IBC 1003.3.1): keep the space under it out of the way, or stand it upright.
             </p>
           ) : null}
         </div>
       )}
-      {spec ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{spec.sources.map((source) => `${source.document}: ${source.reference}`).join('; ')}</p> : null}
+      {spec ? <p className="mt-2 border-t border-slate-200/60 pt-1.5 text-[10px] leading-4 text-slate-400">{spec.sources.map((source) => `${source.document}: ${source.reference}`).join('; ')}</p> : null}
     </>
   );
 }
@@ -163,10 +163,13 @@ function CondensingUnitCard({ element }: { element: HvacElement }) {
   const lift = spec ? Math.max(...spec.piping.bands.map((band) => Math.max(band.liquid.maxLiftM, band.liquidLarger?.maxLiftM ?? 0))) : null;
   return (
     <>
-      <p className="text-[11px] font-semibold text-slate-700">{spec?.range ?? 'Condensing unit of its own size'}{stand ? ` · ${stand}` : ''}</p>
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 pb-1.5">
+        <p className="text-[11.5px] font-semibold text-slate-900">{spec?.range ?? 'Condensing unit of its own size'}</p>
+        {stand ? <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200">{stand}</span> : null}
+      </div>
       <SplitPairingSection element={element} />
       {spec ? (
-        <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px]">
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
           <Row label="Cooling" value={`${units.fmt('capacity', pair?.coolingKw ?? spec.coolingKw)} (${spec.nominalTons} TR)`} />
           <Row label="Circuits" value={spec.circuits === 2 ? 'two: two line sets to its air handler' : 'one line set'} />
           <Row label="Casing" value={`${[spec.casingMm.width, spec.casingMm.depth, spec.casingMm.height].map((mm) => units.num('size', mm)).join(' × ')} ${units.unit('size')}`} />
@@ -178,14 +181,14 @@ function CondensingUnitCard({ element }: { element: HvacElement }) {
         </dl>
       ) : <p className="py-1 text-xs text-slate-500">No maker data: its valves and limits planning.</p>}
       <PackagedSupportSection element={element} />
-      {spec ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{spec.sources.map((source) => `${source.document}: ${source.reference}`).join('; ')}</p> : null}
+      {spec ? <p className="mt-2 border-t border-slate-200/60 pt-1.5 text-[10px] leading-4 text-slate-400">{spec.sources.map((source) => `${source.document}: ${source.reference}`).join('; ')}</p> : null}
     </>
   );
 }
 
 export function SplitUnitCard({ element }: { element: HvacElement }) {
   return (
-    <div className="rounded-md border border-blue-100 bg-blue-50/40 p-2" data-testid="split-unit-card">
+    <div className="rounded-xl border border-slate-200/90 bg-slate-50/60 p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]" data-testid="split-unit-card">
       {element.type === 'air-handler' ? <AirHandlerCard element={element} /> : <CondensingUnitCard element={element} />}
     </div>
   );

@@ -43,6 +43,7 @@ import { applyPutRightFixes, type CeilingChoice, type PutRightChange, type PutRi
 import { moveTerminalsForDucts, type DuctTrial } from './putRightMoves';
 import { problemsByUnit, putRightProblems, putRightScore, scoreImproves } from './putRightProblems';
 import { usePutRightStore, type PutRightOutcome } from './putRightStore';
+import { relayoutRoomsForDucts } from './putRightRoomLayout';
 import { moveUnitsForServices, type WholeTrial } from './putRightUnitMoves';
 
 /** The kinds of change applyPutRightFixes can make again one by one (`only`); moves are tried before they are made. */
@@ -164,6 +165,19 @@ async function fixRounds(start: UnifiedAutoRouteResult, startSignatures: AutoRou
       const moved = await moveUnitsForServices(best, tried, { say, ductTrial: runners.trial, wholeTrial: runners.wholeTrial, deadline, workspace: ws });
       if (moved === 'stop' || runners.cancelled()) break;
       changes = moved;
+    }
+    // Where neither local nudges nor ±3 m unit shifts laid a room's ductwork, propose and test a coordinated full-room MEP layout.
+    if (!changes.length && (!kinds || kinds.has('relay-terminals'))) {
+      const relaid = await relayoutRoomsForDucts(best, tried, {
+        say,
+        ductTrial: runners.trial,
+        deadline,
+        workspace: ws,
+        allowMoveUnit: !kinds || kinds.has('move-unit'),
+        allowAddTerminals: !kinds || kinds.has('add-terminals'),
+      });
+      if (relaid === 'stop' || runners.cancelled()) break;
+      changes = relaid;
     }
     if (!changes.length) { stoppedBecause = 'nothing more it can change'; break; }
     let laid = await layAgain('laying everything again');

@@ -439,7 +439,7 @@ function LengthField({ host, element, piece, partner }: { host: FieldHost; eleme
         <span className="ml-auto inline-flex rounded-md bg-slate-100 p-0.5" role="radiogroup" aria-label="Held end">
           {(['start', 'end'] as const).map((value) => (
             <button key={value} type="button" role="radio" aria-checked={keep === value} title={`Keep its ${value} where it is`}
-              className={`rounded px-1.5 text-[10.5px] font-medium ${keep === value ? 'bg-white text-violet-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              className={`rounded px-1.5 text-[10.5px] font-medium transition-colors ${keep === value ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
               onClick={() => setKeep(value)}>{value === 'start' ? 'Start' : 'End'}</button>
           ))}
         </span>

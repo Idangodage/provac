@@ -160,9 +160,9 @@ function EquipmentHoverCard({ hover, placedCount, id }: { hover: HoverState; pla
   const sizes = [definition.widthMm, definition.depthMm, definition.heightMm];
   return (
     <div ref={ref} id={id} role="tooltip" data-testid="equipment-hover-card" style={{ left, top, width: CARD_WIDTH }}
-      className="pointer-events-none fixed z-[1000] rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600 shadow-xl ring-1 ring-black/5">
+      className="pointer-events-none fixed z-[1000] rounded-2xl border border-slate-200/90 bg-white/98 p-3.5 text-xs text-slate-600 shadow-[0_14px_34px_rgba(15,23,42,0.14)] ring-1 ring-slate-900/5 backdrop-blur-md">
       <div className="flex items-start gap-2.5">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-slate-700 ring-1 ring-amber-200/80">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-800 ring-1 ring-inset ring-teal-200/80">
           <EquipmentIcon kind={equipmentIconKind(definition)} size={28} />
         </span>
         <div className="min-w-0">
@@ -293,8 +293,8 @@ export function AcEquipmentPanel({
 
   return (
     <div ref={rootRef} className={`h-full overflow-y-auto overflow-x-hidden ${className}`} onScroll={hideCard} data-testid="ac-equipment-panel">
-      <div className="space-y-2 p-2.5">
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-white/80 px-2.5 py-2">
+      <div className="space-y-2.5 p-2.5">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white px-3 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div className="flex items-baseline gap-1" title="Equipment placed in the drawing">
             <span className="text-base font-semibold tabular-nums text-slate-800">{totalPlaced}</span>
             <span className="text-[11px] text-slate-500">placed</span>
@@ -305,21 +305,21 @@ export function AcEquipmentPanel({
         </div>
 
         {pending ? (
-          <div className="rounded-xl border border-amber-400 bg-amber-100/80 px-2.5 py-1.5 text-xs text-amber-900" role="status" data-testid="placement-banner">
+          <div className="rounded-xl border border-teal-500/70 bg-teal-50/90 px-2.5 py-2 text-xs text-teal-900 shadow-sm" role="status" data-testid="placement-banner">
             <div className="flex items-center gap-2">
-              <EquipmentIcon kind={equipmentIconKind(pending)} size={18} />
-              <span className="min-w-0 flex-1 truncate">Placing <span className="font-medium">{equipmentTileText(pending, units.system).title}</span> — click the canvas{pending.placementMode === 'wall' ? ' near a wall' : ''}</span>
-              <button type="button" onClick={onCancelPlacement} aria-label="Stop placing" className="rounded p-0.5 text-amber-800 hover:bg-amber-200/70">
+              <EquipmentIcon kind={equipmentIconKind(pending)} size={18} className="text-teal-800" />
+              <span className="min-w-0 flex-1 truncate">Placing <span className="font-semibold">{equipmentTileText(pending, units.system).title}</span> — click the canvas{pending.placementMode === 'wall' ? ' near a wall' : ''}</span>
+              <button type="button" onClick={onCancelPlacement} aria-label="Stop placing" className="rounded-md p-0.5 text-teal-800 transition-colors hover:bg-teal-100">
                 <X size={14} />
               </button>
             </div>
             {placementTarget && targetTag ? (
               <div className="mt-1 flex items-center gap-1 text-[11px]" data-testid="placement-target">
                 <span>for</span>
-                <span className="rounded-full bg-white/80 px-1.5 font-semibold text-slate-800 ring-1 ring-amber-300">{targetTag}</span>
-                <span className="text-amber-800/80">· each joins its air system</span>
+                <span className="rounded-full bg-white px-1.5 font-semibold text-slate-800 ring-1 ring-teal-300">{targetTag}</span>
+                <span className="text-teal-800/80">· each joins its air system</span>
                 <button type="button" onClick={() => setPlacementTarget(null)} aria-label="Place without a unit" title="Place without a unit (unassigned)"
-                  className="ml-auto rounded p-0.5 text-amber-800 hover:bg-amber-200/70">
+                  className="ml-auto rounded-md p-0.5 text-teal-800 transition-colors hover:bg-teal-100">
                   <X size={12} />
                 </button>
               </div>
@@ -333,7 +333,7 @@ export function AcEquipmentPanel({
           if (definitions.length === 0) return null;
           const categoryPlaced = definitions.reduce((sum, definition) => sum + (placedCountByDefinition[definition.id] ?? 0), 0);
           return (
-            <section key={category} className="rounded-xl border border-amber-200/80 bg-white/80 p-2" aria-label={AC_EQUIPMENT_CATEGORY_LABELS[category]}>
+            <section key={category} className="rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]" aria-label={AC_EQUIPMENT_CATEGORY_LABELS[category]}>
               <header className="mb-1.5 flex items-center gap-1.5 px-0.5 text-slate-600">
                 <EquipmentIcon kind={EQUIPMENT_CATEGORY_ICONS[category]} size={14} />
                 <span className="text-[11px] font-semibold uppercase tracking-wide">{AC_EQUIPMENT_CATEGORY_LABELS[category]}</span>
@@ -357,10 +357,10 @@ export function AcEquipmentPanel({
                       onMouseLeave={hideCard}
                       onFocus={(event) => { if (focusVisible(event.currentTarget)) showCard(definition, event.currentTarget, true); }}
                       onBlur={hideCard}
-                      className={`group relative flex min-h-[74px] flex-col items-center justify-start gap-1 rounded-lg border px-1 pb-1.5 pt-2 text-center outline-none transition-[background-color,border-color,box-shadow] focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-1 ${
+                      className={`group relative flex min-h-[74px] flex-col items-center justify-start gap-1 rounded-lg border px-1 pb-1.5 pt-2 text-center outline-none transition-[background-color,border-color,box-shadow] focus-visible:ring-2 focus-visible:ring-teal-500/40 focus-visible:ring-offset-1 ${
                         isActive
-                          ? 'border-amber-500 bg-amber-100/80 text-amber-900 shadow-[0_0_0_1px_rgba(245,158,11,0.6)]'
-                          : 'border-amber-200/60 bg-white text-slate-700 hover:border-amber-300 hover:bg-amber-50/70 hover:shadow-sm'
+                          ? 'border-teal-600 bg-teal-50/90 text-teal-900 shadow-[0_0_0_1px_rgba(13,148,136,0.35)]'
+                          : 'border-slate-200/80 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:shadow-sm'
                       }`}
                     >
                       {placedCount ? (
@@ -368,7 +368,7 @@ export function AcEquipmentPanel({
                           {placedCount}
                         </span>
                       ) : null}
-                      <EquipmentIcon kind={equipmentIconKind(definition)} size={26} className={isActive ? 'text-amber-800' : 'text-slate-600 group-hover:text-slate-800'} />
+                      <EquipmentIcon kind={equipmentIconKind(definition)} size={26} className={isActive ? 'text-teal-800' : 'text-slate-600 group-hover:text-slate-800'} />
                       <span className="w-full truncate text-[11px] font-medium leading-[14px]">{text.title}</span>
                       {text.caption ? (
                         <span className="flex w-full items-center justify-center gap-1 text-[9.5px] leading-3 text-slate-400">
@@ -384,7 +384,7 @@ export function AcEquipmentPanel({
           );
         })}
 
-        <details className="group rounded-xl border border-amber-200/80 bg-white/80 px-2.5 py-2" open={roomsOpen}
+        <details className="group rounded-xl border border-slate-200/90 bg-white px-3 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]" open={roomsOpen}
           onToggle={(event) => setRoomsOpen(event.currentTarget.open)}>
           <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-600">
             Rooms

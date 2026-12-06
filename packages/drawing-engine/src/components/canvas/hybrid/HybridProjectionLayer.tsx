@@ -146,10 +146,15 @@ import {
 } from "./hybridViewportMath";
 import {
   computePlanSheetCssMatrix,
+  modelChromeOpacity,
+  modelRevealScaleForPolar,
+  planChromeShown,
   planSheetCssMatrixToString,
   planSheetOpacityForPolar,
   wallRiseForPolar,
 } from "./planSheetTransform";
+import { createPlanToneResolver } from "./planTone";
+import { PlanToneMorph, planLightWeights } from "./planToneMorph";
 import { FOCUS_OVERLAY_MATERIAL, HybridPostFX, NETWORK_HOVER_MATERIAL, NETWORK_PINNED_MATERIAL, OUTLINE_PROXY_MATERIAL } from "./postfx";
 import { extractEntityTriangles, resolveWallHitId } from "./wallPicking";
 
@@ -213,6 +218,13 @@ export interface HybridProjectionLayerProps {
    * matrix keeps content/grid glued at any orientation.
    */
   onViewRotatedChange?: (rotated: boolean) => void;
+  /**
+   * Fires when the plan's own tools (grips, badges, colour key) start or stop being drawn: while the sheet is on
+   * screen they stay, without input, so they fade out with it (planSheetTransform.planChromeShown).
+   */
+  onPlanChromeShownChange?: (shown: boolean) => void;
+  /** The axis-aligned rulers: they fade with the sheet through the tilt, and hide while the plan is turned. */
+  planRulersRef?: RefObject<HTMLElement | null>;
   /**
    * Returns the fabric canvas's live viewport matrix `[z,0,0,z,panPx.x,panPx.y]` (the
    * IMPERATIVE source of truth that pan/zoom updates first). The grid camera derives
@@ -330,7 +342,54 @@ type SceneState = {
   pipePreviewLayer: THREE.Group;
   /** Outline composer; created once the controller/camera exist. */
   postfx: HybridPostFX | null;
+  /** The model in the plan's colours through the 2D -> 3D handover (planToneMorph.ts). */
+  planTone: PlanToneMorph;
+  /** Bumped whenever the content is rebuilt: the handover dresses the new parts. */
+  contentVersion: number;
+  /** The flat light the model is drawn in while it is flat, and the lighting rig it hands over to as it rises. */
+  lights: { flat: THREE.AmbientLight; hemisphere: THREE.HemisphereLight; key: THREE.DirectionalLight };
 };
+
+const HEMISPHERE_INTENSITY = 1.15;
+const KEY_LIGHT_INTENSITY = 0.8;
+
+/** Draw the scene in flat light while the model is flat, in its lighting rig once it stands (planLightWeights). */
+function applyPlanLights(sceneState: SceneState, rise: number): void {
+  const weights = planLightWeights(rise);
+  sceneState.lights.flat.intensity = weights.flat;
+  sceneState.lights.hemisphere.intensity = HEMISPHERE_INTENSITY * weights.rig;
+  sceneState.lights.key.intensity = KEY_LIGHT_INTENSITY * weights.rig;
+}
+
+/** One small geometry the handover's shader warm-up draws its copies on (never rendered). */
+const WARM_UP_GEOMETRY = new THREE.BufferGeometry()
+  .setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3))
+  .setAttribute("normal", new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+
+/**
+ * Make the handover's copies for the content as it is now, and compile the shaders of those that draw unlike their
+ * originals (the building's slabs, roofs and ceilings fading in from unseen), so the first tilt after an edit only
+ * swaps materials and never stalls on a shader.
+ */
+function preparePlanTone(sceneState: SceneState): void {
+  sceneState.planTone.prepare([sceneState.root, sceneState.surfaceLayer], (materials) => {
+    const group = new THREE.Group();
+    for (const material of materials) group.add(new THREE.Mesh(WARM_UP_GEOMETRY, material));
+    try {
+      sceneState.renderer.compile(group, sceneState.camera, sceneState.scene);
+    } catch {
+      // A failed warm-up only means the shader compiles on first use.
+    }
+  });
+  // The model itself is hidden while the plan is flat, so its shaders would compile on the first frame of a tilt (a
+  // stall at the very start of the handover). Start them now: the driver links them in the background where it can.
+  // (Not compileAsync: its polling throws on a material disposed by a rebuild before its shader is ready.)
+  try {
+    sceneState.renderer.compile(sceneState.scene, sceneState.camera);
+  } catch {
+    // They compile on first use instead.
+  }
+}
 
 const EPSILON = 0.001;
 const MAX_CAMERA_DISTANCE_MM = 220000;
@@ -762,6 +821,8 @@ function clearGroup(group: THREE.Group): void {
 }
 
 function refreshSceneContentBounds(sceneState: SceneState, committedChanged = false): void {
+  // New or changed parts: the handover dresses them on its next frame.
+  sceneState.contentVersion += 1;
   if (committedChanged) {
     measureUnrevealedContentBounds(sceneState.revealLayer,
       [sceneState.root, sceneState.surfaceLayer], sceneState.committedContentBounds);
@@ -874,7 +935,7 @@ function createPagePlane(pageWidthMm: number, pageHeightMm: number): THREE.Objec
   return mesh;
 }
 
-function createSceneState(canvas: HTMLCanvasElement): SceneState {
+function createSceneState(canvas: HTMLCanvasElement, elementById: (id: string) => HvacElement | undefined): SceneState {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     alpha: true,
@@ -951,10 +1012,15 @@ function createSceneState(canvas: HTMLCanvasElement): SceneState {
 
   // Reference lighting rig (light-adapted): hemisphere + one angled key so
   // wall faces shade distinctly (top vs side) without shadow maps.
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8f939b, 1.15));
-  const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+  const hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x8f939b, HEMISPHERE_INTENSITY);
+  scene.add(hemisphereLight);
+  const dirLight = new THREE.DirectionalLight(0xffffff, KEY_LIGHT_INTENSITY);
   dirLight.position.set(0.6, -0.8, 1.4).multiplyScalar(100_000);
   scene.add(dirLight);
+  // While the model lies flat under the fading plan it is drawn as the plan is: flat, every material at its own
+  // colour (an ambient light of π shows a lit material at exactly its albedo). Off once the model stands.
+  const flatLight = new THREE.AmbientLight(0xffffff, 0);
+  scene.add(flatLight);
 
   return {
     renderer,
@@ -975,6 +1041,9 @@ function createSceneState(canvas: HTMLCanvasElement): SceneState {
     pipePreviewLayer,
     wallChunk: null,
     postfx: null,
+    planTone: new PlanToneMorph(createPlanToneResolver(elementById)),
+    contentVersion: 0,
+    lights: { flat: flatLight, hemisphere: hemisphereLight, key: dirLight },
   };
 }
 
@@ -1236,6 +1305,8 @@ export function HybridProjectionLayer({
   activePipeWorkplane,
   onCameraViewChange,
   onViewRotatedChange,
+  onPlanChromeShownChange,
+  planRulersRef,
   onDebug,
   getViewportMatrix,
   walls,
@@ -1307,6 +1378,25 @@ export function HybridProjectionLayer({
   const previewRebuildFrameRef = useRef<number | null>(null);
   const hvacElementsRef = useRef(hvacElements);
   hvacElementsRef.current = hvacElements;
+  // The drawing as the 3D view has it, by id (the handover's plan colours read it).
+  const elementByIdRef = useRef<(id: string) => HvacElement | undefined>(() => undefined);
+  const elementIndex = useMemo(() => new Map(hvacElements.map((element) => [element.id, element] as const)), [hvacElements]);
+  elementByIdRef.current = (id) => elementIndex.get(id);
+  // The handover's copies for the content as it now is, made when the page is idle after a rebuild (planToneMorph).
+  const planTonePrepareScheduledRef = useRef(false);
+  const schedulePlanTonePrepare = useCallback(() => {
+    if (typeof window === "undefined" || planTonePrepareScheduledRef.current) return;
+    planTonePrepareScheduledRef.current = true;
+    const run = () => {
+      planTonePrepareScheduledRef.current = false;
+      const sceneState = sceneStateRef.current;
+      if (sceneState) preparePlanTone(sceneState);
+    };
+    const idle = (window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number })
+      .requestIdleCallback;
+    if (idle) idle(run, { timeout: 600 });
+    else window.setTimeout(run, 150);
+  }, []);
   const ductSettingsRef = useRef(ductSettings);
   ductSettingsRef.current = ductSettings;
   /** Outlines of what is selected and hovered, and of the duct segments in focus (set below). */
@@ -1330,7 +1420,9 @@ export function HybridProjectionLayer({
         // A turned unit's ducts wait for the release: left as they are (faint), not re-drawn against the turned unit.
         movePreviewRef.current?.faded.length ? new Set(movePreviewRef.current.faded) : undefined,
       );
-      // A turned unit's ducts, waiting for the release (the move) and then being designed: faint.
+      // A turned unit's ducts, waiting for the release (the move) and then being designed: faint. (The handover's
+      // copies step aside first: the faint ones are made from, and given back, each part's own material.)
+      sceneState.planTone.undress();
       applyFadedHvac(sceneState.root, new Set([...(movePreviewRef.current?.faded ?? []), ...fadedRunIdsRef.current]));
       controllerRef.current?.setContentBounds(sceneState.contentBounds);
       // Outlines are drawn from visible meshes: an element hidden under a preview, or shown again after it, is outlined afresh.
@@ -1383,6 +1475,11 @@ export function HybridProjectionLayer({
   const onViewRotatedChangeRef = useRef(onViewRotatedChange);
   onViewRotatedChangeRef.current = onViewRotatedChange;
   const lastViewRotatedRef = useRef(false);
+  const onPlanChromeShownChangeRef = useRef(onPlanChromeShownChange);
+  onPlanChromeShownChangeRef.current = onPlanChromeShownChange;
+  const lastPlanChromeShownRef = useRef(true);
+  const planRulersRefRef = useRef(planRulersRef);
+  planRulersRefRef.current = planRulersRef;
   const onDebugRef = useRef(onDebug);
   onDebugRef.current = onDebug;
   const getViewportMatrixRef = useRef(getViewportMatrix);
@@ -1471,7 +1568,7 @@ export function HybridProjectionLayer({
 
     let sceneState: SceneState;
     try {
-      sceneState = createSceneState(canvas);
+      sceneState = createSceneState(canvas, (id) => elementByIdRef.current(id));
     } catch {
       onWebglUnavailable?.();
       return undefined;
@@ -1504,12 +1601,15 @@ export function HybridProjectionLayer({
     // must not force that same context lost again (the canvas has one context, shared by old and new renderer).
     let restoringContext = false;
     const resetPlanSheet = (): void => {
+      const rulers = planRulersRefRef.current?.current ?? null;
+      if (rulers) rulers.style.opacity = "";
       const sheet = planSheetRefRef.current?.current ?? null;
       if (!sheet) return;
       sheet.style.transform = "";
       sheet.style.opacity = "";
       sheet.style.pointerEvents = "";
       sheet.style.willChange = "";
+      sheet.inert = false;
     };
     const disableWebgl = (error?: unknown): void => {
       if (renderingDisabled) return;
@@ -3629,8 +3729,13 @@ export function HybridProjectionLayer({
       s.proxyLayer.visible = !isFlat;
       // All elevated geometry rises together. Revealing only walls left units
       // and connected pipes floating above the plan during the crossfade.
-      const rise = Math.max(wallRiseForPolar(polar), 0.002);
+      const rise = modelRevealScaleForPolar(polar);
       s.revealLayer.scale.z = rise;
+      // While the sheet fades over it the model wears the plan's colours, drawn flat; it eases into its own
+      // materials and lighting as it rises (planToneMorph.ts). Flat: the content is hidden, its materials its own.
+      const handover = isFlat ? null : { sheet: sheetOpacity, rise: wallRiseForPolar(polar) };
+      s.planTone.update([s.root, s.surfaceLayer], handover, s.contentVersion);
+      applyPlanLights(s, handover?.rise ?? 1);
       // Handles stay ~10px on screen at any zoom (reference practice).
       s.handleLayer.updateScale(1 / Math.max(controller.camera.zoom, 1e-9));
       s.handleLayer.updateFacing(controller.camera.quaternion, s.viewBasis.matrixWorld);
@@ -3643,6 +3748,9 @@ export function HybridProjectionLayer({
       // renders crisp (no subpixel rasterising).
       const sheet = planSheetRefRef.current?.current ?? null;
       if (sheet) {
+        // While the sheet tilts or turns nothing on it takes input, even a control of its own that asks for pointer
+        // events (the plan's grips and badges stay drawn, to fade out with it).
+        sheet.inert = !isFlat;
         if (isFlat) {
           if (sheet.style.transform !== "") sheet.style.transform = "";
           if (sheet.style.opacity !== "1") sheet.style.opacity = "1";
@@ -3662,9 +3770,23 @@ export function HybridProjectionLayer({
           sheet.style.willChange = sheetOpacity > 0 ? "transform, opacity" : "auto";
         }
       }
+      // The rulers are axis-aligned world X/Y strips: they fade with the sheet and hide while the plan is turned.
+      const rulers = planRulersRefRef.current?.current ?? null;
+      if (rulers) {
+        const rulerOpacity = isFlat ? "1"
+          : Math.abs(controller.azimuthWrapped) > ROTATED_PLAN_EPSILON ? "0" : String(sheetOpacity);
+        if (rulers.style.opacity !== rulerOpacity) rulers.style.opacity = rulerOpacity;
+      }
+      // The plan's own tools stay drawn while the sheet shows; the 3D outlines fade in as it goes.
+      const chromeShown = isFlat || planChromeShown(polar, controller.azimuthWrapped);
+      if (chromeShown !== lastPlanChromeShownRef.current) {
+        lastPlanChromeShownRef.current = chromeShown;
+        onPlanChromeShownChangeRef.current?.(chromeShown);
+      }
       s.groundGridMaterial.uniforms.uMinor.value = computeBoardGridSteps(z).minorMm;
       s.groundGridMaterial.uniforms.uMajor.value = computeBoardGridSteps(z).majorMm;
       if (!isFlat && s.postfx?.hasOutlines) {
+        s.postfx.setStrength(modelChromeOpacity(polar, controller.azimuthWrapped));
         s.postfx.render(delta);
       } else {
         // The outline composer turned the renderer's autoClear off (postprocessing's EffectComposer does): a plain
@@ -3781,6 +3903,7 @@ export function HybridProjectionLayer({
       canvas.style.visibility = "";
       sceneState.postfx?.dispose();
       sceneState.postfx = null;
+      sceneState.planTone.dispose();
       sceneState.handleLayer.dispose();
       sceneState.wallChunk = null;
       sceneState.hvacScene.clear();
@@ -3805,6 +3928,7 @@ export function HybridProjectionLayer({
     const sceneState = sceneStateRef.current;
     if (!sceneState) return;
 
+    sceneState.planTone.undress();
     clearGroup(sceneState.architectureLayer);
     clearGroup(sceneState.surfaceLayer);
     sceneState.surfaceLayer.add(createPagePlane(pageWidthMm, pageHeightMm));
@@ -3837,6 +3961,7 @@ export function HybridProjectionLayer({
     });
 
     refreshSceneContentBounds(sceneState, true);
+    schedulePlanTonePrepare();
     controllerRef.current?.setContentBounds(sceneState.contentBounds);
     // Content changed → re-apply the view style and rebuild outline proxies
     // against the fresh chunk (selection may reference rebuilt geometry).
@@ -3854,6 +3979,7 @@ export function HybridProjectionLayer({
     wallColorMode,
     walls,
     schedulePreviewRebuild,
+    schedulePlanTonePrepare,
   ]);
 
   // Slabs, roofs and ceilings: slabs and roofs rebuilt when the parts, the walls and rooms they follow, the selected
@@ -3874,6 +4000,8 @@ export function HybridProjectionLayer({
   const rebuildBuildingGroup = useCallback((name: string, build: () => THREE.Group | null) => {
     const sceneState = sceneStateRef.current;
     if (!sceneState) return;
+    // The handover's copies step aside before parts are disposed (their own materials go with them).
+    sceneState.planTone.undress();
     const old = sceneState.buildingLayer.getObjectByName(name);
     if (old) {
       sceneState.buildingLayer.remove(old);
@@ -3885,9 +4013,10 @@ export function HybridProjectionLayer({
       sceneState.buildingLayer.add(built);
     }
     refreshSceneContentBounds(sceneState, true);
+    schedulePlanTonePrepare();
     controllerRef.current?.setContentBounds(sceneState.contentBounds);
     requestFrameRef.current?.();
-  }, []);
+  }, [schedulePlanTonePrepare]);
   /** The slabs and roofs of `parts` (committed, or as a drag has them now). */
   const rebuildBuildingCover = useCallback((parts: readonly BuildingPart[] | undefined) => {
     const view = buildingViewRef.current;
@@ -3920,10 +4049,13 @@ export function HybridProjectionLayer({
   useEffect(() => {
     const sceneState = sceneStateRef.current;
     const cover = sceneState?.buildingLayer.getObjectByName("hybrid-building-cover");
-    if (!cover) return;
+    if (!sceneState || !cover) return;
+    sceneState.planTone.undress();
     applyBuildingLook(cover, effectiveRoofLook);
+    sceneState.contentVersion += 1;
+    schedulePlanTonePrepare();
     requestFrameRef.current?.();
-  }, [effectiveRoofLook]);
+  }, [effectiveRoofLook, schedulePlanTonePrepare]);
 
   useEffect(() => {
     const sceneState = sceneStateRef.current;
@@ -3935,7 +4067,10 @@ export function HybridProjectionLayer({
         ? getVisibleRefrigerantPipeStraightSegmentTargets(hvacElements) : [],
       ductSettings,
     };
+    // The handover's copies step aside before meshes are rebuilt and disposed (their own materials go with them).
+    sceneState.planTone.undress();
     sceneState.hvacScene.update(sceneContext, glbLoadRevision);
+    schedulePlanTonePrepare();
     if (movePreviewRef.current?.held) movePreviewRef.current = null;
     // Rebuilt runs are new meshes: their outlines follow.
     refreshOutlinesRef.current();
@@ -3944,7 +4079,7 @@ export function HybridProjectionLayer({
     requestFrameRef.current?.();
     schedulePreviewRebuild();
   }, [interactionElement, rendererRevision, glbLoadRevision, routingSettings, ductSettings, ductBuilding,
-    hvacElements, buildPreviewRenderContext, schedulePreviewRebuild]);
+    hvacElements, buildPreviewRenderContext, schedulePreviewRebuild, schedulePlanTonePrepare]);
 
   // Hover / selection → outline proxies (reference refreshProxies wiring).
   useEffect(() => {

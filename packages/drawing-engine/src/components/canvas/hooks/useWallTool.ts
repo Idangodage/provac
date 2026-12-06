@@ -10,7 +10,10 @@ import { useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 
 import type { Point2D, Room, Wall, WallSettings, WallDrawingState } from '../../../types';
 import { MM_TO_PX } from '../scale'; // [SNAP WIRE]
-import { resolveRoomBoundarySelectionSegments } from '../wall/RoomBoundarySelection';
+import {
+  resolveRoomBoundarySelectionSegments,
+  type RoomBoundarySelectionSegment,
+} from '../wall/RoomBoundarySelection';
 import { buildTemporaryWall } from '../wall/WallJoinNetwork';
 import { WallManager } from '../wall/WallManager';
 import { WallPreview } from '../wall/WallPreview';
@@ -18,6 +21,22 @@ import { WallRenderer } from '../wall/WallRenderer';
 import { WallSnapIndicatorRenderer } from '../wall/WallSnapIndicatorRenderer'; // [SNAP WIRE]
 import { snapWallPoint } from '../wall/WallSnapping';
 import type { EnhancedSnapResult } from '../wall/WallSnapping'; // [SNAP WIRE]
+
+/** Everything a selected room side is drawn from: its wall and stretch, where it lies, how thick, which corners. */
+function boundarySelectionSignature(selection: RoomBoundarySelectionSegment): string {
+  const at = (point: Point2D) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`;
+  return [
+    selection.key,
+    selection.roomId,
+    selection.startCornerIndex ?? '-',
+    selection.endCornerIndex ?? '-',
+    at(selection.faceStartPoint),
+    at(selection.faceEndPoint),
+    at(selection.startPoint),
+    at(selection.endPoint),
+    selection.virtualWall.thickness,
+  ].join('/');
+}
 
 // =============================================================================
 // Types
@@ -217,9 +236,10 @@ export function useWallTool({
     const boundarySelections = nextSelectedWallIds.length === 0 && selectedRoomIds.length > 0
       ? resolveRoomBoundarySelectionSegments(selectedRoomIds, rooms, wallsRef.current)
       : [];
+    // A key names a wall and a stretch of it, which a moved or turned room keeps: compare where it lies too.
     const signature = [
       nextSelectedWallIds.join('|'),
-      boundarySelections.map((selection) => selection.key).sort().join('|'),
+      boundarySelections.map(boundarySelectionSignature).sort().join('|'),
     ].join('::');
     if (selectionPresentationSignatureRef.current === signature) {
       return;

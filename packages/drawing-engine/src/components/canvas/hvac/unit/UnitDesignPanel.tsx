@@ -214,7 +214,7 @@ function UnitHeader({ unit, spec, tag, roomName, design, esp, onShowToolbox }: {
   return (
     <PanelCard testId="unit-panel-header" className="p-3">
       <div className="flex items-start gap-2.5">
-        <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[10px] bg-sky-50 text-sky-800 ring-1 ring-inset ring-sky-200">
+        <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[10px] bg-teal-50 text-teal-800 ring-1 ring-inset ring-teal-200/80">
           <EquipmentIcon kind={equipmentIconKind({ type: unit.type, subtype: unit.subtype ?? '' })} size={24} />
         </span>
         <div className="min-w-0 flex-1">
@@ -253,14 +253,14 @@ function FanSpeedTable({ airflowM3min, sound, designSpeed }: {
   // The design speed's column is outlined: its sides on every row, its foot on the last (classes written out whole,
   // so Tailwind finds them).
   const cell = (speed: FanSpeed, last: boolean) => (speed !== designSpeed ? 'text-slate-800'
-    : last ? 'rounded-b-[7px] bg-sky-50 font-semibold text-sky-900 shadow-[inset_1px_0_0_#bae6fd,inset_-1px_0_0_#bae6fd,inset_0_-1px_0_#bae6fd]'
-      : 'bg-sky-50 font-semibold text-sky-900 shadow-[inset_1px_0_0_#bae6fd,inset_-1px_0_0_#bae6fd]');
+    : last ? 'rounded-b-[7px] bg-teal-50 font-semibold text-teal-900 shadow-[inset_1px_0_0_#99f6e4,inset_-1px_0_0_#99f6e4,inset_0_-1px_0_#99f6e4]'
+      : 'bg-teal-50 font-semibold text-teal-900 shadow-[inset_1px_0_0_#99f6e4,inset_-1px_0_0_#99f6e4]');
   return (
     <div role="table" aria-label="Airflow and sound by fan speed" className="mt-1.5 grid grid-cols-[40px_repeat(4,minmax(0,1fr))] text-[11px] tabular-nums" data-testid="unit-spec-airflow">
       <span role="columnheader" />
       {FAN_SPEEDS.map((speed) => (
         <span key={speed} role="columnheader" title={speed === designSpeed ? 'The ducts are designed at this speed' : undefined}
-          className={`py-[3px] text-center text-[10px] font-semibold ${speed === designSpeed ? 'rounded-t-[7px] bg-sky-50 text-sky-700 shadow-[inset_1px_0_0_#bae6fd,inset_-1px_0_0_#bae6fd,inset_0_1px_0_#bae6fd]' : 'text-slate-500'}`}>
+          className={`py-[3px] text-center text-[10px] font-semibold ${speed === designSpeed ? 'rounded-t-[7px] bg-teal-50 text-teal-700 shadow-[inset_1px_0_0_#99f6e4,inset_-1px_0_0_#99f6e4,inset_0_1px_0_#99f6e4]' : 'text-slate-500'}`}>
           {FAN_SPEED_LABELS[speed]}
         </span>
       ))}
@@ -282,8 +282,8 @@ function EspRange({ esp }: { esp: NonNullable<AcUnitSpecification['esp']> }) {
   return (
     <div className="relative mt-2 h-[30px]" aria-hidden="true">
       <div className="absolute inset-x-0 top-2 h-1.5 rounded-full bg-slate-100" />
-      {settings ? <div className="absolute top-2 h-1.5 rounded-full bg-sky-200" style={{ left: at(settings[0]), right: `calc(100% - ${at(settings[1])})` }} /> : null}
-      {esp.factoryRangePa ? <div className="absolute top-2 h-1.5 rounded-sm bg-sky-500" style={{ left: at(esp.factoryRangePa[0]), right: `calc(100% - ${at(esp.factoryRangePa[1])})` }} /> : null}
+      {settings ? <div className="absolute top-2 h-1.5 rounded-full bg-teal-200" style={{ left: at(settings[0]), right: `calc(100% - ${at(settings[1])})` }} /> : null}
+      {esp.factoryRangePa ? <div className="absolute top-2 h-1.5 rounded-sm bg-teal-600" style={{ left: at(esp.factoryRangePa[0]), right: `calc(100% - ${at(esp.factoryRangePa[1])})` }} /> : null}
       {esp.ratedPa ? <div className="absolute top-1 h-3.5 w-0.5 rounded-sm bg-slate-900" style={{ left: at(esp.ratedPa) }} /> : null}
       <span className="absolute left-0 top-[19px] text-[9.5px] tabular-nums text-slate-400">0</span>
       {esp.ratedPa ? <span className="absolute top-[19px] -translate-x-1/2 whitespace-nowrap text-[9.5px] tabular-nums text-slate-500" style={{ left: at(esp.ratedPa) }}>rated {units.num('pressure', esp.ratedPa)}</span> : null}
@@ -1171,7 +1171,7 @@ export function UnitDesignPanel({ unitId, onShowToolbox, autoOpen, onAutoOpenCha
           <DrainSeriesOffer />
           {ducted && airSide ? (
             <>
-              <div className="sticky top-0 z-10 -mx-2.5 bg-[#fbf7ee] px-2.5 py-1.5 shadow-[0_6px_8px_-8px_rgba(120,53,15,0.35)]">
+              <div className="sticky top-0 z-10 -mx-2.5 bg-slate-50/95 px-2.5 py-1.5 shadow-[0_6px_8px_-8px_rgba(15,23,42,0.18)] backdrop-blur-sm">
                 <Segmented role="tablist" variant="tabs" label="Unit panel" value={activeTab} onChange={setTab} testId="unit-panel-tabs"
                   options={[
                     { value: 'sizing', label: 'Duct sizing', dot: airSideHealth(airSide), testId: 'unit-panel-tab-sizing' },
@@ -1192,7 +1192,7 @@ export function UnitDesignPanel({ unitId, onShowToolbox, autoOpen, onAutoOpenCha
           )}
         </>
       ) : (
-        <div className="rounded-xl border border-dashed border-amber-300 bg-white/70 p-4 text-center" data-testid="unit-panel-empty">
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white/80 p-4 text-center" data-testid="unit-panel-empty">
           <EquipmentIcon kind="ducted" size={28} className="mx-auto text-slate-400" />
           <p className="mt-2 text-xs font-medium text-slate-700">Select an AC unit</p>
           <p className="mt-1 text-[11px] text-slate-500">Its key figures, duct sizing and specification open here.</p>

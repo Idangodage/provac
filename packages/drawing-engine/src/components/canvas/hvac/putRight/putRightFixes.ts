@@ -43,6 +43,7 @@ import { lowerWork, raiseWork, type BuildingWork } from './fixCosts';
 import { changesLocked, ductsOffCollar, isLockedElement as isLocked } from './locks';
 import { terminalsCounted } from './plainReasons';
 import { putRightProblems, unassignedTerminals } from './putRightProblems';
+import { replaceableServiceRunIds, staleReplaceableIdsForMovedUnits } from './putRightRoomLayout';
 
 export type PutRightChangeKind = 'raise' | 'lower-ceiling' | 'seat' | 'reassign' | 'turn' | 'add-terminals' | 'ceiling-return' | 'pump' | 'move-terminal' | 'relay-terminals' | 'move-unit'
   | 'add-outdoor' | 'add-drain' | 'rebuild' | 'more-time';
@@ -326,11 +327,16 @@ export function applyPutRightFixes(result: UnifiedAutoRouteResult, tried: Set<st
     const state = ws.state();
     const wanted = allowed('turn') ? units.filter((unit) => unit.status === 'kept' && unit.advice?.some((advice) => advice.kind === 'turn-unit') && take(`turn:${unit.unitId}`)) : [];
     if (wanted.length) {
-      const planned = planDuctedUnitTurns(state.hvacElements, wanted, { walls: state.walls, replaceable: new Set(), turnHandTurned: true });
+      const replaceable = replaceableServiceRunIds(state, result.services);
+      const planned = planDuctedUnitTurns(state.hvacElements, wanted, { walls: state.walls, replaceable, turnHandTurned: true });
       if (planned.turns.length) {
         const before = new Map(state.hvacElements.map((element) => [element.id, element]));
+        const staleIds = staleReplaceableIdsForMovedUnits(state.hvacElements, new Set(planned.turns.map((t) => t.unitId)), replaceable);
         say(planned.turns.length === 1 ? `Turning ${planned.turns[0]!.label} ${planned.turns[0]!.angleDeg}°` : `Turning ${planned.turns.length} units`);
-        ws.commitHvac('Turn units to face their terminals', { updates: unitTurnUpdates(state.hvacElements, planned.turns) });
+        ws.commitHvac('Turn units to face their terminals', {
+          updates: unitTurnUpdates(state.hvacElements, planned.turns),
+          ...(staleIds.length ? { removeIds: staleIds } : {}),
+        });
         for (const turn of planned.turns) {
           const unit = wanted.find((candidate) => candidate.unitId === turn.unitId)!;
           const advice = unit.advice!.find((entry) => entry.kind === 'turn-unit')!;

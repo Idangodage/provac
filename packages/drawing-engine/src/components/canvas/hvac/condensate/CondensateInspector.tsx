@@ -27,12 +27,12 @@ import {
   type CondensateTerminationKind,
 } from './condensateTypes';
 
-const INPUT = 'w-24 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400';
-const SELECT = 'w-40 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400';
+const INPUT = 'w-24 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm text-slate-800 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15';
+const SELECT = 'w-40 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm text-slate-800 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15';
 
 function Row({ label, children, title }: { label: string; children: React.ReactNode; title?: string }) {
   return (
-    <div className="flex items-center justify-between gap-2 py-2 border-b border-amber-100/70 last:border-0" title={title}>
+    <div className="flex items-center justify-between gap-2 border-b border-slate-100 py-2 last:border-0" title={title}>
       <span className="text-sm text-slate-600">{label}</span>
       <div className="flex items-center gap-2">{children}</div>
     </div>
@@ -40,7 +40,7 @@ function Row({ label, children, title }: { label: string; children: React.ReactN
 }
 
 function Heading({ children }: { children: React.ReactNode }) {
-  return <p className="pt-3 text-[11px] font-semibold uppercase tracking-wide text-sky-800">{children}</p>;
+  return <p className="pt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{children}</p>;
 }
 
 function NumberInput({ value, onCommit, step = 1, min, unit, ariaLabel }: {

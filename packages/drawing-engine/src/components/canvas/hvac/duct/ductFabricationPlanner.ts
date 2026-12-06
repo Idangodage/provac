@@ -1013,10 +1013,18 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
         issues.push({ code: 'DU_MOUTH_APPROX', severity: 'warning', point: spec.path[0],
           message: 'This unit has no measured collars; the connection uses placeholder openings.' });
       }
-      if (Math.hypot(startPort.lip.x - spec.path[0]!.x, startPort.lip.y - spec.path[0]!.y) > 5) {
-        issues.push({ code: 'DU_STALE', severity: 'warning', point: spec.path[0], message: 'The unit has moved away from this duct.' });
-      }
       if (!spec.legacy) entrySection = { widthMm: startPort.widthMm, heightMm: startPort.heightMm };
+      const start = spec.path[0]!;
+      // A riser's end is at its centreline vertex. A level inlet sits on the stored clear bottom, even when the
+      // connector tapers to a different main section.
+      const inletZ = legs[0]?.vertical ? legs[0].startCentreZ : start.z + entrySection.heightMm / 2;
+      const heightOffset = inletZ - startPort.lip.z;
+      if (Math.abs(heightOffset) > 5) {
+        issues.push({ code: 'DU_STALE', severity: 'warning', point: start,
+          message: `The duct starts ${Math.round(Math.abs(heightOffset))} mm ${heightOffset > 0 ? 'above' : 'below'} the unit's ${startPort.kind} collar.` });
+      } else if (Math.hypot(startPort.lip.x - start.x, startPort.lip.y - start.y) > 5) {
+        issues.push({ code: 'DU_STALE', severity: 'warning', point: start, message: 'The unit has moved away from this duct.' });
+      }
     }
     if (spec.start.connector && settings.flexibleConnectorAtUnit && !spec.legacy) {
       startPieces.push({ kind: 'connector', lengthMm: settings.connectorFabricMm + 2 * settings.connectorMetalMm, section: entrySection });

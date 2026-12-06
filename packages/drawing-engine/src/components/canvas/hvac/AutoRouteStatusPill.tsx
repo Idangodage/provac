@@ -37,17 +37,17 @@ export function AutoRouteStatusPill() {
     const timeLeft = progress?.timeLeftMs ?? null;
     return (
       <div role="status" aria-live="polite" data-testid="auto-route-status-pill"
-        className="pointer-events-auto absolute left-1/2 top-9 z-[26] flex max-w-[min(560px,calc(100%-32px))] -translate-x-1/2 items-center gap-2.5 rounded-full border border-slate-200 bg-white/95 py-1.5 pl-3 pr-1.5 text-[12px] text-slate-700 shadow-md backdrop-blur"
+        className="pointer-events-auto absolute left-1/2 top-9 z-[26] flex max-w-[min(560px,calc(100%-32px))] -translate-x-1/2 items-center gap-2.5 rounded-full border border-slate-200/90 bg-white/96 py-1.5 pl-3.5 pr-1.5 text-[12px] text-slate-700 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] backdrop-blur-xl"
         onPointerDown={(event) => event.stopPropagation()}>
         <Loader2 size={14} className="shrink-0 animate-spin text-teal-700" aria-hidden="true" />
-        <span className="min-w-0 truncate" title={progress?.stage ?? undefined}>{progress?.stage ?? 'Calculating…'}</span>
+        <span className="min-w-0 truncate font-medium text-slate-800" title={progress?.stage ?? undefined}>{progress?.stage ?? 'Calculating…'}</span>
         <span role="progressbar" aria-label="Auto route progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(fraction * 100)}
           className="block h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-slate-200">
           <span className="block h-full rounded-full bg-teal-600 transition-[width] duration-300 ease-linear" style={{ width: `${(fraction * 100).toFixed(1)}%` }} />
         </span>
         {timeLeft !== null && fraction < 1 ? <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-slate-500">{formatAutoRouteTimeLeft(timeLeft)}</span> : null}
         <button type="button" onClick={cancelAutoRoute}
-          className="shrink-0 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
+          className="shrink-0 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
           Cancel
         </button>
       </div>
@@ -57,7 +57,7 @@ export function AutoRouteStatusPill() {
   if (!message || previewOpen || dismissed === message || (applied && message.startsWith('Auto route applied'))) return null;
   return (
     <div role="status" aria-live="polite" data-testid="auto-route-status-pill"
-      className="pointer-events-auto absolute left-1/2 top-9 z-[26] flex max-w-[min(560px,calc(100%-32px))] -translate-x-1/2 items-center gap-2 rounded-full border border-amber-200 bg-amber-50/95 py-1.5 pl-3.5 pr-1.5 text-[12px] text-amber-950 shadow-md backdrop-blur"
+      className="pointer-events-auto absolute left-1/2 top-9 z-[26] flex max-w-[min(560px,calc(100%-32px))] -translate-x-1/2 items-center gap-2 rounded-full border border-amber-200/90 bg-amber-50/96 py-1.5 pl-3.5 pr-1.5 text-[12px] font-medium text-amber-950 shadow-[0_12px_32px_-8px_rgba(120,53,15,0.16)] backdrop-blur-xl"
       onPointerDown={(event) => event.stopPropagation()}>
       <span className="min-w-0">{message}</span>
       <button type="button" aria-label="Close" onClick={() => setDismissed(message)}

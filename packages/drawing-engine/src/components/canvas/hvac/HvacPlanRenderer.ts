@@ -40,6 +40,7 @@ import {
 import { resolveFieldPipeBendRadiusMm } from "./fieldPipeBends";
 import { isGiDuctElementType } from "./giDuctModel";
 import { hitTestModelBackedHvacElement } from "./hvacElementHitTesting";
+import { hvacPlanPalette } from "./hvacPlanPalette";
 import type { PackagedSupport } from "./packaged/packagedSupport";
 import { packagedFaceNormal, packagedUnitModel } from "./packaged/packagedUnitModel";
 import { buildPipePlanTubes, type PlanPipeTube } from "./pipePlanPresentation";
@@ -95,7 +96,7 @@ type HvacGroup = fabric.Group & {
   id?: string;
   name?: string;
   hvacElementId?: string;
-  /** Fabric's content centre relative to the ducted unit's model origin. */
+  /** Fabric's content centre relative to the element's model origin (its footprint centre), unturned. */
   modelCenterOffsetPx?: Point2D;
 };
 
@@ -161,6 +162,22 @@ interface VisualPalette {
 
 function toCanvas(point: Point2D): Point2D {
   return { x: point.x * MM_TO_PX, y: point.y * MM_TO_PX };
+}
+
+/**
+ * A unit's group is as big as what it draws. Its hidden children (the connection tags a selected unit shows in a
+ * column beyond its stubs, the selection and hover halos, snap points) stay out of its bounds, and the bounds are
+ * what a click hits: empty floor up to a metre past a unit's stubs no longer picks the unit. (A tag shown on
+ * selection draws outside them: the groups are not cached, so nothing clips it.)
+ */
+class DrawnContentLayout extends fabric.FitContentLayout {
+  override calcBoundingBox(
+    objects: fabric.FabricObject[],
+    context: Parameters<fabric.FitContentLayout["calcBoundingBox"]>[1],
+  ): ReturnType<fabric.FitContentLayout["calcBoundingBox"]> {
+    const drawn = objects.filter((object) => object.visible !== false);
+    return super.calcBoundingBox(drawn.length > 0 ? drawn : objects, context);
+  }
 }
 
 // Opacity used for Fabric refrigerant-pipe bodies when the SVG overlay draws the
@@ -500,75 +517,7 @@ export class HvacPlanRenderer {
     element: Pick<HvacElement, "type" | "category">,
     valid: boolean,
   ): VisualPalette {
-    if (!valid) {
-      return {
-        stroke: "#B91C1C",
-        fill: "rgba(185,28,28,0.08)",
-        detail: "rgba(185,28,28,0.75)",
-        halo: "#DC2626",
-        hover: "#F97316",
-      };
-    }
-
-    switch (element.type) {
-      case "packaged-ac":
-      case "air-handler":
-        return {
-          stroke: "#1D4ED8",
-          fill: "rgba(29,78,216,0.08)",
-          detail: "rgba(29,78,216,0.85)",
-          halo: "#1D4ED8",
-          hover: "#3B82F6",
-        };
-      case "outdoor-unit":
-      case "condensing-unit":
-        return {
-          stroke: "#0F766E",
-          fill: "rgba(15,118,110,0.10)",
-          detail: "rgba(15,118,110,0.85)",
-          halo: "#0F766E",
-          hover: "#14B8A6",
-        };
-      case "condensate-gully":
-      case "condensate-pipe":
-        return {
-          stroke: "#0369A1",
-          fill: "rgba(3,105,161,0.10)",
-          detail: "rgba(3,105,161,0.88)",
-          halo: "#0284C7",
-          hover: "#0EA5E9",
-        };
-      case "remote-controller":
-      case "control-panel":
-        return {
-          stroke: "#B45309",
-          fill: "rgba(180,83,9,0.10)",
-          detail: "rgba(146,64,14,0.85)",
-          halo: "#D97706",
-          hover: "#F59E0B",
-        };
-      case "filter":
-      case "accessory":
-      case "duct":
-      case "refrigerant-pipe":
-      case "refrigerant-pipe-pair":
-      case "refrigerant-branch-kit":
-        return {
-          stroke: "#475569",
-          fill: "rgba(71,85,105,0.08)",
-          detail: "rgba(71,85,105,0.78)",
-          halo: "#475569",
-          hover: "#0EA5E9",
-        };
-      default:
-        return {
-          stroke: "#1D4ED8",
-          fill: "rgba(37,99,235,0.08)",
-          detail: "rgba(37,99,235,0.80)",
-          halo: "#1D4ED8",
-          hover: "#059669",
-        };
-    }
+    return hvacPlanPalette(element, valid);
   }
 
   private removeElement(id: string): void {
@@ -4507,6 +4456,8 @@ export class HvacPlanRenderer {
     const group = new fabric.Group(objects, {
       originX: "center",
       originY: "center",
+      // A pipe is hit on its own pixels; anything else on what it draws, not on its hidden children.
+      ...(usesPreciseHitTesting ? {} : { layoutManager: new fabric.LayoutManager(new DrawnContentLayout()) }),
       selectable: options.selectable ?? true,
       evented: options.evented ?? true,
       subTargetCheck: !isDuctedUnit || isDuctElement,
@@ -4522,14 +4473,16 @@ export class HvacPlanRenderer {
       objectCaching: false,
     }) as HvacGroup;
 
-    if (isDuctedUnit) {
-      // Group layout recentres children around their combined bounds. A title,
-      // side connection tags or a maker's offset casing makes those bounds
-      // asymmetric. Retain that offset so the original model origin (also used
-      // by air/pipe ports) stays at the unit footprint centre at every turn.
-      const contentCenter = group.getRelativeCenterPoint();
-      group.modelCenterOffsetPx = { x: contentCenter.x, y: contentCenter.y };
-    }
+    // Every body is drawn about its model origin, the footprint centre: the
+    // point the 3D view, the ports, the pipes and the drains all use. Group
+    // layout recentres the children around the bounds of what they draw, and
+    // those are seldom symmetric: a title above, a drain hose out of one side,
+    // stubs on one face. Retain that offset for EVERY element, so
+    // the origin, not the bounds' centre, lands on the footprint centre at
+    // every turn. Kept for ducted units only, a cassette was drawn ~470 mm off
+    // its own pipes, and slid across to its 3D model as the plan tilted.
+    const contentCenter = group.getRelativeCenterPoint();
+    group.modelCenterOffsetPx = { x: contentCenter.x, y: contentCenter.y };
 
     if (inlineResultWithModel) {
       const centerMm = subtractPoints(

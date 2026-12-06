@@ -1,6 +1,5 @@
 import {
   booleanIntersects,
-  pointOnFeature,
   polygon as turfPolygon,
 } from '@turf/turf';
 
@@ -228,11 +227,8 @@ function detectEnclosedRoomCandidatesFromWalls(walls: Wall[]): EnclosedRoomCandi
       .map((wall) => wall.id);
     if (wallIds.length < 3) return;
 
-    const centroidFeature = pointOnFeature(roomFeature);
-    const centroid = {
-      x: centroidFeature.geometry.coordinates[0],
-      y: centroidFeature.geometry.coordinates[1],
-    };
+    // A point truly inside the new room: a room split off another keeps the criteria of the room holding it.
+    const centroid = polygonCentroid(outer, holes);
     const signature = polygonSignature(outer, holes);
     const perimeter = polygonPerimeter(outer, holes);
 

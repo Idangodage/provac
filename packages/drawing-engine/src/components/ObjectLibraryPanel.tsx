@@ -473,8 +473,8 @@ export function ObjectLibraryPanel({
   };
 
   return (
-    <div className={`flex h-full flex-col overflow-hidden bg-[#fbf7ee] ${className}`}>
-      <div className="border-b border-amber-200/70 px-2.5 py-2">
+    <div className={`flex h-full flex-col overflow-hidden bg-slate-50/95 ${className}`}>
+      <div className="border-b border-slate-200/80 px-2.5 py-2">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-semibold text-slate-800">Object Library</h3>
@@ -483,10 +483,10 @@ export function ObjectLibraryPanel({
           <button
             type="button"
             onClick={pendingObjectId ? onCancelPlacement : () => selectedDefinition && onStartPlacement(selectedDefinition)}
-            className={`rounded border px-2 py-1 text-[11px] ${
+            className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
               pendingObjectId
                 ? 'border-rose-300 bg-rose-50 text-rose-700'
-                : 'border-amber-200 bg-white text-slate-700 hover:bg-amber-50'
+                : 'border-teal-700 bg-teal-700 text-white hover:bg-teal-800'
             }`}
           >
             {pendingObjectId ? 'Cancel' : 'Place'}
@@ -499,10 +499,10 @@ export function ObjectLibraryPanel({
               key={category.id}
               type="button"
               onClick={() => setActiveCategory(category.id)}
-              className={`rounded border px-1 py-1 text-[10px] ${
+              className={`rounded-md border px-1 py-1 text-[10px] font-medium transition-colors ${
                 activeCategory === category.id
-                  ? 'border-amber-400 bg-amber-200 text-amber-900'
-                  : 'border-amber-200 bg-white text-slate-600 hover:bg-amber-50'
+                  ? 'border-teal-600 bg-teal-50 text-teal-900'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
               }`}
             >
               {category.label}
@@ -512,19 +512,19 @@ export function ObjectLibraryPanel({
 
         <div className="mt-2 flex gap-1">
           <label className="relative flex-1">
-            <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               placeholder="Search objects"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              className="w-full rounded border border-amber-200/80 bg-white py-1.5 pl-7 pr-2 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-400"
+              className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-7 pr-2 text-xs text-slate-700 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
             />
           </label>
           <button
             type="button"
             onClick={() => setViewMode((mode) => (mode === 'thumbnail' ? 'list' : 'thumbnail'))}
-            className="rounded border border-amber-200/80 bg-white px-2 text-slate-600 hover:bg-amber-50"
+            className="rounded-lg border border-slate-200 bg-white px-2 text-slate-600 transition-colors hover:bg-slate-50"
             title="Toggle browser view"
           >
             {viewMode === 'thumbnail' ? <List size={14} /> : <Grid2X2 size={14} />}
@@ -532,12 +532,12 @@ export function ObjectLibraryPanel({
         </div>
 
         <div className="mt-2 flex items-center justify-between gap-2">
-          <div className="inline-flex rounded border border-amber-200/80 bg-white">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white">
             <ArrowDownAZ size={14} className="ml-2 mt-1.5 text-slate-400" />
             <select
               value={sortMode}
               onChange={(event) => setSortMode(event.target.value as ObjectSortMode)}
-              className="rounded-r bg-transparent py-1 pl-1 pr-2 text-xs text-slate-700 focus:outline-none"
+              className="rounded-r-lg bg-transparent py-1 pl-1 pr-2 text-xs text-slate-700 focus:outline-none"
             >
               <option value="name">Name</option>
               <option value="type">Type</option>
@@ -545,11 +545,11 @@ export function ObjectLibraryPanel({
               <option value="recent">Recently Used</option>
             </select>
           </div>
-          <span className="text-[11px] text-slate-500">{filteredObjects.length} items</span>
+          <span className="text-[11px] tabular-nums text-slate-500">{filteredObjects.length} items</span>
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-1.5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
         <div className={`grid gap-2 ${viewMode === 'thumbnail' ? 'grid-cols-2' : 'grid-cols-1'}`}>
           {filteredObjects.map((definition) => {
             const favorite = favorites.has(definition.id);
@@ -573,17 +573,17 @@ export function ObjectLibraryPanel({
                   event.preventDefault();
                   handleSelect();
                 }}
-                className={`rounded-lg border px-2 py-2 text-left transition-colors ${
+                className={`rounded-xl border px-2 py-2 text-left transition-colors ${
                   isPending
-                    ? 'border-blue-400 bg-blue-50'
+                    ? 'border-teal-600 bg-teal-50/90 shadow-[0_0_0_1px_rgba(13,148,136,0.3)]'
                     : isSelected
-                      ? 'border-amber-400 bg-amber-100/70'
-                      : 'border-amber-200/80 bg-white hover:bg-amber-50'
-                } cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300`}
+                      ? 'border-slate-400 bg-slate-100/80'
+                      : 'border-slate-200/90 bg-white hover:border-slate-300 hover:bg-slate-50/80'
+                } cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40`}
               >
                 {hasFurnitureRenderer ? (
                   <div className="relative">
-                    <div className="flex items-center justify-center rounded border border-amber-100 bg-[#fff7e6] overflow-hidden" style={{ height: 80 }}>
+                    <div className="flex items-center justify-center overflow-hidden rounded-lg border border-slate-100 bg-slate-50" style={{ height: 80 }}>
                       <FurnitureCanvasPreview
                         renderType={definition.renderType!}
                         width={100}
@@ -596,7 +596,7 @@ export function ObjectLibraryPanel({
                         event.stopPropagation();
                         toggleFavorite(definition.id);
                       }}
-                      className="absolute right-1 top-1 rounded bg-white/80 p-0.5 hover:bg-amber-50"
+                      className="absolute right-1 top-1 rounded-md bg-white/90 p-0.5 shadow-sm hover:bg-slate-100"
                       title={favorite ? 'Remove favorite' : 'Add favorite'}
                     >
                       <Star size={12} className={favorite ? 'fill-amber-400 text-amber-500' : 'text-slate-400'} />
@@ -604,7 +604,7 @@ export function ObjectLibraryPanel({
                   </div>
                 ) : (
                   <div className="flex items-start justify-between gap-1">
-                    <div className="inline-flex h-10 w-14 items-center justify-center rounded border border-amber-100 bg-[#fff7e6] overflow-hidden">
+                    <div className="inline-flex h-10 w-14 items-center justify-center overflow-hidden rounded-lg border border-slate-100 bg-slate-50">
                       <ObjectPreviewGlyph definition={definition} className="h-7 w-12" />
                     </div>
                     <button
@@ -613,7 +613,7 @@ export function ObjectLibraryPanel({
                         event.stopPropagation();
                         toggleFavorite(definition.id);
                       }}
-                      className="rounded p-0.5 hover:bg-amber-50"
+                      className="rounded-md p-0.5 hover:bg-slate-100"
                       title={favorite ? 'Remove favorite' : 'Add favorite'}
                     >
                       <Star size={13} className={favorite ? 'fill-amber-400 text-amber-500' : 'text-slate-400'} />
@@ -621,29 +621,29 @@ export function ObjectLibraryPanel({
                   </div>
                 )}
                 <p className="mt-1 truncate text-[11px] font-medium text-slate-800">{definition.name}</p>
-                <p className="text-[10px] text-slate-500">{formatSize(definition)}</p>
+                <p className="text-[10px] tabular-nums text-slate-500">{formatSize(definition)}</p>
               </div>
             );
           })}
         </div>
 
-        <div className="mt-3 rounded border border-amber-200/80 bg-white/80 p-2">
+        <div className="mt-3 rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
               <Box size={13} />
               Preview
             </div>
             {selectedDefinition && hasRenderer(selectedDefinition.renderType) && (
-              <div className="inline-flex rounded border border-amber-200/80 bg-white">
+              <div className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-slate-100 p-0.5">
                 {(['plan', 'front', 'end', 'iso', '3d'] as const).map((mode) => (
                   <button
                     key={mode}
                     type="button"
                     onClick={() => setPreviewView(mode)}
-                    className={`px-1.5 py-0.5 text-[10px] capitalize ${
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium capitalize transition-colors ${
                       previewView === mode
-                        ? 'bg-amber-200 text-amber-900'
-                        : 'text-slate-500 hover:bg-amber-50'
+                        ? 'bg-white text-teal-800 shadow-sm'
+                        : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
                     {mode}
@@ -655,7 +655,7 @@ export function ObjectLibraryPanel({
           {selectedDefinition ? (
             <div className="mt-2">
               {hasRenderer(selectedDefinition.renderType) && (
-                <div className="mb-2 flex justify-center rounded border border-amber-100 bg-[#fff7e6] p-2">
+                <div className="mb-2 flex justify-center rounded-lg border border-slate-100 bg-slate-50 p-2">
                   {previewView === '3d' ? (
                     <Furniture3DPreview
                       renderType={selectedDefinition.renderType!}
@@ -673,7 +673,7 @@ export function ObjectLibraryPanel({
                 </div>
               )}
               {!hasRenderer(selectedDefinition.renderType) && (
-                <div className="mb-2 flex h-[110px] items-center justify-center rounded border border-amber-100 bg-[#fff7e6] p-2">
+                <div className="mb-2 flex h-[110px] items-center justify-center rounded-lg border border-slate-100 bg-slate-50 p-2">
                   <ObjectPreviewGlyph definition={selectedDefinition} className="h-16 w-28" />
                 </div>
               )}
@@ -692,18 +692,18 @@ export function ObjectLibraryPanel({
           )}
         </div>
 
-        <div className="mt-2 grid grid-cols-2 gap-2">
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
           <button
             type="button"
             onClick={handleAddCustomObject}
-            className="rounded border border-amber-200/80 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-amber-50"
+            className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50"
           >
             Add Custom
           </button>
           <button
             type="button"
             onClick={handleExportCustomObjects}
-            className="inline-flex items-center justify-center gap-1 rounded border border-amber-200/80 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-amber-50"
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50"
           >
             <Download size={12} />
             Export
@@ -711,7 +711,7 @@ export function ObjectLibraryPanel({
           <button
             type="button"
             onClick={handleImportCustomObjects}
-            className="inline-flex items-center justify-center gap-1 rounded border border-amber-200/80 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-amber-50"
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50"
           >
             <Upload size={12} />
             Import
@@ -719,7 +719,7 @@ export function ObjectLibraryPanel({
           <button
             type="button"
             onClick={() => setSortMode('recent')}
-            className="inline-flex items-center justify-center gap-1 rounded border border-amber-200/80 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-amber-50"
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50"
           >
             <Import size={12} />
             Recent

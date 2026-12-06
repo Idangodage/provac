@@ -30,13 +30,13 @@ export interface BoardRulersProps {
   show?: boolean;
 }
 
-const STRIP_BG = 'rgba(248, 250, 252, 0.97)';
-const STRIP_BORDER = 'rgba(148, 163, 184, 0.6)';
+const STRIP_BG = 'rgba(248, 250, 252, 0.96)';
+const STRIP_BORDER = 'rgba(203, 213, 225, 0.9)';
 const TICK_MAJOR = 'rgba(51, 65, 85, 0.85)';
-const TICK_MINOR = 'rgba(100, 116, 139, 0.7)';
-const TICK_SUB = 'rgba(148, 163, 184, 0.5)';
-const LABEL_COLOR = 'rgba(30, 41, 59, 0.92)';
-const CURSOR_COLOR = 'rgba(37, 99, 235, 0.9)';
+const TICK_MINOR = 'rgba(100, 116, 139, 0.6)';
+const TICK_SUB = 'rgba(148, 163, 184, 0.42)';
+const LABEL_COLOR = 'rgba(30, 41, 59, 0.88)';
+const CURSOR_COLOR = 'rgba(13, 148, 136, 0.95)';
 
 /**
  * Top + left ruler strips with major/minor/sub ticks and k-formatted labels,
@@ -202,7 +202,7 @@ export const BoardRulers: React.FC<BoardRulersProps> = ({
         type="button"
         onClick={onCycleUnit}
         title="Cycle units (mm / cm / m)"
-        className="absolute z-[21] flex items-center justify-center text-[10px] font-semibold uppercase text-slate-600 hover:bg-slate-200/70"
+        className="absolute z-[21] flex items-center justify-center bg-slate-50/90 text-[9.5px] font-bold uppercase tracking-wider text-slate-600 transition-colors hover:bg-teal-50 hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-600"
         style={{ left: 0, top: 0, width: leftSize, height: topSize }}
       >
         {unit}

@@ -206,11 +206,11 @@ export function pipeElementMeshes(root: THREE.Object3D, elementId: string): THRE
   return meshes;
 }
 
-function projectRect(points: readonly Vec3[], camera: THREE.Camera, host: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>): { xs: number[]; ys: number[] } {
+function projectRect(points: readonly Vec3[], camera: THREE.Camera, host: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>, revealScale = 1): { xs: number[]; ys: number[] } {
   const xs: number[] = [];
   const ys: number[] = [];
   for (const point of points) {
-    const clip = modelPointToWorld({ x: point.x, y: point.y }, point.z).project(camera);
+    const clip = modelPointToWorld({ x: point.x, y: point.y }, point.z * revealScale).project(camera);
     if (!Number.isFinite(clip.x) || !Number.isFinite(clip.y) || clip.z < -1 || clip.z > 1) continue;
     xs.push(host.left + ((clip.x + 1) / 2) * host.width);
     ys.push(host.top + ((1 - clip.y) / 2) * host.height);
@@ -218,12 +218,17 @@ function projectRect(points: readonly Vec3[], camera: THREE.Camera, host: Pick<D
   return { xs, ys };
 }
 
-/** A piece's box as `camera` sees it, in client pixels of a canvas whose client rect is `host`; null when off the drawing. */
+/**
+ * A piece's box as `camera` sees it, in client pixels of a canvas whose client rect is `host`; null when off the drawing.
+ * `revealScale` is the view's height reveal (planSheetTransform.modelRevealScaleForPolar): through the 2D -> 3D handover
+ * the run is drawn flatter than it is.
+ */
 export function pipeSegmentClientRect3D(
   scene: readonly HvacElement[],
   focus: Pick<SegmentFocus, 'runId' | 'key'>,
   camera: THREE.Camera,
   host: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>,
+  revealScale = 1,
 ): ScreenRect | null {
   if (host.width <= 0 || host.height <= 0) return null;
   // A branch kit's card: its plan outline at its level; a piece's: its box round its centreline.
@@ -251,11 +256,11 @@ export function pipeSegmentClientRect3D(
   camera.updateMatrixWorld();
   const corners: Vec3[] = [];
   for (const x of [bounds.min.x, bounds.max.x]) for (const y of [bounds.min.y, bounds.max.y]) for (const z of [bounds.min.z, bounds.max.z]) corners.push({ x, y, z });
-  const { xs, ys } = projectRect(corners, camera, host);
+  const { xs, ys } = projectRect(corners, camera, host, revealScale);
   if (xs.length === 0) return null;
   const rect: ScreenRect = { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
   if (rect.right < host.left || rect.left > host.left + host.width || rect.bottom < host.top || rect.top > host.top + host.height) return null;
-  const pin = projectRect([middle], camera, host);
+  const pin = projectRect([middle], camera, host, revealScale);
   if (pin.xs.length) {
     rect.pinX = pin.xs[0]!;
     rect.pinY = pin.ys[0]!;

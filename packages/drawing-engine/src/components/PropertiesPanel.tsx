@@ -211,7 +211,7 @@ function SystemNumberInput({ value, quantity, system, digits, scale = 1, placeho
         if (next !== undefined) onCommit(next);
       }}
       onBlur={() => setDraft(null)}
-      className="w-24 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400"
+      className="w-24 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
     />
   );
 }
@@ -326,7 +326,7 @@ function LineModeSegmented({
     },
   ];
   return (
-    <div className="inline-flex items-center gap-0.5 rounded-full border border-amber-200/80 bg-amber-50/60 p-0.5">
+    <div className="inline-flex items-center gap-0.5 rounded-full border border-slate-200 bg-slate-100 p-0.5">
       {segments.map((segment) => {
         const active = value === segment.mode;
         return (
@@ -338,8 +338,8 @@ function LineModeSegmented({
             onClick={() => onChange(segment.mode)}
             className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
               active
-                ? "bg-amber-200 text-amber-900 shadow-sm"
-                : "text-slate-600 hover:bg-amber-100/70"
+                ? "bg-white text-teal-800 shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <span className="flex items-center -space-x-1">
@@ -554,7 +554,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
 
   return (
     <div className="space-y-1">
-      <div className="flex flex-wrap gap-1 pb-2 border-b border-amber-100/70">
+      <div className="flex flex-wrap gap-1 pb-2 border-b border-slate-100">
         <TabButton
           active={tab === "general"}
           label="General"
@@ -607,7 +607,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                 );
                 updateWall(selectedWall.id, { thickness: nextThicknessMm });
               }}
-              className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             />
           </PropertyRow>
           <PropertyRow label="Height">
@@ -632,7 +632,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   height: nextHeightMm,
                 });
               }}
-              className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             />
           </PropertyRow>
           <PropertyRow label="Layer Count">
@@ -651,7 +651,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   layerCount: Math.max(1, parsed),
                 });
               }}
-              className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             />
           </PropertyRow>
           <PropertyRow label="Connections">
@@ -693,7 +693,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   ) as WallMaterial,
                 });
               }}
-              className="w-44 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-44 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             >
               {materialLibrary.map((material) => (
                 <option key={material.id} value={material.id}>
@@ -741,7 +741,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                       : (e.target.value as CompassDirection),
                 })
               }
-              className="w-24 px-2 py-1 text-xs border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-24 px-2 py-1 text-xs border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             >
               <option value="auto">Auto</option>
               {COMPASS_DIRECTIONS.map((direction) => (
@@ -765,7 +765,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   shadingFactor: clamp(parsed, 0, 1),
                 });
               }}
-              className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             />
           </PropertyRow>
           <PropertyRow label="Wall Heat Map">
@@ -779,7 +779,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   colorCodeByMaterial: nextMode === "material",
                 });
               }}
-              className="w-32 px-2 py-1 text-xs border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-32 px-2 py-1 text-xs border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             >
               <option value="material">Material</option>
               <option value="u-value">U-Value</option>
@@ -787,7 +787,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
             </select>
           </PropertyRow>
 
-          <div className="rounded border border-amber-200/80 bg-amber-50/30 p-2 space-y-2">
+          <div className="rounded-lg border border-slate-200/90 bg-slate-50/70 p-2 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-600">
                 Wall Assembly (Exterior to Interior)
@@ -795,7 +795,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
               <button
                 type="button"
                 onClick={addThermalLayer}
-                className="rounded border border-amber-200/80 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-amber-50"
+                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50"
               >
                 Add Layer
               </button>
@@ -813,7 +813,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                     setDragLayerIndex(null);
                   }}
                   onDragEnd={() => setDragMaterialId(null)}
-                  className="inline-flex items-center gap-1 rounded border border-amber-200/80 bg-white px-2 py-1 text-[11px] text-slate-600 cursor-grab active:cursor-grabbing"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600 cursor-grab active:cursor-grabbing"
                   title={`Drag to assign ${material.name} to a layer`}
                 >
                   <span
@@ -845,7 +845,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   setDragLayerIndex(null);
                 }}
                 className={`grid grid-cols-[1fr_auto_auto] gap-1 items-center rounded px-1 ${
-                  dragLayerIndex === index ? "bg-amber-100/70" : ""
+                  dragLayerIndex === index ? "bg-teal-50/80" : ""
                 }`}
               >
                 <select
@@ -853,7 +853,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   onChange={(e) =>
                     updateThermalLayer(index, { materialId: e.target.value })
                   }
-                  className="px-2 py-1 text-xs border border-amber-200/80 rounded bg-white"
+                  className="px-2 py-1 text-xs border border-slate-200 rounded bg-white"
                 >
                   {materialLibrary.map((material) => (
                     <option key={material.id} value={material.id}>
@@ -873,13 +873,13 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                       thicknessMm: Math.max(1, parsed),
                     });
                   }}
-                  className="w-20 px-2 py-1 text-xs border border-amber-200/80 rounded bg-white"
+                  className="w-20 px-2 py-1 text-xs border border-slate-200 rounded bg-white"
                   title="Layer thickness (mm)"
                 />
                 <button
                   type="button"
                   onClick={() => removeThermalLayer(index)}
-                  className="rounded border border-amber-200/80 bg-white px-2 py-1 text-[11px] text-rose-700 hover:bg-rose-50"
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-rose-700 hover:bg-rose-50"
                 >
                   Remove
                 </button>
@@ -911,7 +911,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                       </div>
                       <div className="h-1.5 rounded bg-slate-200">
                         <div
-                          className="h-1.5 rounded bg-amber-400"
+                          className="h-1.5 rounded-full bg-teal-600"
                           style={{
                             width: `${Math.max(2, Math.min(100, item.percentage))}%`,
                           }}
@@ -941,7 +941,7 @@ function WallSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
           {selectedWall.openings.map((opening) => (
             <div
               key={opening.id}
-              className="rounded border border-amber-200/70 bg-white px-2 py-1 text-xs text-slate-600"
+              className="rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-xs text-slate-600"
             >
               {opening.type.toUpperCase()} | W {Math.round(opening.width)} mm |
               H {Math.round(opening.height)} mm | Pos{" "}
@@ -1214,7 +1214,7 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
           type="text"
           value={type}
           onChange={(e) => updateProperty("type", e.target.value)}
-          className="w-36 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-36 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         />
       </PropertyRow>
       <PropertyRow label="Material">
@@ -1222,7 +1222,7 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
           type="text"
           value={material}
           onChange={(e) => updateProperty("material", e.target.value)}
-          className="w-36 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-36 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         />
       </PropertyRow>
       <PropertyRow label="Width">
@@ -1245,11 +1245,11 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
             }
             updateDimensionProperty("widthMm", nextWidthMm);
           }}
-          className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         />
       </PropertyRow>
       {isOpening && (
-        <div className="rounded border border-amber-200/70 bg-amber-50/50 p-2 space-y-2">
+        <div className="rounded-lg border border-slate-200/90 bg-slate-50/70 p-2 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
               Smart {isDoor ? "Door" : "Window"} Width
@@ -1270,7 +1270,7 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
               if (!Number.isFinite(parsed)) return;
               applyOpeningWidth(parsed);
             }}
-            className="w-full accent-amber-700 disabled:opacity-50"
+            className="w-full accent-teal-700 disabled:opacity-50"
           />
           <div className="flex flex-wrap gap-1">
             {openingWidthPresets.map((preset) => (
@@ -1281,8 +1281,8 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                 onClick={() => applyOpeningWidth(preset)}
                 className={`rounded border px-2 py-1 text-[11px] ${
                   Math.abs(openingWidthBaseMm - preset) < 0.5
-                    ? "border-amber-500 bg-amber-200 text-amber-900"
-                    : "border-amber-200 bg-white text-slate-700 hover:bg-amber-100"
+                    ? "border-teal-600 bg-teal-50 font-medium text-teal-900"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                 } disabled:cursor-not-allowed disabled:opacity-50`}
               >
                 {preset}
@@ -1293,7 +1293,7 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                 type="button"
                 disabled={!canResizeOpening}
                 onClick={() => applyOpeningWidth(openingWidthLimits.max)}
-                className="rounded border border-amber-300 bg-white px-2 py-1 text-[11px] text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-md border border-teal-300 bg-teal-50/60 px-2 py-1 text-[11px] font-medium text-teal-800 hover:bg-teal-100/70 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Fit Max
               </button>
@@ -1319,7 +1319,7 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
             if (!Number.isFinite(parsed)) return;
             updateDimensionProperty("depthMm", toMm(parsed, propertyUnit));
           }}
-          className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         />
       </PropertyRow>
       <PropertyRow label="Height">
@@ -1341,12 +1341,12 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
             }
             updateDimensionProperty("heightMm", nextHeightMm);
           }}
-          className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         />
       </PropertyRow>
       {(selectedObject.symbolId === "furn-circular-table-chairs" ||
         selectedObject.symbolId === "furn-square-table-chairs") && (
-        <div className="rounded border border-amber-200/70 bg-amber-50/50 p-2 space-y-2">
+        <div className="rounded-lg border border-slate-200/90 bg-slate-50/70 p-2 space-y-2">
           <PropertyRow label="Chairs">
             <input
               type="number"
@@ -1375,7 +1375,7 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   },
                 });
               }}
-              className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             />
           </PropertyRow>
           <div className="flex flex-wrap gap-1">
@@ -1403,8 +1403,8 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                     "chairCount",
                     4,
                   ) === preset
-                    ? "border-amber-500 bg-amber-200 text-amber-900"
-                    : "border-amber-200 bg-white text-slate-700 hover:bg-amber-100"
+                    ? "border-teal-600 bg-teal-50 font-medium text-teal-900"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                 }`}
               >
                 {preset} chairs
@@ -1428,7 +1428,7 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
               if (!Number.isFinite(parsed)) return;
               applyWindowSillHeight(toMm(parsed, propertyUnit));
             }}
-            className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+            className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
           />
         </PropertyRow>
       )}
@@ -1442,7 +1442,7 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
             if (!Number.isFinite(parsed)) return;
             updateSymbol(selectedObject.id, { rotation: parsed });
           }}
-          className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         />
         <span className="text-xs text-slate-500">&deg;</span>
       </PropertyRow>
@@ -1456,7 +1456,7 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                 doorSwingBehavior === "outward" ? "inward" : "outward",
               )
             }
-            className="rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-amber-50"
+            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
           >
             {doorSwingBehavior === "outward" ? "Outward" : "Inward"}
           </button>
@@ -1472,7 +1472,7 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                 doorHingeMode === "auto-corner" ? "manual" : "auto-corner",
               )
             }
-            className="rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-amber-50"
+            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
           >
             {doorHingeMode === "auto-corner" ? "Auto Corner" : "Manual"}
           </button>
@@ -1491,7 +1491,7 @@ function ObjectSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                 },
               })
             }
-            className="rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-amber-50"
+            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
           >
             {swingDirection === "right" ? "Right-Hand" : "Left-Hand"}
           </button>
@@ -1527,7 +1527,7 @@ function PipeCoordinateInput({ valueMm, unit, disabled, label, onCommit }: {
       if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); event.currentTarget.blur(); }
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setDraft(formatted); }
     }}
-    className="w-20 rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-400" />;
+    className="w-20 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15" />;
 }
 
 function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
@@ -1627,7 +1627,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
             onChange={(e) =>
               updateHvacElement(selectedEquipment.id, { label: e.target.value })
             }
-            className="w-36 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400"
+            className="w-36 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
           />
         </PropertyRow>
         <PropertyRow label="Room">
@@ -1726,7 +1726,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
             onChange={(e) =>
               updateHvacElement(selectedEquipment.id, { label: e.target.value })
             }
-            className="w-36 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400"
+            className="w-36 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
           />
         </PropertyRow>
         <PropertyRow label="Line">
@@ -1775,7 +1775,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
 
         <SegmentPieceList domain="refrigerant" runId={selectedEquipment.id} rows={refrigerantPieceRows(selectedEquipment, hvacElements)} testId="refrigerant-piece-list" />
 
-        <div className="rounded border border-amber-200/80 bg-white/90 p-2">
+        <div className="rounded-md border border-slate-200 bg-white/90 p-2">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
             Segment Materials
           </div>
@@ -1800,7 +1800,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                         e.target.value as RefrigerantPipeMaterial,
                       )
                     }
-                    className="w-32 rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-400"
+                    className="w-32 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
                   >
                     <option value="hard">Hard copper</option>
                     <option value="flexible">Flexible copper</option>
@@ -1809,7 +1809,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                     type="button"
                     disabled={geometryLocked}
                     onClick={() => insertVertexAtSegment(index)}
-                    className="rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-600 hover:bg-amber-50"
+                    className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600 hover:bg-slate-50"
                   >
                     Split
                   </button>
@@ -1819,7 +1819,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
           )}
         </div>
 
-        <div className="rounded border border-amber-200/80 bg-white/90 p-2">
+        <div className="rounded-md border border-slate-200 bg-white/90 p-2">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
             Route points · world X / Y
           </div>
@@ -1914,7 +1914,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
           onChange={(e) =>
             updateHvacElement(selectedEquipment.id, { label: e.target.value })
           }
-          className="w-36 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400"
+          className="w-36 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
         />
       </PropertyRow>
       <PropertyRow label="Type">
@@ -1934,7 +1934,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
         {/* Turned through the move model: its ducts, pipes and drains follow, its rules hold, one undo step. */}
         <HvacRotationField
           element={selectedEquipment}
-          className="w-24 rounded border border-amber-200/80 bg-white px-2 py-1 text-right text-sm tabular-nums focus:outline-none focus:ring-1 focus:ring-amber-400"
+          className="w-24 rounded-md border border-slate-200 bg-white px-2 py-1 text-right text-sm tabular-nums focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
         />
         <span className="text-xs text-slate-500">°</span>
       </PropertyRow>
@@ -1981,7 +1981,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
               if (!Number.isFinite(parsed)) return;
               updateProperties({ capacityIndex: Math.max(0, parsed) });
             }}
-            className="w-28 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400"
+            className="w-28 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
             aria-label="Manufacturer capacity index"
             title="Use the capacity index from the active manufacturer engineering table."
           />
@@ -2023,7 +2023,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
             if (!Number.isFinite(parsed)) return;
             updateProperties({ voltage: parsed });
           }}
-          className="w-24 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400"
+          className="w-24 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
         />
         <span className="text-xs text-slate-500">V</span>
       </PropertyRow>
@@ -2035,7 +2035,7 @@ function AcEquipmentSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
           onChange={(e) =>
             updateProperties({ refrigerantType: e.target.value })
           }
-          className="w-24 rounded border border-amber-200/80 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-amber-400"
+          className="w-24 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
         />
       </PropertyRow>
       <UnitDrainageRows
@@ -2068,7 +2068,7 @@ function RoomDuctCriteriaRows({ room }: { room: Room }) {
     const type = criteria ? designRoomType(criteria.room) : null;
     applyDesignCriteriaToRoom(room.id, criteria, type ? `Design criteria: ${type.label} RC ${type.rc} → ${room.name}` : `Design criteria: ${room.name} → the project's`);
   };
-  const select = "w-44 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white";
+  const select = "w-44 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white";
   return (
     <>
       <PropertyRow label="Duct criteria">
@@ -2089,7 +2089,7 @@ function RoomDuctCriteriaRows({ room }: { room: Room }) {
         <div className="flex items-center justify-between gap-2 py-1 text-[11px] text-slate-500" data-testid="room-duct-criteria-suggested">
           <span>Its name suggests {designRoomType(suggested).label} (RC {designRoomType(suggested).rc}).</span>
           <button type="button" onClick={() => apply({ room: suggested, location })}
-            className="shrink-0 rounded border border-amber-200/80 bg-white px-2 py-0.5 text-[11px] text-slate-700 hover:bg-amber-50">Use</button>
+            className="shrink-0 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700 hover:bg-slate-50">Use</button>
         </div>
       ) : null}
     </>
@@ -2195,7 +2195,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
             setSelectedRoomId(e.target.value);
             setSelectedIds([e.target.value]);
           }}
-          className="w-40 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-40 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         >
           {rooms.map((room) => (
             <option key={room.id} value={room.id}>
@@ -2204,7 +2204,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
           ))}
         </select>
       </PropertyRow>
-      <div className="flex flex-wrap gap-1 pb-2 border-b border-amber-100/70">
+      <div className="flex flex-wrap gap-1 pb-2 border-b border-slate-100">
         <TabButton
           active={tab === "general"}
           label="General"
@@ -2236,7 +2236,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
               onChange={(e) =>
                 updateRoom(selectedRoom.id, { name: e.target.value })
               }
-              className="w-40 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-40 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             />
           </PropertyRow>
           <PropertyRow label="Type">
@@ -2247,7 +2247,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   roomType: e.target.value as RoomType,
                 })
               }
-              className="w-40 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-40 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             >
               {roomTypeOptions.map((roomType) => (
                 <option key={roomType} value={roomType}>
@@ -2286,7 +2286,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   floorElevation: toMm(parsed, propertyUnit),
                 });
               }}
-              className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             />
           </PropertyRow>
           <PropertyRow label="Material">
@@ -2297,7 +2297,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   materialId: e.target.value,
                 })
               }
-              className="w-44 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-44 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             >
               {materialLibrary.map((material) => (
                 <option key={material.id} value={material.id}>
@@ -2313,7 +2313,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
               onChange={(e) =>
                 updateRoom(selectedRoom.id, { finishes: e.target.value })
               }
-              className="w-44 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-44 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             />
           </PropertyRow>
           <PropertyRow label="Notes">
@@ -2323,7 +2323,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                 updateRoom(selectedRoom.id, { notes: e.target.value })
               }
               rows={2}
-              className="w-44 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white resize-none"
+              className="w-44 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white resize-none"
             />
           </PropertyRow>
           <PropertyRow label="Fill Color">
@@ -2333,7 +2333,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
               onChange={(e) =>
                 updateRoom(selectedRoom.id, { fillColor: e.target.value })
               }
-              className="h-8 w-12 rounded border border-amber-200/80 bg-white"
+              className="h-8 w-12 rounded-md border border-slate-200 bg-white"
             />
           </PropertyRow>
           <PropertyRow label="Show Label">
@@ -2355,7 +2355,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
             <select
               value={selectedRoom.properties3D.hvacTemplateId}
               onChange={(e) => applyTemplateToRoom(e.target.value)}
-              className="w-40 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-40 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             >
               {DEFAULT_ROOM_HVAC_TEMPLATES.map((entry) => (
                 <option key={entry.id} value={entry.id}>
@@ -2370,13 +2370,13 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   selectedRoom.properties3D.hvacTemplateId,
                 )
               }
-              className="rounded border border-amber-200/80 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-amber-50"
+              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50"
             >
               Bulk Apply
             </button>
           </PropertyRow>
           {template && (
-            <div className="rounded border border-amber-200/80 bg-amber-50/30 px-2 py-1 text-[11px] text-slate-600">
+            <div className="rounded-lg border border-slate-200/90 bg-slate-50/70 px-2 py-1 text-[11px] text-slate-600">
               Defaults: {template.occupantsBase} occupants,{" "}
               {template.lightingWm2} W/m2 lighting, {template.equipmentWm2} W/m2
               equipment.
@@ -2395,7 +2395,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   occupantCount: Math.max(0.1, parsed),
                 });
               }}
-              className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             />
           </PropertyRow>
           <PropertyRow label="Schedule">
@@ -2406,7 +2406,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   occupancySchedule: e.target.value as RoomOccupancySchedule,
                 })
               }
-              className="w-28 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-28 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             >
               {scheduleOptions.map((schedule) => (
                 <option key={schedule} value={schedule}>
@@ -2430,7 +2430,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   lightingLoadWm2: clamp(parsed, 0, 100),
                 });
               }}
-              className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             />
             <span className="text-xs text-slate-500">W/m2</span>
           </PropertyRow>
@@ -2449,7 +2449,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   equipmentLoadWm2: clamp(parsed, 0, 100),
                 });
               }}
-              className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             />
             <span className="text-xs text-slate-500">W/m2</span>
           </PropertyRow>
@@ -2466,7 +2466,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                     heatingSetpointC: parsed,
                   });
                 }}
-                className="w-16 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+                className="w-16 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
               />
               <input
                 type="number"
@@ -2479,7 +2479,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                     coolingSetpointC: parsed,
                   });
                 }}
-                className="w-16 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+                className="w-16 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
               />
             </div>
           </PropertyRow>
@@ -2497,7 +2497,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   windowShgc: clamp(parsed, 0, 1),
                 });
               }}
-              className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
             />
           </PropertyRow>
         </div>
@@ -2520,7 +2520,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   outdoorAirPerPersonLps: Math.max(0, parsed),
                 });
               }}
-              className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
             />
             <span className="text-xs text-slate-500">L/s-person</span>
           </PropertyRow>
@@ -2539,7 +2539,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
                   outdoorAirPerAreaLpsm2: Math.max(0, parsed),
                 });
               }}
-              className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
             />
             <span className="text-xs text-slate-500">L/s-m2</span>
           </PropertyRow>
@@ -2585,7 +2585,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
               {selectedRoom.properties3D.computedVolumeM3.toFixed(3)} m3
             </span>
           </PropertyRow>
-          <div className="rounded border border-amber-200/80 bg-amber-50/30 p-2 space-y-1">
+          <div className="rounded-lg border border-slate-200/90 bg-slate-50/70 p-2 space-y-1">
             <div className="text-xs text-slate-600">Load Distribution</div>
             <div className="flex items-center gap-2">
               <div
@@ -2602,7 +2602,7 @@ function RoomSection({ propertyUnit }: { propertyUnit: PropertyUnit }) {
             </div>
           </div>
           {selectedRoom.validationWarnings.length > 0 && (
-            <div className="rounded border border-amber-200/80 bg-amber-50 px-2 py-2 text-xs text-amber-800 space-y-1">
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-800 space-y-1">
               {selectedRoom.validationWarnings.map((warning) => (
                 <div key={warning}>{warning}</div>
               ))}
@@ -2644,7 +2644,7 @@ function HvacDesignSection() {
           onChange={(e) =>
             setHvacDesignConditions({ location: e.target.value })
           }
-          className="w-36 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+          className="w-36 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
         />
       </PropertyRow>
       <PropertyRow label="Country">
@@ -2652,7 +2652,7 @@ function HvacDesignSection() {
           type="text"
           value={hvacDesignConditions.country}
           onChange={(e) => setHvacDesignConditions({ country: e.target.value })}
-          className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+          className="w-24 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
         />
       </PropertyRow>
       <PropertyRow label="Summer DB/WB">
@@ -2666,7 +2666,7 @@ function HvacDesignSection() {
                 setHvacDesignConditions({ summerDryBulbC: next }),
               )
             }
-            className="w-16 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+            className="w-16 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
           />
           <input
             type="number"
@@ -2677,7 +2677,7 @@ function HvacDesignSection() {
                 setHvacDesignConditions({ summerWetBulbC: next }),
               )
             }
-            className="w-16 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+            className="w-16 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
           />
           <span className="text-xs text-slate-500">C</span>
         </div>
@@ -2692,7 +2692,7 @@ function HvacDesignSection() {
               setHvacDesignConditions({ winterDryBulbC: next }),
             )
           }
-          className="w-16 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
         />
       </PropertyRow>
       <PropertyRow label="Ground Temp">
@@ -2705,7 +2705,7 @@ function HvacDesignSection() {
               setHvacDesignConditions({ groundTemperatureC: next }),
             )
           }
-          className="w-16 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
         />
       </PropertyRow>
       <PropertyRow label="Altitude">
@@ -2718,7 +2718,7 @@ function HvacDesignSection() {
               setHvacDesignConditions({ altitudeM: next }),
             )
           }
-          className="w-16 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
         />
         <span className="text-xs text-slate-500">m</span>
       </PropertyRow>
@@ -2730,7 +2730,7 @@ function HvacDesignSection() {
             onChange={(e) =>
               setHvacDesignConditions({ peakCoolingMonth: e.target.value })
             }
-            className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+            className="w-20 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
           />
           <input
             type="number"
@@ -2743,7 +2743,7 @@ function HvacDesignSection() {
                 setHvacDesignConditions({ peakCoolingHour: next }),
               )
             }
-            className="w-14 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+            className="w-14 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
           />
         </div>
       </PropertyRow>
@@ -2761,7 +2761,7 @@ function HvacDesignSection() {
               }),
             )
           }
-          className="w-16 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
         />
       </PropertyRow>
       <PropertyRow label="Default SHGC">
@@ -2776,7 +2776,7 @@ function HvacDesignSection() {
               setHvacDesignConditions({ defaultWindowShgc: clamp(next, 0, 1) }),
             )
           }
-          className="w-16 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
         />
       </PropertyRow>
       <PropertyRow label="Seasonal Adj">
@@ -2797,7 +2797,7 @@ function HvacDesignSection() {
                 }),
               )
             }
-            className="w-16 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+            className="w-16 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
           />
           <input
             type="number"
@@ -2815,7 +2815,7 @@ function HvacDesignSection() {
                 }),
               )
             }
-            className="w-16 px-2 py-1 text-sm border border-amber-200/80 rounded bg-white"
+            className="w-16 px-2 py-1 text-sm border border-slate-200 rounded bg-white"
           />
         </div>
       </PropertyRow>
@@ -2824,7 +2824,7 @@ function HvacDesignSection() {
         onClick={() =>
           setHvacDesignConditions({ ...DEFAULT_HVAC_DESIGN_CONDITIONS })
         }
-        className="w-full rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-amber-50"
+        className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
       >
         Reset HVAC Defaults
       </button>
@@ -2894,7 +2894,7 @@ function WallToolSection() {
               })
             }
             title="Sub-grid divisions per major grid cell (from board grid settings)"
-            className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+            className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
           >
             {[1, 2, 4, 5, 8, 10].map((count) => (
               <option key={count} value={count}>
@@ -2913,7 +2913,7 @@ function WallToolSection() {
                 partitionMode: e.target.value as PartitionWallMode,
               })
             }
-            className="w-28 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+            className="w-28 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
           >
             <option value="full">Full</option>
             <option value="half">Half (4 ft)</option>
@@ -2943,7 +2943,7 @@ function WallToolSection() {
             );
             setWallPreviewThickness(next);
           }}
-          className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         />
       </PropertyRow>
       <PropertyRow label="Default Height">
@@ -2960,7 +2960,7 @@ function WallToolSection() {
               defaultHeight: clamp(parsed, MIN_WALL_HEIGHT, MAX_WALL_HEIGHT),
             });
           }}
-          className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         />
       </PropertyRow>
       <PropertyRow
@@ -2979,7 +2979,7 @@ function WallToolSection() {
             setWallPreviewMaterial(material);
           }}
           disabled={partitionToolActive}
-          className="w-32 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-32 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         >
           <option value="brick">Brick</option>
           <option value="concrete">Concrete</option>
@@ -3072,7 +3072,7 @@ function RoutingSettingRow({
               onCommit(Math.min(max, Math.max(min, parsed)));
             }
           }}
-          className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         />
         <span className="w-7 text-[11px] text-slate-500">{suffix}</span>
         {!isDefault && (
@@ -3300,7 +3300,7 @@ function RefrigerantPipeToolSection() {
             }
             className={`text-[11px] font-medium ${
               isModified
-                ? "text-amber-600 hover:text-amber-700"
+                ? "text-teal-700 hover:text-teal-800"
                 : "cursor-default text-slate-300"
             }`}
           >
@@ -3390,7 +3390,7 @@ function DimensionSection() {
               placementType: e.target.value as DimensionPlacementType,
             })
           }
-          className="w-32 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-32 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         >
           {placementOptions.map((option) => (
             <option key={option.value} value={option.value}>
@@ -3407,7 +3407,7 @@ function DimensionSection() {
               style: e.target.value as typeof dimensionSettings.style,
             })
           }
-          className="w-32 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-32 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         >
           <option value="architectural">Architectural</option>
           <option value="engineering">Engineering</option>
@@ -3422,7 +3422,7 @@ function DimensionSection() {
               terminator: e.target.value as typeof dimensionSettings.terminator,
             })
           }
-          className="w-32 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-32 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         >
           <option value="tick">Tick</option>
           <option value="arrow">Arrow</option>
@@ -3436,7 +3436,7 @@ function DimensionSection() {
               unitSystem: e.target.value as typeof dimensionSettings.unitSystem,
             })
           }
-          className="w-32 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-32 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         >
           <option value="metric">Metric</option>
           <option value="imperial">Imperial</option>
@@ -3450,7 +3450,7 @@ function DimensionSection() {
               displayFormat: e.target.value as DimensionDisplayFormat,
             })
           }
-          className="w-32 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-32 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         >
           {displayFormatOptions.map((option) => (
             <option key={option.value} value={option.value}>
@@ -3467,7 +3467,7 @@ function DimensionSection() {
               precision: Number.parseInt(e.target.value, 10) as 0 | 1 | 2,
             })
           }
-          className="w-20 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         >
           <option value={0}>0</option>
           <option value={1}>1</option>
@@ -3485,7 +3485,7 @@ function DimensionSection() {
             if (!Number.isFinite(parsed)) return;
             setDimensionSettings({ defaultOffset: Math.max(20, parsed) });
           }}
-          className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         />
       </PropertyRow>
       <PropertyRow label="Show Area Perimeter">
@@ -3531,14 +3531,14 @@ function DimensionSection() {
         <button
           type="button"
           onClick={autoDimensionExteriorWalls}
-          className="rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-amber-50"
+          className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
         >
           Dimension All Walls
         </button>
         <button
           type="button"
           onClick={addAreaDimensions}
-          className="rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-amber-50"
+          className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
         >
           Add Room Area Labels
         </button>
@@ -3603,7 +3603,7 @@ function RoomListSection() {
         <select
           value={typeFilter}
           onChange={(e) => setTypeFilter(e.target.value as "all" | RoomType)}
-          className="flex-1 px-2 py-1 text-xs border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="flex-1 px-2 py-1 text-xs border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         >
           <option value="all">All Types</option>
           <option value="Bathroom/Closet">Bathroom/Closet</option>
@@ -3620,7 +3620,7 @@ function RoomListSection() {
           onChange={(e) =>
             setSortBy(e.target.value as "name" | "area" | "type")
           }
-          className="flex-1 px-2 py-1 text-xs border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+          className="flex-1 px-2 py-1 text-xs border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
         >
           <option value="name">Sort: Name</option>
           <option value="area">Sort: Area</option>
@@ -3628,7 +3628,7 @@ function RoomListSection() {
         </select>
       </div>
 
-      <div className="max-h-48 overflow-y-auto rounded border border-amber-200/80 bg-white/80">
+      <div className="max-h-48 overflow-y-auto rounded-md border border-slate-200 bg-white/80">
         {filteredRooms.length === 0 && (
           <div className="px-2 py-2 text-xs text-slate-400">
             No rooms detected
@@ -3639,7 +3639,7 @@ function RoomListSection() {
             key={room.id}
             type="button"
             onClick={() => setSelectedIds([room.id])}
-            className="w-full text-left px-2 py-2 border-b border-amber-100/70 last:border-b-0 hover:bg-amber-50"
+            className="w-full text-left px-2 py-2 border-b border-slate-100 last:border-b-0 hover:bg-slate-50"
           >
             <div className="text-xs font-medium text-slate-700">
               {room.name}
@@ -3654,7 +3654,7 @@ function RoomListSection() {
       <button
         type="button"
         onClick={exportSchedule}
-        className="w-full rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-amber-50"
+        className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
       >
         Export Room Schedule
       </button>
@@ -3727,14 +3727,14 @@ function ElevationSection() {
         <button
           type="button"
           onClick={() => setTool("section-line")}
-          className="flex-1 rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-amber-50"
+          className="flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
         >
           Section Line Tool
         </button>
         <button
           type="button"
           onClick={() => regenerateElevations()}
-          className="flex-1 rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-amber-50"
+          className="flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
         >
           Generate Elevations
         </button>
@@ -3752,7 +3752,7 @@ function ElevationSection() {
       </div>
 
       {activeView ? (
-        <div className="rounded border border-amber-200/80 bg-white/80 p-2 space-y-1">
+        <div className="rounded-md border border-slate-200 bg-white/80 p-2 space-y-1">
           <PropertyRow label="View">
             <span className="text-xs text-slate-600">{activeView.name}</span>
           </PropertyRow>
@@ -3776,7 +3776,7 @@ function ElevationSection() {
               {Math.round(activeView.gridIncrementMm)} mm
             </span>
           </PropertyRow>
-          <div className="rounded border border-amber-200/70 bg-white p-1">
+          <div className="rounded-lg border border-slate-200/90 bg-white p-1">
             <svg
               viewBox={`0 0 ${previewWidth} ${previewHeight}`}
               className="w-full h-40"
@@ -3851,7 +3851,7 @@ function ElevationSection() {
       )}
 
       {linkedSectionLine && (
-        <div className="rounded border border-amber-200/80 bg-amber-50/30 p-2 space-y-1">
+        <div className="rounded-lg border border-slate-200/90 bg-slate-50/70 p-2 space-y-1">
           <PropertyRow label="Section">
             <span className="text-xs text-slate-600">
               {linkedSectionLine.label}
@@ -3864,7 +3864,7 @@ function ElevationSection() {
             <button
               type="button"
               onClick={() => flipSectionLineDirection(linkedSectionLine.id)}
-              className="rounded border border-amber-200/80 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-amber-50"
+              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50"
             >
               Flip
             </button>
@@ -3882,7 +3882,7 @@ function ElevationSection() {
                   depthMm: Math.max(100, parsed),
                 });
               }}
-              className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+              className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
             />
             <span className="text-xs text-slate-500">mm</span>
           </PropertyRow>
@@ -3901,14 +3901,14 @@ function ElevationSection() {
             <button
               type="button"
               onClick={() => generateElevationForSection(linkedSectionLine.id)}
-              className="flex-1 rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-amber-50"
+              className="flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
             >
               Regenerate
             </button>
             <button
               type="button"
               onClick={() => deleteSectionLine(linkedSectionLine.id)}
-              className="flex-1 rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-rose-700 hover:bg-rose-50"
+              className="flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-rose-700 hover:bg-rose-50"
             >
               Delete
             </button>
@@ -3916,7 +3916,7 @@ function ElevationSection() {
         </div>
       )}
 
-      <div className="rounded border border-amber-200/80 bg-white/80 p-2 space-y-1">
+      <div className="rounded-md border border-slate-200 bg-white/80 p-2 space-y-1">
         <PropertyRow label="Default Grid">
           <input
             type="number"
@@ -3930,7 +3930,7 @@ function ElevationSection() {
                 defaultGridIncrementMm: Math.max(100, parsed),
               });
             }}
-            className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+            className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
           />
           <span className="text-xs text-slate-500">mm</span>
         </PropertyRow>
@@ -3942,7 +3942,7 @@ function ElevationSection() {
               if (!Number.isFinite(parsed)) return;
               setElevationSettings({ defaultScale: Math.max(1, parsed) });
             }}
-            className="w-24 px-2 py-1 text-sm border border-amber-200/80 rounded focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+            className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15 bg-white"
           >
             <option value={20}>1:20</option>
             <option value={50}>1:50</option>
@@ -4123,7 +4123,7 @@ function SelectionAlignSection() {
     });
 
   const buttonClass =
-    "rounded border border-amber-200/80 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-amber-50";
+    "rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50";
 
   return (
     <div className="space-y-2">

@@ -816,8 +816,6 @@ export function useCanvasMouseHandlers(
           x: rawPoint.x / MM_TO_PX,
           y: rawPoint.y / MM_TO_PX,
         };
-        const hoveredHvacIdAtCanvasPoint =
-          hvacRendererRef.current?.findElementAtCanvasPoint(rawPoint) ?? null;
         const prioritizedControlTarget =
           candidateTargets.find((target) => {
             const meta = getTargetMeta(
@@ -827,6 +825,13 @@ export function useCanvasMouseHandlers(
               meta.isWallControl || meta.isRoomControl || meta.isPipeControl,
             );
           }) ?? null;
+        if (isDimensionSelectDragActive() && handleDimensionSelectMouseMove(selectPoint, hitTarget)) return;
+        if (prioritizedControlTarget) {
+          const meta = getTargetMeta(prioritizedControlTarget);
+          wallRenderer?.setHoveredWall(meta.wallId ?? null);
+          handleSelectMouseMove(selectPoint, prioritizedControlTarget);
+          return;
+        }
         const hoveredObjectId =
           candidateTargets
             .map((target) => resolveObjectIdFromTarget(target))
@@ -845,7 +850,7 @@ export function useCanvasMouseHandlers(
             .map((target) => resolveHvacIdFromTarget(target))
             .find((entry): entry is string => Boolean(entry)) ??
           resolveHvacIdFromTarget(hitTarget) ??
-          hoveredHvacIdAtCanvasPoint;
+          hvacRendererRef.current?.findElementAtCanvasPoint(rawPoint) ?? null;
         if (hoveredHvacId) {
           wallRenderer?.setHoveredWall(null);
           setHoveredElement(hoveredHvacId);
@@ -861,24 +866,6 @@ export function useCanvasMouseHandlers(
           setHoveredElement(hoveredSectionLineId);
           return;
         }
-        if (isDimensionSelectDragActive()) {
-          const dimensionHandled = handleDimensionSelectMouseMove(
-            selectPoint,
-            hitTarget,
-          );
-          if (dimensionHandled) {
-            return;
-          }
-        }
-        if (prioritizedControlTarget) {
-          const prioritizedMeta = getTargetMeta(
-            prioritizedControlTarget as fabric.Object | null | undefined,
-          );
-          wallRenderer?.setHoveredWall(prioritizedMeta.wallId ?? null);
-          handleSelectMouseMove(selectPoint, prioritizedControlTarget);
-          return;
-        }
-
         const hoveredWallId =
           wallRenderer?.getWallIdAtPoint(selectPoint) ?? null;
         wallRenderer?.setHoveredWall(hoveredWallId);

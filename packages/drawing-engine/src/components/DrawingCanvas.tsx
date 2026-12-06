@@ -219,6 +219,7 @@ import type {
   HybridViewportController,
 } from "./canvas/hybrid/hybridViewportController";
 import { clampOrthoZoom } from "./canvas/hybrid/hybridViewportMath";
+import { modelRevealScaleForPolar } from "./canvas/hybrid/planSheetTransform";
 import { modelPointToWorld } from "./canvas/modelSpace";
 import {
   installCanvasRenderScheduler,
@@ -405,6 +406,21 @@ function _stabilizeHybridAnchor(
 const EMPTY_OBJECT_DEFINITIONS: ArchitecturalObjectDefinition[] = [];
 const NO_FADED_RUN_IDS: readonly string[] = [];
 
+// Wall edits preview into the immutable store. Keep the pre-gesture geometry
+// and links so Escape can also put back attached walls and split boundaries.
+function captureWallEdit() {
+  const { walls, rooms, dimensions, selectedIds, selectedElementIds, history, historyIndex } = useSmartDrawingStore.getState();
+  return () => {
+    const current = useSmartDrawingStore.getState();
+    if (current.history !== history || current.historyIndex !== historyIndex) return;
+    if (current.walls !== walls || current.rooms !== rooms) {
+      current.restoreDrawing({ walls, rooms, hvacElements: current.hvacElements, buildingParts: current.buildingParts });
+    }
+    useSmartDrawingStore.setState({ dimensions, selectedIds, selectedElementIds });
+    current.setProcessingStatus("Edit cancelled", false);
+  };
+}
+
 /** A transition slid off (or back onto) an elbow is numbered anew: its pinned card follows it. */
 function followRefocus(plan: HvacMovePlan): void {
   const refocus = plan.resize?.refocus;
@@ -560,6 +576,9 @@ export function DrawingCanvas({
   // button) because Fabric hit-testing assumes an unrotated board.
   const [isViewRotated, setIsViewRotated] = useState(false);
   const hybridViewOnly = hybridView.blend > 0.05 || isViewRotated;
+  // The plan's own tools (grips, badges, colour key) stay drawn while the tilting sheet is still on screen, so they
+  // fade out with it rather than vanish at the first degree; the sheet takes no input meanwhile (the render pump).
+  const [planChromeOnSheet, setPlanChromeOnSheet] = useState(true);
   // Solid → X-ray → Wire view style (reference cycle; button + X key).
   const [viewStyle, setViewStyle] = useState<HybridViewStyle>("solid");
   const [interactionViewMode, setInteractionViewMode] =
@@ -830,6 +849,8 @@ export function DrawingCanvas({
     [panOffset.x, panOffset.y, safePaperPerRealRatio],
   );
   const projectionViewOnly = hybridViewOnly;
+  /** The plan's own tools are drawn: in the plan, and through the tilt while its sheet still shows (inert then). */
+  const planChromeShown = !projectionViewOnly || planChromeOnSheet;
   const vrfValidationReport = useVrfLiveValidation(hvacElements, vrfRuleProfile, pipeRoutingSettings);
   const condensateValidationReport = useCondensateLiveValidation(hvacElements, condensateSettings, pipeRoutingSettings);
   // The walls and rooms duct plans read (sleeves, fire dampers), synced before any child plans a run.
@@ -878,18 +899,21 @@ export function DrawingCanvas({
           ? condensateOverlayRef.current?.segmentClientRect(focus.runId, focus.key) ?? null
           : pipeStudioOverlayRef.current?.segmentClientRect(focus.runId, focus.key) ?? null;
     }
-    const camera = hybridControllerRef.current?.camera;
+    const controller = hybridControllerRef.current;
+    const camera = controller?.camera;
     const host = hostRef.current;
-    if (!camera || !host) return null;
+    if (!controller || !camera || !host) return null;
     const state = useSmartDrawingStore.getState();
     const hostRect = host.getBoundingClientRect();
-    if (domain !== "duct") return pipeSegmentClientRect3D(state.hvacElements, focus, camera, hostRect);
-    const rect = segmentClientRect3D(state.hvacElements, state.ductSettings, focus, camera, hostRect);
+    // On the piece as the view draws it: flat while the plan fades into 3D, rising with the model after.
+    const reveal = modelRevealScaleForPolar(controller.polar);
+    if (domain !== "duct") return pipeSegmentClientRect3D(state.hvacElements, focus, camera, hostRect, reveal);
+    const rect = segmentClientRect3D(state.hvacElements, state.ductSettings, focus, camera, hostRect, reveal);
     // A straight's resize grips (its ends, sides and top): its card (not its chip) keeps clear of them.
     if (rect && (/^leg:\d+$/.test(focus.key) || focus.key === "end:flex")) {
       const avoid = { left: rect.left - 18, top: rect.top - 18, right: rect.right + 18, bottom: rect.bottom + 18 };
       for (const grip of ductResizeGrips(state.hvacElements, state.ductSettings, focus.runId, focus.key, { probe: false })) {
-        const clip = modelPointToWorld({ x: grip.point.x, y: grip.point.y }, grip.point.z).project(camera);
+        const clip = modelPointToWorld({ x: grip.point.x, y: grip.point.y }, grip.point.z * reveal).project(camera);
         if (!Number.isFinite(clip.x) || !Number.isFinite(clip.y) || clip.z < -1 || clip.z > 1) continue;
         const x = hostRect.left + ((clip.x + 1) / 2) * hostRect.width;
         const y = hostRect.top + ((1 - clip.y) / 2) * hostRect.height;
@@ -2133,6 +2157,14 @@ export function DrawingCanvas({
   const refrigerantPreview = useCondensatePreviewStore((state) => state.unified?.refrigerant ?? null);
   const ductRoutePreview = useCondensatePreviewStore((state) => state.unified?.ducts ?? null);
   const turnedUnitsPreview = useCondensatePreviewStore((state) => (state.unified?.orientation?.units.length ? state.unified.orientation.units : null));
+  // The drawing as the plan draws it: while an Auto route preview turns units, those units as the preview would leave
+  // them, as the 3D view shows them. Its proposed pipes, ducts and drains start at the turned units' connections: drawn
+  // against the units as placed, a pipe's end was joined back to the old connection, straight across the unit's body.
+  const hvacPlanElements = useMemo(() => {
+    if (!turnedUnitsPreview) return hvacElements;
+    const turned = new Map(turnedUnitsPreview.map((unit) => [unit.id, unit]));
+    return hvacElements.map((element) => turned.get(element.id) ?? element);
+  }, [hvacElements, turnedUnitsPreview]);
   // Terminals the Auto route panel proposes (shown until added or put away).
   const terminalProposal = useTerminalProposalStore((state) => state.proposal);
   // Terminals an Auto duct card preview turns the spigot of show turned in 3D until Apply or Discard.
@@ -2198,6 +2230,8 @@ export function DrawingCanvas({
   // The 2D plan stack as one tiltable sheet (see projectionPlaneStyle) and the
   // live camera-controls tilt controller (for the explicit 2D/3D toggle).
   const planSheetRef = useRef<HTMLDivElement | null>(null);
+  // The rulers' strip: the render pump fades it with the sheet (and hides it while the plan is turned).
+  const planRulersRef = useRef<HTMLDivElement | null>(null);
   const hybridControllerRef = useRef<HybridViewportController | null>(null);
   const [pipeEditPreview, setPipeEditPreview] = useState<HvacElement[] | null>(null);
   const hybridEditPreviewElements = useMemo(
@@ -2224,14 +2258,14 @@ export function DrawingCanvas({
   const [layersOpen, setLayersOpen] = useState(false);
   const ductSettingsShown = useMemo(() => (planLayers.tags ? ductSettings : { ...ductSettings, showSizeTags: false }), [planLayers.tags, ductSettings]);
   const pipeDisplayElements = useMemo(() => {
-    // The plan pipe studio paints the refrigerant part of an Auto route preview.
-    const base = refrigerantPreview ? applyRefrigerantProposal(hvacElements, refrigerantPreview) : hvacElements;
+    // The plan pipe studio paints the refrigerant part of an Auto route preview (over the units it turns, turned).
+    const base = refrigerantPreview ? applyRefrigerantProposal(hvacPlanElements, refrigerantPreview) : hvacPlanElements;
     if (!pipeEditPreview && !refrigerantCardPreview) return base;
     const replacements = new Map([...(refrigerantCardPreview?.updates ?? []), ...(pipeEditPreview ?? [])].map(element => [element.id, element]));
     const removed = new Set(refrigerantCardPreview?.removeIds ?? []);
     const shown = base.filter(element => !removed.has(element.id)).map(element => replacements.get(element.id) ?? element);
     return refrigerantCardPreview?.add?.length ? [...shown, ...refrigerantCardPreview.add] : shown;
-  }, [hvacElements, pipeEditPreview, refrigerantPreview, refrigerantCardPreview]);
+  }, [hvacPlanElements, pipeEditPreview, refrigerantPreview, refrigerantCardPreview]);
   // The 3D view shows the same services (the very array while every layer is on, so the scene is not rebuilt).
   const hvac3DElements = useMemo(() => {
     const showDucts = planLayers.ducts || tool === "duct";
@@ -3149,6 +3183,7 @@ export function DrawingCanvas({
     saveToHistory,
     setProcessingStatus,
     onDragStateChange: setIsHandleDragging,
+    captureWallEdit,
     onRoomDragStateChange: setActiveRoomDragId,
     originOffset,
   });
@@ -3158,6 +3193,7 @@ export function DrawingCanvas({
     updateSelectionFromTarget,
     updateSelectionFromTargets,
     finalizeHandleDrag,
+    cancelWallGripDrag,
     handleObjectMoving: handleSelectObjectMoving,
     handleDoubleClick: handleSelectDoubleClick,
     handleMouseDown: handleSelectMouseDown,
@@ -3476,6 +3512,7 @@ export function DrawingCanvas({
   );
 
   const handleEscapeShortcut = useCallback(() => {
+    if (cancelWallGripDrag()) return true;
     if (cancelTurnRedesign()) return true;
     if (pendingPlacementDefinition || pendingPlacementEquipmentDefinition)
       return true;
@@ -3517,6 +3554,7 @@ export function DrawingCanvas({
     }
     return false;
   }, [
+    cancelWallGripDrag,
     pendingPlacementDefinition,
     pendingPlacementEquipmentDefinition,
     tool,
@@ -3805,7 +3843,8 @@ export function DrawingCanvas({
     wallDrawingState,
     sectionLines,
     sectionLineDrawingState,
-    hvacElements,
+    // The units an Auto route preview turns are drawn turned (hvacPlanElements).
+    hvacElements: hvacPlanElements,
     selectedIds,
     hoveredElementId,
     wallIdSet,
@@ -4180,7 +4219,7 @@ export function DrawingCanvas({
             height={hostHeight}
             viewportZoom={viewportZoom}
             panOffset={panOffset}
-            hvacElements={hvacElements}
+            hvacElements={hvacPlanElements}
             selectedIds={selectedIds}
             settings={ductSettingsShown}
             walls={walls}
@@ -4203,7 +4242,7 @@ export function DrawingCanvas({
             height={hostHeight}
             viewportZoom={viewportZoom}
             panOffset={panOffset}
-            hvacElements={hvacElements}
+            hvacElements={hvacPlanElements}
             selectedIds={selectedIds}
             settings={condensateSettings}
             interactive={!projectionViewOnly && tool === "select"}
@@ -4239,7 +4278,7 @@ export function DrawingCanvas({
             onBeginExtendRoute={handleBeginExtendRoute}
           />
           <VrfValidationOverlay
-            enabled={!projectionViewOnly}
+            enabled={planChromeShown}
             showMarkers={!drawingToolActive && !drainDrawing}
             showSummary={false}
             paused={autoRoutePreviewOpen}
@@ -4255,25 +4294,25 @@ export function DrawingCanvas({
             hiddenIds={movingIds ?? undefined}
           />
           {/* The plan's colour key (and, in an Auto route preview, what its look means). */}
-          {!projectionViewOnly ? <PlanLegend hvacElements={hvacElements} /> : null}
+          {planChromeShown ? <PlanLegend hvacElements={hvacElements} /> : null}
           {/* The moment an Auto route is applied: what it did, Undo, Review checks. */}
           <AutoRouteAppliedToast />
           {/* A run's progress (and Auto route's messages) floating on the plan, so the toolbar keeps to one row. */}
           <AutoRouteStatusPill />
-          <DuctLegDimension enabled={!projectionViewOnly && tool === "select"} hidden={Boolean(movingIds)}
+          <DuctLegDimension enabled={planChromeShown && tool === "select"} hidden={Boolean(movingIds)}
             width={hostWidth} height={hostHeight} viewportZoom={viewportZoom} panOffset={panOffset} hvacElements={hvacElements} />
-          <DuctResizeGrips enabled={!projectionViewOnly && tool === "select" && !isSpacePressed}
+          <DuctResizeGrips enabled={planChromeShown && tool === "select" && !isSpacePressed}
             width={hostWidth} height={hostHeight} viewportZoom={viewportZoom} panOffset={panOffset} hvacElements={hvacElements}
             settings={ductSettings} onBeginResize={beginDuctResize} onStep={stepDuctResize} />
-          <HvacRotateGrip enabled={!projectionViewOnly && tool === "select" && !isSpacePressed} hidden={Boolean(movingIds)}
+          <HvacRotateGrip enabled={planChromeShown && tool === "select" && !isSpacePressed} hidden={Boolean(movingIds)}
             width={hostWidth} height={hostHeight} viewportZoom={viewportZoom} panOffset={panOffset}
             hvacElements={hvacElements} selectedIds={selectedIds} onBeginRotate={beginHvacRotate} />
-          <HvacHeightGrip enabled={!projectionViewOnly && tool === "select" && !isSpacePressed} hidden={Boolean(movingIds)}
+          <HvacHeightGrip enabled={planChromeShown && tool === "select" && !isSpacePressed} hidden={Boolean(movingIds)}
             width={hostWidth} height={hostHeight} viewportZoom={viewportZoom} panOffset={panOffset}
             hvacElements={hvacElements} selectedIds={selectedIds} onBeginMove={beginHvacMove} />
           <HvacMoveHud ref={moveHudRef} />
           <PipeClashOverlay
-            enabled={!projectionViewOnly && planLayers.refrigerant}
+            enabled={planChromeShown && planLayers.refrigerant}
             width={hostWidth}
             height={hostHeight}
             viewportZoom={viewportZoom}
@@ -4367,6 +4406,8 @@ export function DrawingCanvas({
           interactionViewMode={interactionViewMode}
           onCameraViewChange={handleCameraViewChange}
           onViewRotatedChange={setIsViewRotated}
+          onPlanChromeShownChange={setPlanChromeOnSheet}
+          planRulersRef={planRulersRef}
           onDebug={developerDiagnosticsEnabled ? setTiltDebug : undefined}
           getViewportMatrix={() => fabricRef.current?.viewportTransform ?? null}
           walls={walls}
@@ -4420,39 +4461,35 @@ export function DrawingCanvas({
           width={hostWidth} height={hostHeight} onPreviewChange={setPipeEditPreview} onWorkplaneChange={setActivePipeWorkplane}
           onUndoDrawingStep={undoPipeDrawingStep} onAppendDrawingLength={appendPipeSegmentLength}
           onFinishDrawing={handleRefrigerantPipeDoubleClick} onCancelDrawing={_cancelRefrigerantPipeDrawing} />
-        <WallDimensionChip
+        {singleSelectedWall && tool === "select" && !isHandleDragging && <WallDimensionChip
+          key={singleSelectedWall.id}
           wall={singleSelectedWall}
+          canvas={fabricCanvas}
+          projected={projectionViewOnly}
           controllerRef={hybridControllerRef}
           viewportWidth={hostWidth}
           viewportHeight={hostHeight}
           onCommitLength={wallGraphSetLength}
-        />
+        />}
       </div>
 
       {wallContextMenu && (
         <div
-          className="absolute z-[30] min-w-[190px] rounded-md border border-slate-200 bg-white shadow-lg py-1"
+          className="absolute z-[30] min-w-[200px] rounded-xl border border-slate-200/90 bg-white/96 p-1 shadow-[0_16px_36px_-8px_rgba(15,23,42,0.2)] backdrop-blur-md"
           style={{ left: wallContextMenu.x, top: wallContextMenu.y }}
           onPointerDown={(event) => event.stopPropagation()}
         >
           <button
             type="button"
             onClick={handleEditWallProperties}
-            className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
             Edit Properties
           </button>
           <button
             type="button"
-            onClick={handleDeleteWallFromContext}
-            className="w-full px-3 py-2 text-left text-sm text-rose-700 hover:bg-rose-50"
-          >
-            Delete
-          </button>
-          <button
-            type="button"
             onClick={handleConvertWallToDoorOpening}
-            className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
             Convert to Door Opening
           </button>
@@ -4465,46 +4502,55 @@ export function DrawingCanvas({
               wallGraphFlip([wallContextMenu.wallId]);
               closeWallContextMenu();
             }}
-            className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
             Flip Side
+          </button>
+          <div className="my-1 border-t border-slate-100" />
+          <button
+            type="button"
+            onClick={handleDeleteWallFromContext}
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50"
+          >
+            Delete
           </button>
         </div>
       )}
 
       {dimensionContextMenu && (
         <div
-          className="absolute z-[30] min-w-[190px] rounded-md border border-slate-200 bg-white shadow-lg py-1"
+          className="absolute z-[30] min-w-[200px] rounded-xl border border-slate-200/90 bg-white/96 p-1 shadow-[0_16px_36px_-8px_rgba(15,23,42,0.2)] backdrop-blur-md"
           style={{ left: dimensionContextMenu.x, top: dimensionContextMenu.y }}
           onPointerDown={(event) => event.stopPropagation()}
         >
           <button
             type="button"
             onClick={handleEditDimensionProperties}
-            className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
             Properties
           </button>
           <button
             type="button"
-            onClick={handleDeleteDimensionFromContext}
-            className="w-full px-3 py-2 text-left text-sm text-rose-700 hover:bg-rose-50"
-          >
-            Delete
-          </button>
-          <button
-            type="button"
             onClick={handleToggleDimensionVisibility}
-            className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
             Toggle Display
+          </button>
+          <div className="my-1 border-t border-slate-100" />
+          <button
+            type="button"
+            onClick={handleDeleteDimensionFromContext}
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50"
+          >
+            Delete
           </button>
         </div>
       )}
 
       {sectionLineContextMenu && (
         <div
-          className="absolute z-[30] min-w-[210px] rounded-md border border-slate-200 bg-white shadow-lg py-1"
+          className="absolute z-[30] min-w-[216px] rounded-xl border border-slate-200/90 bg-white/96 p-1 shadow-[0_16px_36px_-8px_rgba(15,23,42,0.2)] backdrop-blur-md"
           style={{
             left: sectionLineContextMenu.x,
             top: sectionLineContextMenu.y,
@@ -4514,28 +4560,29 @@ export function DrawingCanvas({
           <button
             type="button"
             onClick={handleGenerateElevationFromSection}
-            className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
             Generate Elevation
           </button>
           <button
             type="button"
             onClick={handleFlipSectionLineDirection}
-            className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
             Flip View Direction
           </button>
           <button
             type="button"
             onClick={handleToggleSectionLineLock}
-            className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
             Toggle Lock
           </button>
+          <div className="my-1 border-t border-slate-100" />
           <button
             type="button"
             onClick={handleDeleteSectionLineFromContext}
-            className="w-full px-3 py-2 text-left text-sm text-rose-700 hover:bg-rose-50"
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50"
           >
             Delete
           </button>
@@ -4544,14 +4591,14 @@ export function DrawingCanvas({
 
       {objectContextMenu && (
         <div
-          className="absolute z-[30] min-w-[190px] rounded-md border border-slate-200 bg-white shadow-lg py-1"
+          className="absolute z-[30] min-w-[200px] rounded-xl border border-slate-200/90 bg-white/96 p-1 shadow-[0_16px_36px_-8px_rgba(15,23,42,0.2)] backdrop-blur-md"
           style={{ left: objectContextMenu.x, top: objectContextMenu.y }}
           onPointerDown={(event) => event.stopPropagation()}
         >
           <button
             type="button"
             onClick={handleEditObjectProperties}
-            className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
             Edit Properties
           </button>
@@ -4559,15 +4606,16 @@ export function DrawingCanvas({
             <button
               type="button"
               onClick={handleFlipDoorSwing}
-              className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+              className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
             >
               Flip Swing
             </button>
           )}
+          <div className="my-1 border-t border-slate-100" />
           <button
             type="button"
             onClick={handleDeleteObjectFromContext}
-            className="w-full px-3 py-2 text-left text-sm text-rose-700 hover:bg-rose-50"
+            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50"
           >
             Delete
           </button>
@@ -4576,7 +4624,7 @@ export function DrawingCanvas({
 
       {(pendingPlacementDefinition || pendingPlacementEquipmentDefinition) &&
         !placementValid && (
-          <div className="absolute left-4 top-4 z-[25] rounded border border-rose-200 bg-rose-50 px-3 py-1 text-xs text-rose-700">
+          <div className="absolute left-10 top-9 z-[25] rounded-xl border border-rose-200/90 bg-rose-50/95 px-3 py-1.5 text-xs font-medium text-rose-800 shadow-[0_8px_24px_-6px_rgba(225,29,72,0.18)] backdrop-blur-md">
             {pendingPlacementEquipmentDefinition
               ? pendingPlacementEquipmentDefinition.placementMode === "outdoor"
                 ? "Placement blocked: outdoor equipment must stay outside enclosed rooms."
@@ -4592,11 +4640,11 @@ export function DrawingCanvas({
         )}
 
       <div
+        ref={planRulersRef}
         style={{
-          // Rulers are axis-aligned world X/Y strips — hidden while the plan
-          // is azimuth-rotated (they'd read wrong), like at high tilt.
-          opacity: isViewRotated ? 0 : planLayerOpacity,
-          transition: "opacity 160ms ease-out",
+          // Rulers are axis-aligned world X/Y strips: the render pump fades them
+          // with the plan sheet through the tilt and hides them while the plan is
+          // azimuth-rotated (they'd read wrong). Without WebGL there is no tilt.
           pointerEvents: projectionViewOnly ? "none" : undefined,
         }}
       >
@@ -4621,41 +4669,43 @@ export function DrawingCanvas({
       {/* SketchUp-style explicit view toggle: camera-only SmoothDamp tween via
           camera-controls — the model never moves. RMB tilt remains available. */}
       <div
-        className="absolute right-3 top-8 z-[30] flex max-w-[calc(100%-1.5rem)] overflow-x-auto whitespace-nowrap rounded-md border border-slate-300 bg-white/95 text-[11px] font-semibold text-slate-600 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="absolute right-3 top-8 z-[30] flex max-w-[calc(100%-2.5rem)] items-center overflow-x-auto whitespace-nowrap rounded-xl border border-slate-200/90 bg-white/94 p-0.5 text-[11px] font-semibold text-slate-600 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.14),0_2px_6px_-2px_rgba(15,23,42,0.06)] backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         aria-label="Drawing view controls"
       >
-        {([
-          ["plan", "Plan"],
-          ["front", "Front"],
-          ["side", "Side"],
-          ["iso", "Iso"],
-        ] as const).map(([cameraView, label]) => {
-          const active =
-            interactionViewMode === CAMERA_TO_INTERACTION_VIEW[cameraView];
-          const unavailable = !hybridWebglAvailable && cameraView !== "plan";
-          return (
-            <button
-              key={cameraView}
-              type="button"
-              title={unavailable ? `${label} view needs WebGL, which is off in this browser` : `${label} manipulation view`}
-              aria-pressed={active}
-              disabled={unavailable}
-              onClick={() => setCameraView(cameraView)}
-              className={`shrink-0 px-2.5 py-1 transition-colors ${
-                active ? "bg-slate-800 text-white" : unavailable ? "cursor-not-allowed text-slate-300" : "hover:bg-slate-100"
-              }`}
-            >
-              {label}
-            </button>
-          );
-        })}
+        <div className="flex items-center gap-0.5 rounded-lg bg-slate-100/80 p-0.5">
+          {([
+            ["plan", "Plan"],
+            ["front", "Front"],
+            ["side", "Side"],
+            ["iso", "Iso"],
+          ] as const).map(([cameraView, label]) => {
+            const active =
+              interactionViewMode === CAMERA_TO_INTERACTION_VIEW[cameraView];
+            const unavailable = !hybridWebglAvailable && cameraView !== "plan";
+            return (
+              <button
+                key={cameraView}
+                type="button"
+                title={unavailable ? `${label} view needs WebGL, which is off in this browser` : `${label} manipulation view`}
+                aria-pressed={active}
+                disabled={unavailable}
+                onClick={() => setCameraView(cameraView)}
+                className={`shrink-0 rounded-md px-2.5 py-1 transition-all ${
+                  active ? "bg-slate-900 text-white shadow-sm" : unavailable ? "cursor-not-allowed text-slate-300" : "text-slate-600 hover:bg-white/80 hover:text-slate-900"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
         <button
           type="button"
           title={hybridWebglAvailable ? "Fit all visible drawing content" : "Fit needs WebGL, which is off in this browser"}
           disabled={!hybridWebglAvailable}
           onClick={fitCameraContent}
-          className={`shrink-0 border-l border-slate-300 px-2.5 py-1 transition-colors ${
-            hybridWebglAvailable ? "hover:bg-slate-100" : "cursor-not-allowed text-slate-300"
+          className={`ml-0.5 shrink-0 rounded-lg px-2.5 py-1 transition-colors ${
+            hybridWebglAvailable ? "hover:bg-slate-100 hover:text-slate-900" : "cursor-not-allowed text-slate-300"
           }`}
         >
           Fit
@@ -4665,9 +4715,9 @@ export function DrawingCanvas({
           title={hybridWebglAvailable ? "View style: Solid → X-ray → Wire (X)" : "View styles need WebGL, which is off in this browser"}
           disabled={!hybridWebglAvailable}
           onClick={cycleViewStyle}
-          className={`shrink-0 border-l border-slate-300 px-2.5 py-1 capitalize transition-colors ${
+          className={`shrink-0 rounded-lg px-2.5 py-1 capitalize transition-colors ${
             !hybridWebglAvailable ? "cursor-not-allowed text-slate-300"
-              : viewStyle !== "solid" ? "bg-[#4f8cff] text-white" : "hover:bg-slate-100"
+              : viewStyle !== "solid" ? "bg-teal-700 text-white shadow-sm" : "hover:bg-slate-100 hover:text-slate-900"
           }`}
         >
           {viewStyle}
@@ -4681,10 +4731,10 @@ export function DrawingCanvas({
             aria-haspopup="menu"
             title="Show or hide the services (plan and 3D)"
             onClick={() => { useDesignCheckUiStore.getState().setPanelOpen(false); setLayersOpen((open) => !open); }}
-            className={`relative shrink-0 border-l border-slate-300 px-2.5 py-1 transition-colors ${layersOpen ? "bg-slate-100" : "hover:bg-slate-100"}`}
+            className={`relative ml-0.5 shrink-0 rounded-lg border-l border-slate-200/80 px-2.5 py-1 transition-colors ${layersOpen ? "bg-teal-50 text-teal-800" : "hover:bg-slate-100 hover:text-slate-900"}`}
           >
             Layers
-            {!allLayersOn(planLayers) ? <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-sky-500" aria-label="Some layers are hidden" /> : null}
+            {!allLayersOn(planLayers) ? <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-teal-600" aria-label="Some layers are hidden" /> : null}
           </button>
       </div>
       {layersOpen ? <PlanLayersMenu onClose={() => setLayersOpen(false)} /> : null}

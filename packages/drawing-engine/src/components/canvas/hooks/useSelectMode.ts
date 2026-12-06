@@ -31,6 +31,7 @@ import {
   type RefrigerantPipeMaterial,
 } from '../hvac/refrigerantPipePairModel';
 import { endDragPerfTimer, startDragPerfTimer } from '../perf/dragPerf';
+import { roomCornerEnds, roomScaleGeometry, transformRoomEnds } from '../room/roomEditGeometry';
 import { isRoomIsolatedFromAttachments } from '../room/roomIsolation';
 import { MM_TO_PX } from '../scale';
 import { computeWallBodyPolygon } from '../wall/WallGeometry';
@@ -135,6 +136,7 @@ export interface UseSelectModeOptions {
   saveToHistory: (action: string) => void;
   setProcessingStatus: (status: string, isProcessing: boolean) => void;
   onDragStateChange?: (isDragging: boolean) => void;
+  captureWallEdit?: () => () => void;
   onRoomDragStateChange?: (roomId: string | null) => void;
   originOffset: { x: number; y: number };
 }
@@ -150,6 +152,7 @@ interface TargetMeta {
   pipeSegmentEndIndex?: number;
   controlType?: WallControlType;
   cornerIndex?: number;
+  roomCornerPoint?: Point2D;
   scaleDirection?: 'NW' | 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W';
   isWallControl?: boolean;
   isRoomControl?: boolean;
@@ -226,7 +229,8 @@ interface RoomCornerDragState {
   cornerIndex: number;
   startPointer: Point2D;
   baselineRoom: Room;
-  baselineWalls: Map<string, Wall>;
+  junction: Point2D;
+  ends: ReturnType<typeof roomCornerEnds>;
 }
 
 interface RoomScaleDragState {
@@ -235,7 +239,7 @@ interface RoomScaleDragState {
   direction: 'NW' | 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W';
   startPointer: Point2D;
   baselineRoom: Room;
-  baselineWalls: Map<string, Wall>;
+  geometry: ReturnType<typeof roomScaleGeometry>;
 }
 
 interface RoomRotateDragState {
@@ -613,17 +617,6 @@ function perpendicularDirection(reference: Wall, atPoint: Point2D): Point2D | nu
   return normalize({ x: -dir.y, y: dir.x });
 }
 
-function roomBounds(vertices: Point2D[]): { minX: number; minY: number; maxX: number; maxY: number } {
-  const xs = vertices.map((vertex) => vertex.x);
-  const ys = vertices.map((vertex) => vertex.y);
-  return {
-    minX: Math.min(...xs),
-    minY: Math.min(...ys),
-    maxX: Math.max(...xs),
-    maxY: Math.max(...ys),
-  };
-}
-
 function validateRoomVertices(vertices: Point2D[]): { valid: boolean; reason?: string } {
   if (vertices.length < 3) {
     return { valid: false, reason: 'Room requires at least 3 corners.' };
@@ -698,6 +691,7 @@ export function useSelectMode({
   saveToHistory,
   setProcessingStatus,
   onDragStateChange,
+  captureWallEdit,
   onRoomDragStateChange,
 }: UseSelectModeOptions) {
   const isWallHandleDraggingRef = useRef(false);
@@ -705,7 +699,8 @@ export function useSelectMode({
   const dragChangedRef = useRef(false);
   const pendingPointRef = useRef<Point2D | null>(null);
   const frameRef = useRef<number | null>(null);
-  const dimensionLabelRef = useRef<fabric.Text | null>(null);
+  const restoreWallEditRef = useRef<(() => void) | null>(null);
+  const dimensionLabelRef = useRef<HTMLDivElement | null>(null);
   const ghostObjectsRef = useRef<fabric.FabricObject[]>([]);
   const snapObjectsRef = useRef<fabric.FabricObject[]>([]);
   const rotationGuideObjectsRef = useRef<fabric.FabricObject[]>([]);
@@ -859,37 +854,27 @@ export function useSelectMode({
   }, []);
 
   const clearDimensionLabel = useCallback(() => {
-    const canvas = fabricRef.current;
-    if (!canvas) return;
-    if (dimensionLabelRef.current) {
-      canvas.remove(dimensionLabelRef.current);
-      dimensionLabelRef.current = null;
-    }
-  }, [fabricRef]);
+    dimensionLabelRef.current?.remove();
+    dimensionLabelRef.current = null;
+  }, []);
 
   const setDimensionLabel = useCallback((text: string, point: Point2D) => {
     const canvas = fabricRef.current;
     if (!canvas) return;
-    const canvasPoint = toCanvasPoint(point);
-    if (!dimensionLabelRef.current) {
-      dimensionLabelRef.current = new fabric.Text(text, {
-        left: canvasPoint.x + 12,
-        top: canvasPoint.y - 18,
-        fontSize: 12,
-        fill: '#1D4ED8',
-        fontFamily: 'Arial',
-        selectable: false,
-        evented: false,
-      });
-      canvas.add(dimensionLabelRef.current);
-    } else {
-      dimensionLabelRef.current.set({
-        text,
-        left: canvasPoint.x + 12,
-        top: canvasPoint.y - 18,
-      });
+    let label = dimensionLabelRef.current;
+    if (!label) {
+      label = document.createElement('div');
+      label.className = 'pointer-events-none absolute left-0 top-0 z-30 whitespace-nowrap rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium leading-4 tabular-nums text-white shadow-md';
+      canvas.wrapperEl.appendChild(label);
+      dimensionLabelRef.current = label;
     }
-    canvas.requestRenderAll();
+    if (label.textContent !== text) label.textContent = text;
+    const pointer = new fabric.Point(toCanvasPoint(point)).transform(canvas.viewportTransform);
+    const gap = 16;
+    const left = pointer.x + gap + label.offsetWidth <= canvas.getWidth()
+      ? pointer.x + gap : pointer.x - gap - label.offsetWidth;
+    const top = pointer.y - gap - label.offsetHeight;
+    label.style.transform = `translate(${Math.round(Math.max(4, left))}px, ${Math.round(top >= 4 ? top : pointer.y + gap)}px)`;
   }, [fabricRef]);
 
   const showGhostWalls = useCallback((ghostWalls: Wall[]) => {
@@ -1600,6 +1585,7 @@ export function useSelectMode({
     const id = typed?.id ?? group?.id;
     const controlType = typed?.controlType ?? group?.controlType;
     const cornerIndex = typed?.cornerIndex ?? group?.cornerIndex;
+    const roomCornerPoint = typed?.roomCornerPoint ?? group?.roomCornerPoint;
     const scaleDirection = typed?.scaleDirection ?? group?.scaleDirection;
     const roomBoundarySelectionKey = typed?.roomBoundarySelectionKey ?? group?.roomBoundarySelectionKey;
     const roomBoundaryStartPoint = typed?.roomBoundaryStartPoint ?? group?.roomBoundaryStartPoint;
@@ -1623,6 +1609,7 @@ export function useSelectMode({
       pipeSegmentEndIndex,
       controlType,
       cornerIndex,
+      roomCornerPoint,
       scaleDirection,
       isWallControl,
       isRoomControl,
@@ -1941,17 +1928,14 @@ export function useSelectMode({
     if (meta.controlType === 'room-corner-handle' && meta.roomId && typeof meta.cornerIndex === 'number') {
       const room = findRoomById(meta.roomId);
       if (!room) return false;
-      const baselineWalls = new Map<string, Wall>();
-      room.wallIds.forEach((wallId) => {
-        const roomWall = findWallById(wallId);
-        if (roomWall) {
-          baselineWalls.set(wallId, { ...roomWall });
-        }
-      });
-
+      const junction = meta.roomCornerPoint ?? room.vertices[meta.cornerIndex];
+      if (!junction) return false;
+      const walls = room.wallIds.map(findWallById).filter((wall): wall is Wall => Boolean(wall));
+      const ends = roomCornerEnds(junction, walls);
+      if (!ends.length) return false;
       isWallHandleDraggingRef.current = true;
       resetDragDynamics(point);
-      showGhostWalls(Array.from(baselineWalls.values()));
+      showGhostWalls(walls);
       dragStateRef.current = {
         mode: 'room-corner',
         roomId: room.id,
@@ -1963,7 +1947,8 @@ export function useSelectMode({
           holes: room.holes?.map((hole) => hole.map((vertex) => ({ ...vertex }))),
           wallIds: [...room.wallIds],
         },
-        baselineWalls,
+        junction,
+        ends,
       };
       optionsRef.current.onRoomDragStateChange?.(room.id);
       return true;
@@ -1972,17 +1957,12 @@ export function useSelectMode({
     if (meta.controlType === 'room-scale-handle' && meta.roomId && meta.scaleDirection) {
       const room = findRoomById(meta.roomId);
       if (!room) return false;
-      const baselineWalls = new Map<string, Wall>();
-      room.wallIds.forEach((wallId) => {
-        const roomWall = findWallById(wallId);
-        if (roomWall) {
-          baselineWalls.set(wallId, { ...roomWall });
-        }
-      });
-
+      const walls = room.wallIds.map(findWallById).filter((wall): wall is Wall => Boolean(wall));
+      const geometry = roomScaleGeometry(room, walls);
+      if (!geometry.ends.length) return false;
       isWallHandleDraggingRef.current = true;
       resetDragDynamics(point);
-      showGhostWalls(Array.from(baselineWalls.values()));
+      showGhostWalls(walls);
       dragStateRef.current = {
         mode: 'room-scale',
         roomId: room.id,
@@ -1994,7 +1974,7 @@ export function useSelectMode({
           holes: room.holes?.map((hole) => hole.map((vertex) => ({ ...vertex }))),
           wallIds: [...room.wallIds],
         },
-        baselineWalls,
+        geometry,
       };
       optionsRef.current.onRoomDragStateChange?.(room.id);
       return true;
@@ -2186,7 +2166,7 @@ export function useSelectMode({
               skipRoomDetection: true,
               skipElevationRegeneration: true,
             }),
-        }),
+        }, point),
       };
       return true;
     }
@@ -2897,12 +2877,12 @@ export function useSelectMode({
 
       const nextVertices = state.baselineRoom.vertices.map((vertex) => ({ ...vertex }));
       const baselineCorner = state.baselineRoom.vertices[state.cornerIndex];
-      const translation = subtract(point, state.startPointer);
-      let nextCorner = add(baselineCorner, translation);
+      let translation = subtract(point, state.startPointer);
       if (optionsRef.current.wallSettings.snapToGrid && modifierKeysRef.current.shift) {
-        nextCorner = snapToGrid(nextCorner, optionsRef.current.wallSettings.gridSize);
+        const snapped = snapToGrid(add(state.junction, translation), optionsRef.current.wallSettings.gridSize);
+        translation = subtract(snapped, state.junction);
       }
-      nextVertices[state.cornerIndex] = nextCorner;
+      nextVertices[state.cornerIndex] = add(baselineCorner, translation);
 
       const validation = validateRoomVertices(nextVertices);
       if (!validation.valid) {
@@ -2910,27 +2890,8 @@ export function useSelectMode({
         return null;
       }
 
-      const roomCornerUpdates: Array<{ id: string; updates: Partial<Wall> }> = [];
-      state.baselineWalls.forEach((baselineWall, wallId) => {
-        let nextStart = { ...baselineWall.startPoint };
-        let nextEnd = { ...baselineWall.endPoint };
-        state.baselineRoom.vertices.forEach((baselineVertex, vertexIndex) => {
-          if (pointsNear(baselineWall.startPoint, baselineVertex)) {
-            nextStart = { ...nextVertices[vertexIndex] };
-          }
-          if (pointsNear(baselineWall.endPoint, baselineVertex)) {
-            nextEnd = { ...nextVertices[vertexIndex] };
-          }
-        });
-        if (!pointsNear(nextStart, baselineWall.startPoint) || !pointsNear(nextEnd, baselineWall.endPoint)) {
-          roomCornerUpdates.push({
-            id: wallId,
-            updates: { startPoint: nextStart, endPoint: nextEnd },
-          });
-        }
-      });
       updateWallsIfChanged(
-        roomCornerUpdates,
+        transformRoomEnds(state.ends, (end) => add(end, translation)),
         { skipHistory: true, source: 'drag' }
       );
 
@@ -2950,7 +2911,7 @@ export function useSelectMode({
       const room = findRoomById(state.roomId);
       if (!room) return null;
 
-      const bounds = roomBounds(state.baselineRoom.vertices);
+      const { bounds } = state.geometry;
       const origin = oppositeScaleAnchor(state.direction, bounds);
       const center = {
         x: (bounds.minX + bounds.maxX) / 2,
@@ -2968,7 +2929,7 @@ export function useSelectMode({
       };
       const baseHandle = handlePointByDirection[state.direction];
 
-      let nextPointer = { ...point };
+      let nextPointer = add(baseHandle, subtract(point, state.startPointer));
       if (optionsRef.current.wallSettings.snapToGrid && modifierKeysRef.current.shift) {
         nextPointer = snapToGrid(nextPointer, optionsRef.current.wallSettings.gridSize);
       }
@@ -2989,18 +2950,23 @@ export function useSelectMode({
         (state.direction === 'NW' || state.direction === 'NE' || state.direction === 'SE' || state.direction === 'SW') &&
         !modifierKeysRef.current.shift
       ) {
-        const uniform = Math.max(Math.abs(scaleX), Math.abs(scaleY));
-        scaleX = Math.sign(scaleX || 1) * uniform;
-        scaleY = Math.sign(scaleY || 1) * uniform;
+        // Project the pointer onto the diagonal through the opposite, fixed corner.
+        const squaredLength = baseDx * baseDx + baseDy * baseDy;
+        const uniform = squaredLength > 0
+          ? ((nextPointer.x - origin.x) * baseDx + (nextPointer.y - origin.y) * baseDy) / squaredLength
+          : 1;
+        scaleX = uniform;
+        scaleY = uniform;
       }
 
       scaleX = clamp(scaleX, 0.2, 5);
       scaleY = clamp(scaleY, 0.2, 5);
 
-      const nextVertices = state.baselineRoom.vertices.map((vertex) => ({
+      const scalePoint = (vertex: Point2D) => ({
         x: origin.x + (vertex.x - origin.x) * scaleX,
         y: origin.y + (vertex.y - origin.y) * scaleY,
-      }));
+      });
+      const nextVertices = state.baselineRoom.vertices.map(scalePoint);
 
       const validation = validateRoomVertices(nextVertices);
       if (!validation.valid) {
@@ -3008,40 +2974,18 @@ export function useSelectMode({
         return null;
       }
 
-      const roomScaleUpdates: Array<{ id: string; updates: Partial<Wall> }> = [];
-      state.baselineWalls.forEach((baselineWall, wallId) => {
-        let nextStart = { ...baselineWall.startPoint };
-        let nextEnd = { ...baselineWall.endPoint };
-        state.baselineRoom.vertices.forEach((baselineVertex, vertexIndex) => {
-          if (pointsNear(baselineWall.startPoint, baselineVertex)) {
-            nextStart = { ...nextVertices[vertexIndex] };
-          }
-          if (pointsNear(baselineWall.endPoint, baselineVertex)) {
-            nextEnd = { ...nextVertices[vertexIndex] };
-          }
-        });
-        if (!pointsNear(nextStart, baselineWall.startPoint) || !pointsNear(nextEnd, baselineWall.endPoint)) {
-          roomScaleUpdates.push({
-            id: wallId,
-            updates: { startPoint: nextStart, endPoint: nextEnd },
-          });
-        }
-      });
       updateWallsIfChanged(
-        roomScaleUpdates,
+        transformRoomEnds(state.geometry.ends, scalePoint),
         { skipHistory: true, source: 'drag' }
       );
 
-      const areaM2 = GeometryEngine.calculateRoomAreaM2({ vertices: nextVertices });
-      const centroid = GeometryEngine.findRoomCentroid({ vertices: nextVertices });
-      const scaleDisplay = ((Math.abs(scaleX) + Math.abs(scaleY)) / 2).toFixed(2);
-      optionsRef.current.setProcessingStatus(
-        `${room.name}: Scale ${scaleDisplay}x | Area ${areaM2.toFixed(2)}m²`,
-        false
-      );
+      const width = Math.round((bounds.maxX - bounds.minX) * scaleX);
+      const height = Math.round((bounds.maxY - bounds.minY) * scaleY);
+      const size = `${width} × ${height} mm`;
+      optionsRef.current.setProcessingStatus(`${room.name} · ${size}`, false);
       return {
-        label: `Scale ${scaleDisplay}x | Area ${areaM2.toFixed(2)} m²`,
-        point: centroid,
+        label: size,
+        point,
       };
     }
 
@@ -3198,7 +3142,10 @@ export function useSelectMode({
     }
 
     const endpointState = state;
-    let snappedPoint = { ...point };
+    const originalEndpoint = endpointState.endpoint === 'start'
+      ? endpointState.baselineWall.startPoint
+      : endpointState.baselineWall.endPoint;
+    let snappedPoint = add(originalEndpoint, subtract(point, endpointState.startPointer));
     let snapPoint: Point2D | undefined;
     let snapLine: { start: Point2D; end: Point2D } | undefined;
     let snappedWallId: string | undefined;
@@ -3435,7 +3382,7 @@ export function useSelectMode({
       return;
     }
     dragChangedRef.current = true;
-    setDimensionLabel(result.label, result.point);
+    setDimensionLabel(result.label, point);
     endDragPerfTimer('select.flushDragFrame', framePerfStart, {
       changed: 1,
     });
@@ -3483,6 +3430,7 @@ export function useSelectMode({
   );
 
   const finishDrag = useCallback(() => {
+    restoreWallEditRef.current = null;
     if (frameRef.current !== null && typeof window !== 'undefined') {
       window.cancelAnimationFrame(frameRef.current);
       frameRef.current = null;
@@ -3494,7 +3442,6 @@ export function useSelectMode({
       const result = applyDrag(point);
       if (result) {
         dragChangedRef.current = true;
-        setDimensionLabel(result.label, result.point);
       }
     }
 
@@ -3581,10 +3528,20 @@ export function useSelectMode({
     optionsRef.current.onDragStateChange?.(false);
     optionsRef.current.onRoomDragStateChange?.(null);
     clearEditVisuals();
-  }, [applyDrag, clearEditVisuals, setDimensionLabel]);
+  }, [applyDrag, clearEditVisuals]);
 
   const finalizeHandleDrag = useCallback(() => {
     finishDrag();
+  }, [finishDrag]);
+
+  const cancelWallGripDrag = useCallback(() => {
+    const restore = restoreWallEditRef.current;
+    if (!restore) return false;
+    pendingPointRef.current = null;
+    dragChangedRef.current = false;
+    finishDrag();
+    restore();
+    return true;
   }, [finishDrag]);
 
   const handleDoubleClick = useCallback((event: MouseEvent) => {
@@ -3604,9 +3561,11 @@ export function useSelectMode({
     ) => {
       const meta = getTargetMeta(target);
 
+      const restore = meta.isWallControl || meta.isRoomControl ? captureWallEdit?.() : null;
       if ((meta.isWallControl || meta.isRoomControl || meta.isPipeControl) && beginControlDrag(meta, scenePoint)) {
+        restoreWallEditRef.current = restore ?? null;
         optionsRef.current.onDragStateChange?.(true);
-        const selectedPrimaryId = meta.wallId ?? meta.roomId ?? meta.pipeId;
+        const selectedPrimaryId = meta.roomId ?? meta.wallId ?? meta.pipeId;
         if (selectedPrimaryId && !optionsRef.current.selectedIds.includes(selectedPrimaryId)) {
           optionsRef.current.setSelectedIds([selectedPrimaryId]);
         }
@@ -3639,7 +3598,7 @@ export function useSelectMode({
       }
       optionsRef.current.setHoveredElement(null);
     },
-    [beginControlDrag, getTargetMeta]
+    [beginControlDrag, captureWallEdit, getTargetMeta]
   );
 
   const handleMouseUp = useCallback(() => {
@@ -3672,6 +3631,7 @@ export function useSelectMode({
     updateSelectionFromTarget,
     updateSelectionFromTargets,
     finalizeHandleDrag,
+    cancelWallGripDrag,
     handleObjectMoving,
     handleDoubleClick,
     handleMouseDown,

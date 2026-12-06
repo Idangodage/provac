@@ -84,8 +84,8 @@ function issueElement(issue: VrfValidationIssue, elements: HvacElement[]): HvacE
 function CardButton({ onClick, children, primary = false, label }: { onClick: () => void; children: React.ReactNode; primary?: boolean; label?: string }) {
   return (
     <button type="button" onClick={(event) => { event.stopPropagation(); onClick(); }} aria-label={label}
-      className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${primary
-        ? 'bg-slate-900 text-white hover:bg-slate-700' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
+      className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${primary
+        ? 'bg-teal-700 text-white shadow-sm hover:bg-teal-800' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
       {children}
     </button>
   );
@@ -104,23 +104,23 @@ function CheckCard({ cluster, width, height, text, onEnter, onLeave, onClose, on
   return (
     <div role="dialog" aria-label={single ? `Checks on ${single.element.label}` : `${cluster.issueCount} checks here`}
       data-testid="design-check-card"
-      className="pointer-events-auto absolute z-[2] overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-700 shadow-xl"
+      className="pointer-events-auto absolute z-[2] overflow-hidden rounded-2xl border border-slate-200/90 bg-white/96 text-slate-700 shadow-[0_20px_48px_-12px_rgba(15,23,42,0.26),0_4px_12px_-2px_rgba(15,23,42,0.08)] backdrop-blur-xl"
       style={{ left, top, width: CARD_WIDTH_PX, maxHeight: Math.max(160, height - top - 8) }}
       onPointerEnter={onEnter} onPointerLeave={onLeave} onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
-      <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-3 py-2">
+      <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-3.5 py-2.5">
         <div className="min-w-0">
-          <p className="truncate text-[12px] font-semibold text-slate-900">{single ? single.element.label || 'Element' : `${cluster.issueCount} checks here`}</p>
+          <p className="truncate text-[12.5px] font-semibold tracking-tight text-slate-900">{single ? single.element.label || 'Element' : `${cluster.issueCount} checks here`}</p>
           <p className="text-[10.5px] text-slate-500">{single
             ? `${single.issues.length} check${single.issues.length === 1 ? '' : 's'}`
             : `on ${cluster.members.length} items · zoom in to see each`}</p>
         </div>
         <button type="button" aria-label="Close" onClick={(event) => { event.stopPropagation(); onClose(); }}
-          className="-mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X size={13} /></button>
+          className="-mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"><X size={13} /></button>
       </div>
-      <div className="max-h-[260px] overflow-y-auto">
+      <div className="max-h-[260px] overflow-y-auto scrollbar-thin scrollbar-thumb-slate-300">
         {single ? single.issues.slice(0, 4).map((issue) => (
-          <div key={issue.id} className="flex gap-2 px-3 py-2 [&+&]:border-t [&+&]:border-slate-100">
+          <div key={issue.id} className="flex gap-2.5 px-3.5 py-2.5 [&+&]:border-t [&+&]:border-slate-100">
             <CheckGlyph level={issue.level} size={15} className="mt-[1px] shrink-0" />
             <div className="min-w-0 flex-1">
               <p className="text-[11.5px] font-semibold leading-4 text-slate-900">{checkTitle(issue.code)}</p>
@@ -128,14 +128,14 @@ function CheckCard({ cluster, width, height, text, onEnter, onLeave, onClose, on
               {issue.suggestedFix ? <p className="mt-0.5 text-[10.5px] leading-4 text-slate-500">{text(issue.suggestedFix)}</p> : null}
               {issue.fix && onFix ? (
                 <button type="button" onClick={(event) => { event.stopPropagation(); onFix(issue); }}
-                  className="mt-1 inline-flex items-center gap-1 rounded-md bg-sky-50 px-2 py-0.5 text-[10.5px] font-semibold text-sky-800 hover:bg-sky-100"
+                  className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-teal-50 px-2 py-0.5 text-[10.5px] font-semibold text-teal-800 ring-1 ring-inset ring-teal-200/80 transition-colors hover:bg-teal-100"
                   aria-label={`Fix: ${checkTitle(issue.code)}`}><Wrench size={11} aria-hidden="true" /> Fix</button>
               ) : null}
             </div>
           </div>
         )) : cluster.members.slice(0, 6).map((member) => (
           <button key={member.element.id} type="button" onClick={(event) => { event.stopPropagation(); onGoTo(member); }}
-            className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none">
+            className="flex w-full items-start gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none">
             <CheckGlyph level={member.level} size={14} className="mt-[1px] shrink-0" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[11.5px] font-medium text-slate-900">{checkTitle(member.issues[0]!.code)}{member.issues.length > 1 ? ` +${member.issues.length - 1}` : ''}</span>
@@ -143,10 +143,10 @@ function CheckCard({ cluster, width, height, text, onEnter, onLeave, onClose, on
             </span>
           </button>
         ))}
-        {single && single.issues.length > 4 ? <p className="px-3 pb-2 text-[10.5px] text-slate-500">and {single.issues.length - 4} more in Design checks</p> : null}
-        {!single && cluster.members.length > 6 ? <p className="px-3 pb-2 text-[10.5px] text-slate-500">and {cluster.members.length - 6} more</p> : null}
+        {single && single.issues.length > 4 ? <p className="px-3.5 pb-2 text-[10.5px] text-slate-500">and {single.issues.length - 4} more in Design checks</p> : null}
+        {!single && cluster.members.length > 6 ? <p className="px-3.5 pb-2 text-[10.5px] text-slate-500">and {cluster.members.length - 6} more</p> : null}
       </div>
-      <div className="flex flex-wrap gap-1.5 border-t border-slate-100 bg-slate-50/70 px-3 py-2">
+      <div className="flex flex-wrap gap-1.5 border-t border-slate-100 bg-slate-50/80 px-3.5 py-2">
         {single ? (
           <>
             <CardButton primary onClick={() => onGoTo(single)}><Crosshair size={12} aria-hidden="true" /> Zoom to</CardButton>

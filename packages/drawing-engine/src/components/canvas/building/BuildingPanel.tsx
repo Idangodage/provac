@@ -134,14 +134,14 @@ export function BuildingPanel({ readOnly = false }: { readOnly?: boolean }) {
   const shown = hovered ? scenarioPicture(hovered, wallTop, ceilingMm) : picture;
 
   return (
-    <div className="rounded-xl border border-amber-200/80 bg-white/80 p-2.5" data-testid="building-panel">
+    <div className="rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]" data-testid="building-panel">
       <div className="flex items-center justify-between">
         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">Roof, slab &amp; ceiling</p>
-        {voids ? <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-sky-800" title="The usable void over the ceilings: from the ceiling's top to the slab, beams or roof">
+        {voids ? <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-teal-800 ring-1 ring-inset ring-teal-200/70" title="The usable void over the ceilings: from the ceiling's top to the slab, beams or roof">
           Void {Math.round(voids.min)}{Math.round(voids.max) !== Math.round(voids.min) ? `–${Math.round(voids.max)}` : ''} mm
         </span> : null}
       </div>
-      <div className="mt-2 overflow-hidden rounded-lg border border-slate-200 bg-gradient-to-b from-sky-50/60 to-white">
+      <div className="mt-2 overflow-hidden rounded-lg border border-slate-200 bg-gradient-to-b from-slate-50 to-white">
         {shown ? <BuildingSectionDiagram picture={shown}
           onCeilingDrag={!readOnly && !hovered && ceiling && ceiling.system !== 'open'
             ? (phase, levelMm, client) => ceilingDrag({ phase, partId: ceiling.id, levelMm, ...(client ? { client } : {}), ...(phase === 'begin' ? { source: 'drag' as const } : {}) })
@@ -182,7 +182,7 @@ export function BuildingPanel({ readOnly = false }: { readOnly?: boolean }) {
             <button key={scenario.id} type="button" disabled={readOnly} data-scenario={scenario.id}
               onClick={() => apply(scenario)} onPointerEnter={() => setHovered(scenario)} onFocus={() => setHovered(scenario)} onBlur={() => setHovered(null)}
               title={scenario.hint}
-              className={`flex min-w-0 flex-col items-center gap-0.5 rounded-lg border px-1 pb-1 pt-0.5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 disabled:opacity-50 ${active ? 'border-sky-500 bg-sky-50' : 'border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/60'}`}>
+              className={`flex min-w-0 flex-col items-center gap-0.5 rounded-lg border px-1 pb-1 pt-0.5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 disabled:opacity-50 ${active ? 'border-teal-600 bg-teal-50/80 shadow-[0_0_0_1px_rgba(13,148,136,0.25)]' : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'}`}>
               <BuildingSectionDiagram picture={scenarioPicture(scenario, 3000, 2700)} compact labels={false} />
               <span className="w-full truncate text-[10.5px] font-medium leading-tight text-slate-700">{scenario.short}</span>
             </button>
@@ -197,7 +197,7 @@ export function BuildingPanel({ readOnly = false }: { readOnly?: boolean }) {
           return (
             <button key={tool.kind} type="button" disabled={readOnly} title={tool.hint} aria-pressed={active} data-draw-tool={tool.kind}
               onClick={() => (active ? cancelDrawing() : startDrawing(tool.kind))}
-              className={`flex flex-col items-center gap-0.5 rounded-lg border px-1 py-1.5 text-[10.5px] font-medium disabled:opacity-50 ${active ? 'border-sky-600 bg-sky-700 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-amber-300 hover:bg-amber-50/60'}`}>
+              className={`flex flex-col items-center gap-0.5 rounded-lg border px-1 py-1.5 text-[10.5px] font-medium transition-colors disabled:opacity-50 ${active ? 'border-teal-700 bg-teal-700 text-white shadow-sm' : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`}>
               {tool.kind === 'slab' ? <Box size={14} /> : tool.kind === 'roof' ? <FormIcon form="gable" /> : <CeilingIcon system="tile-600" />}
               {tool.label}
             </button>
@@ -227,7 +227,7 @@ export function BuildingPanel({ readOnly = false }: { readOnly?: boolean }) {
                   : resolved.ceilings.find((entry) => entry.part.id === part.id)?.areaM2;
               return (
                 <li key={part.id}>
-                  <div className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${selected ? 'border-sky-500 bg-sky-50' : 'border-slate-200 bg-white'}`}>
+                  <div className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 transition-colors ${selected ? 'border-teal-600 bg-teal-50/80' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
                     <button type="button" onClick={() => setSelectedIds(selected ? [] : [part.id])} className="flex min-w-0 flex-1 items-center gap-2 text-left" data-building-part={part.id}>
                       <span className="shrink-0 text-slate-500">{kindIcon(part)}</span>
                       <span className="min-w-0">

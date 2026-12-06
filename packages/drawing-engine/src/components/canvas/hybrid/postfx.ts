@@ -53,6 +53,11 @@ export class HybridPostFX {
     this.outline.focus.set(objects);
   }
 
+  /** How strongly every outline shows (0..1): they fade in with the 3D view through the 2D -> 3D handover. */
+  setStrength(value: number): void {
+    this.outline.setStrength(value);
+  }
+
   setSize(width: number, height: number): void {
     this.composer.setSize(width, height, false);
   }
