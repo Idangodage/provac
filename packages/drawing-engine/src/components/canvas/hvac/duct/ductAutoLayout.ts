@@ -2765,6 +2765,8 @@ function designUnitDucts(
         shapes: shape === 'optimal' ? ['rect'] : shape === 'rectangular' ? ['rectangular'] : [shape],
         unitAirflowM3h: airflow, zoneSize: settings.autoExactTerminals, fanOutletMm: exitLengthMm(port),
         shortOutletPenaltyPa: fanOutletSystemEffectPa(port, total), espBudgetPa: result.maxEspPa ?? 150, deadline: routersDeadline,
+        // (The unit's router answers: a zone asked again in its other design is answered as before.)
+        ...(routeCalls ? { routeCalls } : {}),
         ...(large ? { onProgress: (done: number) => tickService(service, SERVICE_SEEDS_SHARE + (zonesTo - SERVICE_SEEDS_SHARE) * done, `${service} zones`) } : {}),
       });
       routerMs += zoned.routerMs;

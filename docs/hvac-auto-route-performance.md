@@ -1,5 +1,54 @@
 # Auto route performance
 
+## 8 December 2026: a zone's router question answered once
+
+The user asked on 6 December whether Python or another "advanced way" would make Auto route faster and more accurate,
+and chose: faster, but never technically worse. A study first measured where the time goes and what each idea would
+give (the route lab, `D:/claude-perf/route-lab`, its report `report/step1-report.md`): the tree router is 26–90 % of
+the duct time on the saved drawings. The same search in plain Python was 7 times slower than the JavaScript the app
+runs (in compiled C, twice as fast), so the language was never the lever.
+
+**What the study found reusable, exactly:** the zoned designs (large halls, and units whose own trees found nothing
+clean) route every zone with the tree router, plan after plan, round after round, and again in the unit's second
+design. The same zone at the same take-off, with the same surroundings and cuts, asked the router the very same
+question again: every call's whole question was fingerprinted (`routeCallKey` and every grid array), and every
+repeated question had got exactly the same answer.
+
+**What changed:** `zonedDesign.ts` asks the unit's share of router answers (`routeCallShare.ts`, which already answered
+the unit's own router calls in its second design) before solving a zone: a question asked before gets that answer (a
+deep copy whose terminal ends are the asking zone's own), else it is solved and kept, unless the deadline cut a repair
+round of it. `ductAutoLayout.ts` hands the unit's share to the zoned designs, so the second design is answered from the
+first; without one, `zonedDesigns` keeps its own. `routeCalls: null` asks every question anew (the tests).
+
+**Measured** (Node, no time limit, on the charger, before and after taking turns; every design identical, the whole
+proposal compared):
+
+| Drawing | Before | After | Questions asked again |
+| --- | ---: | ---: | ---: |
+| Frame hall | 152.6 s | 115.2 s | 496 of 1,039 calls |
+| TJM room | 90.1 s | 79.2 s | 213 of 1,070 |
+| RTU-50 | 612.9 s | 569.9 s | 97 of 1,457 |
+| Ducted 3x3 | 44.2 s | 42.9 s | 111 of 277 |
+| Mixed 3x3 + cassettes | 43.4 s | 42.1 s | 111 of 277 |
+| Mixed 2x3 + cassettes | 28.7 s | 27.9 s | 74 of 184 |
+
+The hall of 27 November asks no question twice (0 s to gain). The share holds at most 13 MB of grids (RTU-50: 349).
+
+**Not reused, by design:** most calls that look alike (the same grid, the same answer) differ in the price of pressure
+(the zone's three price factors) or in a cut learnt: other questions that happen to get the same answer. Nothing but
+solving them says so.
+
+**What the study found does not pay** (measured on the user's room of 1 December, its 12 supply calls that never find
+a clean tree, 556 s): a goal-directed search with a simple bound would still settle 95.7 % of the states; branching on
+both runs of a conflict (30 solves a call) found no clean tree either; a cost floor (λ = 0, no doubling-back price)
+held on every one of 460 built options but is only 30–64 % of the winner's cost, so it proves no call useless. The
+router's growth pass ported to Rust gives the same values and decisions on 12 passes of that room; native it takes
+104 ms where the JavaScript takes 145 (96 with every bounds check removed): 1.4 to 1.5 times as fast, before what
+WebAssembly in the browser costs over native, and that pass is only part of the router's time.
+
+**Tests:** `zonedDesign.routeCalls.test.ts` (the same designs with the share as with every question asked anew; the
+unit's other design answered from it, nothing solved again).
+
 ## December 2026: one unit no longer takes half an hour
 
 The user's room of 1 December (one MHI FDUM140 ducted unit, 9 supply diffusers and 6 return grilles spread over a

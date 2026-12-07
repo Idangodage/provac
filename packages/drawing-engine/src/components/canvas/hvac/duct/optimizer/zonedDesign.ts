@@ -56,11 +56,12 @@ import { isRoundLeg, type DuctLeg, type DuctSide } from '../ductTypes';
 import { allRuns, computeFlows, servedTerminals, type DesignEnd, type DesignTap, type RunDesign, type ServiceDesign } from './designTree';
 import { checkRuns, frontierGrid, frontierPicks, type ServiceOption, type TreeFailure } from './ductOptimizer';
 import { realiseDesign } from './realiseDesign';
+import { newRouteCallShare, reuseRouteCall, routeCallKey, storeRouteCall, type RouteCallShare } from './routeCallShare';
 import { cutsFromErrors, cutsFromFailures } from './routerCuts';
 import { buildRoutingGraph, ROUTE_CLEARANCE_MM } from './routingGraph';
 import { sizeDesign } from './sizingDp';
 import { SizingModel, type ShapeMode } from './sizingModel';
-import { emptyCuts, groupTerminals, routeTrees, type RouterCuts, type SteinerOptions } from './steinerArborescence';
+import { emptyCuts, groupTerminals, routeTrees, type RouterCuts, type SteinerOptions, type SteinerSolution } from './steinerArborescence';
 
 /** Terminals whose stations along a main are closer than this are one row (mm, as groupTerminals has it). */
 const ROW_GAP_MM = 900;
@@ -201,6 +202,12 @@ export interface ZonedOptions {
   espBudgetPa: number;
   /** No zone is routed after this time (epoch ms). */
   deadline: number;
+  /**
+   * The unit's tree-router answers (ductAutoLayout: shared by its designs). A zone's question asked again (the same zone
+   * at the same take-off in another plan or round, or in the unit's other design) gets the answer it got before; absent,
+   * zonedDesigns keeps one for its own zones; null: every question asked anew (tests).
+   */
+  routeCalls?: RouteCallShare | null;
   layouts?: readonly ZonedLayout[];
   /** Tests and the debug handle: each zone as it is routed (its terminals, grid nodes, time, whether it got a tree). */
   onZone?: (entry: ZoneEntry) => void;
@@ -1054,6 +1061,23 @@ function prepareZone(ctx: ServiceCtx, shape: 'rect' | 'round' | 'rectangular', p
 }
 
 /**
+ * The router's trees for a zone: the share's answer where this very question was asked before (the same grid, prices,
+ * cuts and everything else the router reads, compared exactly: routeCallShare.ts), else solved, and kept for the next
+ * asking where no repair round of it was cut by the deadline. The answer is the same either way (a deep copy whose
+ * terminal ends are this zone's own); only the time differs.
+ */
+function zoneTrees(prepared: ZoneSolve, solve: SteinerOptions, options: ZonedOptions): SteinerSolution | null {
+  const share = options.routeCalls;
+  if (!share) return routeTrees(prepared.zoneCtx, prepared.zoneModel, prepared.graph, solve);
+  const key = routeCallKey(prepared.zoneCtx, prepared.zoneModel, options.unitAirflowM3h, solve, undefined);
+  const shared = reuseRouteCall(share, key, prepared.graph, prepared.zoneCtx);
+  if (shared !== undefined) return shared;
+  const solution = routeTrees(prepared.zoneCtx, prepared.zoneModel, prepared.graph, solve);
+  if (solve.deadline === undefined || Date.now() <= solve.deadline) storeRouteCall(share, key, prepared.graph, prepared.zoneCtx, solution);
+  return solution;
+}
+
+/**
  * The zone's tree, back in the service's frame: its root a take-off from the main's centreline (null: the router has
  * none). The zone's own feasibility loop first, as a service's (routerCuts.ts): the router's trees sized, built and
  * verified as a design of their own from the zone's take-off, what fails forbidden and routed again, until one is
@@ -1070,9 +1094,7 @@ function solveZone(
     if (stats) stats.rounds = round + 1;
     // The router at three prices of fan pressure, as a service's search (each tree is then sized exactly).
     // (The first round at the life-cycle price alone: most zones are clean there; the others get all three.)
-    const solutions = (round ? ZONE_PRICE_FACTORS : [1]).map((factor) => routeTrees(prepared.zoneCtx, prepared.zoneModel, prepared.graph, {
-      ...prepared.solve, lambda: prepared.solve.lambda * factor, cuts,
-    }));
+    const solutions = (round ? ZONE_PRICE_FACTORS : [1]).map((factor) => zoneTrees(prepared, { ...prepared.solve, lambda: prepared.solve.lambda * factor, cuts }, options));
     const solution = solutions[0];
     if (!solution?.designs.length) break;
     const seen = new Set<string>();
@@ -1862,7 +1884,8 @@ export function zonedDesigns(ctx: ServiceCtx, options: ZonedOptions): ZonedResul
   const key = serviceKey(ctx, options);
   const recent = RECENT.find((entry) => entry.key === key);
   if (recent) return { ...recent.result, routerMs: 0 };
-  const result = designZones(ctx, options);
+  // (Each zone question answered once for the unit: its share, else one for these zones.)
+  const result = designZones(ctx, { ...options, routeCalls: options.routeCalls === undefined ? newRouteCallShare() : options.routeCalls });
   // (Only a finished search is kept: one the time allowed cut short may do better with more.)
   if (!result.reasons.some((reason) => reason.endsWith(TIME_RAN_OUT))) {
     RECENT.unshift({ key, result });
