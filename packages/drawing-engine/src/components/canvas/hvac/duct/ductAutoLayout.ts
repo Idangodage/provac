@@ -1313,15 +1313,18 @@ export function withZonedTolerances(options: ServiceOption[]): ServiceOption[] {
 /**
  * A service's options when none is clean: those whose only errors are terminals reached by doubling back keep them
  * as warnings (nothing that fits reaches those terminals straight), so the design is offered, saying so. Where any
- * option is clean, doubling back stays an error, and the clean ones are what is offered. Not one laid with bullhead
- * tees (DU_AUTO_BULLHEAD, the smooth Y's fallback): that is one allowance already, so it stands only clean (a return
- * winding round a long duct to come back to its grilles is not laid with tees; the drawing is kept, and why is said).
+ * option is clean, doubling back stays an error, and the clean ones are what is offered. One with a bullhead tee
+ * (DU_AUTO_BULLHEAD, where no smooth Y fits) is offered so only where none without a tee is.
  */
 export function withUnavoidableDoublingBack(options: ServiceOption[]): ServiceOption[] {
   if (!options.length || options.some((option) => option.errors === 0)) return options;
+  const doublesOf = (option: ServiceOption) => option.issues.filter((issue) => issue.code === 'DU_AUTO_DOUBLE_BACK' && issue.severity === 'error').length;
+  const onlyDoublesBack = (option: ServiceOption) => option.errors > 0 && doublesOf(option) >= option.errors;
+  const hasTee = (option: ServiceOption) => option.issues.some((issue) => issue.code === 'DU_AUTO_BULLHEAD');
+  const oneWithoutTees = options.some((option) => onlyDoublesBack(option) && !hasTee(option));
   return options.map((option) => {
-    const doubles = option.issues.filter((issue) => issue.code === 'DU_AUTO_DOUBLE_BACK' && issue.severity === 'error').length;
-    if (!doubles || doubles < option.errors || option.issues.some((issue) => issue.code === 'DU_AUTO_BULLHEAD')) return option;
+    const doubles = doublesOf(option);
+    if (!onlyDoublesBack(option) || (oneWithoutTees && hasTee(option))) return option;
     return {
       ...option, errors: option.errors - doubles, warnings: option.warnings + doubles,
       issues: option.issues.map((issue) => (issue.code === 'DU_AUTO_DOUBLE_BACK' && issue.severity === 'error'

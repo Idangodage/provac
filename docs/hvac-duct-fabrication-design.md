@@ -4344,9 +4344,10 @@ heels:
     (`uncheckedSizes`: constant friction's and the whole-layout search's sizes), that tree is sized again with tees.
     Not a large service's: its zoned designs keep what they find as warnings, and in that room the tee variants were
     offered beside smooth-Y designs that served.
-  - A design so made stands in only clean. It says so (`DU_AUTO_BULLHEAD`, shown in the review): "Its splits are
-    bullhead tees: no smooth Y gave a clean design here". It is never also let double back where nothing else reaches
-    a terminal (`withUnavoidableDoublingBack`): a tee is one allowance already.
+  - It says so (`DU_AUTO_BULLHEAD`, shown in the review): "Its splits are bullhead tees: no smooth Y gave a clean
+    design here". Where no design at all is clean, one whose only faults are terminals reached by doubling back is
+    offered, with warnings (`withUnavoidableDoublingBack`); one with a tee only where none without a tee is. (Until 10
+    December one with a tee never was: see "Put right (10 December)".)
   - Not on a round model, whose splits are wyes whichever way they are sized, and said only where a tee is laid. (The
     note had appeared on round trees with two wyes.) A seed does not carry its candidate's tee note: sized again, each
     split is made afresh, and a tee says so where it is one.
@@ -4419,7 +4420,7 @@ them. Seen on the user's rooftop room at one second a unit, where the smooth Y's
   near a fitting": the hall's test allows 19 since the smooth Y (it allowed 10). (Put right 9 December, below.)
 - **The route assistant's other option, "a diffuser to move"** (`otherOption.test.ts`): fails on the baseline too when
   run on its own (moving the unit lays nothing). Within its file it passed on the baseline and fails here: it depends
-  on what the tests before it leave. Not traced further.
+  on what the tests before it leave. Not traced further. (Put right 10 December, below.)
 
 **Put right (9 December):**
 - **The IntelliPak-50 hall's ceiling-return advice is back** (`largeUnitHall.test.ts`, green).
@@ -4471,6 +4472,17 @@ them. Seen on the user's rooftop room at one second a unit, where the smooth Y's
   - The smooth Y as left on 7 December did the same. Its outlets' runs fail sizing more often (a split's point on
     the outlets' line), and each failure is another round.
   - Real halls are faster than with tees: the open-space hall 105 s (117 s), the IntelliPak-50 hall 79 s (81 s).
+
+**Put right (10 December):**
+- **The route assistant's other option is back**: the unit moved instead of a diffuser (`otherOption.test.ts`).
+  - At the fourth place it tries, no design with smooth Ys is clean. The one that fits has bullhead tees and goes round
+    to come at SAD-5's collar. Before the smooth Y that same design was offered, with a warning. From 7 December a design
+    with a tee was never let double back, so the place counted as having no layout and the option was not offered.
+  - That rule was for one case: a return that would wind 26 m round a 24 m duct (`testedFixKinds.test.ts`, "no ducted
+    return"). It was not needed even there: the fallback makes tees only of trees already built with smooth Ys, which
+    keeps that return out.
+  - Now a design whose only faults are terminals reached by doubling back is offered with a tee too, where none without
+    a tee is (`withUnavoidableDoublingBack`, `ductUnavoidableDoublingBack.test.ts`).
 
 ## Known limits (auto duct, 30 September 2026)
 
