@@ -148,6 +148,29 @@ export function addDrainDrawPoint(point: Point2D): void {
   useDrainDrawStore.setState({ session: { ...session, points: [...session.points, { ...point }] } });
 }
 
+let lastDrainDirection: Point2D = { x: 1, y: 0 };
+
+export function setDrainCursorDirection(direction: Point2D): void {
+  const mag = Math.hypot(direction.x, direction.y);
+  if (mag > 1e-6) {
+    lastDrainDirection = { x: direction.x / mag, y: direction.y / mag };
+  }
+}
+
+export function appendDrainDrawLength(lengthMm: number, direction?: Point2D): boolean {
+  const session = useDrainDrawStore.getState().session;
+  if (!session || !Number.isFinite(lengthMm) || lengthMm < 10) return false;
+  const dir = direction && Math.hypot(direction.x, direction.y) > 1e-6 ? direction : lastDrainDirection;
+  const mag = Math.hypot(dir.x, dir.y);
+  if (mag < 1e-6) return false;
+  const last = session.points[session.points.length - 1] ?? session.from;
+  const ux = Math.abs(dir.x) >= Math.abs(dir.y) ? (Math.sign(dir.x) || 1) : 0;
+  const uy = ux === 0 ? (Math.sign(dir.y) || 1) : 0;
+  addDrainDrawPoint({ x: last.x + ux * lengthMm, y: last.y + uy * lengthMm });
+  status(`Added ${Math.round(lengthMm)} mm drain leg. Continue drawing or finish on a drain or termination.`);
+  return true;
+}
+
 export function undoDrainDrawPoint(): void {
   const session = useDrainDrawStore.getState().session;
   if (!session?.points.length) return;

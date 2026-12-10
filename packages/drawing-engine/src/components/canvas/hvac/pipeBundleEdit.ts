@@ -27,9 +27,10 @@
  * PURE: elements in, elements out.
  */
 
-import type { HvacElement } from '../../../types';
+import type { HvacElement, Point2D } from '../../../types';
 
 import { readPipeDesign } from './pipeDesignModel';
+import { pipeDesignSkeleton } from './pipeEditModel';
 import type { PipeAdaptation } from './pipeRuleModel';
 
 export interface PipeBundleMember {
@@ -255,4 +256,139 @@ export function describeBundleSeparation(report: BundleSeparationReport): string
   return report.withinRequirement
     ? `Pair separation ${report.afterMm.toFixed(0)} mm (required ${report.requiredMm.toFixed(0)} mm).`
     : `Pair separation ${report.afterMm.toFixed(0)} mm differs from the required ${report.requiredMm.toFixed(0)} mm.`;
+}
+
+const BUNDLE_MATCH_RADIUS_MM = 450;
+
+function distancePointToSegment3D(
+  p: { x: number; y: number; z: number },
+  a: { x: number; y: number; z: number },
+  b: { x: number; y: number; z: number },
+): { distanceMm: number; closest: { x: number; y: number; z: number } } {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dz = b.z - a.z;
+  const lenSq = dx * dx + dy * dy + dz * dz;
+  const t = lenSq < 1e-9 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / lenSq));
+  const closest = { x: a.x + dx * t, y: a.y + dy * t, z: a.z + dz * t };
+  return {
+    distanceMm: Math.hypot(p.x - closest.x, p.y - closest.y, p.z - closest.z),
+    closest,
+  };
+}
+
+/**
+ * Resolves the skeleton `legIndex` on `member` that runs parallel alongside
+ * `primary`'s `primaryLegIndex` in a gas/liquid bundle.
+ */
+export function matchingBundleLegIndex(
+  primary: HvacElement,
+  primaryLegIndex: number,
+  member: HvacElement,
+): number | null {
+  if (member.id === primary.id) return primaryLegIndex;
+  const pSkel = pipeDesignSkeleton(primary);
+  const pLeg = pSkel.legs[primaryLegIndex];
+  if (!pLeg) return null;
+  const pA = pSkel.nodes[pLeg.index]!;
+  const pB = pSkel.nodes[pLeg.index + 1]!;
+  const pMid = { x: (pA.x + pB.x) / 2, y: (pA.y + pB.y) / 2, z: (pA.z + pB.z) / 2 };
+
+  const mSkel = pipeDesignSkeleton(member);
+  let bestIndex: number | null = null;
+  let bestDist = Infinity;
+  for (const mLeg of mSkel.legs) {
+    const align = Math.abs(
+      pLeg.direction.x * mLeg.direction.x +
+      pLeg.direction.y * mLeg.direction.y +
+      pLeg.direction.z * mLeg.direction.z,
+    );
+    if (align < 0.85) continue;
+    const mA = mSkel.nodes[mLeg.index]!;
+    const mB = mSkel.nodes[mLeg.index + 1]!;
+    const { distanceMm } = distancePointToSegment3D(pMid, mA, mB);
+    if (distanceMm <= BUNDLE_MATCH_RADIUS_MM && distanceMm < bestDist) {
+      bestDist = distanceMm;
+      bestIndex = mLeg.index;
+    }
+  }
+  return bestIndex;
+}
+
+/**
+ * Resolves the interior skeleton `nodeIndex` on `member` paired with `primary`'s
+ * bend corner `primaryNodeIndex`.
+ */
+export function matchingBundleNodeIndex(
+  primary: HvacElement,
+  primaryNodeIndex: number,
+  member: HvacElement,
+): { nodeIndex: number; node: { x: number; y: number; z: number } } | null {
+  const pSkel = pipeDesignSkeleton(primary);
+  const pNode = pSkel.nodes[primaryNodeIndex];
+  if (!pNode) return null;
+  if (member.id === primary.id) {
+    return { nodeIndex: primaryNodeIndex, node: { ...pNode } };
+  }
+  const mSkel = pipeDesignSkeleton(member);
+  let best: { nodeIndex: number; node: { x: number; y: number; z: number }; dist: number } | null = null;
+  for (let i = 1; i < mSkel.nodes.length - 1; i += 1) {
+    const mNode = mSkel.nodes[i]!;
+    const dist = Math.hypot(mNode.x - pNode.x, mNode.y - pNode.y, mNode.z - pNode.z);
+    if (dist <= BUNDLE_MATCH_RADIUS_MM && (!best || dist < best.dist)) {
+      best = { nodeIndex: i, node: { ...mNode }, dist };
+    }
+  }
+  return best ? { nodeIndex: best.nodeIndex, node: best.node } : null;
+}
+
+/**
+ * Projects a plan `nearPoint` (for bend insertion or removal) onto the paired
+ * location on `member` in the same bundle.
+ */
+export function matchingBundleTopologyPoint(
+  primary: HvacElement,
+  nearPoint: Point2D,
+  member: HvacElement,
+  kind: 'insert' | 'remove',
+): Point2D | null {
+  if (member.id === primary.id) return { ...nearPoint };
+  const pSkel = pipeDesignSkeleton(primary);
+  if (kind === 'remove') {
+    let bestPrimaryNode = -1;
+    let bestPrimaryDist = Infinity;
+    for (let i = 1; i < pSkel.nodes.length - 1; i += 1) {
+      const n = pSkel.nodes[i]!;
+      const d = Math.hypot(n.x - nearPoint.x, n.y - nearPoint.y);
+      if (d < bestPrimaryDist) {
+        bestPrimaryDist = d;
+        bestPrimaryNode = i;
+      }
+    }
+    if (bestPrimaryNode < 0) return null;
+    const match = matchingBundleNodeIndex(primary, bestPrimaryNode, member);
+    return match ? { x: match.node.x, y: match.node.y } : null;
+  }
+
+  // Insert: project nearPoint onto the matching parallel leg of `member`.
+  let bestPrimaryLeg = -1;
+  let bestLegDist = Infinity;
+  for (const leg of pSkel.legs) {
+    const a = pSkel.nodes[leg.index]!;
+    const b = pSkel.nodes[leg.index + 1]!;
+    const { distanceMm } = distancePointToSegment3D({ x: nearPoint.x, y: nearPoint.y, z: a.z }, a, b);
+    if (distanceMm < bestLegDist) {
+      bestLegDist = distanceMm;
+      bestPrimaryLeg = leg.index;
+    }
+  }
+  if (bestPrimaryLeg < 0) return null;
+  const memberLegIndex = matchingBundleLegIndex(primary, bestPrimaryLeg, member);
+  if (memberLegIndex === null) return null;
+  const mSkel = pipeDesignSkeleton(member);
+  const mLeg = mSkel.legs[memberLegIndex]!;
+  const mA = mSkel.nodes[mLeg.index]!;
+  const mB = mSkel.nodes[mLeg.index + 1]!;
+  const { closest } = distancePointToSegment3D({ x: nearPoint.x, y: nearPoint.y, z: mA.z }, mA, mB);
+  return { x: closest.x, y: closest.y };
 }

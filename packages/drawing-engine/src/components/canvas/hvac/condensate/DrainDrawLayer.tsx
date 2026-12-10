@@ -20,10 +20,12 @@ import { Tag, pathData } from './condensatePlanGlyphs';
 import type { CondensateDesignSettings } from './condensateSettings';
 import {
   addDrainDrawPoint,
+  appendDrainDrawLength,
   cancelDrainDraw,
   clearDrainDrawPreview,
   finishDrainDraw,
   previewDrainDraw,
+  setDrainCursorDirection,
   startDrainDrawFrom,
   stopDrainDraw,
   undoDrainDrawPoint,
@@ -63,6 +65,7 @@ export function DrainDrawLayer({ gRef, hpx, hvacElements, settings }: {
 }) {
   const { armed, session } = useDrainDrawStore((state) => ({ armed: state.armed, session: state.session }), shallow);
   const [cursor, setCursor] = useState<Cursor | null>(null);
+  const [typedLength, setTypedLength] = useState<string>('');
   const [message, setMessage] = useState<string | null>(null);
   const previewedRef = useRef<string | null>(null);
   const starts = useMemo(() => (armed || session ? drainDrawStarts(hvacElements, settings) : []), [armed, session, hvacElements, settings]);
@@ -74,7 +77,12 @@ export function DrainDrawLayer({ gRef, hpx, hvacElements, settings }: {
     if (armed) useDrainDrawStore.setState({ session: null });
     else stopDrainDraw();
   }, [session, starts, armed]);
-  useEffect(() => { if (!session) setCursor(null); }, [session]);
+  useEffect(() => {
+    if (!session) {
+      setCursor(null);
+      setTypedLength('');
+    }
+  }, [session]);
 
   const toWorld = useCallback((clientX: number, clientY: number): Point2D | null => {
     const ctm = gRef.current?.getScreenCTM();
@@ -148,19 +156,52 @@ export function DrainDrawLayer({ gRef, hpx, hvacElements, settings }: {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
-      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); cancelDrainDraw(); }
-      else if (event.key === 'Backspace' || event.key === 'Delete') { event.preventDefault(); event.stopImmediatePropagation(); undoDrainDrawPoint(); }
-      else if (event.key === 'Enter' && cursor?.target) { event.preventDefault(); event.stopImmediatePropagation(); finishDrainDraw(cursor.target); }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (typedLength.length > 0) setTypedLength('');
+        else cancelDrainDraw();
+      } else if (session && !event.ctrlKey && !event.metaKey && !event.altKey && (/^[0-9]$/.test(event.key) || (event.key === '.' && !typedLength.includes('.')))) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setTypedLength((prev) => prev + event.key);
+      } else if (event.key === 'Backspace' || event.key === 'Delete') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.key === 'Backspace' && typedLength.length > 0) setTypedLength((prev) => prev.slice(0, -1));
+        else undoDrainDrawPoint();
+      } else if (event.key === 'Enter') {
+        if (session && typedLength.length > 0) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          const parsed = Number(typedLength);
+          const last = session.points[session.points.length - 1] ?? session.from;
+          const dir = cursor ? { x: cursor.point.x - last.x, y: cursor.point.y - last.y } : undefined;
+          if (appendDrainDrawLength(parsed, dir)) setTypedLength('');
+        } else if (cursor?.target) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          finishDrainDraw(cursor.target);
+        }
+      }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [armed, session, cursor]);
+  }, [armed, session, cursor, typedLength]);
 
   if (!armed && !session) return null;
   const onMove = (event: ReactPointerEvent) => {
     const world = toWorld(event.clientX, event.clientY);
     if (!world) { setCursor(null); return; }
-    if (session) { setCursor(resolve(world)); return; }
+    if (session) {
+      const resolved = resolve(world);
+      if (resolved) {
+        const last = session.points[session.points.length - 1] ?? session.from;
+        setDrainCursorDirection({ x: resolved.point.x - last.x, y: resolved.point.y - last.y });
+      }
+      setCursor(resolved);
+      return;
+    }
     const start = startNear(world);
     setCursor({
       point: start ? (start.kind === 'unit' ? start.outlet : start.point) : world,
@@ -181,6 +222,7 @@ export function DrainDrawLayer({ gRef, hpx, hvacElements, settings }: {
     }
     const at = resolve(world);
     if (!at) return;
+    setTypedLength('');
     if (at.target) finishDrainDraw(at.target);
     else addDrainDrawPoint(at.point);
   };
@@ -216,11 +258,27 @@ export function DrainDrawLayer({ gRef, hpx, hvacElements, settings }: {
     );
   }
 
-  const drawn = [...(session.outlet ? [session.outlet] : []), session.from, ...session.points, ...(cursor ? [cursor.point] : [])];
-  const onFinish = Boolean(cursor?.target);
-  const label = onFinish ? message ?? cursor!.label!
-    : session.points.length ? 'Click where it turns'
-      : session.to ? 'Click where it turns, or on the other part\'s open end' : 'Click where it turns; finish on a drain or a termination';
+  const lastPt = session.points[session.points.length - 1] ?? session.from;
+  const typedMm = typedLength.length > 0 ? Number(typedLength) : NaN;
+  const livePoint = cursor
+    ? (!cursor.target && Number.isFinite(typedMm) && typedMm >= 10
+        ? (() => {
+            const dx = cursor.point.x - lastPt.x;
+            const dy = cursor.point.y - lastPt.y;
+            const ux = Math.abs(dx) >= Math.abs(dy) ? (Math.sign(dx) || 1) : 0;
+            const uy = ux === 0 ? (Math.sign(dy) || 1) : 0;
+            return { x: lastPt.x + ux * typedMm, y: lastPt.y + uy * typedMm };
+          })()
+        : cursor.point)
+    : null;
+  const drawn = [...(session.outlet ? [session.outlet] : []), session.from, ...session.points, ...(livePoint ? [livePoint] : [])];
+  const onFinish = Boolean(cursor?.target && typedLength.length === 0);
+  const legLengthMm = livePoint ? Math.round(Math.hypot(livePoint.x - lastPt.x, livePoint.y - lastPt.y)) : 0;
+  const label = typedLength.length > 0
+    ? `Length: ${typedLength} mm — Enter to add leg`
+    : onFinish
+      ? message ?? cursor!.label!
+      : `${legLengthMm > 0 ? `${legLengthMm} mm · ` : ''}${session.points.length ? 'click where it turns (or type mm)' : session.to ? 'click where it turns, or on the other part\'s open end' : 'click where it turns; finish on a drain or termination'}`;
   return (
     <g data-testid="drain-draw" data-mode="draw">
       {capture}

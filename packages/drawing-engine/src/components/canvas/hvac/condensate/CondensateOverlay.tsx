@@ -68,7 +68,7 @@ import { useCondensatePreviewStore } from './condensatePreviewStore';
 import type { CondensateDesignSettings } from './condensateSettings';
 import { layoutCondensateSupports } from './condensateSupports';
 import { isCondensateGully, isCondensatePipe, readCondensateGullySpec } from './condensateTypes';
-import { useDrainDrawStore } from './drainDrawSession';
+import { startDrainDraw, useDrainDrawStore } from './drainDrawSession';
 
 export interface CondensateOverlayHandle {
   syncViewTransform: (viewport: readonly number[]) => void;
@@ -418,6 +418,36 @@ export const CondensateOverlay = forwardRef<CondensateOverlayHandle, CondensateO
             {turnPreview ? <UnitTurnGhosts turns={turnPreview.turns} units={turnPreview.units} hpx={hpx} tagFor={() => null} /> : null}
             <g ref={focusRef} data-testid="condensate-segment-focus" style={{ pointerEvents: 'none' }} />
             {openEndMarkup ? <g data-testid="drain-open-ends" style={{ pointerEvents: 'none' }} dangerouslySetInnerHTML={{ __html: openEndMarkup }} /> : null}
+            {interactive && !drawing
+              ? condensateOpenEnds(hvacElements)
+                  .filter((end) => selectedSet.has(end.runId) && !editIds.has(end.runId))
+                  .map((end) => {
+                    const offset = hpx(20);
+                    const r = hpx(8.5);
+                    const arm = hpx(3.5);
+                    const cx = end.point.x + end.outward.x * offset;
+                    const cy = end.point.y + end.outward.y * offset;
+                    return (
+                      <g
+                        key={`drain-extend:${end.runId}:${end.end}`}
+                        data-testid="drain-extend-grip"
+                        data-gap-id={end.gap.id}
+                        style={{ pointerEvents: 'all', cursor: 'crosshair' }}
+                        onPointerDown={(event) => {
+                          if (event.button !== 0) return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          startDrainDraw(end.gap.id);
+                        }}
+                      >
+                        <title>Continue drawing from this open drain end</title>
+                        <line x1={end.point.x} y1={end.point.y} x2={cx} y2={cy} stroke="#0d9488" strokeWidth={hpx(1.4)} strokeDasharray={`${hpx(3)} ${hpx(2)}`} />
+                        <circle cx={cx} cy={cy} r={r} fill="#0d9488" stroke="#ffffff" strokeWidth={hpx(1.6)} />
+                        <path d={`M${cx - arm} ${cy} L${cx + arm} ${cy} M${cx} ${cy - arm} L${cx} ${cy + arm}`} stroke="#ffffff" strokeWidth={hpx(1.8)} strokeLinecap="round" />
+                      </g>
+                    );
+                  })
+              : null}
             <g ref={gapWayRef} data-testid="drain-gap-way" style={{ pointerEvents: 'none' }} />
             {editPipe && edit.model ? (
               <g onPointerMove={hoverPiece} onPointerLeave={leavePiece}>

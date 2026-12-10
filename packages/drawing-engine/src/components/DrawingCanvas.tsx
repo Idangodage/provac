@@ -96,6 +96,7 @@ import {
   PipeStudioOverlay,
   type PipeStudioOverlayHandle,
 } from "./canvas/hvac/PipeStudioOverlay";
+import { SmartPortOverlay } from "./canvas/hvac/SmartPortOverlay";
 import { selectionAfterMarkerClick, VrfValidationOverlay } from "./canvas/hvac/VrfValidationOverlay";
 import { applyAutoRoutePreview, discardAutoRoutePreview, runAutoRoute } from "./canvas/hvac/autoRouteController";
 import { buildingCheckReport } from "./canvas/hvac/buildingChecks";
@@ -115,7 +116,16 @@ import { getIndoorUnitDrainPorts } from "./canvas/hvac/condensate/condensatePort
 import { useCondensatePreviewStore } from "./canvas/hvac/condensate/condensatePreviewStore";
 import { isCondensatePipe, readCondensatePipeSpec } from "./canvas/hvac/condensate/condensateTypes";
 import { mergeValidationReports } from "./canvas/hvac/condensate/condensateValidation";
-import { armDrainTool, startDrainDraw, stopDrainDraw, useDrainDrawStore } from "./canvas/hvac/condensate/drainDrawSession";
+import {
+  appendDrainDrawLength,
+  armDrainTool,
+  cancelDrainDraw,
+  startDrainDraw,
+  startDrainDrawFrom,
+  stopDrainDraw,
+  undoDrainDrawPoint,
+  useDrainDrawStore,
+} from "./canvas/hvac/condensate/drainDrawSession";
 import { migrateUnitConnectionsAfterOpen } from "./canvas/hvac/connectionMigrationController";
 import { drawingBuildingRouting, useBuildingLevels } from "./canvas/hvac/drawingBuilding";
 import { AirSystemPickChip } from "./canvas/hvac/duct/AirSystemLayer";
@@ -148,6 +158,7 @@ import { isDuctElement, readDuctRunSpec, roundLeg, type DuctPoint3 } from "./can
 import { redesignSystemAs } from "./canvas/hvac/duct/systemRedesignController";
 import { useTerminalProposalStore } from "./canvas/hvac/duct/terminalProposalStore";
 import { useDuctBuilding } from "./canvas/hvac/duct/useDuctBuilding";
+import { useHvacDrawSessionStore, type HvacDrawBridgeHandlers } from "./canvas/hvac/hvacDrawSessionBridge";
 import { PlanLayersMenu } from "./canvas/hvac/labels/PlanLayersMenu";
 import { PlanLegend } from "./canvas/hvac/labels/PlanLegend";
 import { allLayersOn, usePlanLayersStore } from "./canvas/hvac/labels/planLayersStore";
@@ -2127,6 +2138,11 @@ export function DrawingCanvas({
     handleKeyUp: handleDuctKeyUp,
     cancelDrawing: cancelDuctDrawing,
     startFrom: startDuctFrom,
+    startFromPort: startDuctFromPort,
+    startFromTerminal: startDuctFromTerminal,
+    appendLegLength: appendDuctLegLength,
+    undoStep: undoDuctStep,
+    finishDraft: finishDuctDraft,
   } = useDuctTool({
     activeTool: tool,
     hvacElements,
@@ -2691,6 +2707,84 @@ export function DrawingCanvas({
     setProcessingStatus(`Drawing on from the ${target.lineMode === "pair" ? "pair's open ends" : `${target.lineMode} line's open end`}: `
       + "finish on the other part's open end to join them.", false);
   }, [drawDuctGap, handleBeginExtendRoute, projectionViewOnly, setCameraView, setProcessingStatus]);
+
+  // The draw bridge (hvacDrawSessionBridge.ts): what the port buttons (SmartPortOverlay) and the bar above the drawing
+  // start, measure and end, through the tools drawn here. Registered once; each call reads the tools as they are now.
+  const drawBridgeTools = useRef({
+    setTool, startDuctFrom, startDuctFromPort, startDuctFromTerminal, appendDuctLegLength, undoDuctStep, finishDuctDraft, cancelDuctDrawing,
+    handleBeginExtendRoute, appendPipeSegmentLength, undoPipeDrawingStep, cancelPipeDrawing: _cancelRefrigerantPipeDrawing,
+    setPipeDrawingElevation, acceptRefrigerantBranchKit, toPlanForDrains: () => { if (projectionViewOnly) setCameraView("plan"); },
+  });
+  drawBridgeTools.current = {
+    setTool, startDuctFrom, startDuctFromPort, startDuctFromTerminal, appendDuctLegLength, undoDuctStep, finishDuctDraft, cancelDuctDrawing,
+    handleBeginExtendRoute, appendPipeSegmentLength, undoPipeDrawingStep, cancelPipeDrawing: _cancelRefrigerantPipeDrawing,
+    setPipeDrawingElevation, acceptRefrigerantBranchKit, toPlanForDrains: () => { if (projectionViewOnly) setCameraView("plan"); },
+  };
+  useEffect(() => {
+    const tools = () => drawBridgeTools.current;
+    // (The duct tool resets its draft as it becomes active: a draft is started once it has, as a gap's [Draw] does.)
+    const asDuct = (start: () => boolean) => {
+      tools().setTool("duct");
+      requestAnimationFrame(() => { start(); });
+      return true;
+    };
+    const domain = () => useHvacDrawSessionStore.getState().domain;
+    const handlers: HvacDrawBridgeHandlers = {
+      launchSmartPort: (launch) => {
+        switch (launch.kind) {
+          case "duct-collar": return asDuct(() => tools().startDuctFromPort(launch.unitId, launch.portId));
+          case "duct-terminal": return asDuct(() => tools().startDuctFromTerminal(launch.terminalId, launch.portId));
+          case "duct-extend": return asDuct(() => tools().startDuctFrom(launch.runId, launch.end));
+          case "refrigerant":
+            tools().handleBeginExtendRoute(launch.bundle, launch.lineMode);
+            return true;
+          case "drain-unit":
+            tools().toPlanForDrains();
+            return startDrainDrawFrom(launch.start);
+          case "drain-extend":
+            tools().toPlanForDrains();
+            return startDrainDraw(launch.gapId);
+          default:
+            return false;
+        }
+      },
+      extendDuctRun: (runId, end) => asDuct(() => tools().startDuctFrom(runId, end)),
+      appendDraftLength: (lengthMm) => {
+        if (domain() === "duct") return tools().appendDuctLegLength(lengthMm);
+        if (domain() === "refrigerant") { tools().appendPipeSegmentLength(lengthMm); return true; }
+        if (domain() === "drain") return appendDrainDrawLength(lengthMm);
+        return false;
+      },
+      undoDraftStep: () => {
+        if (domain() === "duct") tools().undoDuctStep();
+        else if (domain() === "refrigerant") tools().undoPipeDrawingStep();
+        else if (domain() === "drain") undoDrainDrawPoint();
+      },
+      finishDraft: () => {
+        if (domain() === "duct") tools().finishDuctDraft();
+      },
+      cancelDraft: () => {
+        if (domain() === "duct") tools().cancelDuctDrawing();
+        else if (domain() === "refrigerant") tools().cancelPipeDrawing();
+        else if (domain() === "drain") cancelDrainDraw();
+      },
+      setDraftElevation: (elevationMm) => {
+        if (domain() === "refrigerant") tools().setPipeDrawingElevation(elevationMm);
+      },
+      placeRefrigerantBranchKit: () => tools().acceptRefrigerantBranchKit(),
+    };
+    useHvacDrawSessionStore.getState().registerHandlers(handlers);
+    return () => useHvacDrawSessionStore.getState().registerHandlers(null);
+  }, []);
+
+  // The pipe tool's and the drain's drafts on the bridge too (the duct tool says its own): the bar shows what is drawn.
+  const drainDraftActive = useDrainDrawStore((state) => state.session !== null);
+  useEffect(() => {
+    const bridge = useHvacDrawSessionStore.getState();
+    if (pipeDrawingStarted) bridge.setDraftState({ domain: "refrigerant", started: true, elevationMm: pipeDraftElevationMm ?? null });
+    else if (drainDraftActive) bridge.setDraftState({ domain: "drain", started: true, elevationMm: null });
+    else if (bridge.domain === "refrigerant" || bridge.domain === "drain") bridge.resetDraftState();
+  }, [pipeDrawingStarted, pipeDraftElevationMm, drainDraftActive]);
 
   // Arrow keys (Alt + Up / Down, or Up / Down in Front and Side: up and down) move the selection through the one
   // move model every input shares: rules hold for the whole selection, what is attached follows, one undo.
@@ -4276,6 +4370,21 @@ export function DrawingCanvas({
             setSelectedIds={setSelectedIds}
             commitHvacElementCommand={commitHvacElementCommand}
             onBeginExtendRoute={handleBeginExtendRoute}
+          />
+          {/* A unit's, terminal's or gully's ports: "+" starts a run there in one click, "✓" selects what is connected. */}
+          <SmartPortOverlay
+            enabled={tool === "select" && planChromeShown && !projectionViewOnly && !isSpacePressed && !drawingToolActive && !drainDrawing && !autoRoutePreviewOpen}
+            width={hostWidth}
+            height={hostHeight}
+            viewportZoom={viewportZoom}
+            panOffset={panOffset}
+            hvacElements={hvacPlanElements}
+            selectedIds={selectedIds}
+            hoveredElementId={hoveredElementId}
+            condensateSettings={condensateSettings}
+            unitSystem={ductSettings.unitSystem ?? "si"}
+            onLaunchPort={(launch) => { useHvacDrawSessionStore.getState().handlers?.launchSmartPort(launch); }}
+            onSelectConnected={setSelectedIds}
           />
           <VrfValidationOverlay
             enabled={planChromeShown}

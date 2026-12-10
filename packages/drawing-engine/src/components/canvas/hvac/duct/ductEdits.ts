@@ -16,11 +16,12 @@
  */
 import type { HvacElement, Point2D } from '../../../../types';
 
-import { ductRunElementWithSpec, reanchorBranches } from './ductFollow';
+import { ductRunElementWithSpec, reanchorBranches, reanchorBranchesKeepingEnds } from './ductFollow';
 import { cross, dot, ductLegs, type DuctLegGeometry } from './ductGeometry';
+import { mergeInlineLegs } from './ductJoin';
 import { ductBranchesOf } from './ductNetwork';
 import type { DuctDesignSettings } from './ductSettings';
-import type { DuctPoint3, DuctRunSpec } from './ductTypes';
+import { isDuctElement, readDuctRunSpec, type DuctInlineAccessory, type DuctNodeOverride, type DuctPoint3, type DuctRunSpec } from './ductTypes';
 
 export interface DuctEditResult {
   spec: DuctRunSpec;
@@ -154,6 +155,249 @@ export function setDuctRiserRise(spec: DuctRunSpec, legIndex: number, riseMm: nu
   if (Math.abs(change) < 0.5) return null;
   const path = spec.path.map((vertex, index) => (index > legIndex ? { ...vertex, z: vertex.z + change } : { ...vertex }));
   return { spec: { ...spec, path }, stationShiftByLeg: new Map() };
+}
+
+/**
+ * Moves an interior 2D elbow/corner vertex `nodeIndex` toward `target` while keeping
+ * every adjacent leg's fabrication angle intact (stretching adjacent legs along their
+ * centrelines and accumulating station shifts for any take-offs on affected legs).
+ */
+export function moveDuctCorner(
+  spec: DuctRunSpec,
+  nodeIndex: number,
+  target: Point2D,
+): DuctEditResult | null {
+  if (nodeIndex <= 0 || nodeIndex >= spec.path.length - 1) return null;
+  const orig = spec.path[nodeIndex]!;
+  const legs = ductLegs(spec);
+  const before = legs[nodeIndex - 1]?.vertical
+    ? levelNeighbour(legs, nodeIndex - 1, -1)
+    : nodeIndex - 1;
+  const after = legs[nodeIndex]?.vertical
+    ? levelNeighbour(legs, nodeIndex, 1)
+    : nodeIndex;
+  if (before < 0 && after < 0) return null;
+
+  const snappedTarget = {
+    x: orig.x + Math.round((target.x - orig.x) / 10) * 10,
+    y: orig.y + Math.round((target.y - orig.y) / 10) * 10,
+  };
+  if (Math.hypot(snappedTarget.x - orig.x, snappedTarget.y - orig.y) < 0.5) return null;
+
+  let workingSpec = spec;
+  const shifts = new Map<number, number>();
+  let appliedAny = false;
+
+  const mergeShifts = (stepShifts: Map<number, number>) => {
+    for (const [legIdx, delta] of stepShifts) {
+      shifts.set(legIdx, (shifts.get(legIdx) ?? 0) + delta);
+    }
+  };
+
+  if (before >= 0) {
+    const cornerNow = workingSpec.path[nodeIndex]!;
+    const step1 = moveDuctLegSideways(workingSpec, before, {
+      x: snappedTarget.x - cornerNow.x,
+      y: snappedTarget.y - cornerNow.y,
+    });
+    if (step1) {
+      workingSpec = step1.spec;
+      mergeShifts(step1.stationShiftByLeg);
+      appliedAny = true;
+    }
+  }
+
+  if (after >= 0) {
+    const cornerNow = workingSpec.path[nodeIndex]!;
+    const step2 = moveDuctLegSideways(workingSpec, after, {
+      x: snappedTarget.x - cornerNow.x,
+      y: snappedTarget.y - cornerNow.y,
+    });
+    if (step2) {
+      workingSpec = step2.spec;
+      mergeShifts(step2.stationShiftByLeg);
+      appliedAny = true;
+    }
+  }
+
+  return appliedAny ? { spec: workingSpec, stationShiftByLeg: shifts } : null;
+}
+
+/**
+ * Splits level straight leg `legIndex` at the projection of `point` so either half
+ * can then be dragged sideways to form an offset jog around an obstacle.
+ */
+export function insertDuctVertex(
+  spec: DuctRunSpec,
+  legIndex: number,
+  point: Point2D,
+): { spec: DuctRunSpec; insertedNodeIndex: number; stationMm: number } | null {
+  const legs = ductLegs(spec);
+  const leg = legs[legIndex];
+  const section = spec.legs[legIndex];
+  if (!leg || !section || leg.vertical || leg.sloped) return null;
+  if (leg.lengthMm < MIN_EDITED_LEG_MM * 2 + 20) return null;
+
+  const rawStation = dot({ x: point.x - leg.start.x, y: point.y - leg.start.y }, leg.direction);
+  const stationMm = Math.max(
+    MIN_EDITED_LEG_MM,
+    Math.min(leg.lengthMm - MIN_EDITED_LEG_MM, Math.round(rawStation / 10) * 10),
+  );
+  if (stationMm < MIN_EDITED_LEG_MM || leg.lengthMm - stationMm < MIN_EDITED_LEG_MM) return null;
+
+  const splitVertex: DuctPoint3 = {
+    x: leg.start.x + leg.direction.x * stationMm,
+    y: leg.start.y + leg.direction.y * stationMm,
+    z: leg.start.z,
+  };
+  const insertedNodeIndex = legIndex + 1;
+  const newPath: DuctPoint3[] = [
+    ...spec.path.slice(0, insertedNodeIndex).map((p) => ({ ...p })),
+    splitVertex,
+    ...spec.path.slice(insertedNodeIndex).map((p) => ({ ...p })),
+  ];
+  const newLegs = [
+    ...spec.legs.slice(0, insertedNodeIndex).map((l) => ({ ...l })),
+    { ...section },
+    ...spec.legs.slice(insertedNodeIndex).map((l) => ({ ...l })),
+  ];
+  const nodeOverrides: Record<string, DuctNodeOverride> = {};
+  for (const [key, override] of Object.entries(spec.nodeOverrides)) {
+    const idx = Number(key);
+    nodeOverrides[String(idx >= insertedNodeIndex ? idx + 1 : idx)] = override;
+  }
+  const inline: DuctInlineAccessory[] = (spec.inline ?? []).map((item) => {
+    if (item.legIndex > legIndex) return { ...item, legIndex: item.legIndex + 1 };
+    if (item.legIndex === legIndex && item.stationMm > stationMm) {
+      return { ...item, legIndex: legIndex + 1, stationMm: Math.round((item.stationMm - stationMm) * 10) / 10 };
+    }
+    return { ...item };
+  });
+  const { inline: _inline, ...rest } = spec;
+  return {
+    spec: {
+      ...rest,
+      path: newPath,
+      legs: newLegs,
+      nodeOverrides,
+      ...(inline.length ? { inline } : {}),
+    },
+    insertedNodeIndex,
+    stationMm,
+  };
+}
+
+/**
+ * Splits a straight leg and updates all `tap` branches on/after `legIndex` so
+ * their world-space take-off positions remain unchanged.
+ */
+export function applyInsertDuctVertex(
+  scene: readonly HvacElement[],
+  element: HvacElement,
+  legIndex: number,
+  point: Point2D,
+): HvacElement[] | null {
+  const spec = readDuctRunSpec(element);
+  if (!spec || spec.legacy || spec.locked) return null;
+  const split = insertDuctVertex(spec, legIndex, point);
+  if (!split) return null;
+
+  const updatedRun = ductRunElementWithSpec(element, split.spec);
+  const branchUpdates: HvacElement[] = [];
+  for (const branch of ductBranchesOf(element.id, scene)) {
+    if (branch.start.kind !== 'tap') continue;
+    if (branch.start.legIndex > legIndex) {
+      branchUpdates.push(
+        ductRunElementWithSpec(branch.element, {
+          ...branch.spec,
+          start: { ...branch.start, legIndex: branch.start.legIndex + 1 },
+        }),
+      );
+    } else if (branch.start.legIndex === legIndex && branch.start.stationMm > split.stationMm) {
+      branchUpdates.push(
+        ductRunElementWithSpec(branch.element, {
+          ...branch.spec,
+          start: {
+            ...branch.start,
+            legIndex: legIndex + 1,
+            stationMm: Math.round((branch.start.stationMm - split.stationMm) * 10) / 10,
+          },
+        }),
+      );
+    }
+  }
+  return [updatedRun, ...branchUpdates];
+}
+
+/**
+ * Removes an inline collinear vertex `nodeIndex` (merging the two level legs back
+ * into a single straight) while keeping any `tap` branches and inline accessories
+ * at their exact world stations.
+ */
+export function applyRemoveDuctCollinearVertex(
+  scene: readonly HvacElement[],
+  element: HvacElement,
+  nodeIndex: number,
+): HvacElement[] | null {
+  const spec = readDuctRunSpec(element);
+  if (!spec || spec.legacy || spec.locked || nodeIndex <= 0 || nodeIndex >= spec.path.length - 1) return null;
+  const merged = mergeInlineLegs(spec, new Set([nodeIndex]));
+  if (merged.spec.legs.length === spec.legs.length) return null;
+
+  const updatedRun = ductRunElementWithSpec(element, merged.spec);
+  const branchUpdates: HvacElement[] = [];
+  for (const branch of ductBranchesOf(element.id, scene)) {
+    if (branch.start.kind !== 'tap') continue;
+    const relocated = merged.relocate(branch.start.legIndex, branch.start.stationMm);
+    if (relocated.legIndex === branch.start.legIndex && Math.abs(relocated.stationMm - branch.start.stationMm) < 1e-6) {
+      continue;
+    }
+    branchUpdates.push(
+      ductRunElementWithSpec(branch.element, {
+        ...branch.spec,
+        start: { ...branch.start, legIndex: relocated.legIndex, stationMm: relocated.stationMm },
+      }),
+    );
+  }
+  return [updatedRun, ...branchUpdates];
+}
+
+/**
+ * Slides a `tap` branch's take-off along its parent trunk leg while elastically
+ * keeping its downstream end (e.g. diffuser flex runout) connected.
+ */
+export function slideDuctTakeoff(
+  scene: readonly HvacElement[],
+  branchElement: HvacElement,
+  worldPoint: Point2D,
+  settings: DuctDesignSettings,
+): HvacElement[] | null {
+  const spec = readDuctRunSpec(branchElement);
+  if (!spec || spec.legacy || spec.locked || spec.start.kind !== 'tap') return null;
+  const { parentRunId } = spec.start;
+  const parent = scene.find((candidate) => candidate.id === parentRunId);
+  const parentSpec = parent && isDuctElement(parent) ? readDuctRunSpec(parent) : null;
+  if (!parentSpec) return null;
+  const parentLegs = ductLegs(parentSpec);
+  const leg = parentLegs[spec.start.legIndex];
+  const firstSection = spec.legs[0];
+  if (!leg || leg.vertical || !firstSection) return null;
+
+  const halfOpening = (firstSection.diameterMm ?? firstSection.widthMm) / 2;
+  const minStation = Math.min(leg.lengthMm / 2, halfOpening + 50);
+  const maxStation = Math.max(leg.lengthMm / 2, leg.lengthMm - halfOpening - 50);
+  const rawAlong = dot({ x: worldPoint.x - leg.start.x, y: worldPoint.y - leg.start.y }, leg.direction);
+  const stationMm = Math.max(minStation, Math.min(maxStation, Math.round(rawAlong / 10) * 10));
+  if (Math.abs(stationMm - spec.start.stationMm) < 1) return null;
+
+  const updatedBranch = ductRunElementWithSpec(branchElement, {
+    ...spec,
+    start: { ...spec.start, stationMm },
+  });
+  const trialScene = scene.map((candidate) => (candidate.id === branchElement.id ? updatedBranch : candidate));
+  const reanchored = reanchorBranchesKeepingEnds(trialScene, new Map([[branchElement.id, updatedBranch]]), settings);
+  const reanchoredIds = new Set(reanchored.map((item) => item.id));
+  return reanchoredIds.has(branchElement.id) ? reanchored : [updatedBranch, ...reanchored];
 }
 
 /**

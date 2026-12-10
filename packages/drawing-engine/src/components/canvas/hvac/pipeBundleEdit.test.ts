@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { HvacElement } from '../../../types';
 
 import {
-  describeBundleSeparation, measureBundleSeparationMm, resolvePipeBundle, solvePipeBundleEdit,
+  describeBundleSeparation, matchingBundleLegIndex, matchingBundleNodeIndex, matchingBundleTopologyPoint, measureBundleSeparationMm,
+  resolvePipeBundle, solvePipeBundleEdit,
 } from './pipeBundleEdit';
 import type { PipeRouteNode3D } from './pipeRoute3d';
 
@@ -172,5 +173,37 @@ describe('solvePipeBundleEdit — both lines or neither', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.message).toContain('not part of a gas/liquid bundle');
+  });
+});
+
+// The other line of the pair (PipeStudioOverlay's bundle edits): its leg, its corner and its point beside the one picked.
+describe('matching the partner line of a bundle', () => {
+  const [gas, liquid] = bundled() as [HvacElement, HvacElement];
+
+  it('pairs each leg with the partner leg running alongside it', () => {
+    expect(matchingBundleLegIndex(gas, 0, liquid)).toBe(0);
+    expect(matchingBundleLegIndex(gas, 1, liquid)).toBe(1);
+    expect(matchingBundleLegIndex(gas, 0, gas)).toBe(0);
+  });
+
+  it('pairs a bend corner with the partner corner beside it', () => {
+    const corner = matchingBundleNodeIndex(gas, 1, liquid);
+    expect(corner?.nodeIndex).toBe(1);
+    expect(corner?.node.x).toBeCloseTo(3000, 6);
+    expect(corner?.node.y).toBeCloseTo(100, 6);
+  });
+
+  it('puts a bend inserted on one line at the matching place on the other, and finds the bend to remove', () => {
+    const inserted = matchingBundleTopologyPoint(gas, { x: 1500, y: 0 }, liquid, 'insert');
+    expect(inserted?.x).toBeCloseTo(1500, 6);
+    expect(inserted?.y).toBeCloseTo(100, 6);
+    const removed = matchingBundleTopologyPoint(gas, { x: 3000, y: 0 }, liquid, 'remove');
+    expect(removed?.x).toBeCloseTo(3000, 6);
+    expect(removed?.y).toBeCloseTo(100, 6);
+  });
+
+  it('finds no partner leg for one that does not run alongside', () => {
+    const far = line('far-1', 'liquid', GAS.map(node => ({ ...node, y: node.y + 2000 })), { bundleId: 'b1' });
+    expect(matchingBundleLegIndex(gas, 0, far)).toBeNull();
   });
 });

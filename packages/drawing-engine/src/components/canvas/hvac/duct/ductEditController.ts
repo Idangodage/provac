@@ -7,7 +7,12 @@ import { useSmartDrawingStore } from '../../../../store';
 import type { HvacElement } from '../../../../types';
 
 import { findReattachTarget, REATTACH_REACH_MM } from './ductBranchTargets';
-import { applyDuctRunEdit, type DuctEditResult } from './ductEdits';
+import {
+  applyDuctRunEdit,
+  applyInsertDuctVertex,
+  applyRemoveDuctCollinearVertex,
+  type DuctEditResult,
+} from './ductEdits';
 import { ductRunElementWithSpec, followDuctsForUnitMove, moveDuctRuns, reanchorBranchesKeepingEnds, toElementUpdate } from './ductFollow';
 import {
   keptFaceLengthMm,
@@ -57,12 +62,44 @@ export function commitDuctSegmentEdit(updates: readonly HvacElement[], action: s
   });
 }
 
-/** Commit an in-place edit (a leg, the end or a riser moved; a rise changed): one command, branches follow. */
+/** Commit an in-place edit (a leg, the end, a corner or a riser moved; a rise changed): one command, branches follow. */
 export function commitDuctRunEdit(elementId: string, result: DuctEditResult, action: string): void {
   const state = useSmartDrawingStore.getState();
   const element = state.hvacElements.find((candidate) => candidate.id === elementId);
   if (!element) return;
   state.commitHvacElementCommand(action, { updates: applyDuctRunEdit(state.hvacElements, element, result, state.ductSettings).map(toElementUpdate) });
+}
+
+/** Splits a straight duct leg at `point` (one undo) so either side can be offset-jogged. */
+export function commitInsertDuctVertex(elementId: string, legIndex: number, point: { x: number; y: number }): boolean {
+  const state = useSmartDrawingStore.getState();
+  const element = state.hvacElements.find((candidate) => candidate.id === elementId);
+  if (!element) return false;
+  const updates = applyInsertDuctVertex(state.hvacElements, element, legIndex, point);
+  if (!updates) return false;
+  state.commitHvacElementCommand('Split duct straight', { updates: updates.map(toElementUpdate) });
+  state.setProcessingStatus('Straight leg split — drag either half sideways to form an offset jog (right-click split grip to merge back).', false);
+  return true;
+}
+
+/** Merges a split collinear vertex back into a single straight leg (one undo). */
+export function commitRemoveDuctCollinearVertex(elementId: string, nodeIndex: number): boolean {
+  const state = useSmartDrawingStore.getState();
+  const element = state.hvacElements.find((candidate) => candidate.id === elementId);
+  if (!element) return false;
+  const updates = applyRemoveDuctCollinearVertex(state.hvacElements, element, nodeIndex);
+  if (!updates) return false;
+  state.commitHvacElementCommand('Merge collinear duct legs', { updates: updates.map(toElementUpdate) });
+  state.setProcessingStatus('Merged collinear legs back into one straight.', false);
+  return true;
+}
+
+/** Commits a take-off slide update list (one undo). */
+export function commitSlideDuctTakeoff(updates: readonly HvacElement[]): void {
+  if (updates.length === 0) return;
+  useSmartDrawingStore.getState().commitHvacElementCommand('Slide duct take-off', {
+    updates: updates.map(toElementUpdate),
+  });
 }
 
 /**

@@ -25,6 +25,7 @@ import {
 } from '../../coordinateTransform';
 import { MM_TO_PX } from '../../scale';
 import { useCondensatePreviewStore } from '../condensate/condensatePreviewStore';
+import { extendDuctRun } from '../hvacDrawSessionBridge';
 import { usePlanLabelRegistry } from '../labels/planLabelRegistry';
 import { serviceLineObstacles } from '../labels/serviceLineObstacles';
 import type { HvacMoveBegin } from '../move/hvacMoveSession';
@@ -37,7 +38,16 @@ import { analyseAirSystems, isAirSystemUnit, NO_ROOMS } from './ductAirSystems';
 import type { AutoDuctWall } from './ductAutoLayout';
 import { isAutoDuctPreviewCurrent, useDuctAutoPreviewStore } from './ductAutoPreviewStore';
 import { ductOpenEnds } from './ductCut';
-import { applyDuctRunEdit, moveDuctLegSideways, moveDuctRiser, moveDuctRunEnd, type DuctEditResult } from './ductEdits';
+import { commitInsertDuctVertex, commitRemoveDuctCollinearVertex, commitSlideDuctTakeoff } from './ductEditController';
+import {
+  applyDuctRunEdit,
+  moveDuctCorner,
+  moveDuctLegSideways,
+  moveDuctRiser,
+  moveDuctRunEnd,
+  slideDuctTakeoff,
+  type DuctEditResult,
+} from './ductEdits';
 import { getDuctRunPlan, planDuctRunSpec } from './ductFabricationPlanner';
 import { useDuctGapStore } from './ductGapController';
 import { ductLegs } from './ductGeometry';
@@ -157,22 +167,32 @@ export interface DuctOverlayProps {
   moveEnabled?: boolean;
   /** A press on a selected run starts a move of the selection (or of the pinned straight); false: it did not. */
   onBeginMove?: (request: HvacMoveBegin) => boolean;
-  /** Commit an in-place edit of one run (a leg, its end or a riser dragged). */
+  /** Commit an in-place edit of one run (a leg, its end, a corner or a riser dragged). */
   onEditCommit?: (elementId: string, result: DuctEditResult, action: string) => void;
+  /** Extend/continue a selected duct run from its open or end-capped end. */
+  onExtendRun?: (runId: string, end: 'start' | 'end') => void;
   /** Runs drawn faded: a turned unit's ducts while they are designed. */
   fadedRunIds?: readonly string[];
 }
 
-/** A drag handle on the selected run: a leg (sideways), its end (along) or a riser (along its heading). */
+/** A drag handle on the selected run: a leg (sideways), its end (along), a corner, a collinear split, a take-off, or a riser. */
 interface DuctEditHandle {
-  kind: 'leg' | 'end' | 'riser';
+  kind: 'leg' | 'end' | 'riser' | 'corner' | 'collinear' | 'takeoff';
   legIndex: number;
+  nodeIndex?: number;
   point: Point2D;
   /** The axis the handle moves along (plan). */
   axis: Point2D;
 }
 
-const HANDLE_ACTIONS: Record<DuctEditHandle['kind'], string> = { leg: 'Move duct leg', end: 'Move duct end', riser: 'Move duct riser' };
+const HANDLE_ACTIONS: Record<DuctEditHandle['kind'], string> = {
+  leg: 'Move duct leg',
+  end: 'Move duct end',
+  riser: 'Move duct riser',
+  corner: 'Move duct corner',
+  collinear: 'Offset split duct leg',
+  takeoff: 'Slide duct take-off',
+};
 /** How far round a pinned straight's resize grips its card keeps clear (px). */
 const GRIP_CLEARANCE_PX = 18;
 /** A run that waits for a turn's release, or is being designed, is drawn this faint. */
@@ -212,7 +232,13 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
   const optionPreviewRef = useRef<SVGGElement | null>(null);
   const gapWayRef = useRef<SVGGElement | null>(null);
   const previewHiddenRef = useRef<ReadonlySet<string>>(new Set());
-  const editRef = useRef<{ handle: DuctEditHandle; elementId: string; start: Point2D; result: DuctEditResult | null } | null>(null);
+  const editRef = useRef<{
+    handle: DuctEditHandle;
+    elementId: string;
+    start: Point2D;
+    result: DuctEditResult | null;
+    takeoffUpdates?: HvacElement[] | null;
+  } | null>(null);
   /** The pinned segment: its straight's own resize grips take the place of the move and end handles there. */
   const pinnedFocus = useDuctSegmentUiStore((state) => state.pinned);
   const liveViewportRef = useRef<FabricViewportMatrix | null>(null);
@@ -502,10 +528,30 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
     applyHiddenRun();
   }, [applyHiddenRun, transientTags]);
 
+  const onHitDoubleClick = useCallback((event: React.MouseEvent<SVGPathElement>) => {
+    const at = toWorld(event.clientX, event.clientY);
+    const hitRun = event.currentTarget.getAttribute('data-duct-hit');
+    if (!at || !hitRun) return;
+    const piece = pieceAt(at) ?? { runId: hitRun, mark: event.currentTarget.getAttribute('data-duct-mark') ?? '' };
+    const focus = focusOfPiece(piece.runId, piece.mark);
+    const legMatch = focus ? /^leg:(\d+)$/.exec(focus.key) : null;
+    if (!legMatch) return;
+    if (commitInsertDuctVertex(piece.runId, Number(legMatch[1]), at)) {
+      event.stopPropagation();
+      event.preventDefault();
+    }
+  }, [focusOfPiece, pieceAt, toWorld]);
+
   const onHandlePointerDown = useCallback((event: ReactPointerEvent<SVGElement>, handle: DuctEditHandle, elementId: string) => {
     if (event.button !== 0) return;
     const start = toWorld(event.clientX, event.clientY);
     if (!start) return;
+    if (handle.kind === 'collinear' && event.altKey && handle.nodeIndex !== undefined) {
+      event.stopPropagation();
+      event.preventDefault();
+      commitRemoveDuctCollinearVertex(elementId, handle.nodeIndex);
+      return;
+    }
     if (event.shiftKey || event.ctrlKey || event.metaKey) {
       // With a modifier the press picks the piece the handle sits on (Ctrl/⌘ one, Shift the stretch), as on the duct.
       const piece = pieceAt(start);
@@ -517,7 +563,7 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
     }
     // A leg's or riser's handle moves that straight through the move session: its neighbours stretch, branches
     // follow elastically (their runouts stay on their terminals), with the readout and one undo step.
-    if (handle.kind !== 'end' && onBeginMove?.({
+    if ((handle.kind === 'leg' || handle.kind === 'riser') && onBeginMove?.({
       pressedId: elementId, clientX: event.clientX, clientY: event.clientY, segment: { runId: elementId, legIndex: handle.legIndex },
     })) {
       event.stopPropagation();
@@ -526,7 +572,7 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
     }
     event.stopPropagation();
     event.preventDefault();
-    editRef.current = { handle, elementId, start, result: null };
+    editRef.current = { handle, elementId, start, result: null, takeoffUpdates: null };
     (event.target as Element).setPointerCapture?.(event.pointerId);
   }, [toWorld, onBeginMove, pieceAt, focusOfPiece]);
 
@@ -539,6 +585,20 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
     const element = stored.find((candidate) => candidate.id === edit.elementId);
     const spec = element ? readDuctRunSpec(element) : null;
     if (!element || !spec) return;
+    if (edit.handle.kind === 'takeoff') {
+      const updates = slideDuctTakeoff(stored, element, at, current);
+      if (!updates) return;
+      edit.takeoffUpdates = updates;
+      renderEditPreview(updates, element.id);
+      return;
+    }
+    if ((edit.handle.kind === 'corner' || edit.handle.kind === 'collinear') && edit.handle.nodeIndex !== undefined) {
+      const result = moveDuctCorner(spec, edit.handle.nodeIndex, at);
+      if (!result) return;
+      edit.result = result;
+      renderEditPreview(applyDuctRunEdit(stored, element, result, current), element.id);
+      return;
+    }
     // Snap the handle's travel to 10 mm along its axis.
     const along = Math.round(((at.x - edit.start.x) * edit.handle.axis.x + (at.y - edit.start.y) * edit.handle.axis.y) / 10) * 10;
     const offset = { x: edit.handle.axis.x * along, y: edit.handle.axis.y * along };
@@ -556,7 +616,12 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
     if (draftRef.current) draftRef.current.innerHTML = '';
     hiddenRunsRef.current = new Set();
     applyHiddenRun();
-    if (commit && edit?.result) onEditCommit?.(edit.elementId, edit.result, HANDLE_ACTIONS[edit.handle.kind]);
+    if (!commit || !edit) return;
+    if (edit.takeoffUpdates?.length) {
+      commitSlideDuctTakeoff(edit.takeoffUpdates);
+      return;
+    }
+    if (edit.result) onEditCommit?.(edit.elementId, edit.result, HANDLE_ACTIONS[edit.handle.kind]);
   }, [applyHiddenRun, onEditCommit]);
 
   const setBranchTarget = useCallback((target: DuctOverlayBranchTarget | null) => {
@@ -847,7 +912,18 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
     const legs = ductLegs(plan.spec);
     const anchored = plan.spec.start.kind !== 'open';
     const handles: DuctEditHandle[] = [];
+    const extendGrips: Array<{ end: 'start' | 'end'; point: Point2D; outward: Point2D; isCapped: boolean }> = [];
     const pinnedKey = pinnedFocus && pinnedFocus.view === '2d' && domainOf(pinnedFocus) === 'duct' && pinnedFocus.runId === plan.elementId ? pinnedFocus.key : null;
+
+    if (plan.spec.start.kind === 'tap' && plan.spec.path[0]) {
+      handles.push({
+        kind: 'takeoff',
+        legIndex: 0,
+        point: { x: plan.spec.path[0].x, y: plan.spec.path[0].y },
+        axis: legs[0]?.direction ?? { x: 1, y: 0 },
+      });
+    }
+
     legs.forEach((leg, index) => {
       if (leg.vertical) {
         if (!legs[index - 1]?.vertical) handles.push({ kind: 'riser', legIndex: index, point: { x: leg.start.x, y: leg.start.y }, axis: leg.direction });
@@ -856,11 +932,47 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
       if (leg.sloped || leg.lengthMm < 200 || (index === 0 && anchored) || pinnedKey === `leg:${index}`) return;
       handles.push({ kind: 'leg', legIndex: index, point: { x: (leg.start.x + leg.end.x) / 2, y: (leg.start.y + leg.end.y) / 2 }, axis: { x: -leg.direction.y, y: leg.direction.x } });
     });
+
+    for (let v = 1; v < legs.length; v += 1) {
+      const prev = legs[v - 1];
+      const next = legs[v];
+      const vertex = plan.spec.path[v];
+      if (!prev || !next || !vertex || prev.vertical || next.vertical || prev.sloped || next.sloped) continue;
+      if (pinnedKey === `leg:${v - 1}` || pinnedKey === `leg:${v}`) continue;
+      const dotDir = prev.direction.x * next.direction.x + prev.direction.y * next.direction.y;
+      handles.push({
+        kind: dotDir > 0.999 ? 'collinear' : 'corner',
+        legIndex: v - 1,
+        nodeIndex: v,
+        point: { x: vertex.x, y: vertex.y },
+        axis: { x: 1, y: 0 },
+      });
+    }
+
     const last = legs[legs.length - 1];
     if (last && !last.vertical && plan.spec.end.kind !== 'split' && pinnedKey !== `leg:${legs.length - 1}`) {
-      handles.push({ kind: 'end', legIndex: legs.length - 1, point: { x: last.end.x, y: last.end.y }, axis: last.direction });
+      if (!(plan.spec.end.kind === 'terminal' && !plan.spec.end.flex)) {
+        handles.push({ kind: 'end', legIndex: legs.length - 1, point: { x: last.end.x, y: last.end.y }, axis: last.direction });
+      }
+      if (plan.spec.end.kind === 'open' || plan.spec.end.kind === 'end-cap') {
+        extendGrips.push({
+          end: 'end',
+          point: { x: last.end.x, y: last.end.y },
+          outward: last.direction,
+          isCapped: plan.spec.end.kind === 'end-cap',
+        });
+      }
     }
-    return { elementId: plan.elementId, handles };
+    const first = legs[0];
+    if (first && !first.vertical && plan.spec.start.kind === 'open') {
+      extendGrips.push({
+        end: 'start',
+        point: { x: first.start.x, y: first.start.y },
+        outward: { x: -first.direction.x, y: -first.direction.y },
+        isCapped: false,
+      });
+    }
+    return { elementId: plan.elementId, handles, extendGrips };
   }, [moveEnabled, onEditCommit, pinnedFocus, runs, selectedIds.length, selectedSet]);
 
   if (!enabled) return null;
@@ -926,6 +1038,7 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
                   data-duct-hit={hit.runId}
                   data-duct-mark={hit.mark}
                   onPointerDown={onHitPointerDown}
+                  onDoubleClick={onHitDoubleClick}
                   onPointerOver={onHitPointerOver}
                   onPointerMove={onHitPointerOver}
                   onPointerOut={onHitPointerOut}
@@ -937,22 +1050,119 @@ export const DuctOverlay = forwardRef<DuctOverlayHandle, DuctOverlayProps>(funct
             <g data-testid="duct-edit-handles">
               {editTarget.handles.map((handle) => {
                 const size = 11 / Math.max(k, 1e-6);
+                const strokeColor =
+                  handle.kind === 'corner'
+                    ? '#0284c7'
+                    : handle.kind === 'collinear'
+                      ? '#7c3aed'
+                      : handle.kind === 'takeoff'
+                        ? '#0d9488'
+                        : '#b45309';
+                const handleKey = handle.nodeIndex !== undefined
+                  ? `${handle.kind}:${handle.nodeIndex}`
+                  : `${handle.kind}:${handle.legIndex}`;
+                const title =
+                  handle.kind === 'corner'
+                    ? 'Drag elbow corner to reshape adjacent legs'
+                    : handle.kind === 'collinear'
+                      ? 'Split vertex — drag sideways to offset, or right-click / Alt+click to merge back'
+                      : handle.kind === 'takeoff'
+                        ? 'Drag along trunk to slide take-off position'
+                        : undefined;
                 const common = {
-                  fill: '#ffffff', stroke: '#b45309', strokeWidth: 1.6, vectorEffect: 'non-scaling-stroke' as const,
-                  style: { pointerEvents: 'all' as const, cursor: handle.kind === 'end' ? 'grab' : 'move' },
-                  'data-duct-handle': `${handle.kind}:${handle.legIndex}`,
+                  fill: '#ffffff',
+                  stroke: strokeColor,
+                  strokeWidth: 1.6,
+                  vectorEffect: 'non-scaling-stroke' as const,
+                  style: { pointerEvents: 'all' as const, cursor: handle.kind === 'end' || handle.kind === 'takeoff' ? 'grab' : 'move' },
+                  'data-duct-handle': handleKey,
                   onPointerDown: (event: ReactPointerEvent<SVGElement>) => onHandlePointerDown(event, handle, editTarget.elementId),
                   onPointerMove: onHandlePointerMove,
                   onPointerUp: () => endEdit(true),
                   onPointerCancel: () => endEdit(false),
+                  onContextMenu: handle.kind === 'collinear' && handle.nodeIndex !== undefined
+                    ? (event: React.MouseEvent<SVGElement>) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        commitRemoveDuctCollinearVertex(editTarget.elementId, handle.nodeIndex!);
+                      }
+                    : undefined,
                 };
                 const { x, y } = handle.point;
-                if (handle.kind === 'end') return <circle key={`${handle.kind}${handle.legIndex}`} cx={x} cy={y} r={size / 2} {...common} />;
-                if (handle.kind === 'riser') {
-                  const r = size * 0.7;
-                  return <path key={`${handle.kind}${handle.legIndex}`} d={`M${x} ${y - r} L${x + r} ${y} L${x} ${y + r} L${x - r} ${y} Z`} {...common} />;
+                if (handle.kind === 'end' || handle.kind === 'corner' || handle.kind === 'collinear') {
+                  const r = handle.kind === 'corner' || handle.kind === 'collinear' ? size * 0.48 : size / 2;
+                  return (
+                    <circle key={handleKey} cx={x} cy={y} r={r} {...common}>
+                      {title ? <title>{title}</title> : null}
+                    </circle>
+                  );
                 }
-                return <rect key={`${handle.kind}${handle.legIndex}`} x={x - size / 2} y={y - size / 2} width={size} height={size} {...common} />;
+                if (handle.kind === 'riser' || handle.kind === 'takeoff') {
+                  const r = size * 0.7;
+                  return (
+                    <path key={handleKey} d={`M${x} ${y - r} L${x + r} ${y} L${x} ${y + r} L${x - r} ${y} Z`} {...common}>
+                      {title ? <title>{title}</title> : null}
+                    </path>
+                  );
+                }
+                return <rect key={handleKey} x={x - size / 2} y={y - size / 2} width={size} height={size} {...common} />;
+              })}
+            </g>
+          ) : null}
+          {editTarget && editTarget.extendGrips.length > 0 ? (
+            <g data-testid="duct-extend-grips">
+              {editTarget.extendGrips.map((grip) => {
+                const offset = 22 / Math.max(k, 1e-6);
+                const r = 8.5 / Math.max(k, 1e-6);
+                const arm = 3.6 / Math.max(k, 1e-6);
+                const cx = grip.point.x + grip.outward.x * offset;
+                const cy = grip.point.y + grip.outward.y * offset;
+                return (
+                  <g
+                    key={`extend:${grip.end}`}
+                    data-duct-extend={grip.end}
+                    style={{ pointerEvents: 'all', cursor: 'crosshair' }}
+                    onPointerDown={(event) => {
+                      if (event.button !== 0) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      const trigger = props.onExtendRun ?? extendDuctRun;
+                      trigger(editTarget.elementId, grip.end);
+                    }}
+                  >
+                    <title>
+                      {grip.isCapped
+                        ? 'Open end cap and continue drawing this duct run'
+                        : 'Continue drawing from this open duct end'}
+                    </title>
+                    <line
+                      x1={grip.point.x}
+                      y1={grip.point.y}
+                      x2={cx}
+                      y2={cy}
+                      stroke="#0d9488"
+                      strokeWidth={1.3}
+                      strokeDasharray="3 2"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={r}
+                      fill="#0d9488"
+                      stroke="#ffffff"
+                      strokeWidth={1.6}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <path
+                      d={`M${cx - arm} ${cy} L${cx + arm} ${cy} M${cx} ${cy - arm} L${cx} ${cy + arm}`}
+                      stroke="#ffffff"
+                      strokeWidth={1.8}
+                      strokeLinecap="round"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </g>
+                );
               })}
             </g>
           ) : null}

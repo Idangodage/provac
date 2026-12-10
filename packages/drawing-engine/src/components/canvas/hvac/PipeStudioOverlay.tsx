@@ -61,6 +61,14 @@ import { useDuctGapStore } from './duct/ductGapController';
 import { openEndsMarkup, segmentFocusMarkup } from './duct/ductOverlayMarkup';
 import type { ScreenRect } from './duct/popoverPlacement';
 import { HVAC_SERVICE_COLORS } from './hvacServiceColors';
+import {
+  describeBundleSeparation,
+  matchingBundleLegIndex,
+  matchingBundleNodeIndex,
+  matchingBundleTopologyPoint,
+  resolvePipeBundle,
+  solvePipeBundleEdit,
+} from './pipeBundleEdit';
 import type { PipeSnapIndicator } from './pipeDraftingPolicy';
 import {
   buildAdaptivePipeEdit, buildPipeTopologyEdit, editablePipeNodes, isEditablePipe, nearestSkeletonLegIndex,
@@ -596,13 +604,15 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
     id: string; vi: number; startWorld: Point2D; startRoute: Point2D[];
     /** Design corner this handle drives, resolved once at press time. */
     skeletonIndex: number; skeletonPoint: PipeRouteNode3D;
+    /** Hold Alt to edit only the clicked line instead of both bundle members. */
+    altKey?: boolean;
   } | null>(null);
   /**
    * Result of the live adaptive solve. The drag re-solves the route every frame
    * (bends re-angle, roll, and neighbouring straights resize) so the commit only
    * has to write what the user already saw.
    */
-  const adaptiveRef = useRef<{ element: HvacElement; summary: string | null } | null>(null);
+  const adaptiveRef = useRef<{ elements: HvacElement[]; summary: string | null } | null>(null);
   const adaptiveConflictRef = useRef<string | null>(null);
   /** What the last segment-slide preview had to change, reported on release. */
   const moveSummaryRef = useRef<string | null>(null);
@@ -623,6 +633,7 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
     startWorld: Point2D;
     baseline: HvacElement[];
     moved: boolean;
+    bundleLegEdit?: { primaryId: string; primaryLegIndex: number };
     items: (
       | { kind: 'pipe'; id: string; route: Point2D[]; segmentIndex?: number }
       | { kind: 'kit'; id: string; position: Point2D }
@@ -1286,7 +1297,52 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
    * is given as a point and resolved against the design by geometry.
    */
   const commitTopology = useCallback(
-    (id: string, kind: 'insert' | 'remove', nearPoint: Point2D, label: string) => {
+    (id: string, kind: 'insert' | 'remove', nearPoint: Point2D, label: string, altKey = false) => {
+      const primary = hvacElements.find((candidate) => candidate.id === id);
+      const bundle = !altKey && primary ? resolvePipeBundle(primary, hvacElements) : null;
+      if (bundle && primary) {
+        const solvedUpdates: Array<{
+          id: string;
+          updates: Partial<HvacElement>;
+        }> = [];
+        for (const member of bundle.members) {
+          const memberEl = hvacElements.find((candidate) => candidate.id === member.elementId);
+          const targetPt = memberEl ? matchingBundleTopologyPoint(primary, nearPoint, memberEl, kind) : null;
+          if (!memberEl || !targetPt) {
+            useSmartDrawingStore.getState().setProcessingStatus(
+              `The ${member.lineKind} partner line could not match this bend edit (hold Alt to edit one line).`,
+              false,
+            );
+            return;
+          }
+          const outcome = buildPipeTopologyEdit({
+            elementId: member.elementId,
+            elements: hvacElements,
+            action: { kind, nearPoint: targetPt },
+          });
+          if (!outcome.ok) {
+            useSmartDrawingStore.getState().setProcessingStatus(
+              `The ${member.lineKind} line cannot accept this bend change, so the bundle was kept intact: ${outcome.message}`,
+              false,
+            );
+            return;
+          }
+          solvedUpdates.push({
+            id: member.elementId,
+            updates: {
+              position: outcome.element.position,
+              width: outcome.element.width,
+              depth: outcome.element.depth,
+              height: outcome.element.height,
+              properties: outcome.element.properties,
+            },
+          });
+        }
+        for (const item of solvedUpdates) editedIdsRef.current.add(item.id);
+        commitHvacElementCommand(`${label} (bundle)`, { updates: solvedUpdates });
+        return;
+      }
+
       const outcome = buildPipeTopologyEdit({
         elementId: id, elements: hvacElements, action: { kind, nearPoint },
       });
@@ -1337,6 +1393,42 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
     (drag: NonNullable<typeof moveDragRef.current>, dx: number, dy: number): HvacElement[] => {
       const overrides = new Map<string, HvacElement>();
       const baseById = new Map(hvacElements.map((element) => [element.id, element]));
+
+      if (drag.bundleLegEdit) {
+        const { primaryId, primaryLegIndex } = drag.bundleLegEdit;
+        const primaryBase = baseById.get(primaryId);
+        if (primaryBase) {
+          const bundleOutcome = solvePipeBundleEdit({
+            elementId: primaryId,
+            elements: hvacElements,
+            solveLine: (memberId, elems) => {
+              const member = elems.find((candidate) => candidate.id === memberId);
+              const legIndex = member ? matchingBundleLegIndex(primaryBase, primaryLegIndex, member) : null;
+              if (legIndex === null) {
+                return { ok: false, message: 'No matching parallel leg found on partner line (hold Alt to move a single line).' };
+              }
+              const solved = buildAdaptivePipeEdit({
+                elementId: memberId,
+                elements: elems,
+                goal: { kind: 'move-leg', legIndex, offset: { x: dx, y: dy, z: 0 } },
+              });
+              return solved.ok
+                ? { ok: true, element: solved.element, adaptations: solved.adaptations }
+                : { ok: false, message: solved.message };
+            },
+          });
+          if (bundleOutcome.ok) {
+            for (const el of bundleOutcome.elements) {
+              overrides.set(el.id, el);
+              adaptiveIdsRef.current.add(el.id);
+            }
+            moveSummaryRef.current = describeBundleSeparation(bundleOutcome.separation);
+          } else {
+            dragConflictRef.current = bundleOutcome.message;
+          }
+        }
+        return Array.from(overrides.values());
+      }
 
       for (const item of drag.items) {
         if (item.kind !== 'kit') continue;
@@ -1484,6 +1576,7 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
       dragRef.current = {
         id: pipe.id, vi: editableIndex, startWorld, startRoute,
         skeletonIndex, skeletonPoint: skeleton.nodes[skeletonIndex] ?? { ...startWorld, z: 0 },
+        altKey: e.altKey,
       };
       setGhost({ id: pipe.id, route: startRoute.map((p) => ({ ...p })) });
       (e.target as Element).setPointerCapture?.(e.pointerId);
@@ -1545,8 +1638,30 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
         if (bestIndex < 0) return;
         clearMovePreview(); dragConflictRef.current = null;
         adaptiveIdsRef.current.clear(); moveSummaryRef.current = null;
-        moveDragRef.current = { startWorld: w, baseline: hvacElements, moved: false,
-          items: [{ kind: 'pipe', id: pressedId, route: pressedPipe.route, segmentIndex: bestIndex }] };
+        const bundle = !e.altKey ? resolvePipeBundle(pressedPipe.element, hvacElements) : null;
+        const startNode = nodes[bestIndex];
+        const endNode = nodes[bestIndex + 1];
+        const primaryLegIndex = bundle && startNode && endNode
+          ? nearestSkeletonLegIndex(
+              pipeDesignSkeleton(pressedPipe.element),
+              { x: (startNode.x + endNode.x) / 2, y: (startNode.y + endNode.y) / 2 },
+            )
+          : undefined;
+        const items = bundle
+          ? bundle.members.flatMap((member) => {
+              const p = pipes.find((candidate) => candidate.id === member.elementId);
+              return p ? [{ kind: 'pipe' as const, id: p.id, route: p.route, segmentIndex: bestIndex }] : [];
+            })
+          : [{ kind: 'pipe' as const, id: pressedId, route: pressedPipe.route, segmentIndex: bestIndex }];
+        moveDragRef.current = {
+          startWorld: w,
+          baseline: hvacElements,
+          moved: false,
+          ...(bundle && primaryLegIndex !== undefined
+            ? { bundleLegEdit: { primaryId: pressedId, primaryLegIndex } }
+            : {}),
+          items,
+        };
         (e.target as Element).setPointerCapture?.(e.pointerId);
         return;
       }
@@ -1592,6 +1707,46 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
     queuedVertexDeltaRef.current = null;
     if (!delta || !drag) return;
     const { dx, dy } = delta;
+    const primaryEl = hvacElements.find((candidate) => candidate.id === drag.id);
+    const bundle = !drag.altKey && primaryEl ? resolvePipeBundle(primaryEl, hvacElements) : null;
+    if (bundle && primaryEl) {
+      const bundleOutcome = solvePipeBundleEdit({
+        elementId: drag.id,
+        elements: hvacElements,
+        solveLine: (memberId, elems) => {
+          const member = elems.find((candidate) => candidate.id === memberId);
+          const match = member ? matchingBundleNodeIndex(primaryEl, drag.skeletonIndex, member) : null;
+          if (!match) {
+            return { ok: false, message: 'No matching corner found on partner line (hold Alt to move a single line).' };
+          }
+          const solved = buildAdaptivePipeEdit({
+            elementId: memberId,
+            elements: elems,
+            goal: {
+              kind: 'move-node',
+              nodeIndex: match.nodeIndex,
+              target: { x: match.node.x + dx, y: match.node.y + dy, z: match.node.z },
+            },
+          });
+          return solved.ok
+            ? { ok: true, element: solved.element, adaptations: solved.adaptations }
+            : { ok: false, message: solved.message };
+        },
+      });
+      if (bundleOutcome.ok) {
+        adaptiveConflictRef.current = null;
+        adaptiveRef.current = {
+          elements: bundleOutcome.elements,
+          summary: describeBundleSeparation(bundleOutcome.separation),
+        };
+        setGhost(null);
+        setMovePreviewElements(bundleOutcome.elements);
+        return;
+      }
+      adaptiveConflictRef.current = bundleOutcome.message;
+      return;
+    }
+
     const solved = buildAdaptivePipeEdit({
       elementId: drag.id,
       elements: hvacElements,
@@ -1604,7 +1759,7 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
     if (solved.ok) {
       adaptiveConflictRef.current = null;
       adaptiveRef.current = {
-        element: solved.element,
+        elements: [solved.element],
         summary: summarizePipeAdaptations(solved.adaptations, solved.clampedTo),
       };
       setGhost({ id: drag.id, route: solved.nodes.map((node) => ({ x: node.x, y: node.y })) });
@@ -1760,24 +1915,29 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
     adaptiveRef.current = null;
     adaptiveConflictRef.current = null;
     if (drag && adaptive) {
-      // The solver already produced the whole element — route, 3D nodes, per-leg
+      // The solver already produced the whole element(s) — route, 3D nodes, per-leg
       // materials and bounds — so the commit writes exactly what was previewed.
-      editedIdsRef.current.add(drag.id);
-      commitHvacElementCommand('Edit refrigerant pipe', {
-        updates: [{
-          id: drag.id,
-          updates: {
-            position: adaptive.element.position,
-            width: adaptive.element.width,
-            depth: adaptive.element.depth,
-            height: adaptive.element.height,
-            properties: adaptive.element.properties,
-          },
-        }],
-      });
+      for (const el of adaptive.elements) editedIdsRef.current.add(el.id);
+      commitHvacElementCommand(
+        adaptive.elements.length > 1 ? 'Edit refrigerant pipe bundle' : 'Edit refrigerant pipe',
+        {
+          updates: adaptive.elements.map((el) => ({
+            id: el.id,
+            updates: {
+              position: el.position,
+              width: el.width,
+              depth: el.depth,
+              height: el.height,
+              properties: el.properties,
+            },
+          })),
+        },
+      );
       if (adaptive.summary) useSmartDrawingStore.getState().setProcessingStatus(adaptive.summary, false);
+      clearMovePreview();
     } else if (drag && adaptiveConflict) {
       useSmartDrawingStore.getState().setProcessingStatus(adaptiveConflict, false);
+      clearMovePreview();
     } else if (drag && ghost && ghost.id === drag.id) {
       commitRoute(drag.id, ghost.route, 'Edit refrigerant pipe vertex');
     }
@@ -1802,9 +1962,7 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
     (e: ReactPointerEvent, id: string, si: number, route: Point2D[]) => {
       e.stopPropagation();
       const mid = { x: (route[si]!.x + route[si + 1]!.x) / 2, y: (route[si]!.y + route[si + 1]!.y) / 2 };
-      // Through the design model, so the new corner carries a real fitting and
-      // the per-leg materials stay one-per-leg. A plain route splice does not.
-      commitTopology(id, 'insert', mid, 'Insert refrigerant pipe bend');
+      commitTopology(id, 'insert', mid, 'Insert refrigerant pipe bend', e.altKey);
     },
     [commitTopology],
   );
@@ -1821,9 +1979,7 @@ export const PipeStudioOverlay = forwardRef<PipeStudioOverlayHandle, PipeStudioO
         || vi < protectedAtStart
         || vi > lastIndex - protectedAtEnd
       ) return;
-      // The design model owns the material-boundary rule and the locks; a route
-      // filter would drop a bend that separates two materials without a word.
-      commitTopology(pipe.id, 'remove', route[vi]!, 'Remove refrigerant pipe bend');
+      commitTopology(pipe.id, 'remove', route[vi]!, 'Remove refrigerant pipe bend', e.altKey);
     },
     [commitTopology],
   );

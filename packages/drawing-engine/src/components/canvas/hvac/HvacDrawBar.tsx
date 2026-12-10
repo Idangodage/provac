@@ -22,6 +22,7 @@ import { armDrawSpec } from './drawArm';
 import { DRAW_KIND_TITLES, drawSpecOf, ductSectionText, levelText } from './drawSpec';
 import { openGapIds, reconnectAllGaps } from './duct/ductGapController';
 import { useDuctToolStore } from './duct/ductToolStore';
+import { useHvacDrawSessionStore } from './hvacDrawSessionBridge';
 import { domainOf, useSegmentUiStore } from './segments/segmentUiStore';
 import type { HvacUnitSystem } from './units/hvacUnits';
 import { useHvacUnits } from './units/useHvacUnits';
@@ -53,6 +54,16 @@ function Choice({ label, active, onClick, title, testId }: { label: string; acti
 }
 
 const Divider = () => <span className="mx-1 h-4 w-px shrink-0 bg-slate-200" />;
+
+function DraftButton({ label, title, onClick, testId }: { label: string; title: string; onClick: () => void; testId: string }) {
+  // (It never takes the keyboard from the drawing: the next length is typed, and Enter adds it, not this button again.)
+  return (
+    <button type="button" onClick={onClick} onMouseDown={(event) => event.preventDefault()} title={title} data-testid={testId}
+      className="inline-flex shrink-0 items-center rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900">
+      {label}
+    </button>
+  );
+}
 const Label = ({ children }: { children: React.ReactNode }) => (
   <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">{children}</span>
 );
@@ -83,6 +94,8 @@ export function HvacDrawBar({ className = '', keepSpaceWhenHidden = false }: Hva
   }), shallow);
   const pinned = useSegmentUiStore((state) => state.pinned);
   const duct = useDuctToolStore();
+  // A duct or pipe being drawn: what is typed, and the point, the run or the draft to take back (hvacDrawSessionBridge).
+  const draft = useHvacDrawSessionStore((state) => ({ domain: state.domain, started: state.started, typedLength: state.typedLength, handlers: state.handlers }), shallow);
   const drainTool = useDrainDrawStore((state) => ({ armed: state.armed, session: state.session }), shallow);
   const units = useHvacUnits();
   const system = units.system;
@@ -216,11 +229,25 @@ export function HvacDrawBar({ className = '', keepSpaceWhenHidden = false }: Hva
       </>
     );
   }
+  // (The drain strip has its own: Backspace and its Step back.)
+  const handlers = draft.handlers;
+  const draftControls = draft.started && handlers && (draft.domain === 'duct' || draft.domain === 'refrigerant') ? (
+    <span className="inline-flex shrink-0 items-center gap-1" data-testid="draw-bar-draft" data-domain={draft.domain}>
+      <Divider />
+      {draft.typedLength
+        ? <Chip>{`${draft.typedLength} mm · Enter adds it`}</Chip>
+        : <span className="shrink-0 text-[11px] text-slate-500">Type a length and Enter for an exact leg</span>}
+      <DraftButton testId="draw-bar-undo" label="Undo point" title="Take the last point back (Backspace)" onClick={() => handlers.undoDraftStep()} />
+      {draft.domain === 'duct' ? <DraftButton testId="draw-bar-finish" label="Finish" title="Finish the run where it is (Enter)" onClick={() => handlers.finishDraft()} /> : null}
+      <DraftButton testId="draw-bar-cancel" label="Cancel" title="Drop the run being drawn (Esc)" onClick={() => handlers.cancelDraft()} />
+    </span>
+  ) : null;
   if (!body && !reconnect) return keepSpaceWhenHidden ? <div className={`h-full ${className}`} aria-hidden="true" /> : null;
   return (
     <div className={`h-full px-2 ${className}`}>
       <div className="flex h-full items-center gap-1.5 overflow-x-auto whitespace-nowrap scrollbar-thin scrollbar-thumb-slate-300" data-testid="hvac-draw-bar" data-mode={mode}>
         {body}
+        {draftControls}
         {reconnect}
       </div>
     </div>

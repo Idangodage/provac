@@ -1791,8 +1791,11 @@ export function useRefrigerantPipeTool(
     return true;
   }, [appendDraftPoint, resolveDraftElevation, setProcessingStatus]);
 
+  const typedLengthRef = useRef('');
+
   const cancelDrawing = useCallback(() => {
     const hadActiveRoute = routePointsRef.current.length > 0;
+    typedLengthRef.current = '';
     resetDrawing();
     if (hadActiveRoute) {
       setProcessingStatus('Pipe route cancelled.', false);
@@ -1800,7 +1803,42 @@ export function useRefrigerantPipeTool(
   }, [resetDrawing, setProcessingStatus]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent) => {
-    if (event.key === 'Backspace' && routePointsRef.current.length > 0) { undoDrawingStep(); return true; }
+    if (
+      routePointsRef.current.length > 0 &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      (/^[0-9]$/.test(event.key) || (event.key === '.' && !typedLengthRef.current.includes('.')))
+    ) {
+      typedLengthRef.current += event.key;
+      setProcessingStatus(`Segment length: ${typedLengthRef.current} mm — press Enter to add, Backspace to edit.`, false);
+      return true;
+    }
+    if (event.key === 'Escape' && typedLengthRef.current.length > 0) {
+      typedLengthRef.current = '';
+      setProcessingStatus('Typed length cleared.', false);
+      return true;
+    }
+    if (event.key === 'Backspace' && routePointsRef.current.length > 0) {
+      if (typedLengthRef.current.length > 0) {
+        typedLengthRef.current = typedLengthRef.current.slice(0, -1);
+        setProcessingStatus(
+          typedLengthRef.current.length > 0
+            ? `Segment length: ${typedLengthRef.current} mm — press Enter to add.`
+            : 'Typed length cleared.',
+          false,
+        );
+        return true;
+      }
+      undoDrawingStep();
+      return true;
+    }
+    if (event.key === 'Enter' && routePointsRef.current.length > 0 && typedLengthRef.current.length > 0) {
+      const lengthMm = Number(typedLengthRef.current);
+      typedLengthRef.current = '';
+      appendSegmentLength(lengthMm);
+      return true;
+    }
     if (event.key === 'Shift') {
       shiftPressedRef.current = true;
       return false;
@@ -1821,7 +1859,7 @@ export function useRefrigerantPipeTool(
       return finishRoute();
     }
     return false;
-  }, [cancelDrawing, finishRoute, undoDrawingStep]);
+  }, [appendSegmentLength, cancelDrawing, finishRoute, setProcessingStatus, undoDrawingStep]);
 
   const handleKeyUp = useCallback((event: KeyboardEvent) => {
     if (event.key === 'Shift') {
