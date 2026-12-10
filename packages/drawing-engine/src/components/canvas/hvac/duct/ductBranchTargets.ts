@@ -6,7 +6,7 @@
  */
 import type { HvacElement, Point2D } from '../../../../types';
 
-import { legNormal, splitOutlet, tapAttachment } from './ductBranches';
+import { legNormal, smoothYThroatsOf, splitOutlet, tapAttachment } from './ductBranches';
 import type { DuctDraftOrigin } from './ductDraft';
 import { getDuctRunPlan } from './ductFabricationPlanner';
 import { runSectionSheetMm } from './ductGauge';
@@ -85,8 +85,11 @@ export function splitOrigin(
   const angle: DuctSplitAngle = spec.end.kind === 'split' ? splitAngleOf(spec.end) : style === 'y' && request.angleDeg === 45 ? 45 : 90;
   const outlet = splitOutlet(spec, style, request.side, branch, parentSheetMm(spec, last, settings), settings, angle);
   if (!outlet) return null;
+  // A split still to be made as a smooth Y: the r/W its outlet was placed for, for the draft to write on the run's end.
+  const throats = spec.end.kind !== 'split' ? smoothYThroatsOf(spec, style, angle, settings) : null;
   return {
     kind: 'split', parentRunId: parent.id, side: request.side, style, ...(style === 'y' && angle === 45 ? { angleDeg: 45 as const } : {}), vcd: request.vcd,
+    ...(throats ? { throatRatio: throats.ratio } : {}),
     point: outlet.point, direction: outlet.direction, bottomZ: outlet.bottomZ, service: spec.service, parentHeightMm: last.heightMm,
   };
 }
@@ -129,7 +132,7 @@ export function findBranchTarget(
   settings: DuctDesignSettings,
   thresholdMm: number,
   /** `branchShape`: the tool's branch shape; a rectangular run's split takes rectangular branches, a round main's wye round ones. */
-  options: { splits?: boolean; branchShape?: 'rect' | 'round' } = {},
+  options: { splits?: boolean; branchShape?: 'rect' | 'round'; service?: 'supply' | 'return' } = {},
 ): DuctBranchTarget | null {
   let best: { target: DuctBranchTarget; distance: number } | null = null;
   const offer = (target: DuctBranchTarget, distance: number) => {
@@ -139,7 +142,7 @@ export function findBranchTarget(
     if (!isDuctElement(parent)) continue;
     const spec = readDuctRunSpec(parent);
     // Round runs take branches too: taps off a round main and a wye at its end (SMACNA Fig. 3-4 / 3-5).
-    if (!spec || spec.legacy) continue;
+    if (!spec || spec.legacy || (options.service && spec.service !== options.service)) continue;
     const legs = ductLegs(spec);
     const lastLeg = legs[legs.length - 1];
     const lastSection = spec.legs[spec.legs.length - 1];

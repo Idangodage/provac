@@ -59,7 +59,12 @@ describe('Auto route: a terminal behind its collar, others ahead', () => {
     const round = (designed.diagnostics ?? []).filter((issue) => issue.code === 'DU_AUTO_DOUBLE_BACK' && issue.behindCollar);
     expect(round.length).toBeGreaterThan(0);
     expect(round.every((issue) => issue.severity === 'warning')).toBe(true);
-    expect(round[0]!.message).toMatch(new RegExp(`^${behind.label} is behind the supply collar: its duct goes round the unit to reach it \\(it doubles back \\d+ mm\\)\\. No layout that fits reaches it straight\\.$`));
+    // Why it stands is said too: no layout that fits reaches it straight, or the whole layout searched, round the unit
+    // too, has fewer faults. (The second since its splits were made smooth Ys, 7 December 2026: the split trunk the
+    // search is weighed against costs a little more with a smooth Y than with the bullhead tee it had, so the searched
+    // layout, one fault where that has three, is now the cheaper and stands in.)
+    expect(round[0]!.message).toMatch(new RegExp(`^${behind.label} is behind the supply collar: its duct goes round the unit to reach it \\(it doubles back \\d+ mm\\)\\. `
+      + '(No layout that fits reaches it straight\\.|\\(Kept: the whole layout searched has fewer faults than the route it replaces\\.\\))$'));
     expect((designed.diagnostics ?? []).filter((issue) => issue.severity === 'error')).toEqual([]);
     // No quarter turn puts more of them ahead: nothing to advise about turning.
     expect((designed.advice ?? []).some((advice) => advice.kind === 'turn-unit')).toBe(false);

@@ -23,6 +23,10 @@
  * of its straight, stopped at the last place the rules allow (a fitting, a
  * take-off, a wall in the way).
  *
+ * A smooth Y's inner radius is a grip on each of its throats (split-throat):
+ * dragged out, the inner bends grow and the outer bends follow (R = r + W),
+ * its r/W in 0.05 steps (Alt: 1 mm), its outlets' runs following.
+ *
  * The result is shaped as a move plan, so the move session previews, reads it
  * out and stores it as it does a move (one undo step).
  */
@@ -34,9 +38,10 @@ import { ductSegmentFigures, type DuctFigureStatus } from '../duct/ductSegmentFi
 import { sectionLabel } from '../duct/ductSegments';
 import type { DuctDesignSettings } from '../duct/ductSettings';
 import { IMPERIAL_RECT_STEP_MM, ductRoundSizesMm, nearestStep, onStep } from '../duct/ductSizeCatalog';
+import { SMOOTH_Y, formatThroatRatio, smoothYToPlan } from '../duct/ductSmoothY';
 import { getDuctSupportPlan, resolveSoffitZ } from '../duct/ductSupports';
 import { ductTeeFigures, teeWithMainEnd } from '../duct/ductTee';
-import { isDuctElement, isRoundLeg, readDuctRunSpec, roundLeg, type DuctLeg, type DuctRunSpec, type DuctTeeLengths } from '../duct/ductTypes';
+import { isDuctElement, isRoundLeg, isSmoothYEnd, readDuctRunSpec, roundLeg, type DuctLeg, type DuctRunSpec, type DuctTeeLengths } from '../duct/ductTypes';
 import { findDuctClashes } from '../duct/ductVolumes';
 import type { CriteriaRoom } from '../duct/unitCriteria';
 import { listNetworkPipeLanes } from '../networkPipeClearance';
@@ -44,7 +49,7 @@ import { listNetworkPipeLanes } from '../networkPipeClearance';
 import { ZERO3, type Vec3 } from './ductElasticMove';
 import type { HvacMoveOutcome, HvacMovePlan } from './hvacMoveModel';
 
-export type DuctResizeGripKind = 'length-start' | 'length-end' | 'width' | 'depth' | 'runout' | 'slide' | 'tee-before' | 'tee-after' | 'tee-branch';
+export type DuctResizeGripKind = 'length-start' | 'length-end' | 'width' | 'depth' | 'runout' | 'slide' | 'tee-before' | 'tee-after' | 'tee-branch' | 'y-throat';
 
 /** A radius take-off's tee end: which of its lengths the grip sets, what it holds besides, and where its length is measured. */
 export interface DuctTeeEnd {
@@ -57,6 +62,12 @@ export interface DuctTeeEnd {
   normal: { x: number; y: number };
   clearMm: number;
   topZ: number;
+}
+
+/** A smooth Y's throat grip: its leg's outlet width (r = r/W × W) and its inner bend's centre (its radius drawn from there). */
+export interface DuctThroatGrip {
+  widthMm: number;
+  centre: Vec3;
 }
 
 /** The piece a slide grip moves along its duct. */
@@ -97,6 +108,8 @@ export interface DuctResizeGrip {
   slide?: DuctSlide;
   /** A tee grip: the end of a radius take-off's tee it moves (its value: that length). */
   tee?: DuctTeeEnd;
+  /** A smooth Y's throat grip (its value: the inner radius of its leg, mm). */
+  throat?: DuctThroatGrip;
 }
 
 /** Snapping steps (mm). */
@@ -121,7 +134,8 @@ export function isTeeGrip(grip: Pick<DuctResizeGrip, 'kind'>): boolean {
   return grip.kind === 'tee-before' || grip.kind === 'tee-after' || grip.kind === 'tee-branch';
 }
 
-function limitsOf(grip: Pick<DuctResizeGrip, 'kind' | 'round'>): [number, number] {
+function limitsOf(grip: Pick<DuctResizeGrip, 'kind' | 'round' | 'throat'>): [number, number] {
+  if (grip.throat) return [SMOOTH_Y.minRatio * grip.throat.widthMm, SMOOTH_Y.maxRatio * grip.throat.widthMm];
   if (grip.kind === 'slide') return LIMITS.slide;
   if (isTeeGrip(grip)) return LIMITS.tee;
   if (grip.kind === 'runout') return LIMITS.runout;
@@ -131,9 +145,21 @@ function limitsOf(grip: Pick<DuctResizeGrip, 'kind' | 'round'>): [number, number
 
 const clamp = (value: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(lo, value));
 
-/** The value a raw one snaps to: lengths to 10 mm, sections to 50 mm or 2 in (a round duct's to a stocked size); `fine`: 1 mm. */
-export function snapResizeValue(grip: Pick<DuctResizeGrip, 'kind' | 'round'>, raw: number, settings: Pick<DuctDesignSettings, 'autoRoundSizesMm' | 'sizeSeries'>, fine = false): number {
+/** A smooth Y's throat grip steps by this much r/W (its value, the inner radius in mm, by that share of its leg's width). */
+export const THROAT_RATIO_STEP = 0.05;
+/** …and by this much finely (Alt): the r/W a split end keeps (two places), so the radius shown is the radius made. */
+export const THROAT_RATIO_FINE_STEP = 0.01;
+
+/**
+ * The value a raw one snaps to: lengths to 10 mm, sections to 50 mm or 2 in (a round duct's to a stocked size), a
+ * smooth Y's inner radius to r/W 0.05 steps; `fine`: 1 mm (a smooth Y's inner radius: r/W 0.01, as its end keeps it).
+ */
+export function snapResizeValue(grip: Pick<DuctResizeGrip, 'kind' | 'round' | 'throat'>, raw: number, settings: Pick<DuctDesignSettings, 'autoRoundSizesMm' | 'sizeSeries'>, fine = false): number {
   const limits = limitsOf(grip);
+  if (grip.throat) {
+    const step = (fine ? THROAT_RATIO_FINE_STEP : THROAT_RATIO_STEP) * grip.throat.widthMm;
+    return clamp(Math.round(raw / step) * step, limits);
+  }
   if (fine) return clamp(Math.round(raw), limits);
   if (grip.kind === 'width' || grip.kind === 'depth') {
     if (grip.round) {
@@ -164,6 +190,7 @@ export function ductResizeEdit(scene: readonly HvacElement[], grip: DuctResizeGr
     return { kind: 'leg-length', runId: grip.runId, legIndex: grip.legIndex, lengthMm: value, grow: grip.kind === 'length-start' ? 'start' : 'end' };
   }
   if (grip.tee) return { kind: 'tap-tee', runId: grip.runId, tee: { ...grip.tee.held, [grip.tee.part]: value } };
+  if (grip.throat) return { kind: 'split-throat', runId: grip.runId, throatRatio: Math.round((value / grip.throat.widthMm) * 100) / 100 };
   if (grip.slide) {
     if (grip.slide.piece === 'takeoff') return { kind: 'tap-station', runId: grip.runId, stationMm: value };
     if (grip.slide.piece === 'inline') return grip.slide.id ? { kind: 'inline-move', runId: grip.runId, id: grip.slide.id, stationMm: value, exact: true } : null;
@@ -318,6 +345,31 @@ function teeGrips(scene: readonly HvacElement[], settings: DuctDesignSettings, r
 }
 
 /**
+ * A smooth Y's throats: a grip on the middle of each, dragged out along the way that middle moves as the radius grows
+ * (a radius grows 1/|that| mm per mm of drag), its value the leg's inner radius. None for any other split.
+ */
+function throatGrips(scene: readonly HvacElement[], settings: DuctDesignSettings, runId: string, spec: DuctRunSpec, key: string): DuctResizeGrip[] {
+  if (!isSmoothYEnd(spec.end)) return [];
+  const element = scene.find((candidate) => candidate.id === runId);
+  const split = element ? getDuctRunPlan(element, scene, settings)?.pieces.find((piece) => piece.kind === 'split')?.split : undefined;
+  if (!split?.smooth || split.throatRatio === null) return [];
+  const z = split.bottomZ + split.parentSection.heightMm / 2;
+  const plan = (point: { a: number; c: number }) => smoothYToPlan(split.origin, split.direction, point);
+  return split.smooth.legs.map((leg): DuctResizeGrip => {
+    const middle = plan({ a: leg.throatCentre.a + leg.throatMm * Math.SQRT1_2, c: leg.throatCentre.c - leg.side * leg.throatMm * Math.SQRT1_2 });
+    const growth = { a: Math.SQRT1_2, c: leg.side * (1 - Math.SQRT1_2) };
+    const size = Math.hypot(growth.a, growth.c);
+    const axis = smoothYToPlan({ x: 0, y: 0 }, split.direction, { a: growth.a / size, c: growth.c / size });
+    const centre = plan(leg.throatCentre);
+    return {
+      kind: 'y-throat', runId, legIndex: spec.legs.length - 1, key, side: leg.side, point: { x: middle.x, y: middle.y, z },
+      axis: { x: axis.x, y: axis.y, z: 0 }, rate: 1 / size, value: leg.throatMm, round: false,
+      throat: { widthMm: leg.widthMm, centre: { x: centre.x, y: centre.y, z } },
+    };
+  });
+}
+
+/**
  * The grips of a run's segment ("leg:2", "end:flex"): those that can move at
  * least one way (an end held at a collar, a take-off's wall or a spigot has
  * none). A locked or old run has none. `probe` false: every grip the segment
@@ -339,6 +391,8 @@ export function ductResizeGrips(scene: readonly HvacElement[], settings: DuctDes
     const tee = key === 'start:takeoff' ? teeGrips(scene, settings, runId, key) : [];
     return [...(slide && both(slide, RESIZE_LENGTH_STEP_MM) ? [slide] : []), ...tee.filter((grip) => both(grip, RESIZE_LENGTH_STEP_MM))];
   }
+
+  if (key === 'end:split') return throatGrips(scene, settings, runId, spec, key).filter((grip) => both(grip, THROAT_RATIO_STEP * grip.throat!.widthMm));
 
   if (key === 'end:flex') {
     const n = spec.path.length;
@@ -516,7 +570,7 @@ export class DuctResizeSolver {
     const spec = element ? readDuctRunSpec(element) : null;
     const geometry = spec ? ductLegs(spec)[grip.legIndex] : undefined;
     const terminal = spec?.end.kind === 'terminal' ? scene.find((candidate) => candidate.id === (spec.end as { terminalId: string }).terminalId) : undefined;
-    this.subject = grip.tee ? TEE_SUBJECTS[grip.tee.part] : grip.slide
+    this.subject = grip.throat ? "The smooth Y's inner radius" : grip.tee ? TEE_SUBJECTS[grip.tee.part] : grip.slide
       ? slideSubject(grip.slide, spec, terminal)
       : grip.kind === 'runout'
         ? `The runout to ${terminal?.label || 'its terminal'}`
@@ -580,7 +634,8 @@ export class DuctResizeSolver {
       const stock = ductRoundSizesMm(this.settings).filter(inside);
       return stock.length ? stock[Math.floor(stock.length / 2)]! : null;
     }
-    const step = fine ? 1 : this.grip.kind === 'width' || this.grip.kind === 'depth' ? resizeSectionStepMm(this.settings) : RESIZE_LENGTH_STEP_MM;
+    const step = this.grip.throat ? (fine ? THROAT_RATIO_FINE_STEP : THROAT_RATIO_STEP) * this.grip.throat.widthMm
+      : fine ? 1 : this.grip.kind === 'width' || this.grip.kind === 'depth' ? resizeSectionStepMm(this.settings) : RESIZE_LENGTH_STEP_MM;
     const middle = Math.round((lo + hi) / 2 / step);
     for (const candidate of [middle, middle - 1, middle + 1].map((k) => onStep(k, step))) if (inside(candidate)) return candidate;
     return null;
@@ -699,7 +754,8 @@ export class DuctResizeSolver {
     if (figures?.aspect && figures.aspect > settings.aspectRatioAdvisory + 1e-6) {
       advisories.push(`Its aspect is ${figures.aspect.toFixed(1)}:1, over the ${settings.aspectRatioAdvisory}:1 advisory`);
     }
-    const what = grip.kind === 'width' || grip.kind === 'depth' ? `${sections?.to ?? ''}` : formatMm(made);
+    const what = grip.kind === 'width' || grip.kind === 'depth' ? `${sections?.to ?? ''}`
+      : grip.throat ? `${formatMm(made)} (r/W ${formatThroatRatio(made / grip.throat.widthMm)})` : formatMm(made);
     return {
       requested: ZERO3, applied: ZERO3,
       fraction: Math.abs(asked - grip.value) < 0.5 ? 1 : (made - grip.value) / (asked - grip.value),

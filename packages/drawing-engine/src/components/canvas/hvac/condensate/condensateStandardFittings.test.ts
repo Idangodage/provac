@@ -99,7 +99,8 @@ describe('a leg too short for its two bends is taken out', () => {
   it('after a riser, the run moves across; a 45 degree leg beyond it keeps its angle and its far end', () => {
     const points = [port, foot, top, v(25, 150, 2850), v(25, 3000, 2820), v(175, 3150, 2818), v(175, 3150, 2650)];
     const out = relieveShortJogs(points, 105, { leastStubMm: 60 });
-    const expected = [port, foot, top, v(0, 2975, 2820), v(175, 3150, 2818), v(175, 3150, 2650)];
+    // (The stretch it changed falls evenly from the riser's top to the 45's end: its corner keeps no level of its own.)
+    const expected = [port, foot, top, v(0, 2975, 2850 - 32 * (2825 / (2825 + 175 * Math.SQRT2))), v(175, 3150, 2818), v(175, 3150, 2650)];
     expect(out).toHaveLength(expected.length);
     out.forEach((point, index) => {
       for (const axis of ['x', 'y', 'z'] as const) expect(point[axis], `point ${index} ${axis}`).toBeCloseTo(expected[index]![axis], 6);
@@ -110,14 +111,19 @@ describe('a leg too short for its two bends is taken out', () => {
     const points = [v(0, -1000, 2860), v(0, 0, 2850), v(1000, 0, 2840), v(1000, 75, 2839), v(1000, 75, 2700)];
     // Another drain along y = 75: the run may not move onto it.
     const clear = (legs: ReadonlyArray<readonly [Point3, Point3]>) => legs.every(([a, b]) => !(Math.abs(a.y - 75) < 1 && Math.abs(b.y - 75) < 1 && Math.abs(b.x - a.x) > 500));
-    // With no 45 degree cut offered: the run moves away instead, the jog lengthened to 105.
-    expect(relieveShortJogs(points, 105, { clear })).toEqual([v(0, -1000, 2860), v(0, -30, 2850), v(1000, -30, 2840), v(1000, 75, 2839), v(1000, 75, 2700)]);
+    // With no 45 degree cut offered: the run moves away instead, the jog lengthened to 105. The stretch falls evenly
+    // again (kept at its 1 mm, the jog lengthened to 105 mm would fall 0.95 %, under the least).
+    const close = (out: ReadonlyArray<Point3>, expected: ReadonlyArray<Point3>) => {
+      expect(out).toHaveLength(expected.length);
+      out.forEach((point, index) => {
+        for (const axis of ['x', 'y', 'z'] as const) expect(point[axis], `point ${index} ${axis}`).toBeCloseTo(expected[index]![axis], 6);
+      });
+    };
+    close(relieveShortJogs(points, 105, { clear }), [
+      v(0, -1000, 2860), v(0, -30, 2860 - 21 * (970 / 2075)), v(1000, -30, 2860 - 21 * (1970 / 2075)), v(1000, 75, 2839), v(1000, 75, 2700),
+    ]);
     const out = relieveShortJogs(points, 105, { clear, leastDiagonalMm: 82 });
-    const expected = [v(0, -1000, 2860), v(0, 0, 2850), v(925, 0, 2840.75), v(1000, 75, 2839), v(1000, 75, 2700)];
-    expect(out).toHaveLength(expected.length);
-    out.forEach((point, index) => {
-      for (const axis of ['x', 'y', 'z'] as const) expect(point[axis], `point ${index} ${axis}`).toBeCloseTo(expected[index]![axis], 6);
-    });
+    close(out, [v(0, -1000, 2860), v(0, 0, 2850), v(925, 0, 2850 - 11 * (925 / (925 + 75 * Math.SQRT2))), v(1000, 75, 2839), v(1000, 75, 2700)]);
     // Nothing clear: kept as it is (the check names the gap).
     expect(relieveShortJogs(points, 105, { clear: () => false, leastDiagonalMm: 82 })).toEqual(points);
   });
@@ -128,13 +134,18 @@ describe('a leg too short for its two bends is taken out', () => {
     // Something along y = 100 (the run may not come back onto the riser's line).
     const clear = (legs: ReadonlyArray<readonly [Point3, Point3]>) => legs.every(([a, b]) => !(Math.abs(a.y - 100) < 1 && Math.abs(b.y - 100) < 1 && Math.abs(b.x - a.x) > 500));
     const out = relieveShortJogs(points, 105, { leastStubMm: 60, leastDiagonalMm: 82, clear });
-    expect(out.map((point) => [point.x, point.y, point.z])).toEqual([[0, 0, 2624], [0, 100, 2624], [0, 100, 2850], [0, -5, 2849], [3000, -5, 2820], [3000, 400, 2815], [3000, 400, 2650]]);
+    // (From the riser's top to the last corner, evenly: 0.997 %, the stretch's own fall.)
+    const expected = [[0, 0, 2624], [0, 100, 2624], [0, 100, 2850], [0, -5, 2850 - 35 * (105 / 3510)], [3000, -5, 2850 - 35 * (3105 / 3510)], [3000, 400, 2815], [3000, 400, 2650]];
+    expect(out).toHaveLength(expected.length);
+    out.forEach((point, index) => {
+      (['x', 'y', 'z'] as const).forEach((axis, k) => expect(point[axis], `point ${index} ${axis}`).toBeCloseTo(expected[index]![k]!, 6));
+    });
   });
 
   it('after a riser with no leg beyond the run to meet, the corner after the jog is cut at 45 degrees', () => {
     const points = [port, foot, top, v(60, 150, 2850), v(60, 3000, 2820), v(60, 3000, 2650)];
     const out = relieveShortJogs(points, 105, { leastStubMm: 60, leastDiagonalMm: 82 });
-    const expected = [port, foot, top, v(60, 210, 2850 - 30 * (60 / 2850)), v(60, 3000, 2820), v(60, 3000, 2650)];
+    const expected = [port, foot, top, v(60, 210, 2850 - 30 * ((60 * Math.SQRT2) / (60 * Math.SQRT2 + 2790))), v(60, 3000, 2820), v(60, 3000, 2650)];
     expect(out).toHaveLength(expected.length);
     out.forEach((point, index) => {
       for (const axis of ['x', 'y', 'z'] as const) expect(point[axis], `point ${index} ${axis}`).toBeCloseTo(expected[index]![axis], 6);

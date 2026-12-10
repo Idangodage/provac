@@ -4256,6 +4256,222 @@ depth changes), the leg keeps its transition. A 90° Y only (a 45° Y junction k
 - Tests: the duct and checks suites 853 passed before the end-cap setting (and its own new test since), ductFlexTurn 7,
   ductAngledOffsets 6, the shape tests 18; tsc and eslint clean.
 
+## The smooth Y: every Y split on radius bends, the bullhead tee by choice (6 December 2026)
+
+**The request:** "if there is a y joint there should be smooth y bend instead of the T bend with vanes. T bend should be
+optional. smooth y bend should be constructed with the bend that inner bend with variable diameter and L bend. outer
+bend should be offset to the branched duct width." Plan `C:\Users\idang\.claude\plans\duct-smooth-y.md` (all six
+decisions as recommended); concept picture `D:\myWorks\ProvacX\provacx\smooth-y-concept.png`.
+
+**Why tees with vanes appeared:** Auto route's sizing chose between a divided-flow Y and a bullhead tee by cost, and the
+bullhead is cheaper to make. Rows split both ways tried a bullhead too, and the zoned planner kept a bullhead's room.
+
+**The fitting** (`duct/ductSmoothY.ts`, one shape that every view reads) is SMACNA Fig. 2-5 Type 1, the Y with curved
+heels:
+- **Each leg is an L bend.** Its throat continues the run's side wall at r = (r/W) × W, W its outlet's width. Its heel
+  is the throat offset by that width, R = r + W, as Fig. 2-2 RE5 writes it (R2 = R1 + W2).
+- **The crotch** is where the heels meet.
+  - Outlets together at least as wide as the run: each heel about its throat's centre, so each leg is a radius elbow
+    at its outlet's width, and the crotch is where the heels cross. For 600 → 350 + 350 at r/W 1.0 that is a 44° crotch
+    310 mm past the run.
+  - Narrower outlets: each leg takes its part of the run (its outlet's share of the two widths) and widens to its
+    outlet in its bend. The heel's centre moves by the change (RE5's dual radius), and the heels start together on the
+    split line.
+  - One outlet only: the other half of the run's end is capped where the bends start.
+- **The outlets sit where a plain Y always put them:** a neck past the throats' ends. A leg's outlet depends on its own
+  throat only.
+- **Valid** when no outlet is wider or taller than the run, at r/W 0.25 to 1.5; the crotch then always exists.
+- **Depth:** a Y made since keeps its legs at the run's depth, and a shallower outlet follows a transition (flat bottom).
+
+**Stored:** the split end's `throatRatio` (r/W), written by every Y made since. A 90° Y without `share` is a smooth Y.
+- A plain Y drawn before reads as one, at the project's elbow proportions (centreline 1.5 W, so r/W 1.0), its outlets
+  unchanged.
+- Such a Y whose outlet is shallower than its run keeps its two elbows: its outlets stay at their own depth.
+- A divided-flow Y (`share`) and a 45° Y junction are drawn as before.
+
+**Drawn as one body:**
+- **Plan:** one outline with the crotch, each leg's centreline branching from the run's axis (the centreline path takes
+  pen lifts: `CENTRELINE_BREAK`), the insulation's outline round it.
+- **3D:** one shell (`smoothYShell`): flat top and bottom, curved cheeks shaded smooth, sharp at the crotch and the
+  flanges. The insulation skin and the selection outline follow it.
+- **Clash body:** short boxes across each leg's sweep, the neck, the outlets' necks.
+- **Sheet:** both faces and the cheeks from the true outline, flange rolls at its three ends.
+- **Names:** "Smooth Y" on the card, the inspector, the tool and the BOM, e.g. "Smooth Y, radius bends r/W 1.0 (inner
+  350 + 350 mm), heels meeting at the crotch, 600×250 to 350×250 + 350×250 (SMACNA Fig. 2-5 Type 1)".
+- **Loss** (practice, the divided-flow Y's parts): at each outlet, the change of speed into its leg and its bend at
+  R/W = r/W + ½. On 600×250 → 2 × 350×250 at 2,000 m³/h this is 1.4 Pa per outlet, against the bullhead tee's 3.0 Pa.
+  ASHRAE's table for this fitting (Duct Fitting Database SR5-14) is subscription data and is not used.
+
+**Auto route** lays a smooth Y at every rectangular split it can:
+- **Sizing:** it prices the Y from the shape. Each outlet is priced at the r/W its run's room allows (`smoothYRatioFor`:
+  1.0, else 0.75, 0.5, 0.25), and the Y is made at the tighter of its two (`RunSizing.splitThroatRatio`).
+- **Building:** the realiser makes the Y at the largest of those r/W that still fits as it builds it:
+  - the main must be able to give up the outlets' lead (neck + r + W/2), keeping the elbow or start reserve that
+    begins its last leg and that leg's take-off windows, packed as they are spread;
+  - each outlet's run must keep room for its first leg's take-off windows before its first elbow, starting from the
+    outlet's flange. The flange is as far out as the Y is made: the throat's centre and a neck past the bend, then a
+    shallower outlet's transition (its leg keeps the main's depth: `SizingModel.smoothYReachMm`, which the sizing's
+    `smoothYRatioFor` reads too);
+  - an outlet's run that goes on in one leg to a terminal must keep room for the step down to the terminal's neck:
+    max(400 mm, the step's length + 100) before its end, after the outlet's collar and its take-offs, as the run is laid.
+    (Without it, a split whose outlet ran straight to a diffuser failed the whole design, `neck-transition`, and the
+    whole tree was sized again with tees.)
+  It pulls the main back by that lead and writes the Y. It keeps the r/W it chose to itself: a sizing is realised more
+  than once.
+  - **Where not even r/W 0.25 fits**, that split is made a bullhead tee (its outlets at the main's sides), and the
+    design says so (`DU_AUTO_BULLHEAD`): "A split where no smooth Y fits is a bullhead tee …". One split, not the design.
+- **Rows split both ways** (the split trunk) are built with a smooth Y at r/W 1.0, then 0.5, then 0.25, and last with a
+  bullhead tee, each scored as built (`score`, the check the reference layout gets). The first clean smooth Y is kept;
+  else the one with the fewest errors, ties to the smooth Y, so a tee only where it is cleaner than every smooth Y, and
+  said (`DU_AUTO_BULLHEAD`). A smooth Y's outlets sit further out than a tee's: past the nearest diffusers, a take-off
+  has to jog back to its diffuser, or a trunk runs on into a wall. (Taking the first that merely built lost every clean
+  split trunk in the tight room of `ductAutoLayoutTapStations.test.ts`.)
+- **A layout read back from its runs** (the seeds the optimiser sizes again: `designFromRuns`) puts a split's point on
+  its outlets' line, where its outlets' runs are. The realiser pulls the main back from there by the split's lead, as it
+  lays the fitting. The run's end, as before, put the outlets a lead short of where they were built and the main a lead
+  shorter: with a tee's short lead it went unseen, with a smooth Y's it left no room for the Y.
+- **The zoned planner** lays its zones as compactly as the tightest split allows: a main's first take-off past a split
+  as past a bullhead tee's outlet (a wide collar: past the longest of a smooth Y at r/W 1.0, a tee and a wye). The
+  realiser then opens each split up into a smooth Y as wide as the room left allows. (Planned past a smooth Y, even at
+  r/W 0.25, the user's perimeter room of 18 November lost a diffuser by the collar: its first take-offs moved 188 mm
+  out and the zones round it found no tree, so the search spent its time on the other layout and laid nothing.)
+- **Constant-friction sizing** no longer adds a splitter to a Y.
+- **The bullhead tee as a fallback for a whole tree** (a change to decision 3, said in the report).
+  - Where no tree of a small service (the tree router's, up to `GROUPED_MAX_TERMINALS`) gave a clean design with smooth
+    Ys (`optimiseService`), the trees it had just built that split are sized again with bullhead tees
+    (`SizingModel.bullheadSplits`), as Auto route laid them before. Only those: the fallback is the same search with the
+    tees the smooth Y replaced, never a wider one. Where a tree could not be built with smooth Ys at all
+    (`uncheckedSizes`: constant friction's and the whole-layout search's sizes), that tree is sized again with tees.
+    Not a large service's: its zoned designs keep what they find as warnings, and in that room the tee variants were
+    offered beside smooth-Y designs that served.
+  - A design so made stands in only clean. It says so (`DU_AUTO_BULLHEAD`, shown in the review): "Its splits are
+    bullhead tees: no smooth Y gave a clean design here". It is never also let double back where nothing else reaches
+    a terminal (`withUnavoidableDoublingBack`): a tee is one allowance already.
+  - Not on a round model, whose splits are wyes whichever way they are sized, and said only where a tee is laid. (The
+    note had appeared on round trees with two wyes.) A seed does not carry its candidate's tee note: sized again, each
+    split is made afresh, and a tee says so where it is one.
+  - Found on the packaged-unit hall of `packagedDucts.test.ts`: there the bullhead's outlets, at the main's wall,
+    leave the take-off windows the room they need. With smooth Ys only, the unit got no clean design and Auto route
+    kept the drawing as it was.
+  - Kept out of `testedFixKinds.test.ts`' scene (7 December): a return collar 903 mm from a 24 m duct in the way. A tee
+    fits there, and the return it starts winds 13 m along that duct, round its end and back to grilles 3 m from the
+    collar (26 m each, doubling back). Before the smooth Y the same scene got no ducted return and the advice to bring
+    the air back through the ceiling; it still does.
+
+**On screen:**
+- **Card, Swap:** picture tiles in true proportion (`DuctSplitSketch`): Smooth Y, Y junction 45°, Bullhead tee. A
+  bullhead or a divided-flow Y becomes a smooth Y in one click, its outlets' runs following. A round main's wye offers
+  "Smooth Y in 600×250" (its last leg made rectangular) where it said "Y split 90°".
+- **Card, Edit:** "Inner radius": the live sketch (r, R, W, the crotch), the slider, the ratio and mm fields, and the
+  picks 0.25, 0.5, 1.0, 1.5 (the edit `split-throat`).
+- **On the drawing:** a grip on each throat (`y-throat`, plan and 3D) drags the radius in r/W 0.05 steps, with
+  "r 350 · 1.0" beside it (Alt: r/W 0.01, the precision the end keeps, so the radius shown is the radius made).
+- **Inspector and tool:** Smooth Y (the default), Y junction 45°, Bullhead tee.
+
+**Doubling back through a smooth Y** (`ductRouteShape.ts`, `smoothYLegPath`): the air's way from the collar to a
+diffuser follows the Y's leg: from the run's end to the leg's inlet centre, on to its bend, round it at r + W/2, then
+the outlet's run. A chord from the run's end straight to the outlet cut the corner and missed how far ahead the bend
+takes the air. In the behind-collar room of `ductBehindCollar.test.ts` a route round the unit measured 592 mm, under
+the 600 mm rule, and so came out "clean" and beat the honest options. Other splits are measured as before.
+
+**A side with no branch yet** is drawn in 3D as every split draws one: a plate in the caps' colour across that half of
+the run where the bends start, just proud of the body's own (`smoothYCapPlates`, the same edge as the outline).
+
+**Found along the way (7 December):** Put it right's plain reason for a unit left without ducts now says "the search
+ran out of time" before naming terminals "no duct can reach" (`plainReasons.ts`). A zone whose own search the time cut
+short names its terminals as stranded, and with more time it may reach them: the fix to try is more time, not moving
+them. Seen on the user's rooftop room at one second a unit, where the smooth Y's zones reached a failing zone sooner.
+
+**Results that changed, and why (7 December):**
+- The user's hall of 22 November (`routeFaults.test.ts`, the whole-layout search off): 18 ducts doubling back, not 19
+  (SAD-25 no longer does), and one elbow with no clear place for a hanger within 610 mm. 30 faults, as before.
+- The behind-collar room: the whole-layout search's layout now stands in for the split trunk. Same kinds of fault, one
+  where that had three, and now the cheaper, because the split trunk costs a little more with a smooth Y than with
+  the tee it had. Its one split stays a tee: on that 1,073 mm outlet run no smooth Y leaves room for the neck step,
+  even at r/W 0.25.
+- A Y drawn before the smooth Y with its splitter (a stored share) is named "Y split" in edit notes, not "smooth Y".
+
+**Open (7 December):**
+- **The IntelliPak-50 hall, ducted return** (`largeUnitHall.test.ts`, failing; put right 9 December, below). The unit is still kept, its return
+  having no layout, but the advice is only "raise the soffit to 4,100 mm", no longer also "the return through the
+  ceiling".
+  - Why: in the insulated pass the supply's zoned design (smooth Ys at r/W 0.75 and 1.0, one tee) ends with a zone's
+    straight through another zone's flexible runout, and the planner's re-plan (the troubled terminals made singles)
+    finds no design. The bare pass is clean, as the insulated one was with tees. With neither pass laid, the insulated
+    pass's faults are what is said, so the supply counts as failed and the ceiling-return advice is not offered.
+  - Tried and taken back: refusing a ratio whose outlet flange passes the design's first take-off. The design came out
+    the same.
+- **The golden master** (`AUTO_ROUTE_GOLDEN=verify`): 10 of its 12 cases differ, the two without a split match.
+  - Every unit keeps its status (designed or kept), no clash appears, and each unit's duct cost moves by at most about
+    2 % either way. The three-terminal FDUM140s cost 1,725.81 where they cost 1,699.63.
+  - Refrigerant and drains follow the ducts' new places.
+  - One blocker appears: the user's building put right, insulated. CD 32 from FDT28 #7 has one stretch falling 0.77 %.
+    Its route is the one it had, to a junction 200 mm along: the drain solver's spread of fall, not a clash. Not
+    re-recorded until that is looked at. (Put right 9 December, below: the short-leg repair's levels.)
+  - `layoutSearch.test.ts`' route without the search: 14,121 with 30 faults (was 14,340 with 32).
+- **The benchmark** (`DUCT_BENCHMARK=1`, each tree alone):
+  - Errors are the same in every layout but the 3×3 grid toward the unit, 9 to 11 (past the exact search, faulty in
+    both). Costs are the same or lower: the 3×2 grids 14–19 % cheaper, at 4 Pa more.
+  - 16 % longer in all (602 to 701 s), almost all of it in the grouped grids (3×3, 4×3).
+  - "Line of 8 on the axis" is over its 30 s on both (75–89 s): as before.
+- **In the app** (:3000): `smooth-y.mjs` 15/15. `smooth-y-auto.mjs` on the open-space hall of 18 November: designed;
+  9 splits, 5 smooth Ys (r/W 1.0 and 0.75) and 4 tees, said. The review shows 77 faults, 16 of them "No hanger position
+  near a fitting": the hall's test allows 19 since the smooth Y (it allowed 10). (Put right 9 December, below.)
+- **The route assistant's other option, "a diffuser to move"** (`otherOption.test.ts`): fails on the baseline too when
+  run on its own (moving the unit lays nothing). Within its file it passed on the baseline and fails here: it depends
+  on what the tests before it leave. Not traced further.
+
+**Put right (9 December):**
+- **The IntelliPak-50 hall's ceiling-return advice is back** (`largeUnitHall.test.ts`, green).
+  - The two designs are rectangular throughout and rectangular with round branches, not insulated and bare. The
+    advice is read off the first.
+  - Its zoned supply: zone 13's router first offered the split it had with tees, but with a smooth Y an elbow by the
+    split ran into the neighbouring runout. The zone took two take-offs instead, clean on its own, and the stitched
+    design's sizing then made one of them rigid through its sibling's flex. The re-plan made both blamed diffusers
+    singles and stranded a third (SAD-1).
+  - Now a zone tree with a split whose smooth Ys leave it a fault is checked again with tees: one split at a time,
+    then all (`checkZoneTrees`). The tee version is kept where it is cleaner; as clean, a tree of smooth Ys still comes
+    first. The split carries `tee` into the stitched design, whose sizing makes it a bullhead (`splitStylesFor`), and
+    says why (`BULLHEAD_WHERE_Y_CLASHES`).
+  - The hall: 24 zones, the advice "raise the soffit" and "return through the ceiling" as before the smooth Y. 5
+    diffusers are fed from behind (6 before) and 14 double back (15 before); 79 s (90 s with the clash).
+- **The insulated building's drain** (the golden master's blocker): CD 32 falls 1.10 % throughout. The short-leg repair
+  moved a corner keeping its level (`relieveShortJogs`), which gave 0.77 % then 1.33 % on a 1.10 % branch. The stretch a
+  repair changes now falls evenly again (`regradeRepair`; see hvac-building-audit.md, "Short legs").
+- **The sizing prices a split as the realiser builds it** (`sizingDp`: `splitOutlets`, `splitChoices`, the two passes
+  of `sizeDesign`).
+  - The sizing priced every rectangular split a smooth Y, at its tightest r/W where none fitted. The realiser then laid
+    a tee with the sizes chosen for a Y, and in the open-space hall a zone's tee outlet ran short of the fitting down
+    to its diffuser's neck. The whole design failed to build, and the zoned planner spent a minute learning and
+    re-planning; the design it then laid needed 209 Pa of fan pressure.
+  - Now an outlet section is priced as a Y only at an r/W that leaves its run what the realiser builds it with
+    (`smoothYOutletFits`: the outlet's reach, an elbow's setback, or the collar, the fitting down to the neck and the
+    lead into the runout before a terminal).
+  - A split takes a bullhead tee only where a Y fits it at no section of its main. Where a design cannot be sized so
+    (a zone's corridor too narrow for the main a Y needs), it is sized again with a tee at each section no Y fits, said
+    as BULLHEAD_WHERE_NO_Y.
+  - The open-space hall: 105 s (148 s; 117 s with tees), every one of its 10 splits a smooth Y, 43,077 over its life at
+    114 Pa (52,631 at 209 Pa; 45,272 at 113 Pa with tees). One sideways step fewer and one U-turn more: the hall's
+    test allows 8 of each.
+- **Hangers in the open-space hall: 7, was 19** (10 with tees). Six of them were zone take-off branches of collar,
+  damper, a 25–50 mm make-up straight and flex: the straight is too short to take a hanger (under 100 mm), so the stub is
+  carried by its parent duct as a collar and damper alone always were (`attachedRunoutStub`). The hall's test allows 10
+  again.
+- **Checked (9 December):**
+  - The golden master's 12 cases: no error, clash or blocker added, every drain leg at least 1.03 %.
+    - Against the smooth Y as left on 7 December: the same or better in each.
+    - Against tees throughout: cheaper in six, and 1.5–2.4 % dearer over the life in the 3×3 grids (the smooth Y's
+      own price), at lower or equal fan pressure.
+  - In the app: `smooth-y.mjs` 15/15. `smooth-y-auto.mjs` 4/4, with all ten of the open-space hall's splits smooth Ys.
+- **Still open: the benchmark's 3×3 grids.**
+  - 807 s in all against 700 s with tees. Nearly all of the difference is the two 3×3 grids: 9 repair rounds where
+    tees took 5, about 30–40 s each.
+  - The grid toward the unit ends with 11 faults where tees left 9 (both are faulty in every version), and costs
+    less.
+  - The smooth Y as left on 7 December did the same. Its outlets' runs fail sizing more often (a split's point on
+    the outlets' line), and each failure is another round.
+  - Real halls are faster than with tees: the open-space hall 105 s (117 s), the IntelliPak-50 hall 79 s (81 s).
+
 ## Known limits (auto duct, 30 September 2026)
 
 - **Grids of 9 and 12 terminals** (the grouped router) still end with errors: runouts and runs of different groups keep clashing, and repair does not converge. The card and Auto route say why.

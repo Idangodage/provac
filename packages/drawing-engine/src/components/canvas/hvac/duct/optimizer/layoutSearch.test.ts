@@ -18,7 +18,10 @@ import { readDuctRunSpec } from '../ductTypes';
 import type * as LayoutSearch from './layoutSearch';
 
 const PROTOTYPE_COST = 10_547;
-const TODAY_COST = 14_428;
+// (Since splits are smooth Ys, 6–7 December 2026: the route without the search takes off its zones' branches where it
+// split them with bullhead tees; 14,428 with 30 faults before. Its seeds' splits now read on their outlets' line, its
+// smooth Ys' outlets measured with their transitions: 14,121 with 30, the faults routeFaults.test.ts names.)
+const TODAY_COST = 14_121;
 const TODAY_FAULTS = 30;
 
 /** When the time allowed runs out: never, as the search starts, or as it hands its layouts on to be built. */

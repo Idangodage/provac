@@ -24,6 +24,7 @@ import { frameToWorld, sampleArc } from './ductGeometry';
 import { outdoorShare } from './ductInsulation';
 import { radiusTakeoffSections, radiusTakeoffShape } from './ductRadiusTakeoff';
 import type { DuctDesignSettings } from './ductSettings';
+import { smoothYSections, smoothYToPlan, type SmoothYPoint } from './ductSmoothY';
 import { isDuctTerminalElement, readDuctTerminalSpec, terminalSpigotPort } from './ductTerminals';
 import { ductParentRunId, isDuctElement, readDuctRunSpec, type DuctPoint3 } from './ductTypes';
 
@@ -129,6 +130,29 @@ function splitBoxes(elementId: string, piece: DuctPiece, insulationMm: number): 
   };
   // (A bent leg's two boxes meet at its outer corner too.)
   const bent = (points: Point2D[], widthMm: number) => boxes.push(...bentBoxes(elementId, piece.mark, points.map(at), widthMm / 2 + skin, halfHeight + skin));
+  if (split.smooth) {
+    // A smooth Y: its neck, short boxes across each leg's sweep from throat to heel (ductSmoothY), each outlet's neck,
+    // and a shallower outlet's transition.
+    const shape = split.smooth;
+    const plan = (point: SmoothYPoint) => smoothYToPlan(split.origin, split.direction, point);
+    body(split.origin, plan({ a: shape.neckMm, c: 0 }), widthOf(main));
+    const middle = (section: { inner: SmoothYPoint; outer: SmoothYPoint }) => plan({ a: (section.inner.a + section.outer.a) / 2, c: (section.inner.c + section.outer.c) / 2 });
+    const span = (section: { inner: SmoothYPoint; outer: SmoothYPoint }) => Math.hypot(section.outer.a - section.inner.a, section.outer.c - section.inner.c);
+    for (const sections of smoothYSections(shape, skin, 6)) {
+      sections.forEach((section, index) => {
+        const before = sections[index - 1];
+        const next = before ? box(elementId, piece.mark, at(middle(before)), at(middle(section)), Math.max(span(before), span(section)) / 2, halfHeight + skin) : null;
+        if (next) boxes.push(next);
+      });
+      const last = sections[sections.length - 1]!;
+      const branch = split.branches.find((candidate) => candidate.side === last.side);
+      const outlet = branch?.transition?.start ?? branch?.outlet.point;
+      const next = outlet ? box(elementId, piece.mark, at(middle(last)), at(outlet), span(last) / 2, halfHeight + skin) : null;
+      if (next) boxes.push(next);
+      if (branch?.transition) body(branch.transition.start, branch.transition.end, Math.max(widthOf(branch.transition.from), widthOf(branch.transition.to)));
+    }
+    return boxes;
+  }
   const reach = split.style === 'bullhead' ? split.depthMm : split.neckMm;
   body(split.origin, { x: split.origin.x + split.direction.x * reach, y: split.origin.y + split.direction.y * reach }, widthOf(main));
   for (const branch of split.branches) {

@@ -53,10 +53,12 @@ describe('Ready is said only of a route without faults', () => {
       const faults = result.routeFaults ?? [];
       const count = (code: string) => faults.filter((fault) => fault.code === code).length;
       // (20 until the sideways steps beside take-offs were made at an angle on the design chosen: one duct no longer
-      // doubles back. docs/hvac-duct-shape.md, part 4.)
-      expect(count('DU_DOUBLE_BACK')).toBe(19);
+      // doubles back. docs/hvac-duct-shape.md, part 4. 19 until its splits were made smooth Ys, 7 December 2026: SAD-25
+      // no longer doubles back, and one elbow has no clear place for a hanger within 610 mm.)
+      expect(count('DU_DOUBLE_BACK')).toBe(18);
       expect(count('DU_TERMINAL_APPROACH')).toBe(2);
       expect(count('DU_SIZE_OFF_RULE')).toBe(9);
+      expect(count('DU_SUPPORT_RULE')).toBe(1);
       // Each is somewhere on the plan, and on its unit.
       expect(faults.filter((fault) => !fault.point)).toEqual([]);
       expect(faults.filter((fault) => fault.code.startsWith('DU_') && fault.unitId !== 'hall-unit')).toEqual([]);

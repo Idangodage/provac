@@ -14,10 +14,12 @@ import { add, dot, ductLegs, radiusElbowGeometry, scale, sub, type DuctLegGeomet
 import { radiusTakeoffCollarMm, radiusTakeoffShape } from './ductRadiusTakeoff';
 import { roundMainLeavingDirection, roundMainTapGeometry, wyeLegLengthMm } from './ductRoundFittings';
 import type { DuctDesignSettings } from './ductSettings';
+import { smoothYShape, smoothYThroatRatio, type SmoothYShape } from './ductSmoothY';
 import {
   isRoundLeg,
   isRoundMainTapStyle,
   isRoundTapStyle,
+  isSmoothYEnd,
   splitAngleOf,
   type DuctLeg,
   type DuctRunSpec,
@@ -273,6 +275,13 @@ export interface SplitFittingGeometry {
   angleDeg?: DuctSplitAngle;
   /** A divided-flow Y: the +1 side's share of the air (its leg's share of the inlet); null for any other split. */
   share: number | null;
+  /**
+   * A smooth Y (ductSmoothY): its one body, in the frame of the run's end (`origin`, `direction`, `normal`); null for any
+   * other split, and for a plain Y drawn before whose outlet is shallower than its run (it keeps its two elbows).
+   */
+  smooth: SmoothYShape | null;
+  /** A smooth Y's r/W (its throats over its outlets' widths); null for any other split. */
+  throatRatio: number | null;
   /** A divided-flow Y's splitter blade on the plan: from the inlet's end along its axis, where the legs part. */
   splitter: { from: Point2D; to: Point2D } | null;
   origin: Point2D;
@@ -285,6 +294,25 @@ export interface SplitFittingGeometry {
   neckMm: number;
   branches: SplitBranchGeometry[];
   cappedSides: DuctSide[];
+}
+
+/**
+ * A smooth Y's throats, for a run split by `style` at `angleDeg`: its r/W, and whether it was made as one (`stored`: a
+ * Y made since the smooth Y, or a split still to be made), which keeps its legs at the run's depth, a shallower outlet
+ * after a transition; a plain Y drawn before keeps its outlets at their own depth, where its branches are. Null for any
+ * other split (a bullhead, a wye, a Y junction, a divided-flow Y).
+ */
+export function smoothYThroatsOf(
+  parent: DuctRunSpec, style: DuctSplitStyle, angleDeg: DuctSplitAngle, settings: Pick<DuctDesignSettings, 'elbowCentrelineRatio'>,
+): { ratio: number; stored: boolean } | null {
+  if (style !== 'y' || angleDeg !== 90) return null;
+  const end = parent.end;
+  if (end.kind === 'split' && end.style === 'y') {
+    if (!isSmoothYEnd(end)) return null;
+    return { ratio: smoothYThroatRatio(end.throatRatio, settings.elbowCentrelineRatio), stored: end.throatRatio !== undefined };
+  }
+  // No split yet (its first branch being drawn), or another split asked as a Y: the Y it would be made as.
+  return { ratio: smoothYThroatRatio(undefined, settings.elbowCentrelineRatio), stored: true };
 }
 
 function parentEnd(parent: DuctRunSpec): { leg: DuctLegGeometry; section: DuctLeg } | null {
@@ -304,12 +332,31 @@ function branchGeometry(
   angleDeg: DuctSplitAngle,
   share: number | null,
   taper = false,
+  smooth: { ratio: number; stored: boolean } | null = null,
 ): SplitBranchGeometry {
   const origin = { x: end.leg.end.x, y: end.leg.end.y };
   const d = end.leg.direction;
   const n = legNormal(d);
   const out = scale(n, side);
   const neck = settings.elbowNeckMm;
+  if (smooth && style === 'y' && share === null) {
+    // A smooth Y's leg (ductSmoothY): its throat continues the run's wall at r = (r/W) × W, its outlet a neck past the
+    // throat's end, wherever the other leg is. Made as one, the leg keeps the run's depth and a shallower outlet follows
+    // a transition (flat bottom); a plain Y drawn before keeps its outlet at its own depth.
+    const radius = smooth.ratio * branch.widthMm + branch.widthMm / 2;
+    const leg: DuctLeg = smooth.stored ? { widthMm: branch.widthMm, heightMm: end.section.heightMm } : branch;
+    const transitionMm = smooth.stored && !sameSize(leg, branch) ? 2 * neck + transitionSlopeMm(leg, branch, settings.transitionTaperDeg) : 0;
+    const corner = add(add(origin, scale(n, side * (end.section.widthMm / 2 - branch.widthMm / 2))), scale(d, neck + radius));
+    const elbow = radiusElbowGeometry(corner, d, out, radius, neck);
+    const point = add(elbow.endPoint, scale(out, transitionMm));
+    return {
+      side, section: branch, leg, elbow, vaneCount: 0, vanes: null,
+      transition: transitionMm > 0
+        ? { from: leg, to: branch, start: elbow.endPoint, end: point, lengthMm: transitionMm, slopeMm: transitionMm - 2 * neck }
+        : null,
+      outlet: { side, point, direction: out, bottomZ: end.leg.end.z },
+    };
+  }
   if (style === 'wye') {
     // Round wye (SMACNA Fig. 3-5): each leg leaves at 45°, 3A/2 to its outlet, centred on the main's axis.
     const direction = roundMainLeavingDirection(45, out, d);
@@ -384,7 +431,9 @@ export function splitOutlet(
   angleDeg: DuctSplitAngle = splitAngleOf(parent.end),
 ): SplitOutlet | null {
   const end = parentEnd(parent);
-  return end ? branchGeometry(style, end, side, branch, parentSheetMm, settings, angleDeg, splitShareOf(parent, style), splitTapersOf(parent, style)).outlet : null;
+  return end
+    ? branchGeometry(style, end, side, branch, parentSheetMm, settings, angleDeg, splitShareOf(parent, style), splitTapersOf(parent, style), smoothYThroatsOf(parent, style, angleDeg, settings)).outlet
+    : null;
 }
 
 export function splitFitting(
@@ -403,7 +452,13 @@ export function splitFitting(
   const widest = Math.max(0, ...present.map((branch) => branch.section.widthMm));
   const share = splitShareOf(parent, style);
   const taper = splitTapersOf(parent, style);
-  const geometries = present.map((branch) => branchGeometry(style, end, branch.side, branch.section, parentSheetMm, settings, angleDeg, share, taper));
+  const throats = smoothYThroatsOf(parent, style, angleDeg, settings);
+  const geometries = present.map((branch) => branchGeometry(style, end, branch.side, branch.section, parentSheetMm, settings, angleDeg, share, taper, throats));
+  // The smooth Y's one body. A plain Y drawn before whose outlet is shallower than its run keeps its two elbows: its
+  // outlets stay at their own depth, where its branches are.
+  const smooth = throats && (throats.stored || present.every((branch) => branch.section.heightMm >= end.section.heightMm - 0.5))
+    ? smoothYShape(end.section.widthMm, present.map((branch) => ({ side: branch.side, widthMm: branch.section.widthMm })), throats.ratio, settings.elbowNeckMm)
+    : null;
   const origin = { x: end.leg.end.x, y: end.leg.end.y };
   const d = end.leg.direction;
   const n = legNormal(d);
@@ -412,7 +467,8 @@ export function splitFitting(
   // A wye reaches 3A/2 along each 45° leg: its depth along the main is that leg's run plus half the widest outlet.
   // A Y junction reaches as far as its farthest outlet's outer corner; a divided-flow Y as far as its legs' elbows
   // and transitions reach (each to its outlet's flange).
-  const depthMm = style === 'wye'
+  // A smooth Y reaches its farthest far wall (its transitions run on across the run, not along it).
+  const depthMm = smooth ? smooth.reachMm : style === 'wye'
     ? wyeLegLengthMm(end.section.widthMm) * Math.SQRT1_2 + (widest > 0 ? widest : end.section.widthMm) / 2
     : style === 'y' && share !== null
       ? Math.max(settings.elbowNeckMm + end.section.widthMm / 2, ...geometries.flatMap((geometry) => [
@@ -429,6 +485,8 @@ export function splitFitting(
     style,
     angleDeg: style === 'wye' ? 45 : style === 'y' ? angleDeg : 90,
     share,
+    smooth,
+    throatRatio: throats?.ratio ?? null,
     splitter: share !== null
       ? { from: add(origin, scale(n, splitterAt)), to: add(add(origin, scale(n, splitterAt)), scale(d, settings.elbowNeckMm)) }
       : null,

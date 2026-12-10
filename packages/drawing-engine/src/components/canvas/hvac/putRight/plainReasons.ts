@@ -195,14 +195,15 @@ function ductReason(unit: AutoRouteDuctUnit, labelOf: (id: string) => string): {
   }
   const under = named('under-main');
   if (under.length) return { reason: `${names(under.map(labelOf))} ${under.length === 1 ? 'sits' : 'sit'} under its main duct`, todo: `Move ${names(under.map(labelOf))} to one side.`, markIds: mark(under) };
+  // (A search the time allowed cut short says so before naming terminals no duct reached: their zones may only have
+  // run out of time, and with more of it the search may yet reach them.)
+  const outOfTime = (unit.diagnostics ?? []).some((issue) => /time allowed ran out/i.test(issue.message));
+  if (outOfTime) return { reason: 'the search ran out of time', todo: 'Allow it more time (Route defaults, Time per unit), then route again.', markIds: mark([]) };
   const stranded = named('stranded');
   if (stranded.length) return { reason: `no duct can reach ${names(stranded.map(labelOf))}`, todo: `Move ${names(stranded.map(labelOf))} nearer the unit, clear of walls and other bodies.`, markIds: mark(stranded) };
   const codes = new Set(errors.map((issue) => issue.code));
   if (codes.has('DU_AUTO_ESP') || errors.some((issue) => /fan|external static|pressure/i.test(issue.message))) {
     return { reason: "its fan can't push the air that far", todo: 'Move the unit nearer the middle of its diffusers, or split them between two units.', markIds: mark([]) };
-  }
-  if ((unit.diagnostics ?? []).some((issue) => /time allowed ran out/i.test(issue.message))) {
-    return { reason: 'the search ran out of time', todo: 'Allow it more time (Route defaults, Time per unit), then route again.', markIds: mark([]) };
   }
   if (codes.has('DU_AUTO_WALL')) return { reason: 'its ducts would have to cross a wall', todo: 'Move the unit into the room its diffusers are in.', markIds: mark([]) };
   if (codes.has('DU_CLASH')) return { reason: 'its ducts would run into something', todo: 'Move what is in the way, or the unit.', markIds: mark([]) };

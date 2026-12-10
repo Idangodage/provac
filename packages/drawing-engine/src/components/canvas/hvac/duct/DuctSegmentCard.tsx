@@ -42,6 +42,7 @@ import { fromDisplay, pressureClassText, sizesText, toDisplay, toDisplayText, ty
 import { useHvacUnits, type HvacUnits } from '../units/useHvacUnits';
 
 import { DuctSegmentGlyph } from './DuctSegmentGlyph';
+import { DuctSplitSketch } from './DuctSplitSketch';
 import { DuctTakeoffSketch, DuctTeeSketch } from './DuctTakeoffSketch';
 import { getActiveDuctBuilding } from './ductBuilding';
 import { commitDuctSegmentEdit } from './ductEditController';
@@ -68,6 +69,7 @@ import { ductSegmentOf, neighbourSegment, sectionLabel, segmentIssues, type Duct
 import type { DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm, ductRoundSizesMm } from './ductSizeCatalog';
 import { equivalentDiameterMm } from './ductSizing';
+import { SMOOTH_Y, formatThroatRatio } from './ductSmoothY';
 import { ductSystemRootOfRun } from './ductSystemSizing';
 import { ductTeeFigures, teeWithMainEnd } from './ductTee';
 import { readDuctTerminalSpec } from './ductTerminals';
@@ -511,6 +513,45 @@ function TakeoffRadiusEditor({ host, start, widthMm, picks }: { host: FieldHost;
 }
 
 /**
+ * A smooth Y's inner radius: its throats at r/W of each outlet's width, its outer bends following at R = r + W; its true
+ * shape above the slider, following it. The millimetres are its wider outlet's throat.
+ */
+function SplitThroatEditor({ host, plan, segment, picks }: { host: FieldHost; plan: DuctFabricationPlan; segment: DuctSegment; picks: ReactNode }) {
+  const units = useHvacUnits();
+  const length = (mm: number) => (units.system === 'ip' ? `${(mm / 25.4).toFixed(1)} in` : String(Math.round(mm)));
+  const split = plan.pieces[segment.pieceIndices[0]!]?.split;
+  if (!split || split.throatRatio === null || split.share !== null) return null;
+  const width = (side: 1 | -1) => split.branches.find((branch) => branch.side === side)?.section.widthMm ?? 0;
+  const outletWidths: [number, number] = [width(1), width(-1)];
+  const widest = Math.max(...outletWidths);
+  if (widest <= 0) return null;
+  const now = split.throatRatio;
+  const { minRatio, maxRatio, tightBelowRatio, defaultRatio } = SMOOTH_Y;
+  const hint = (ratio: number) => (ratio < tightBelowRatio ? `Under r/W ${formatThroatRatio(tightBelowRatio)} only up to 5 m/s`
+    : Math.abs(ratio - defaultRatio) < 1e-9 ? 'r/W 1.0 is SMACNA RE1 · R = r + W' : 'The outer bend follows at R = r + W');
+  return (
+    <EditBlock title="Inner radius">
+      <RatioEditor host={host} label="r / W" now={now} resting={now} min={minRatio} sliderMax={maxRatio} max={maxRatio} ratioName="r/W" ariaName="Smooth Y r/W"
+        throatOf={(ratio) => ratio * widest} ratioOf={(throat) => throat / widest} throatRange={{ min: Math.round(minRatio * widest), max: Math.round(maxRatio * widest) }}
+        hint={hint} testId="duct-segment-split-throat"
+        optionAt={(ratio) => ({
+          id: `split-throat-tune:${ratio}`, group: 'tune', glyph: 'split-y', title: `r/W ${formatThroatRatio(ratio)}`,
+          detail: `Smooth Y: inner bends ${outletWidths.filter((value) => value > 0).map((value) => Math.round(ratio * value)).join(' + ')} mm`,
+          edit: { kind: 'split-throat', runId: host.focus.runId, throatRatio: ratio },
+        })}
+        figure={(ratio) => (
+          <div className="mb-1.5 rounded-lg bg-slate-50 text-teal-700 ring-1 ring-inset ring-slate-200/70">
+            <DuctSplitSketch form="smooth" mainWidthMm={split.parentSection.widthMm} outletWidthsMm={outletWidths} throatRatio={ratio ?? now} view="edit" length={length}
+              className="block h-[132px] w-full" />
+          </div>
+        )}>
+        {picks}
+      </RatioEditor>
+    </EditBlock>
+  );
+}
+
+/**
  * A radius take-off's tee: its lengths on the main (A, B: from the branch's centre to each joint) and on the branch (C:
  * from the main's side to its joint), typed, nudged or scrubbed, as its grips drag them; the main's other end held where
  * it is. Auto gives its joints back to the run's sections.
@@ -692,6 +733,7 @@ function EditPanel({ host, plan, segment, context, options }: {
       }
     }
   }
+  if (kind === 'split') blocks.push(<SplitThroatEditor key="throat" host={host} plan={plan} segment={segment} picks={chipRow('split-throat:')} />);
   if (kind === 'flex') {
     const flex = plan.pieces[segment.pieceIndices[0]!];
     if (flex && spec.path.length >= 3) {
@@ -859,9 +901,11 @@ export function createDuctSegmentProvider(settings: DuctDesignSettings, rooms: R
     optionGlyph: (option) => <DuctSegmentGlyph glyph={option.glyph} className="h-3.5 w-3.5" />,
     optionTile: (option) => (option.tile ? {
       title: option.tile.title,
-      picture: option.tile.radiusRatio !== undefined
-        ? <DuctTakeoffSketch style={option.tile.style} widthMm={option.tile.widthMm} radiusRatio={option.tile.radiusRatio} className="block h-full w-full" />
-        : <DuctTakeoffSketch style={option.tile.style} widthMm={option.tile.widthMm} className="block h-full w-full" />,
+      picture: 'split' in option.tile
+        ? <DuctSplitSketch form={option.tile.split} mainWidthMm={option.tile.mainWidthMm} outletWidthsMm={option.tile.outletWidthsMm} throatRatio={option.tile.throatRatio} className="block h-full w-full" />
+        : option.tile.radiusRatio !== undefined
+          ? <DuctTakeoffSketch style={option.tile.style} widthMm={option.tile.widthMm} radiusRatio={option.tile.radiusRatio} className="block h-full w-full" />
+          : <DuctTakeoffSketch style={option.tile.style} widthMm={option.tile.widthMm} className="block h-full w-full" />,
     } : null),
     chips: (evaluation) => <DeltaChips evaluation={evaluation} />,
     tileChips: (evaluation) => <DeltaChips evaluation={evaluation} compact />,

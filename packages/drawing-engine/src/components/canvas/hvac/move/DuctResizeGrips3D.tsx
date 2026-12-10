@@ -27,6 +27,7 @@ import { modelPointToWorld, worldPointToModel } from '../../modelSpace';
 import { ductLegs } from '../duct/ductGeometry';
 import { domainOf, useDuctSegmentUiStore } from '../duct/ductSegmentUiStore';
 import type { DuctDesignSettings } from '../duct/ductSettings';
+import { formatThroatRatio } from '../duct/ductSmoothY';
 import { readDuctRunSpec } from '../duct/ductTypes';
 
 import { cursorFor, draggedGrip, gripName, gripSubject, SlideGripFace, steppedValue } from './DuctResizeGrips';
@@ -61,6 +62,10 @@ function dimensionOf(scene: readonly HvacElement[], preview: DuctResizePreview, 
   const kind = preview.grip.kind;
   // A slid piece: from where its place is measured to where it is.
   if (kind === 'slide' && dragged.slide) return { a: dragged.slide.origin, b: dragged.point, label };
+  // A smooth Y's inner radius: from its bend's centre to the throat, with its r/W.
+  if (dragged.throat && preview.grip.throat) {
+    return { a: dragged.throat.centre, b: dragged.point, label: `r ${label} · ${formatThroatRatio(preview.made / preview.grip.throat.widthMm)}` };
+  }
   // A tee's length: from where it is measured to its joint, along the duct's top edge on its far side.
   if (dragged.tee) {
     const { origin, normal, clearMm, topZ, part } = dragged.tee;

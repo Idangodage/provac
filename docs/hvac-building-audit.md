@@ -548,7 +548,11 @@ NF EN 1329-1 Nicoll; figures a range does not publish are marked planning figure
   between is not made: the run falls steeper instead. A plumb drop in an offset is none, or long enough for the short
   bend at its top and the 45 below it; with too little run left for the 45s the whole step is plumb.
 - **Short legs** (`relieveShortJogs`): a level leg between two turns too short for their two bends with a pipe between
-  is taken out, each point keeping its level. At a pump riser's top, a leg that runs back over the hose's stub: the
+  is taken out, and the stretch the repair changed falls evenly again between the levels either side of it (a riser,
+  a drop or a leg steeper than 45 degrees keeps its ends' levels: `regradeRepair`). Each point keeping its level, as the
+  first version did, left a corner moved or a jog lengthened with a millimetre or two of fall: under the least fall on a
+  short leg (9 December 2026: the user's building put right, insulated, had a branch falling 0.77 % then 1.33 % where
+  its route was 1.10 %, and Auto route called it blocked). At a pump riser's top, a leg that runs back over the hose's stub: the
   riser moves back along the stub to the leg's end (the hose takes the shorter stub; never nearer the unit than the
   planner's nearest riser foot, 60 mm). Otherwise, in this order: the long leg beside it moves across by its length and
   the leg beyond meets it again (a 90 degree leg stretches or shrinks, a 45 degree one slides along to keep its angle);

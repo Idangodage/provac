@@ -351,9 +351,12 @@ describe('the stored records and the round stock', () => {
 });
 
 describe('fittings bind a section', () => {
-  it('makes a Y\'s main at least as wide as its two outlets side by side', () => {
+  /** A trunk ending in a Y (`share`: a divided-flow Y drawn before the smooth Y), an outlet each side to a diffuser, sized. */
+  const sizedY = (share?: number) => {
     const trunkSpec = readDuctRunSpec(buildDuctRunDraftElement({ port, points: [S(4000)], legSizes: [{ widthMm: 400, heightMm: 250 }] }, 'trunk'))!;
-    const trunk = ductRunElementWithSpec(buildDuctRunDraftElement({ port, points: [S(4000)] }, 'trunk'), { ...trunkSpec, end: { kind: 'split', style: 'y' } });
+    const trunk = ductRunElementWithSpec(buildDuctRunDraftElement({ port, points: [S(4000)] }, 'trunk'), {
+      ...trunkSpec, end: share === undefined ? { kind: 'split', style: 'y' } : { kind: 'split', style: 'y', share },
+    });
     const a = diffuser('a', S(4600, 2600), 450);
     const b = diffuser('b', S(4600, -2600), 450);
     const outlet = (id: string, side: 1 | -1, terminal: HvacElement): HvacElement => {
@@ -373,9 +376,24 @@ describe('fittings bind a section', () => {
     const outlets = report.sections.filter((section) => section.runId !== 'trunk');
     const main = report.sections.filter((section) => section.runId === 'trunk').at(-1)!;
     expect(outlets).toHaveLength(2);
-    // A divided-flow Y: its splitter at the outlets' airflow ratio, each leg its share of the main and at least 100 mm
-    // wide (each tapers to its outlet inside the fitting); the outlets no taller than the main.
-    const end = readDuctRunSpec(runs.find((run) => run.id === 'trunk')!)!.end;
+    return { end: readDuctRunSpec(runs.find((run) => run.id === 'trunk')!)!.end, main, outlets };
+  };
+
+  it('makes a smooth Y\'s main at least as wide as its wider outlet, no lower than its outlets, with no splitter', () => {
+    // A smooth Y: no leg wider than the main (its heels may cross at the crotch), the outlets no taller than the main
+    // (a flat bottom); no splitter written (its crotch is where its heels meet).
+    const { end, main, outlets } = sizedY();
+    expect(end).toMatchObject({ kind: 'split', style: 'y' });
+    expect(end).not.toHaveProperty('share');
+    expect(main.section.widthMm).toBeGreaterThanOrEqual(Math.max(...outlets.map((section) => section.section.widthMm)));
+    expect(main.section.heightMm).toBeGreaterThanOrEqual(Math.max(...outlets.map((section) => section.section.heightMm)));
+  });
+
+  it('keeps a divided-flow Y divided: its splitter at the outlets\' airflow ratio, each leg at least 100 mm wide', () => {
+    // A Y drawn before the smooth Y: its splitter moved to the outlets' airflow ratio (0.6 drawn, equal diffusers), each
+    // leg its share of the main and at least 100 mm wide (each tapers to its outlet inside the fitting); the outlets no
+    // taller than the main.
+    const { end, main, outlets } = sizedY(0.6);
     expect(end).toMatchObject({ kind: 'split', style: 'y', share: 0.5 });
     expect(main.section.widthMm * 0.5).toBeGreaterThanOrEqual(100);
     expect(main.section.heightMm).toBeGreaterThanOrEqual(Math.max(...outlets.map((section) => section.section.heightMm)));

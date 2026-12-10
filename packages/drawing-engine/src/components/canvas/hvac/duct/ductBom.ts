@@ -14,6 +14,7 @@ import { FLEX_HANGER_WIRE_DIAMETER_MM, FLEX_RULES } from './ductFlex';
 import { describeJoint } from './ductGauge';
 import { ductPenetrationBomRows } from './ductPenetrationSchedule';
 import { RADIUS_TAKEOFF, formatRadiusRatio } from './ductRadiusTakeoff';
+import { formatThroatRatio } from './ductSmoothY';
 import type { DuctSupportPlan } from './ductSupports';
 import { readDuctTerminalSpec, TERMINAL_FILTER_LABELS, TERMINAL_FILTER_THICKNESS_MM, terminalLabel } from './ductTerminals';
 
@@ -126,6 +127,16 @@ function pieceDescription(piece: DuctPiece, plan: DuctFabricationPlan): string {
     const split = piece.split!;
     if (split.style === 'wye') return `Wye fitting, 45° legs 3A/2${split.cappedSides.length ? ', one leg capped' : ''} (SMACNA Fig. 3-5)`;
     if (split.style === 'bullhead') return `Bullhead tee, ${split.branches.reduce((total, branch) => total + branch.vaneCount, 0)} turning vanes`;
+    if (split.throatRatio !== null && split.share === null) {
+      // "Smooth Y, radius bends r/W 1.0 (inner 350 + 350 mm), heels meeting at the crotch, 600×250 to 350×250 + 350×250 (SMACNA Fig. 2-5 Type 1)"
+      const sides = [...split.branches].sort((a, b) => b.side - a.side);
+      const label = (leg: { widthMm: number; heightMm: number }) => `${Math.round(leg.widthMm)}×${Math.round(leg.heightMm)}`;
+      const inner = sides.map((branch) => Math.round(split.throatRatio! * branch.section.widthMm)).join(' + ');
+      const narrower = split.smooth && !split.smooth.fills ? ', each leg widening to its outlet in its bend' : '';
+      const capped = split.cappedSides.length ? ', one leg capped' : '';
+      return `Smooth Y, radius bends r/W ${formatThroatRatio(split.throatRatio)}${sides.length ? ` (inner ${inner} mm)` : ''}, heels meeting at the crotch${narrower}, `
+        + `${label(split.parentSection)} to ${sides.map((branch) => label(branch.section)).join(' + ') || 'capped outlets'}${capped} (SMACNA Fig. 2-5 Type 1)`;
+    }
     if (split.share !== null) {
       // "Y junction 45°, divided 60 / 40 %: legs 240×250 + 160×250 on radius elbows, to 250×250 + 200×250 (SMACNA Fig. 2-5)"
       const sides = [...split.branches].sort((a, b) => b.side - a.side);

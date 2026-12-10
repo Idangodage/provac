@@ -27,20 +27,21 @@ import { DUCT_VANES } from './ductFittingRules';
 import { ductRunElementWithSpec } from './ductFollow';
 import { ductLegs } from './ductGeometry';
 import { ductInsulationThicknessMm } from './ductInsulation';
-import { ductParentOf } from './ductNetwork';
+import { ductBranchesOf, ductParentOf } from './ductNetwork';
 import { penetrationHasFireDamper } from './ductPenetrations';
 import { RADIUS_TAKEOFF, formatRadiusRatio, radiusTakeoffRatio } from './ductRadiusTakeoff';
 import { aspectOf, outerHeightMm, rectangularEquivalents, roundEquivalents, sameSectionSize } from './ductSectionEquivalents';
-import { applyDuctSegmentEdit, INLINE_TITLES, outletSplitShare, rigidLegIndices, type DuctSegmentEdit } from './ductSegmentEdits';
+import { applyDuctSegmentEdit, INLINE_TITLES, rigidLegIndices, type DuctSegmentEdit } from './ductSegmentEdits';
 import { ductSegmentFigures, splitAirflowShare, type DuctFigureStatus, type DuctSegmentFigures } from './ductSegmentFigures';
 import { ductSegmentOf, sectionLabel, TAKEOFF_TITLES, type DuctSegment } from './ductSegments';
 import type { DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm, ductRoundSizesMm, onStep } from './ductSizeCatalog';
 import { equivalentDiameterMm, sizeRectangular, sizeRound, velocityMs } from './ductSizing';
+import { formatThroatRatio, smoothYThroatRatio } from './ductSmoothY';
 import { resolveSoffitZ } from './ductSupports';
 import { TERMINAL_FACE_LABELS, TERMINAL_FACES_BY_SERVICE, terminalLabel, terminalNecksMm } from './ductTerminalCatalog';
 import { readDuctTerminalSpec } from './ductTerminals';
-import { DUCT_ATTENUATOR_LENGTHS_MM, isRoundLeg, readDuctRunSpec, roundLeg, splitAngleOf, withTapStyle, type DuctLeg, type DuctRunSpec, type DuctTapStart, type DuctTapStyle } from './ductTypes';
+import { DUCT_ATTENUATOR_LENGTHS_MM, isRoundLeg, isSmoothYEnd, readDuctRunSpec, roundLeg, splitAngleOf, withTapStyle, type DuctLeg, type DuctRunSpec, type DuctSide, type DuctTapStart, type DuctTapStyle } from './ductTypes';
 import { NBR_STOCK_MM } from './insulationDesign';
 
 export type DuctOptionGroup = 'size' | 'swap' | 'tune' | 'accessory' | 'terminal';
@@ -68,11 +69,23 @@ export interface DuctSegmentOption {
   tile?: DuctOptionTile;
 }
 
-export interface DuctOptionTile {
+/** A fitting the Swap tab shows as a picture: a take-off on its main, or a split at its run's end. */
+export type DuctOptionTile = DuctTakeoffTile | DuctSplitTile;
+
+export interface DuctTakeoffTile {
   title: string;
   style: DuctTapStyle;
   widthMm: number;
   radiusRatio?: number;
+}
+
+/** A split in true proportion: its form, its run's width, its outlets' (side +1, side −1; 0 = none yet), a smooth Y's r/W. */
+export interface DuctSplitTile {
+  title: string;
+  split: 'smooth' | 'y45' | 'bullhead';
+  mainWidthMm: number;
+  outletWidthsMm: [number, number];
+  throatRatio?: number;
 }
 
 export type DuctOptionScope = 'leg' | 'size';
@@ -374,6 +387,26 @@ function radiusTakeoffOptions(scene: readonly HvacElement[], run: HvacElement, s
   }];
 }
 
+/** The quick radii of a smooth Y's Edit tab. */
+const THROAT_PICKS = [0.25, 0.5, 1, 1.5] as const;
+
+function throatPicks(runId: string, now: number, outletWidthsMm: [number, number]): DuctSegmentOption[] {
+  const inner = (ratio: number) => outletWidthsMm.filter((width) => width > 0).map((width) => Math.round(ratio * width)).join(' + ');
+  return THROAT_PICKS.map((ratio) => ({
+    id: `split-throat:${ratio}`, group: 'tune' as const, glyph: 'split-y' as const, title: formatThroatRatio(ratio),
+    detail: `Smooth Y, r/W ${formatThroatRatio(ratio)}${inner(ratio) ? `: inner bends ${inner(ratio)} mm` : ''}`,
+    edit: { kind: 'split-throat' as const, runId, throatRatio: ratio },
+    ...(Math.abs(now - ratio) < 1e-9 ? { current: true } : {}),
+  }));
+}
+
+/** A split's outlets' widths where they leave it (side +1, side −1; 0 where there is no branch yet). */
+function splitOutletWidths(scene: readonly HvacElement[], runId: string): [number, number] {
+  const outlets = ductBranchesOf(runId, scene).filter((branch) => branch.start.kind === 'split-branch');
+  const width = (side: DuctSide) => outlets.find((outlet) => outlet.start.kind === 'split-branch' && outlet.start.side === side)?.spec.legs[0]?.widthMm ?? 0;
+  return [width(1), width(-1)];
+}
+
 /** The Edit tab's quick radii, on a take-off that is rectangular already. */
 function radiusPicks(runId: string, start: DuctTapStart, width: number): DuctSegmentOption[] {
   const now = start.style === 'radius' ? radiusTakeoffRatio(start.radiusRatio) : null;
@@ -477,31 +510,40 @@ function accessoryOptions(scene: readonly HvacElement[], runId: string, context:
     const section = last !== undefined ? spec.legs[last]! : null;
     if (now !== 'wye') {
       const angleNow = splitAngleOf(spec.end);
-      for (const [style, angle] of [['y', 45], ['y', 90], ['bullhead', 90]] as const) {
+      const smoothNow = isSmoothYEnd(spec.end);
+      // Each choice in true proportion, on this run's width and its outlets' (a smooth Y at the r/W it has or would take).
+      const outletWidths = splitOutletWidths(scene, runId);
+      const ratio = smoothYThroatRatio(smoothNow ? spec.end.throatRatio : undefined, settings.elbowCentrelineRatio);
+      const tileOf = (title: string, split: DuctSplitTile['split']): DuctSplitTile => ({
+        title, split, mainWidthMm: section?.widthMm ?? 0, outletWidthsMm: outletWidths, ...(split === 'smooth' ? { throatRatio: ratio } : {}),
+      });
+      for (const [style, angle] of [['y', 90], ['y', 45], ['bullhead', 90]] as const) {
+        const current = style === 'bullhead' ? now === 'bullhead' : angle === 45 ? now === 'y' && angleNow === 45 : smoothNow;
+        const title = style === 'bullhead' ? 'Bullhead tee' : angle === 45 ? 'Y junction 45°' : 'Smooth Y';
         options.push({
           id: style === 'y' && angle === 45 ? 'split:y45' : `split:${style}`, group: 'swap', glyph: style === 'y' ? 'split-y' : 'split-bullhead',
-          title: style === 'bullhead' ? 'Bullhead tee' : angle === 45 ? 'Y junction 45°' : 'Y split 90°',
-          detail: style === 'bullhead' ? 'square tee with turning vanes (SMACNA Fig. 2-5)'
-            : angle === 45 ? 'divides the flow, each half turning 45° on a radius elbow: the lowest loss (SMACNA Fig. 2-5)'
-              : 'divides the flow on radius elbows, each half turning 90° (SMACNA Fig. 2-5)',
-          edit: { kind: 'split', runId, style, angleDeg: angle }, ...(style === now && angle === angleNow ? { current: true } : {}),
+          title,
+          detail: style === 'bullhead' ? 'square tee with turning vanes (SMACNA Fig. 2-5 Type 2): where you want one'
+            : angle === 45 ? 'each half turning 45° on a radius elbow (SMACNA Fig. 2-5)'
+              : `two radius bends, r/W ${formatThroatRatio(ratio)}, the heels meeting at the crotch (SMACNA Fig. 2-5 Type 1)`,
+          edit: { kind: 'split', runId, style, angleDeg: angle },
+          ...(section && !isRoundLeg(section) ? { tile: tileOf(style === 'bullhead' ? 'Bullhead tee' : angle === 45 ? 'Y junction 45°' : 'Smooth Y', style === 'bullhead' ? 'bullhead' : angle === 45 ? 'y45' : 'smooth') } : {}),
+          ...(current ? { current: true } : {}),
         });
       }
-      // A Y's splitter at the outlets' airflow ratio (a Y drawn before the splitter: by its outlets' sizes where the
-      // airflow is not known), or moved there where the air has been re-shared since.
-      if (now === 'y') {
+      // A smooth Y's quick radii (its Edit tab's chips).
+      if (smoothNow) options.push(...throatPicks(runId, ratio, outletWidths));
+      // A divided-flow Y (drawn before the smooth Y): its splitter moved to the air its outlets carry now.
+      if (now === 'y' && spec.end.share !== undefined) {
         const airflow = splitAirflowShare(scene, settings, runId);
         const set = spec.end.share;
-        const ratio = airflow ?? (set === undefined ? outletSplitShare(scene, settings, runId) : null);
-        if (ratio !== null && (set === undefined || Math.abs(set - ratio) > 0.01)) {
+        if (airflow !== null && Math.abs(set - airflow) > 0.01) {
           const percent = (value: number) => Math.round(value * 100);
           options.push({
             id: 'split:share', group: 'swap', glyph: 'split-y',
-            title: airflow !== null ? `Splitter at the airflow ratio (${percent(ratio)} / ${percent(1 - ratio)} %)` : `Divided-flow splitter (${percent(ratio)} / ${percent(1 - ratio)} %)`,
-            detail: set === undefined
-              ? `each leg its share of the run${airflow !== null ? '' : ' (by the sizes of its outlets)'}, so the air leaves at the run's velocity; each turns on its own radius elbow and tapers to its outlet (SMACNA Fig. 2-5)`
-              : `the splitter moves from ${percent(set)} / ${percent(1 - set)} % to the air its outlets carry now`,
-            edit: { kind: 'split-share', runId, share: ratio },
+            title: `Splitter at the airflow ratio (${percent(airflow)} / ${percent(1 - airflow)} %)`,
+            detail: `the splitter moves from ${percent(set)} / ${percent(1 - set)} % to the air its outlets carry now`,
+            edit: { kind: 'split-share', runId, share: airflow },
           });
         }
       }
@@ -513,7 +555,7 @@ function accessoryOptions(scene: readonly HvacElement[], runId: string, context:
           detail: 'the run\'s last leg round, a wye (SMACNA Fig. 3-5); its outlets round, leaving at 45°',
           edit: { kind: 'leg-section', runId, sections: [{ leg: last, section: round }] },
         });
-        const name = now === 'y' ? (angleNow === 45 ? 'Y junction' : 'Y split') : 'bullhead tee';
+        const name = now === 'y' ? (angleNow === 45 ? 'Y junction' : smoothNow ? 'smooth Y' : 'divided-flow Y') : 'bullhead tee';
         options.push({
           id: `split:keep:${round.diameterMm}`, group: 'swap', glyph: 'round', title: `Round main Ø${round.diameterMm}, ${name} kept`,
           detail: `the run's last leg round up to a short rectangular neck: a round-to-square before the ${name}, its outlets as they are`,
@@ -534,8 +576,10 @@ function accessoryOptions(scene: readonly HvacElement[], runId: string, context:
         for (const style of ['y', 'bullhead'] as const) {
           options.push({
             id: `split:${style}:${moderate.widthMm}x${moderate.heightMm}`, group: 'swap', glyph: style === 'y' ? 'split-y' : 'split-bullhead',
-            title: `${style === 'y' ? 'Y split 90°' : 'Bullhead tee'} in ${sectionLabel(moderate)}`,
-            detail: `the run's last leg rectangular (SMACNA Fig. 2-5); its outlets rectangular, leaving square`,
+            title: `${style === 'y' ? 'Smooth Y' : 'Bullhead tee'} in ${sectionLabel(moderate)}`,
+            detail: style === 'y'
+              ? 'the run\'s last leg rectangular, a smooth Y on radius bends (SMACNA Fig. 2-5 Type 1); its outlets rectangular, leaving square'
+              : 'the run\'s last leg rectangular, a square tee with turning vanes (SMACNA Fig. 2-5 Type 2); its outlets rectangular, leaving square',
             edit: { kind: 'leg-section', runId, sections: [{ leg: last, section: moderate }], splitStyle: style, splitAngleDeg: 90 },
           });
         }

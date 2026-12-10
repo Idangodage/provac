@@ -37,8 +37,11 @@ export interface DesignSpigot {
 export type DesignEnd =
   | { kind: 'terminal'; terminal: TerminalCtx }
   | { kind: 'cap' }
-  /** Two runs leave the end, one each side (+1 then −1). */
-  | { kind: 'split'; children: RunDesign[] }
+  /**
+   * Two runs leave the end, one each side (+1 then −1). `tee`: a bullhead tee, sized and made so, where its zone's check
+   * found a smooth Y there runs into a duct beside it (zonedDesign's checkZoneTrees); absent, a smooth Y.
+   */
+  | { kind: 'split'; children: RunDesign[]; tee?: true }
   | { kind: 'plenum'; widthMm: number; heightMm: number; lengthMm: number; spigots: DesignSpigot[] };
 
 export type DesignStart =
@@ -260,6 +263,22 @@ export function designFromRuns(ctx: ServiceCtx, runs: readonly HvacElement[], la
       end = { kind: 'terminal', terminal };
     } else if (spec.end.kind === 'split') {
       end = { kind: 'split', children: [] };
+      // The split's point is on its outlets' line, where its outlets' runs are: the realiser pulls the run back from it
+      // by the split's lead as it lays the fitting (as built: the run's end, the fitting's lead before its outlets).
+      // The run's end itself would put them a lead short of where they were built, and the run a lead shorter.
+      const last = vertices[vertices.length - 1]!;
+      const before = vertices[vertices.length - 2]!;
+      const length = Math.hypot(last.x - before.x, last.y - before.y);
+      if (length > 1e-9) {
+        const d = { x: (last.x - before.x) / length, y: (last.y - before.y) / length };
+        const ahead = Math.max(0, ...runs.flatMap((other) => {
+          const child = specs.get(other.id);
+          if (child?.start.kind !== 'split-branch' || child.start.parentRunId !== element.id || !child.path.length) return [];
+          const outlet = toLocal(ctx.frame, child.path[0]!);
+          return [(outlet.x - last.x) * d.x + (outlet.y - last.y) * d.y];
+        }));
+        if (ahead > 1e-6) vertices[vertices.length - 1] = { x: last.x + d.x * ahead, y: last.y + d.y * ahead };
+      }
     } else if (spec.end.kind === 'plenum') {
       end = { kind: 'plenum', widthMm: spec.end.widthMm, heightMm: spec.end.heightMm, lengthMm: spec.end.lengthMm, spigots: [] };
     } else {

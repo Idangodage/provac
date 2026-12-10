@@ -120,7 +120,7 @@ describe('a round main made rectangular with a wye at its end', () => {
     const after = withUpdates(before, result.updates);
     expect(specOf(after, 'main').end).toEqual({ kind: 'split', style: 'y' });
     expect(specOf(after, 'main').legs).toEqual([roundLeg(500), { widthMm: 600, heightMm: 300 }]);
-    expect(result.notes.join(' ')).toMatch(/Y split stays as it is.*round-to-square/);
+    expect(result.notes.join(' ')).toMatch(/smooth Y stays as it is.*round-to-square/);
     expect(noErrors(after)).toBe(true);
   });
 

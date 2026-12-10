@@ -4,9 +4,13 @@ import { describe, expect, it } from 'vitest';
 import type { HvacElement } from '../../../../types';
 
 import { resolveUnitAirPorts } from './ductAirPorts';
+import { splitOrigin } from './ductBranchTargets';
 import { buildDuctRunDraftElement } from './ductDraft';
+import { getDuctRunPlan } from './ductFabricationPlanner';
+import { ductRunElementWithSpec } from './ductFollow';
 import { DOUBLE_BACK_MM, DOUBLE_BACK_PATH_MM, awayAndBack, doublingBacks, terminalPaths } from './ductRouteShape';
-import { readDuctRunSpec, roundLeg, type DuctRunSpec } from './ductTypes';
+import { resolveDuctSettings } from './ductSettings';
+import { readDuctRunSpec, roundLeg, splitEnd, type DuctRunSpec } from './ductTypes';
 
 describe('a duct going away from its spigot and back', () => {
   it('the U before SAD-4: runs on past it, drops, and comes back up into a spigot facing away', () => {
@@ -104,5 +108,43 @@ describe('on built runs: the path from the collar', () => {
     const trunk = run('trunk', [{ x: lip.x, y: lip.y - 2000 }, { x: lip.x + 2400, y: lip.y - 2000 }, { x: lip.x + 2400, y: lip.y - 2600 }], 'sd3');
     const branch = tapOff('branch', 'trunk', 1, 1200, { x: lip.x + 1200, y: lip.y - 2000 }, [{ x: lip.x + 1200, y: lip.y - 2600 }], 'sd2');
     expect(doublingBacks([trunk, branch])).toEqual([]);
+  });
+
+  it('through a smooth Y the air follows its leg round the bend, as the fitting lays it: a chord would cut its corner', () => {
+    const settings = resolveDuctSettings({});
+    // 600 wide up the collar's normal, a smooth Y at r/W 1; its +1 outlet on 2 m, then back past the collar to a spigot.
+    const drawn = buildDuctRunDraftElement({ port, points: [{ x: lip.x, y: lip.y - 2000, z: 2470 }], legSizes: [{ widthMm: 600, heightMm: 300 }] }, 'main');
+    const main = ductRunElementWithSpec(drawn, { ...readDuctRunSpec(drawn)!, end: splitEnd('y', 90, null, false, 1) });
+    const origin = splitOrigin(main, settings, { side: 1, style: 'y', vcd: false }, { widthMm: 300, heightMm: 300 })!;
+    if (origin.kind !== 'split') throw new Error('Expected a split origin');
+    const turn = { x: origin.point.x + origin.direction.x * 2000, y: origin.point.y + origin.direction.y * 2000, z: 2470 };
+    const branch = buildDuctRunDraftElement({
+      origin, points: [turn, { x: turn.x, y: lip.y + 1500, z: 2470 }], legSizes: [{ widthMm: 300, heightMm: 300 }, roundLeg(200)],
+      end: { kind: 'terminal', terminalId: 'sd', portId: 'spigot', flex: true },
+    }, 'branch');
+    const path = terminalPaths([main, branch]).find((entry) => entry.terminalId === 'sd')!;
+    const mainPoints = readDuctRunSpec(main)!.path.length;
+    const branchPoints = readDuctRunSpec(branch)!.path.length;
+    const leg = path.points.slice(mainPoints, path.points.length - branchPoints);
+    // The leg as its fitting lays it: from its inlet's centre on the run's end, straight to its bend, round it.
+    const split = getDuctRunPlan(main, [unit, main, branch], settings)!.pieces.find((piece) => piece.kind === 'split')!.split!;
+    const elbow = split.branches.find((entry) => entry.side === 1)!.elbow!;
+    expect(leg.length).toBeGreaterThan(3);
+    expect(leg[0]!.x).toBeCloseTo(elbow.startPoint.x, 6);
+    expect(leg[0]!.y).toBeCloseTo(elbow.startPoint.y, 6);
+    expect(leg[1]!.x).toBeCloseTo(elbow.bendStart.x, 6);
+    expect(leg[1]!.y).toBeCloseTo(elbow.bendStart.y, 6);
+    expect(leg.at(-1)!.x).toBeCloseTo(elbow.bendEnd.x, 6);
+    expect(leg.at(-1)!.y).toBeCloseTo(elbow.bendEnd.y, 6);
+    for (const point of leg.slice(1)) {
+      expect(Math.hypot(point.x - elbow.arcCentre!.x, point.y - elbow.arcCentre!.y)).toBeCloseTo(elbow.centrelineRadiusMm, 6);
+    }
+    // The fitting is the run's: its segments on the main, the joint onto the outlet on the branch.
+    expect(path.segmentRuns.slice(mainPoints - 1, mainPoints - 1 + leg.length)).toEqual(leg.map(() => 'main'));
+    expect(path.segmentRuns[mainPoints - 1 + leg.length]).toBe('branch');
+    // Round the bend the air goes further on, away from a spigot behind the collar, than a chord says.
+    const chord = [...path.points.slice(0, mainPoints), ...path.points.slice(path.points.length - branchPoints)];
+    const spigot = path.points.at(-1)!;
+    expect(awayAndBack(path.points, spigot).awayMm).toBeGreaterThan(awayAndBack(chord, spigot).awayMm + 50);
   });
 });

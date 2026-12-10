@@ -197,9 +197,14 @@ describe('end splits', () => {
     expect(planOf(trunk, [unit, trunk, right]).issues.map((issue) => issue.code)).toContain('DU_SPLIT_INCOMPLETE');
   });
 
-  it('refuses Y branches wider together than the run', () => {
+  it('a smooth Y takes branches wider together than the run (its heels cross at the crotch), not a leg wider than it', () => {
     const plan = planOf(trunk, [unit, trunk, branchTo('a', -1, 400), branchTo('b', 1, 400)]);
-    expect(plan.issues.find((issue) => issue.code === 'DU_SPLIT_SIZE')?.severity).toBe('error');
+    expect(plan.issues.filter((issue) => issue.code === 'DU_SPLIT_SIZE')).toEqual([]);
+    const smooth = plan.pieces.find((piece) => piece.kind === 'split')!.split!.smooth!;
+    expect(smooth.fills).toBe(true);
+    expect(smooth.crotch!.a).toBeGreaterThan(smooth.neckMm);
+    const wide = planOf(trunk, [unit, trunk, branchTo('a', -1, 700), branchTo('b', 1, 300)]);
+    expect(wide.issues.find((issue) => issue.code === 'DU_SPLIT_SIZE')?.severity).toBe('error');
   });
 
   it('a bullhead tee carries turning vanes for each outlet', () => {

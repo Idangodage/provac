@@ -29,9 +29,10 @@ import { FITTING_LOSS_COEFFICIENTS } from '../ductPressure';
 import { maxRoundBranchMm } from '../ductRoundFittings';
 import { nearestStep, onStep, stepAtOrAbove } from '../ductSizeCatalog';
 import { velocityMs, velocityPressurePa } from '../ductSizing';
+import { SMOOTH_Y } from '../ductSmoothY';
 import { isRoundLeg, type DuctLeg, type DuctSplitStyle, type DuctTapStyle } from '../ductTypes';
 
-import { pointAlong, runBends, runLengthMm, type DesignSpigot, type RunDesign, type ServiceDesign } from './designTree';
+import { pointAlong, runBends, runLengthMm, type DesignEnd, type DesignSpigot, type RunDesign, type ServiceDesign } from './designTree';
 import { Envelope, FrontierStore, type Frontier } from './frontierSteps';
 import { ROUTE_CLEARANCE_MM } from './routingGraph';
 import { areaOf, sameLeg, type SizingModel } from './sizingModel';
@@ -69,6 +70,10 @@ export interface RunSizing {
   /** Fitting of each take-off, in the run's tap order. */
   tapStyles: DuctTapStyle[];
   splitStyle?: DuctSplitStyle;
+  /** A bullhead tee sized so because no smooth Y fits one of its outlets' runs (splitChoices): the realiser says why. */
+  splitNoY?: true;
+  /** A smooth Y's r/W (its throats over its outlets' widths): the tighter its two outlets' rooms allow. */
+  splitThroatRatio?: number;
   spigotStyles?: Array<'spin-in' | 'conical'>;
   /** The root turns at the collar's own section first (a square vaned elbow) and steps to its size after it. */
   collarTurn?: boolean;
@@ -107,6 +112,8 @@ interface RunState {
   children: RunState[];
   /** Whether an all-flex take-off's runout fits from this main with this fitting (a curve against the obstacles; asked once). */
   stubFits: (stub: NonNullable<ReturnType<typeof stubAt>>, leg: DuctLeg, style: DuctTapStyle) => boolean;
+  /** A run ending in a split: whether a smooth Y fits it at some section of its main (smoothYFitsSomewhere; asked once). */
+  smoothYSomewhere?: boolean;
 }
 
 // ---- Frontier operations ----
@@ -331,9 +338,14 @@ function firstEventMm(run: RunDesign, children: RunState[], model: SizingModel):
   return Math.min(runLengthMm(run), ...bends, ...taps);
 }
 
-function splitStylesFor(main: DuctLeg, model: SizingModel): DuctSplitStyle[] {
+/**
+ * A round main splits by a wye; a rectangular one by a smooth Y — by a bullhead tee only when the model is sizing the
+ * fallback (no smooth Y gave a clean design: ductOptimizer), where its zone made it one (`tee`: a smooth Y there runs
+ * into a duct beside it), else only by the user's choice.
+ */
+function splitStylesFor(main: DuctLeg, model: SizingModel, end: DesignEnd): DuctSplitStyle[] {
   if (isRoundLeg(main)) return model.settings.autoAllowWye ? ['wye'] : [];
-  return ['y', 'bullhead'];
+  return model.bullheadSplits || (end.kind === 'split' && end.tee) ? ['bullhead'] : ['y'];
 }
 
 /** An outlet section a split of `style` on `main` can take (the Y's shared width is applied pairwise). */
@@ -377,6 +389,13 @@ interface Solver {
   states: Map<string, RunState>;
   store: FrontierStore;
   scratch: Scratch;
+  /**
+   * Where a split no smooth Y fits takes a bullhead tee (splitChoices): only where a Y fits it at no section of its
+   * main (`no-y-anywhere`, the first sizing), or at any section a Y does not fit (`no-y-here`, the sizing again where
+   * the first found no design). `yHeldBack`: the first declined a tee somewhere, so a second may size what it could not.
+   */
+  teeWhere: 'no-y-anywhere' | 'no-y-here';
+  yHeldBack: boolean;
 }
 
 /**
@@ -442,17 +461,74 @@ function plenumEntryLossPa(leg: DuctLeg, airflowM3h: number): number {
   return FITTING_LOSS_COEFFICIENTS.plenumEntry * velocityPressurePa(velocityMs(leg, airflowM3h));
 }
 
-/** What one outlet of a split of `style` on `leg` can be: each section of its branch that fits, with its loss and share of the fitting. */
+/**
+ * What one outlet of a split of `style` on `leg` can be: each section of its branch that fits, with its loss and share
+ * of the fitting. A smooth Y's outlet at the largest r/W that leaves its run the fittings the realiser builds it with
+ * (`smoothYOutletFits`: the realiser makes the Y at the tighter of its two), and none where no r/W does: the realiser
+ * would lay a tee there, so the Y is not priced (an all-flex run takes any).
+ */
 function splitOutlets(child: RunState, roomMm: number, style: DuctSplitStyle, leg: DuctLeg, flow: number, solver: Solver) {
   const { model, grid } = solver;
+  const run = child.run;
+  // (Its run straight to its terminal: the collar, the fitting down to the neck and the lead into the runout follow.)
+  const neckMm = run.end.kind === 'terminal' && run.taps.length === 0 && runBends(run).length === 0 ? run.end.terminal.neck : null;
   return child.options[0]!.flatMap((y, index) => {
     if (!splitOutletOk(style, leg, y)) return [];
-    // A divided-flow Y gives each outlet its share of the main: a leg too narrow is a bullhead's job.
-    if (style === 'y' && !model.dividedFlowShareOk(leg, flow > 0 ? child.run.airflowM3h / flow : 0.5)) return [];
     if (style === 'wye' && roomMm < model.diagonalRoomMm(leg.diameterMm!, y, true)) return [];
-    const part = model.splitOutlet(style, leg, flow, y, child.run.airflowM3h);
-    return [{ index, frontier: child.G[0]![index]!, cost: part.cost, shift: steps(part.loss, grid) }];
+    const ratio = style !== 'y' ? undefined
+      : run.allFlex ? model.smoothYRatioFor(leg, y, roomMm)
+        : SMOOTH_Y.autoRatios.find((candidate) => model.smoothYOutletFits(leg, y, candidate, roomMm, neckMm));
+    if (style === 'y' && ratio === undefined) return [];
+    const part = model.splitOutlet(style, leg, flow, y, run.airflowM3h, ratio);
+    return [{ index, frontier: child.G[0]![index]!, cost: part.cost, shift: steps(part.loss, grid), ratio }];
   });
+}
+
+/**
+ * Whether a smooth Y fits a run's split at some section of its main, as splitOutlets judges it (each outlet a section
+ * that fits, its branch feasible). Asked once per run.
+ */
+function smoothYFitsSomewhere(state: RunState, solver: Solver): boolean {
+  if (state.smoothYSomewhere !== undefined) return state.smoothYSomewhere;
+  const run = state.run;
+  let fits = false;
+  if (run.end.kind === 'split') {
+    const [plus, minus] = state.children.slice(run.taps.length) as [RunState, RunState];
+    const lastIndex = state.segments.length - 1;
+    const flow = state.segments[lastIndex]!.flowOut;
+    const room = [firstEventMm(plus.run, plus.children, solver.model), firstEventMm(minus.run, minus.children, solver.model)];
+    const any = (entries: ReturnType<typeof splitOutlets>) => entries.some((entry) => entry.frontier && entry.frontier.count > 0);
+    fits = state.options[lastIndex]!.some((leg) => !isRoundLeg(leg)
+      && any(splitOutlets(plus, room[0]!, 'y', leg, flow, solver)) && any(splitOutlets(minus, room[1]!, 'y', leg, flow, solver)));
+  }
+  state.smoothYSomewhere = fits;
+  return fits;
+}
+
+/**
+ * A split's styles, each with its outlets as splitOutlets gives them: those splitStylesFor allows, and where a smooth Y
+ * fits the split at no section of its main, a bullhead tee instead (`noY`), as the realiser lays it: a tee only where
+ * no smooth Y fits. (Sized as a Y it would not be built, and the sizes chosen for a Y may leave the tee's runs short.)
+ * Where a Y fits at some section, a section it does not fit takes no split: the sizing may not buy a smaller main with
+ * a tee.
+ */
+function splitChoices(leg: DuctLeg, state: RunState, plus: RunState, minus: RunState, room: number[], flow: number, solver: Solver) {
+  const run = state.run;
+  const choices: Array<{ style: DuctSplitStyle; as: ReturnType<typeof splitOutlets>; bs: ReturnType<typeof splitOutlets>; noY?: true }> = [];
+  const styles = splitStylesFor(leg, solver.model, run.end);
+  for (const style of styles) {
+    const as = splitOutlets(plus, room[0]!, style, leg, flow, solver);
+    const bs = splitOutlets(minus, room[1]!, style, leg, flow, solver);
+    if (as.length && bs.length) choices.push({ style, as, bs });
+  }
+  const teeHere = solver.teeWhere === 'no-y-here' || !smoothYFitsSomewhere(state, solver);
+  if (!choices.length && styles.length === 1 && styles[0] === 'y' && !teeHere) solver.yHeldBack = true;
+  if (!choices.length && styles.length === 1 && styles[0] === 'y' && teeHere) {
+    const as = splitOutlets(plus, room[0]!, 'bullhead', leg, flow, solver);
+    const bs = splitOutlets(minus, room[1]!, 'bullhead', leg, flow, solver);
+    if (as.length && bs.length) choices.push({ style: 'bullhead', as, bs, noY: true });
+  }
+  return choices;
 }
 
 /** The fittings a plenum's spigot can have: each section of its branch that fits the box, spun in or conical. */
@@ -497,10 +573,7 @@ function endFrontiers(state: RunState, solver: Solver): void {
       const { end, best, sum } = solver.scratch;
       end.clear();
       const room = [firstEventMm(plus.run, plus.children, model), firstEventMm(minus.run, minus.children, model)];
-      for (const style of splitStylesFor(leg, model)) {
-        const as = splitOutlets(plus, room[0]!, style, leg, flow, solver);
-        const bs = splitOutlets(minus, room[1]!, style, leg, flow, solver);
-        if (!as.length || !bs.length) continue;
+      for (const { style, as, bs } of splitChoices(leg, state, plus, minus, room, flow, solver)) {
         // Each outlet takes its own leg — a divided-flow Y's share of the main (its transition takes it to the outlet's
         // size), a bullhead's or a wye's within the main — so the best second outlet at each step goes with any first.
         best.clear();
@@ -693,18 +766,17 @@ function reconstructEnd(state: RunState, x: number, i: number, solver: Solver, o
     const valueOf = (entry: ReturnType<typeof splitOutlets>[number]) => (!Number.isFinite(entry.cost) || !(i >= entry.shift)
       ? INF : solver.store.valueAt(entry.frontier, i - entry.shift) + entry.cost);
     let least = INF;
-    let pick: { style: DuctSplitStyle; ia: number; ib: number } | null = null;
-    for (const style of splitStylesFor(leg, model)) {
-      const as = splitOutlets(plus, room[0]!, style, leg, flow, solver);
-      const bs = splitOutlets(minus, room[1]!, style, leg, flow, solver);
-      if (!as.length || !bs.length) continue;
+    let pick: { style: DuctSplitStyle; ia: number; ib: number; ratioA?: number; ratioB?: number; noY?: true } | null = null;
+    for (const { style, as, bs, noY } of splitChoices(leg, state, plus, minus, room, flow, solver)) {
       let second = INF;
       let ib = -1;
+      let ratioB: number | undefined;
       for (const entry of bs) {
         const value = valueOf(entry);
         if (value < second) {
           second = value;
           ib = entry.index;
+          ratioB = entry.ratio;
         }
       }
       const base = model.splitBaseCost(style, leg, flow);
@@ -712,14 +784,21 @@ function reconstructEnd(state: RunState, x: number, i: number, solver: Solver, o
         const value = valueOf(entry) + second + base;
         if (value < least) {
           least = value;
-          pick = { style, ia: entry.index, ib };
+          pick = { style, ia: entry.index, ib, ratioA: entry.ratio, ratioB, ...(noY ? { noY } : {}) };
         }
       }
     }
     if (!pick) return false;
     sizing.splitStyle = pick.style;
-    const a = model.splitOutlet(pick.style, leg, flow, plus.options[0]![pick.ia]!, plus.run.airflowM3h);
-    const b = model.splitOutlet(pick.style, leg, flow, minus.options[0]![pick.ib]!, minus.run.airflowM3h);
+    if (pick.noY) sizing.splitNoY = true;
+    const outletA = plus.options[0]![pick.ia]!;
+    const outletB = minus.options[0]![pick.ib]!;
+    // (Each outlet's r/W as its frontier priced it.)
+    const ratioA = pick.style === 'y' ? pick.ratioA : undefined;
+    const ratioB = pick.style === 'y' ? pick.ratioB : undefined;
+    if (ratioA !== undefined && ratioB !== undefined) sizing.splitThroatRatio = Math.min(ratioA, ratioB);
+    const a = model.splitOutlet(pick.style, leg, flow, outletA, plus.run.airflowM3h, ratioA);
+    const b = model.splitOutlet(pick.style, leg, flow, outletB, minus.run.airflowM3h, ratioB);
     return reconstructRun(plus, pick.ia, i - steps(a.loss, grid), solver, out)
       && reconstructRun(minus, pick.ib, i - steps(b.loss, grid), solver, out);
   }
@@ -809,8 +888,25 @@ function explainInfeasible(state: RunState, model: SizingModel): SizingFailure {
  * collar transition and fan-outlet compromise included) and the sizes for any
  * point on it. When there is none, `onFailure` hears why.
  */
+/**
+ * A design sized: smooth Ys wherever a design with them can be sized (a split takes a tee only where a Y fits it at no
+ * section of its main); where none can, sized again with a tee at each split a Y does not fit at the section sized.
+ */
 export function sizeDesign(design: ServiceDesign, model: SizingModel, grid: DpGrid, onFailure?: (failure: SizingFailure) => void): DesignFrontier | null {
-  const solver: Solver = { model, grid, states: new Map(), store: new FrontierStore(grid.size), scratch: scratchFor(grid.size) };
+  const held: SizingFailure[] = [];
+  const first = sizeDesignWith(design, model, grid, (failure) => held.push(failure), 'no-y-anywhere');
+  if (first.frontier) return first.frontier;
+  if (!first.yHeldBack) {
+    for (const failure of held) onFailure?.(failure);
+    return null;
+  }
+  return sizeDesignWith(design, model, grid, onFailure, 'no-y-here').frontier;
+}
+
+function sizeDesignWith(
+  design: ServiceDesign, model: SizingModel, grid: DpGrid, onFailure: ((failure: SizingFailure) => void) | undefined, teeWhere: Solver['teeWhere'],
+): { frontier: DesignFrontier | null; yHeldBack: boolean } {
+  const solver: Solver = { model, grid, states: new Map(), store: new FrontierStore(grid.size), scratch: scratchFor(grid.size), teeWhere, yHeldBack: false };
   const root = solveRun(design.root, solver);
   const collar: DuctLeg = { widthMm: model.ctx.port.widthMm, heightMm: model.ctx.port.heightMm };
   const connector = FITTING_LOSS_COEFFICIENTS.connector * velocityPressurePa(velocityMs(collar, model.ctx.airflowM3h));
@@ -878,11 +974,11 @@ export function sizeDesign(design: ServiceDesign, model: SizingModel, grid: DpGr
       runKey: root.run.key, reason: 'collar',
       detail: `the connector, collar transition and ${Math.round(windows)} mm of take-off windows do not fit before the first elbow (${Math.round(legEnd)} mm)`,
     } : explainInfeasible(root, model));
-    return null;
+    return { frontier: null, yHeldBack: solver.yHeldBack };
   }
   const cost = new Float64Array(grid.size);
   rootFrontier.writeDense(cost);
-  return {
+  const frontier: DesignFrontier = {
     design, grid, cost,
     reconstruct(index: number): SizedDesign | null {
       const x = chosen(index, solver, (visit) => {
@@ -897,6 +993,7 @@ export function sizeDesign(design: ServiceDesign, model: SizingModel, grid: DpGr
       return { design, sizing, modelCost: cost[index]!, modelPressurePa: index * grid.stepPa };
     },
   };
+  return { frontier, yHeldBack: solver.yHeldBack };
 }
 
 /** Points of a frontier where the cost steps down (the Pareto points), as (index, cost). */

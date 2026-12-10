@@ -9,9 +9,10 @@ import type { Point2D } from '../../../../../types';
 import { PACKAGED_COLLAR_TAPER_DEG } from '../airSystemUnits';
 import { portEntryDirection } from '../ductAirPorts';
 import { branchStubMm, contextInsulationMm, dirToWorld, flexClear, flexFit, flexOk, runoutStaysOut, toWorld, type ServiceCtx, type TerminalCtx } from '../ductAutoContext';
-import { DIVIDED_FLOW_MIN_LEG_MM, dividedFlowLeg, dividedFlowLegWidthMm, radiusCollarMm, shoeLeadInMm } from '../ductBranches';
+import { radiusCollarMm, shoeLeadInMm } from '../ductBranches';
 import { clearanceSkinMm } from '../ductClearance';
 import { damperCost, energyPricePerPa, fittingCost, flexCost, sectionCostPerMetre, type SectionCostContext } from '../ductEconomics';
+import { transitionSlopeMm } from '../ductFittingRules';
 import { flexCurve, type DuctFlexGeometry } from '../ductFlex';
 import {
   dividedFlowOutletLossPa,
@@ -29,6 +30,7 @@ import { SMACNA_TABLE_3_1 } from '../ductRoundRules';
 import type { DuctDesignSettings } from '../ductSettings';
 import { ductRectStepMm, ductRoundSizesMm, isOnStep, nearestStep, onStep } from '../ductSizeCatalog';
 import { frictionPaPerM, sizingLimits, velocityMs, velocityPressurePa } from '../ductSizing';
+import { SMOOTH_Y, smoothYOutlet } from '../ductSmoothY';
 import { isRoundLeg, isRoundMainTapStyle, roundLeg, type DuctConstruction, type DuctLeg, type DuctService, type DuctSplitStyle, type DuctSystemShape, type DuctTapStart, type DuctTapStyle } from '../ductTypes';
 
 /** The system's shape the catalogues follow: rectangular throughout, a rectangular main with round branches, round, or mixed. */
@@ -95,6 +97,11 @@ export class SizingModel {
   readonly pricePerPa: number;
   /** The round sizes the catalogue offers (mm, ascending as stocked): the stock list, or the inch series. */
   readonly roundSizesMm: readonly number[];
+  /**
+   * Rectangular splits sized as bullhead tees, not smooth Ys: set only while ductOptimizer sizes its fallback, a tree
+   * no smooth Y gave a clean design for (sizingDp's splitStylesFor).
+   */
+  bullheadSplits = false;
 
   constructor(readonly ctx: ServiceCtx, readonly shape: ShapeMode, unitAirflowM3h: number) {
     this.settings = ctx.settings;
@@ -410,43 +417,71 @@ export class SizingModel {
 
   /**
    * How far past a run's end the outlet of a split runs on its own line (mm,
-   * along the main), as ductBranches builds the fitting: a divided-flow Y's
-   * leg elbow (its neck and radius, on the leg's `share` of the main), a
-   * bullhead's box to the outlet's centre, a wye's 3A/2 leg and the diagonal
+   * along the main), as ductBranches builds the fitting: a smooth Y's outlet a
+   * neck, its throat (`throatRatio` × its width) and half its width on; a
+   * bullhead's box to the outlet's centre; a wye's 3A/2 leg and the diagonal
    * to the elbow that squares it (both at 45°).
    */
-  splitLeadMm(style: DuctSplitStyle, main: DuctLeg, outlet: DuctLeg, share: number): number {
+  splitLeadMm(style: DuctSplitStyle, main: DuctLeg, outlet: DuctLeg, _share: number, throatRatio: number = SMOOTH_Y.defaultRatio): number {
     const neck = this.settings.elbowNeckMm;
     if (style === 'wye') return (wyeLegLengthMm(main.diameterMm ?? main.widthMm) + this.diagonalLegMm(outlet, 51, false)) * Math.SQRT1_2;
     if (style === 'bullhead') return neck + outlet.widthMm / 2;
-    return dividedFlowLeg(main, outlet, share, 1, 90, this.settings, true).alongMm;
-  }
-
-  /** Whether a divided-flow Y can give a leg `share` of `main`: the leg at least DIVIDED_FLOW_MIN_LEG_MM wide. */
-  dividedFlowShareOk(main: DuctLeg, share: number): boolean {
-    return dividedFlowLegWidthMm(main.widthMm, share, 1) >= DIVIDED_FLOW_MIN_LEG_MM - 0.5;
+    return smoothYOutlet(main.widthMm, 1, outlet.widthMm, throatRatio, neck).a;
   }
 
   /**
-   * One leg of a divided-flow Y carrying `outletAirflowM3h` of the main's
-   * (its share of the main's width): its elbow, its transition to the outlet
-   * (none where the leg tapers to it in its bend: an outlet at the main's
-   * depth) and half the splitter, and its loss — as the planner builds it.
+   * The r/W a smooth Y's throats are made at for an outlet whose run's first
+   * fitting is `roomMm` along it from the main's axis: the default (SMACNA
+   * RE1's proportions), else the largest Auto route tries that leaves the
+   * outlet's run room before that fitting (its flange a neck past the throat's
+   * end, then an elbow's setback and neck), else the tightest.
    */
-  private dividedFlowOutlet(main: DuctLeg, mainAirflowM3h: number, outlet: DuctLeg, outletAirflowM3h: number): CostLoss {
-    const share = mainAirflowM3h > 0 ? outletAirflowM3h / mainAirflowM3h : 0.5;
-    const shaped = dividedFlowLeg(main, outlet, share, 1, 90, this.settings, true);
-    const larger = shaped.leg.widthMm * shaped.leg.heightMm >= outlet.widthMm * outlet.heightMm ? shaped.leg : outlet;
-    const transitionCost = shaped.transitionMm > 0 ? fittingCost(larger, shaped.transitionMm, this.costContext) : 0;
-    const splitter = fittingCost({ widthMm: main.heightMm / 4, heightMm: main.heightMm / 4 }, this.settings.elbowNeckMm, this.costContext) / 2;
-    // (A tapered leg's elbow at its mean width, as the planner prices its sheet.)
-    const bend = shaped.tapered ? { widthMm: (shaped.leg.widthMm + outlet.widthMm) / 2, heightMm: shaped.leg.heightMm } : shaped.leg;
+  smoothYRatioFor(main: DuctLeg, outlet: DuctLeg, roomMm: number): number {
+    const need = (ratio: number) => this.smoothYReachMm(main, outlet, ratio) + this.elbowSetbackMm(outlet) + this.settings.elbowNeckMm;
+    return SMOOTH_Y.autoRatios.find((ratio) => need(ratio) <= roomMm + 1e-6) ?? SMOOTH_Y.minRatio;
+  }
+
+  /**
+   * Whether a smooth Y at `throatRatio` leaves an outlet's run what the realiser builds it with (realiseDesign's
+   * `outletsFit`): its first leg past the outlet at least 150 mm, and before the fitting that ends it (`firstMm` from the
+   * main's axis) an elbow's setback and neck; or, where the run goes straight to its terminal (`neckMm`), a collar
+   * before the fitting down to the neck and the lead into the runout (endStraightMm).
+   */
+  smoothYOutletFits(main: DuctLeg, outlet: DuctLeg, throatRatio: number, firstMm: number, neckMm: number | null): boolean {
+    const legMm = firstMm - this.smoothYReachMm(main, outlet, throatRatio);
+    if (legMm < 150) return false;
+    if (neckMm === null) return legMm >= this.elbowSetbackMm(outlet) + this.settings.elbowNeckMm - 1e-6;
+    if (sameLeg(outlet, roundLeg(neckMm))) return true;
+    return legMm - this.endStraightMm(outlet, neckMm) >= this.collarLengthMm('spin-in', outlet) + 100 - 1e-6;
+  }
+
+  /**
+   * How far across from the main's axis a smooth Y's outlet is (mm), as ductBranches builds a Y made now: its throat's
+   * centre and a neck past its bend, then a shallower outlet's transition (its leg keeps the main's depth).
+   */
+  smoothYReachMm(main: DuctLeg, outlet: DuctLeg, throatRatio: number): number {
+    const neck = this.settings.elbowNeckMm;
+    const leg: DuctLeg = { widthMm: outlet.widthMm, heightMm: main.heightMm };
+    const transition = sameLeg(leg, outlet) ? 0 : 2 * neck + transitionSlopeMm(leg, outlet, this.settings.transitionTaperDeg);
+    return smoothYOutlet(main.widthMm, 1, outlet.widthMm, throatRatio, neck).c + transition;
+  }
+
+  /**
+   * One leg of a smooth Y carrying `outletAirflowM3h` of the main's, at
+   * `throatRatio`: its bend at its outlet's width and the main's depth, a
+   * shallower outlet's transition, and its loss (the change of speed into it,
+   * its bend at its own radius, the transition), as the planner builds it and
+   * the pressure reads it.
+   */
+  private smoothYOutlet(main: DuctLeg, mainAirflowM3h: number, outlet: DuctLeg, outletAirflowM3h: number, throatRatio: number): CostLoss {
+    const neck = this.settings.elbowNeckMm;
+    const leg: DuctLeg = { widthMm: outlet.widthMm, heightMm: main.heightMm };
+    const slope = sameLeg(leg, outlet) ? null : transitionSlopeMm(leg, outlet, this.settings.transitionTaperDeg);
+    const radius = (throatRatio + 0.5) * outlet.widthMm;
+    const developed = radius * (Math.PI / 2) + 2 * neck;
     return {
-      cost: this.elbow(bend, 90, outletAirflowM3h).cost + transitionCost + splitter,
-      loss: dividedFlowOutletLossPa({
-        inlet: main, leg: shaped.leg, outlet, radiusRatio: shaped.radiusMm / Math.max(1, shaped.leg.widthMm), angleDeg: 90,
-        transitionSlopeMm: shaped.transitionMm > 0 ? shaped.transitionMm - 2 * this.settings.elbowNeckMm : null,
-      }, mainAirflowM3h, outletAirflowM3h),
+      cost: fittingCost(leg, developed, this.costContext) + (slope !== null ? fittingCost(leg, 2 * neck + slope, this.costContext) : 0),
+      loss: dividedFlowOutletLossPa({ inlet: main, leg, outlet, radiusRatio: throatRatio + 0.5, angleDeg: 90, transitionSlopeMm: slope }, mainAirflowM3h, outletAirflowM3h),
     };
   }
 
@@ -507,12 +542,15 @@ export class SizingModel {
     return mainPassageLossPa(velocityMs(main, airflowOutM3h), velocityMs(main, airflowInM3h));
   }
 
-  /** A split at the end of `main` into two outlets: its cost and each outlet's loss. */
-  split(style: DuctSplitStyle, main: DuctLeg, mainAirflowM3h: number, outlets: [{ leg: DuctLeg; airflowM3h: number }, { leg: DuctLeg; airflowM3h: number }]): { cost: number; losses: [number, number] } {
+  /** A split at the end of `main` into two outlets: its cost and each outlet's loss (a smooth Y at `throatRatio`). */
+  split(
+    style: DuctSplitStyle, main: DuctLeg, mainAirflowM3h: number, outlets: [{ leg: DuctLeg; airflowM3h: number }, { leg: DuctLeg; airflowM3h: number }],
+    throatRatio: number = SMOOTH_Y.defaultRatio,
+  ): { cost: number; losses: [number, number] } {
     if (style === 'y') {
-      // A divided-flow Y: each leg at its share of the main.
-      const [a, b] = outlets.map((outlet) => this.dividedFlowOutlet(main, mainAirflowM3h, outlet.leg, outlet.airflowM3h)) as [CostLoss, CostLoss];
-      return { cost: a.cost + b.cost + this.settings.econHangerEach, losses: [a.loss, b.loss] };
+      // A smooth Y: each outlet on its own bend, and the neck they share.
+      const [a, b] = outlets.map((outlet) => this.smoothYOutlet(main, mainAirflowM3h, outlet.leg, outlet.airflowM3h, throatRatio)) as [CostLoss, CostLoss];
+      return { cost: a.cost + b.cost + this.splitBaseCost(style, main, mainAirflowM3h), losses: [a.loss, b.loss] };
     }
     const vMain = velocityMs(main, mainAirflowM3h);
     const losses = outlets.map((outlet) => splitOutletLossPa(style, velocityMs(outlet.leg, outlet.airflowM3h), vMain)) as [number, number];
@@ -527,9 +565,9 @@ export class SizingModel {
     return { cost: cost + this.settings.econHangerEach, losses };
   }
 
-  /** One outlet of a split: its share of the fitting and its loss. */
-  splitOutlet(style: DuctSplitStyle, main: DuctLeg, mainAirflowM3h: number, outlet: DuctLeg, outletAirflowM3h: number): CostLoss {
-    if (style === 'y') return this.dividedFlowOutlet(main, mainAirflowM3h, outlet, outletAirflowM3h);
+  /** One outlet of a split: its share of the fitting and its loss (a smooth Y's at `throatRatio`). */
+  splitOutlet(style: DuctSplitStyle, main: DuctLeg, mainAirflowM3h: number, outlet: DuctLeg, outletAirflowM3h: number, throatRatio: number = SMOOTH_Y.defaultRatio): CostLoss {
+    if (style === 'y') return this.smoothYOutlet(main, mainAirflowM3h, outlet, outletAirflowM3h, throatRatio);
     const loss = splitOutletLossPa(style, velocityMs(outlet, outletAirflowM3h), velocityMs(main, mainAirflowM3h));
     if (style === 'wye') {
       const leg = wyeLegLengthMm(main.diameterMm ?? main.widthMm);
@@ -539,9 +577,9 @@ export class SizingModel {
     return { cost: fittingCost(main, (this.settings.elbowNeckMm + outlet.widthMm + main.widthMm) / 2, this.costContext), loss };
   }
 
-  /** The part of a split's cost that is not per outlet (its hanger). */
-  splitBaseCost(_style: DuctSplitStyle, _main: DuctLeg, _mainAirflowM3h: number): number {
-    return this.settings.econHangerEach;
+  /** The part of a split's cost that is not per outlet: its hanger, and a smooth Y's neck on the main's section. */
+  splitBaseCost(style: DuctSplitStyle, main: DuctLeg, _mainAirflowM3h: number): number {
+    return this.settings.econHangerEach + (style === 'y' ? fittingCost(main, this.settings.elbowNeckMm, this.costContext) : 0);
   }
 
   capCost(leg: DuctLeg): number {

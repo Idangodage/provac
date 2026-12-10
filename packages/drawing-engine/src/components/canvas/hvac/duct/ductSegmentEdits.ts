@@ -31,12 +31,14 @@ import { sectionLabel, splitTitle, TAKEOFF_TITLES } from './ductSegments';
 import type { DuctDesignSettings } from './ductSettings';
 import { ductRectStepMm, ductRoundSizesMm } from './ductSizeCatalog';
 import { equivalentDiameterMm } from './ductSizing';
+import { formatThroatRatio, smoothYThroatRatio } from './ductSmoothY';
 import { teeLeastMm } from './ductTee';
 import { keptFaceLengthMm, neckForFaceMm, TERMINAL_TAG_PATTERN, terminalLabel, terminalTypeTag, typicalTerminalSpec, type DuctTerminalKind, type DuctTerminalSpigotEntry, type DuctTerminalSpigotSide } from './ductTerminalCatalog';
 import { findTerminalPort, nextTerminalTag, readDuctTerminalSpec, SQUARE_BOX_TERMINAL_KINDS, terminalEnvelope, terminalSpigotPort } from './ductTerminals';
 import {
   DUCT_ATTENUATOR_LENGTHS_MM,
   isRoundLeg,
+  isSmoothYEnd,
   nextInlineId,
   readDuctRunSpec,
   roundLeg,
@@ -81,6 +83,8 @@ export type DuctSegmentEdit =
   | { kind: 'split'; runId: string; style: DuctSplitStyle; angleDeg?: DuctSplitAngle }
   /** A divided-flow Y's splitter at `share` (the +1 side's share of the air); its outlets' runs follow, keeping their ends. */
   | { kind: 'split-share'; runId: string; share: number }
+  /** A smooth Y's throats at `throatRatio` (r/W of each outlet's width): its outlets' runs follow, their ends kept. */
+  | { kind: 'split-throat'; runId: string; throatRatio: number }
   /** A fire damper at a wall crossing (null = as the project's policy says). */
   | { kind: 'fire-damper'; runId: string; key: string; fireDamper: boolean | null; byPolicy: boolean }
   | { kind: 'end'; runId: string; end: 'end-cap' | 'open' }
@@ -139,7 +143,9 @@ export interface DuctSegmentEditResult {
 const refuse = (refused: string): DuctSegmentEditResult => ({ updates: [], notes: [], refused, action: '' });
 
 /** A split as a sentence names it: "a wye", "a Y junction", "a Y split", "a bullhead tee". */
-const splitNoun = (style: DuctSplitStyle, angle: DuctSplitAngle): string => (style === 'wye' ? 'wye' : style === 'bullhead' ? 'bullhead tee' : angle === 45 ? 'Y junction' : 'Y split');
+/** `divided`: a 90° Y drawn before the smooth Y with its splitter (a stored share): two elbows, not one body. */
+const splitNoun = (style: DuctSplitStyle, angle: DuctSplitAngle, divided = false): string =>
+  (style === 'wye' ? 'wye' : style === 'bullhead' ? 'bullhead tee' : angle === 45 ? 'Y junction' : divided ? 'Y split' : 'smooth Y');
 
 /** Round sizes a branch may take when a main turns round (the stock, else the usual spiral sizes). */
 const DEFAULT_STOCK = [100, 125, 150, 160, 200, 250, 300, 315, 355, 400, 450, 500];
@@ -410,7 +416,7 @@ function keepSplitBehindTransition(
   if (!geometry || !a || !b || geometry.vertical || geometry.sloped) return refuse('The split ends a leg that is not level: redraw its last leg.');
   const oldSection = spec.legs[last]!;
   const newSection = legs[last]!;
-  const splitName = splitNoun(spec.end.style, splitAngleOf(spec.end));
+  const splitName = splitNoun(spec.end.style, splitAngleOf(spec.end), spec.end.share !== undefined);
   const transitionName = isRoundLeg(oldSection) ? 'square-to-round' : 'round-to-square';
   const before = errorCodes(planDuctRunSpec(element.id, spec, { settings, scene }));
   const taps = ductBranchesOf(element.id, scene).filter((branch) => branch.start.kind === 'tap');
@@ -508,11 +514,16 @@ function convertSections(
       }
       outletChanges.push({ element: outlet.element, spec: { ...outlet.spec, legs: branchLegs } });
     }
-    // A divided-flow Y: its splitter at the outlets' airflow ratio; a bullhead where a leg of it would be too narrow.
-    const share = style === 'y' ? splitShareFor(scene, settings, element.id, outletChanges.map((outlet) => outlet.spec)) : null;
-    if (style === 'y' && share !== null && !edit.splitStyle
-      && Math.min(dividedFlowLegWidthMm(main.widthMm, share, 1), dividedFlowLegWidthMm(main.widthMm, share, -1)) < DIVIDED_FLOW_MIN_LEG_MM) style = 'bullhead';
-    end = splitEnd(style, style === 'y' ? angle : 90, style === 'y' ? share : null);
+    if (style === 'y' && angle === 90) {
+      // A smooth Y at the project's proportions: each outlet on its own bend, its heels meeting at the crotch.
+      end = splitEnd('y', 90, null, false, smoothYThroatRatio(undefined, settings.elbowCentrelineRatio));
+    } else {
+      // A Y junction divides the flow: its splitter at the outlets' airflow ratio; a bullhead where a leg of it would be too narrow.
+      const share = style === 'y' ? splitShareFor(scene, settings, element.id, outletChanges.map((outlet) => outlet.spec)) : null;
+      if (style === 'y' && share !== null && !edit.splitStyle
+        && Math.min(dividedFlowLegWidthMm(main.widthMm, share, 1), dividedFlowLegWidthMm(main.widthMm, share, -1)) < DIVIDED_FLOW_MIN_LEG_MM) style = 'bullhead';
+      end = splitEnd(style, style === 'y' ? angle : 90, style === 'y' ? share : null);
+    }
     notes.push(`The split becomes a ${splitNoun(style, style === 'y' ? angle : 90)}`);
   }
   const changed = new Map<string, HvacElement>([[element.id, ductRunElementWithSpec(element, { ...spec, legs, end })]]);
@@ -633,11 +644,19 @@ function editSplit(scene: readonly HvacElement[], settings: DuctDesignSettings, 
   const round = isRoundLeg(spec.legs[spec.legs.length - 1]);
   if ((edit.style === 'wye') !== round) return refuse(round ? 'A round run splits by a wye.' : 'A wye splits a round run.');
   const angle: DuctSplitAngle = edit.style === 'y' ? edit.angleDeg ?? 90 : 90;
-  // A Y divides the flow: it keeps its splitter, or takes the outlets' airflow ratio.
-  const outletSpecs = ductBranchesOf(element.id, scene).filter((branch) => branch.start.kind === 'split-branch').map((branch) => branch.spec);
-  const share = edit.style !== 'y' ? null
-    : spec.end.style === 'y' && spec.end.share !== undefined ? spec.end.share : splitShareFor(scene, settings, element.id, outletSpecs);
-  const changed = new Map<string, HvacElement>([[element.id, ductRunElementWithSpec(element, { ...spec, end: splitEnd(edit.style, angle, share) })]]);
+  let end: DuctRunSpec['end'];
+  if (edit.style === 'y' && angle === 90) {
+    // A smooth Y: its throats at the r/W it has, else the project's proportions; no splitter (its heels meet at the crotch).
+    const kept = isSmoothYEnd(spec.end) && spec.end.throatRatio !== undefined ? spec.end.throatRatio : undefined;
+    end = splitEnd('y', 90, null, false, smoothYThroatRatio(kept, settings.elbowCentrelineRatio));
+  } else {
+    // A Y junction divides the flow: it keeps its splitter, or takes the outlets' airflow ratio.
+    const outletSpecs = ductBranchesOf(element.id, scene).filter((branch) => branch.start.kind === 'split-branch').map((branch) => branch.spec);
+    const share = edit.style !== 'y' ? null
+      : spec.end.style === 'y' && spec.end.share !== undefined ? spec.end.share : splitShareFor(scene, settings, element.id, outletSpecs);
+    end = splitEnd(edit.style, angle, share);
+  }
+  const changed = new Map<string, HvacElement>([[element.id, ductRunElementWithSpec(element, { ...spec, end })]]);
   const notes: string[] = [];
   // Outlets that now leave at another angle (a Y junction's 45° and a Y split's 90°) turn with it, keeping their ends.
   const turned = reaimTurningBranches(scene, settings, element.id, changed, notes);
@@ -682,6 +701,24 @@ function editSplitShare(scene: readonly HvacElement[], settings: DuctDesignSetti
   const notes = [`the splitter at ${percent(end.share!)} / ${percent(1 - end.share!)} %: legs ${legs[0]} and ${legs[1]} mm, each tapering to its outlet; the outlets' runs follow`];
   const changed = new Map([[element.id, ductRunElementWithSpec(element, { ...spec, end })]]);
   return { updates: settle(scene, changed, settings, notes), notes, action: 'Y splitter at the airflow ratio' };
+}
+
+/** A smooth Y's inner radius: its throats at r/W of each outlet's width, its heels R = r + W; the outlets' runs follow. */
+function editSplitThroat(scene: readonly HvacElement[], settings: DuctDesignSettings, edit: Extract<DuctSegmentEdit, { kind: 'split-throat' }>): DuctSegmentEditResult {
+  const element = scene.find((candidate) => candidate.id === edit.runId);
+  const spec = element ? readDuctRunSpec(element) : null;
+  if (!element || !spec) return refuse('The run is no longer in the drawing.');
+  if (!isSmoothYEnd(spec.end)) return refuse('The run does not end in a smooth Y.');
+  if (spec.locked) return refuse('The run is locked.');
+  const end = splitEnd('y', 90, null, false, edit.throatRatio);
+  const now = spec.end.throatRatio;
+  if (now !== undefined && Math.abs(now - end.throatRatio!) < 0.005) return refuse('The Y is at that radius already.');
+  const outlets = ductBranchesOf(element.id, scene).filter((branch) => branch.start.kind === 'split-branch')
+    .sort((a, b) => (b.start.kind === 'split-branch' ? b.start.side : 0) - (a.start.kind === 'split-branch' ? a.start.side : 0));
+  const inner = outlets.map((outlet) => Math.round(end.throatRatio! * outlet.spec.legs[0]!.widthMm));
+  const notes = [`The inner bends at r/W ${formatThroatRatio(end.throatRatio!)}${inner.length ? ` (${inner.join(' + ')} mm)` : ''}, the outer bends R = r + W; the outlets' runs follow`];
+  const changed = new Map([[element.id, ductRunElementWithSpec(element, { ...spec, end })]]);
+  return { updates: settle(scene, changed, settings, notes), notes, action: `Smooth Y: inner radius r/W ${formatThroatRatio(end.throatRatio!)}` };
 }
 
 function editFireDamper(scene: readonly HvacElement[], settings: DuctDesignSettings, edit: Extract<DuctSegmentEdit, { kind: 'fire-damper' }>): DuctSegmentEditResult {
@@ -1432,6 +1469,7 @@ export function applyDuctSegmentEdit(scene: readonly HvacElement[], settings: Du
     case 'start': return editStart(scene, settings, edit);
     case 'split': return editSplit(scene, settings, edit);
     case 'split-share': return editSplitShare(scene, settings, edit);
+    case 'split-throat': return editSplitThroat(scene, settings, edit);
     case 'fire-damper': return editFireDamper(scene, settings, edit);
     case 'end': return editEnd(scene, settings, edit);
     case 'insulation': return editInsulation(scene, settings, edit);

@@ -123,6 +123,7 @@ import { DOUBLE_BACK_TERMINAL, optimiseService, uncheckedSizes, verifyRuns, type
 import { explainBlockedCollar, explainNoCleanDesign, explainNoLayout } from './optimizer/failureMessages';
 import { buildCulprits, layoutCulprits, standInRule, withForcedDoublingBack, withStubsAtCollars, withToleratedDoublingBack, type StandIn } from './optimizer/layoutChoice';
 import { searchLayouts, type LayoutSearchWork, type SearchedLayout } from './optimizer/layoutSearch';
+import { BULLHEAD_WHERE_NO_Y } from './optimizer/realiseDesign';
 import { newRouteCallShare, reuseRouteCall, routeCallKey, storeRouteCall, type RouteCallShare } from './optimizer/routeCallShare';
 import { cutsFromErrors, cutsFromFailures } from './optimizer/routerCuts';
 import { buildRoutingGraph, ROUTE_CLEARANCE_MM } from './optimizer/routingGraph';
@@ -915,7 +916,7 @@ function buildTrunkRun(
   end: 'end-cap' | DuctSplitStyle,
   build: Build,
   minFirstWidthMm = 0,
-  splitShare: number | null = null,
+  split: { share?: number | null; throatRatio?: number } = {},
 ): ({ run: HvacElement; branches: HvacElement[]; terminalRuns: Map<string, string>; sections: Array<{ widthMm: number; heightMm: number; airflowM3h: number }>; hits: number; notes: AutoDuctIssue[] } & Pick<Candidate, 'terminals' | 'terminalUpdates'>) | null {
   const airflow = plan.terminals.reduce((total, terminal) => total + terminal.airflowM3h, 0);
   const bottomZ = origin && origin.kind !== 'port' && origin.kind !== 'free' ? origin.bottomZ : ctx.bottomZ;
@@ -961,7 +962,7 @@ function buildTrunkRun(
     ...(origin ? { origin } : { port: ctx.port }), points, legSizes: sized.legSizes, construction: ctx.construction, insulationThicknessMm: insulationMm,
     end: 'end-cap',
   }, ctx.ids());
-  if (end !== 'end-cap') run = ductRunElementWithSpec(run, { ...readDuctRunSpec(run)!, end: splitEnd(end, 90, splitShare) });
+  if (end !== 'end-cap') run = ductRunElementWithSpec(run, { ...readDuctRunSpec(run)!, end: splitEnd(end, 90, split.share ?? null, false, split.throatRatio) });
   const withRun = [...scene, run];
   addRunObstacles(ctx, build, run);
   const branches: HvacElement[] = [];
@@ -1025,7 +1026,10 @@ function trunkCandidatesAt(ctx: ServiceCtx, exit: number): Candidate[] {
       if (!terminals.some((terminal) => Math.sign(terminal.lip.y) === sign)) continue;
       push('trunk-l', buildTrunkRun(ctx, { vertices: [{ x: 0, y: 0 }, { x: row, y: 0 }, { x: row, y: sign * far }], startClearMm: exit, terminals }, height, null, ctx.baseScene, 'end-cap', newBuild()));
     }
-    // Split both ways at the row: a Y (or a bullhead tee, whose outlets sit tighter) off the main, a trunk each side.
+    // Split both ways at the row, a trunk each side: a smooth Y off the main at the largest r/W that serves the row,
+    // each tried as built. (A smooth Y's outlets sit further out than a tee's: past the nearest terminals, a take-off
+    // has to jog back to its terminal, or a trunk runs on into a wall.) A bullhead tee, its outlets at the main's
+    // sides, only where it is cleaner than every smooth Y, and said.
     const left = terminals.filter((terminal) => terminal.lip.y >= 0);
     const right = terminals.filter((terminal) => terminal.lip.y < 0);
     if (!left.length || !right.length) continue;
@@ -1033,19 +1037,16 @@ function trunkCandidatesAt(ctx: ServiceCtx, exit: number): Candidate[] {
     const sideWidth = (group: TerminalCtx[]) => sizeRectangular(group.reduce((total, terminal) => total + terminal.airflowM3h, 0), height,
       sizingLimits(settings, ctx.service, 'trunk'), { stepMm: ductRectStepMm(settings), minWidthMm: height, maxHeightMm: height }).widthMm;
     const mainWidth = sideWidth(left) + sideWidth(right);
-    const flowOf = (group: TerminalCtx[]) => group.reduce((total, terminal) => total + terminal.airflowM3h, 0);
-    // A Y's splitter divides the main in its sides' airflow ratio.
-    const share = flowOf(left) + flowOf(right) > 0 ? flowOf(left) / (flowOf(left) + flowOf(right)) : 0.5;
-    for (const style of ['y', 'bullhead'] as const) {
-      const splitShare = style === 'y' ? share : null;
+    let best: { candidate: Candidate; errors: number } | null = null;
+    for (const { style, split } of SPLIT_ROW_VARIANTS) {
       // The outlets sit ahead of the main's end: pull the main back so the outlet trunks run on the row.
-      const trial = buildTrunkRun(ctx, { vertices: [{ x: 0, y: 0 }, { x: row, y: 0 }], startClearMm: exit, terminals }, height, null, ctx.baseScene, style, newBuild(), mainWidth, splitShare);
+      const trial = buildTrunkRun(ctx, { vertices: [{ x: 0, y: 0 }, { x: row, y: 0 }], startClearMm: exit, terminals }, height, null, ctx.baseScene, style, newBuild(), mainWidth, split);
       const trialOrigin = trial ? splitOrigin(trial.run, settings, { side: 1, style, vcd: false }, { widthMm: sideWidth(left), heightMm: height }) : null;
       const mainRow = trialOrigin && trialOrigin.kind === 'split' ? roundUp(row - (toLocal(ctx.frame, trialOrigin.point).x - row)) : row;
       // The split is the first fitting: it needs only the fan outlet straight before it.
       if (mainRow < exit) continue;
       const build = newBuild();
-      const main = buildTrunkRun(ctx, { vertices: [{ x: 0, y: 0 }, { x: mainRow, y: 0 }], startClearMm: exit, terminals }, height, null, ctx.baseScene, style, build, mainWidth, splitShare);
+      const main = buildTrunkRun(ctx, { vertices: [{ x: 0, y: 0 }, { x: mainRow, y: 0 }], startClearMm: exit, terminals }, height, null, ctx.baseScene, style, build, mainWidth, split);
       if (!main) continue;
       const runs: HvacElement[] = [main.run];
       const terminalRuns = new Map<string, string>();
@@ -1069,11 +1070,24 @@ function trunkCandidatesAt(ctx: ServiceCtx, exit: number): Candidate[] {
         hits += built.hits;
         scene = [...scene, built.run];
       }
-      if (ok) out.push({ layout: 'trunk-split', runs, terminalRuns, notes: build.notes, obstacleHits: hits, trunkSections: sections, ...candidateTerminalSides(ctx, build) });
+      if (!ok) continue;
+      if (style === 'bullhead') build.notes.push(BULLHEAD_WHERE_NO_Y(ctx));
+      const candidate: Candidate = { layout: 'trunk-split', runs, terminalRuns, notes: build.notes, obstacleHits: hits, trunkSections: sections, ...candidateTerminalSides(ctx, build) };
+      // (Ties go to the earlier: the larger smooth Y, the tee never.)
+      const { errors } = score(ctx, candidate);
+      if (!best || errors < best.errors) best = { candidate, errors };
+      if (errors === 0) break;
     }
+    if (best) out.push(best.candidate);
   }
   return out;
 }
+
+/** A row's splits in the order tried: smooth Ys, SMACNA RE1's r/W first, tighter where the row leaves less room; a bullhead tee last. */
+const SPLIT_ROW_VARIANTS: ReadonlyArray<{ style: DuctSplitStyle; split: { throatRatio?: number } }> = [
+  ...[1, 0.5, 0.25].map((throatRatio) => ({ style: 'y' as const, split: { throatRatio } })),
+  { style: 'bullhead', split: {} },
+];
 
 /** Shortest straight off the collar before a fitting when space is tight: connector + collar transition (mm, practice). */
 const SHORT_FAN_OUTLET_MM = 600;
@@ -1299,13 +1313,15 @@ export function withZonedTolerances(options: ServiceOption[]): ServiceOption[] {
 /**
  * A service's options when none is clean: those whose only errors are terminals reached by doubling back keep them
  * as warnings (nothing that fits reaches those terminals straight), so the design is offered, saying so. Where any
- * option is clean, doubling back stays an error, and the clean ones are what is offered.
+ * option is clean, doubling back stays an error, and the clean ones are what is offered. Not one laid with bullhead
+ * tees (DU_AUTO_BULLHEAD, the smooth Y's fallback): that is one allowance already, so it stands only clean (a return
+ * winding round a long duct to come back to its grilles is not laid with tees; the drawing is kept, and why is said).
  */
 export function withUnavoidableDoublingBack(options: ServiceOption[]): ServiceOption[] {
   if (!options.length || options.some((option) => option.errors === 0)) return options;
   return options.map((option) => {
     const doubles = option.issues.filter((issue) => issue.code === 'DU_AUTO_DOUBLE_BACK' && issue.severity === 'error').length;
-    if (!doubles || doubles < option.errors) return option;
+    if (!doubles || doubles < option.errors || option.issues.some((issue) => issue.code === 'DU_AUTO_BULLHEAD')) return option;
     return {
       ...option, errors: option.errors - doubles, warnings: option.warnings + doubles,
       issues: option.issues.map((issue) => (issue.code === 'DU_AUTO_DOUBLE_BACK' && issue.severity === 'error'
@@ -2595,7 +2611,9 @@ function designUnitDucts(
       const out: ServiceDesign[] = [];
       for (const [index, candidate] of list.entries()) {
         tickService(service, from + (to - from) * (index / list.length), `${service} seed`);
-        const design = designFromRuns(candidate.terminals ? { ...ctx, terminals: candidate.terminals } : ctx, candidate.runs, AUTO_DUCT_LAYOUT_LABELS[candidate.layout], exitLengthMm(port), 0, candidate.notes);
+        // (Not its tee's note: sized again, each split is made afresh, and a tee says so where it is one.)
+        const design = designFromRuns(candidate.terminals ? { ...ctx, terminals: candidate.terminals } : ctx, candidate.runs, AUTO_DUCT_LAYOUT_LABELS[candidate.layout], exitLengthMm(port), 0,
+          candidate.notes.filter((note) => note.code !== 'DU_AUTO_BULLHEAD'));
         if (!design) continue;
         design.kind = candidate.layout;
         if (candidate.penalty) design.pressurePenaltyPa = fanOutletSystemEffectPa(port, total);
@@ -2687,7 +2705,7 @@ function designUnitDucts(
         // a stub is sized in that shape.
         const pool = sizeShape === 'rectangular'
           ? shaped.filter((design) => design.router === 'rectangular' || !allRuns(design.root).some((run) => run.allFlex)) : shaped;
-        const optimised = optimiseService(ctx, pool, sizeShape, airflow, result.maxEspPa ?? 150);
+        const optimised = optimiseService(ctx, pool, sizeShape, airflow, result.maxEspPa ?? 150, !large);
         trees += optimised.frontiers;
         realised += optimised.realised;
         round.options.push(...optimised.options.map(withDesignedTurns));

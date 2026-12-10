@@ -48,6 +48,7 @@ import { useDuctSegmentUiStore } from './ductSegmentUiStore';
 import { ductSegmentOf } from './ductSegments';
 import { DEFAULT_DUCT_SETTINGS, DUCT_RULE_SOURCES, DUCT_SUPPORTED_PRESSURE_CLASSES_PA, type DuctDesignSettings, type DuctJointSystem } from './ductSettings';
 import { neckVelocityMs } from './ductSizing';
+import { smoothYThroatRatio } from './ductSmoothY';
 import { DUCT_SOURCES, isPracticeSource } from './ductSources';
 import { getDuctSupportPlan, resolveSoffitZ } from './ductSupports';
 import { ductSystemRootOfRun } from './ductSystemSizing';
@@ -97,7 +98,7 @@ function describeStart(spec: DuctRunSpec, hvacElements: readonly HvacElement[]):
 
 function describeEnd(spec: DuctRunSpec): string {
   const end = spec.end;
-  if (end.kind === 'split') return end.style === 'y' ? (end.angleDeg === 45 ? 'Y junction 45°' : 'Y split') : end.style === 'wye' ? 'wye' : 'bullhead tee';
+  if (end.kind === 'split') return end.style === 'y' ? (end.angleDeg === 45 ? 'Y junction 45°' : end.share !== undefined ? 'divided-flow Y' : 'smooth Y') : end.style === 'wye' ? 'wye' : 'bullhead tee';
   if (end.kind === 'plenum') return `plenum ${Math.round(end.widthMm)} × ${Math.round(end.heightMm)} × ${Math.round(end.lengthMm)}`;
   if (end.kind === 'terminal') return `${end.flex ? 'flexible runout to ' : ''}an air terminal`;
   return end.kind === 'end-cap' ? 'end cap' : end.kind;
@@ -706,7 +707,9 @@ export function DuctRunInspector({ element }: { element: HvacElement }) {
                 return;
               }
               setSplitRefusal(null);
-              const end: DuctRunSpec['end'] = split ? splitEnd(style as 'y' | 'bullhead' | 'wye', value === 'y45' ? 45 : 90)
+              // (A smooth Y made now keeps its r/W: the project's proportions.)
+              const end: DuctRunSpec['end'] = split ? splitEnd(style as 'y' | 'bullhead' | 'wye', value === 'y45' ? 45 : 90, null, false,
+                value === 'y' ? smoothYThroatRatio(undefined, ductSettings.elbowCentrelineRatio) : undefined)
                 : value === 'plenum' ? { kind: 'plenum', ...defaultPlenumSize(spec.legs[spec.legs.length - 1]!) }
                   : { kind: value as 'end-cap' | 'open' };
               commit({ ...spec, end }, 'Duct run end');
@@ -717,9 +720,9 @@ export function DuctRunInspector({ element }: { element: HvacElement }) {
               <option value="wye" disabled={spigotBranches > 0}>Wye (SMACNA Fig. 3-5)</option>
             ) : (
               <>
+                <option value="y" disabled={spigotBranches > 0}>Smooth Y</option>
                 <option value="y45" disabled={spigotBranches > 0}>Y junction 45°</option>
-                <option value="y" disabled={spigotBranches > 0}>Y split 90°</option>
-                <option value="bullhead" disabled={spigotBranches > 0}>Bullhead tee</option>
+                <option value="bullhead" disabled={spigotBranches > 0}>Bullhead tee (vanes)</option>
               </>
             )}
             <option value="plenum" disabled={splitBranches > 0}>Plenum</option>
@@ -860,8 +863,8 @@ export function DuctToolSection() {
         <select value={tool.splitStyle === 'y' && tool.splitAngleDeg === 45 ? 'y45' : tool.splitStyle}
           onChange={(event) => tool.setBranchOptions(event.target.value === 'y45' ? { splitStyle: 'y', splitAngleDeg: 45 }
             : { splitStyle: event.target.value as 'y' | 'bullhead', splitAngleDeg: 90 })} className="rounded border border-slate-200 px-1 py-0.5 text-xs" aria-label="Split style">
+          <option value="y">Smooth Y (radius bends)</option>
           <option value="y45">Y junction 45° (pair of pants)</option>
-          <option value="y">Y split 90° (divided flow, radius elbows)</option>
           <option value="bullhead">Bullhead tee with vanes</option>
         </select>
         <span className="ml-1 text-[10px] text-slate-400">a round main splits by a wye</span>

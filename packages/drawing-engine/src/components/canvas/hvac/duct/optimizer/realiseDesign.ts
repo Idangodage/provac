@@ -41,7 +41,8 @@ import { crossoverZones, withDuctCrossings } from '../ductCrossing';
 import { buildDuctRunDraft, buildDuctRunDraftElement, type DuctDraftOrigin, type DuctDraftPoint } from '../ductDraft';
 import { ductRunElementWithSpec } from '../ductFollow';
 import { polylinePenetrationZones } from '../ductPenetrations';
-import { isRoundLeg, readDuctRunSpec, roundLeg, splitEnd, type DuctLeg, type DuctTapStyle } from '../ductTypes';
+import { SMOOTH_Y } from '../ductSmoothY';
+import { isRoundLeg, readDuctRunSpec, roundLeg, splitEnd, type DuctLeg, type DuctSplitStyle, type DuctTapStyle } from '../ductTypes';
 
 import { pointAlong, turnedTerminals, withReplaced, type RunDesign } from './designTree';
 import type { RunSizing, SizedDesign } from './sizingDp';
@@ -125,6 +126,18 @@ function stationsOf(polyline: readonly Point2D[]): number[] {
  * edge to edge would overlap by the rounding.
  */
 const WINDOW_SLACK_MM = 1;
+
+/** What a design says where one of its splits is a bullhead tee, no smooth Y fitting there (DU_AUTO_BULLHEAD). */
+export const BULLHEAD_WHERE_NO_Y = (ctx: ServiceCtx): AutoDuctIssue => ({
+  code: 'DU_AUTO_BULLHEAD', severity: 'info', service: ctx.service,
+  message: 'A split where no smooth Y fits is a bullhead tee: its bends would need more room than its main and its outlets\' runs leave. Its card offers the smooth Y and says what it would break.',
+});
+
+/** What a design says where its zone made a split a bullhead tee, a smooth Y there running into a duct beside it (DU_AUTO_BULLHEAD). */
+export const BULLHEAD_WHERE_Y_CLASHES = (ctx: ServiceCtx): AutoDuctIssue => ({
+  code: 'DU_AUTO_BULLHEAD', severity: 'info', service: ctx.service,
+  message: 'A split where a smooth Y would run into another duct is a bullhead tee: the bends of a Y would cross the duct beside it. Its card offers the smooth Y and says what it would break.',
+});
 
 /**
  * Positions for windows wanting `desired` (sorted by it), each `half` long
@@ -305,13 +318,24 @@ export function realiseDesign(ctx: ServiceCtx, model: SizingModel, sized: SizedD
     // that starts it, square vaned if that makes the room, or the start's reserve, and its take-offs), so
     // the outlets run on the lines the design priced.
     let squareLastBend = false;
+    /** A smooth Y's r/W as made here: the sizing's, tightened to the room (never written back: a sizing is realised more than once). */
+    let throatRatio = sizing.splitThroatRatio;
+    /**
+     * The split as made: the sizing's (a smooth Y on a rectangular main, a wye on a round one), but a bullhead tee where
+     * no smooth Y fits, not even at its tightest r/W (its outlets at the main's sides leave their runs the room).
+     */
+    let splitStyle: DuctSplitStyle = sizing.splitStyle ?? 'y';
+    // (A split its zone found a smooth Y runs into a duct beside, or one the sizing found no smooth Y fits an outlet's run
+    // of: sized and made a bullhead tee, and said.)
+    if (end.kind === 'split' && splitStyle === 'bullhead' && (end.tee || sizing.splitNoY) && !notes.some((note) => note.code === 'DU_AUTO_BULLHEAD')) {
+      notes.push(end.tee ? BULLHEAD_WHERE_Y_CLASHES(ctx) : BULLHEAD_WHERE_NO_Y(ctx));
+    }
     if (end.kind === 'split' && polyline.length >= 2) {
-      const style = sizing.splitStyle ?? 'y';
       const main = sections[sections.length - 1]!;
       const total = end.children.reduce((sum, child) => sum + child.airflowM3h, 0);
-      const lead = Math.max(0, ...end.children.map((child) => {
+      const leadAt = (style: DuctSplitStyle, ratio?: number) => Math.max(0, ...end.children.map((child) => {
         const outlet = sized.sizing.get(child.key)?.sections[0];
-        return outlet ? model.splitLeadMm(style, main, outlet, total > 0 ? child.airflowM3h / total : 0.5) : 0;
+        return outlet ? model.splitLeadMm(style, main, outlet, total > 0 ? child.airflowM3h / total : 0.5, ratio) : 0;
       }));
       const n = polyline.length;
       const a = polyline[n - 2]!;
@@ -342,6 +366,80 @@ export function realiseDesign(ctx: ServiceCtx, model: SizingModel, sized: SizedD
       } else {
         keep = origin ? startClear : Math.max(hardStart, Math.min(startClear, 900));
       }
+      // A smooth Y's throats: as large as its outlets' rooms allowed (the sizing's), and no larger than leaves the main
+      // the room to give up the outlets' lead (a short main off a collar takes a tighter Y, its outlets on their lines):
+      // the room its last leg keeps for the elbow (or the start's reserve) that begins it, and for its take-off windows
+      // packed from there as they are spread below, each where it wants to be or after the one before it.
+      if (splitStyle === 'y') {
+        const total = stationsOf(polyline)[n - 1]!;
+        const windows = run.taps.flatMap((tap, j) => {
+          const desired = projectOnto(polyline, pointAlong(run, tap.station).point).station;
+          const outlet = sized.sizing.get(tap.child.key)?.sections[0];
+          if (desired < lastLegFrom - 1e-6 || !outlet) return [];
+          return [{ desired, half: model.tapWindowHalfMm(sizing.tapStyles[j] ?? 'spin-in', outlet, sections[Math.min(j, sections.length - 1)]!) + WINDOW_SLACK_MM }];
+        }).sort((x, y) => x.desired - y.desired);
+        const roomWith = (begin: number) => {
+          let cursor = n > 2 ? lastLegFrom + begin
+            : Math.max(lastLegFrom, hardStart, Math.min(startClear, ...windows.map((window) => window.desired - window.half)));
+          for (const window of windows) cursor = Math.max(window.desired - window.half, cursor) + 2 * window.half;
+          return Math.min(length - begin, windows.length ? total - endClear - cursor : Number.POSITIVE_INFINITY);
+        };
+        const room = Math.max(roomWith(keep), squareKeep < keep ? roomWith(squareKeep) : Number.NEGATIVE_INFINITY);
+        // And each outlet's run: its first leg starts at the outlet's flange (r and a neck further out than the main's
+        // side), so its take-off windows, packed from there as below, must still end before the elbow that ends it.
+        const outletsFit = (ratio: number) => end.children.every((child) => {
+          const childSizing = sized.sizing.get(child.key);
+          const outlet = childSizing?.sections[0];
+          if (!childSizing || !outlet || child.allFlex || child.vertices.length < 2) return true;
+          const across = model.smoothYReachMm(main, outlet, ratio);
+          const [v0, v1] = child.vertices as [Point2D, Point2D];
+          const legMm = Math.hypot(v1.x - v0.x, v1.y - v0.y) - across;
+          // (As the realiser lays it: a first leg under 150 mm past the outlet is no branch.)
+          if (legMm < 150) return false;
+          const v2 = child.vertices[2];
+          // Where its first leg's take-offs must end: before the elbow that ends the leg; or, where the leg runs on to a
+          // terminal, before the step down to its neck, which keeps max(400, its length + 100) before the runout and
+          // comes after the outlet's collar (as the run is laid, below: else no smooth Y here, not the whole design).
+          let to: number;
+          let afterCollar = false;
+          if (v2) {
+            const u = { x: v1.x - v0.x, y: v1.y - v0.y };
+            const v = { x: v2.x - v1.x, y: v2.y - v1.y };
+            const angle = Math.acos(Math.max(-1, Math.min(1, (u.x * v.x + u.y * v.y) / ((Math.hypot(u.x, u.y) || 1) * (Math.hypot(v.x, v.y) || 1)))));
+            const widest = childSizing.sections.reduce((best, section) => (section.widthMm * section.heightMm > best.widthMm * best.heightMm ? section : best), outlet);
+            const radiusReach = model.elbowRadiusMm(widest) * Math.tan(angle / 2) + settings.elbowNeckMm + 25;
+            const squareReach = !isRoundLeg(widest) && Math.abs((angle * 180) / Math.PI - 90) < 1 ? widest.widthMm / 2 + settings.elbowNeckMm + 25 : radiusReach;
+            to = legMm - Math.min(radiusReach, squareReach);
+          } else {
+            if (child.end.kind !== 'terminal') return true;
+            const last = childSizing.sections[childSizing.sections.length - 1]!;
+            const neck = roundLeg(child.end.terminal.neck);
+            if (sameLeg(last, neck)) return true;
+            to = legMm - Math.max(400, model.transitionLengthMm(last, neck).lengthMm + 100);
+            afterCollar = true;
+          }
+          const firstMm = Math.hypot(v1.x - v0.x, v1.y - v0.y);
+          const windows = child.taps.flatMap((tap, j) => {
+            const branch = sized.sizing.get(tap.child.key)?.sections[0];
+            if (!branch || tap.station >= firstMm) return [];
+            const half = model.tapWindowHalfMm(childSizing.tapStyles[j] ?? 'spin-in', branch, childSizing.sections[Math.min(j, childSizing.sections.length - 1)]!) + WINDOW_SLACK_MM;
+            return [{ desired: tap.station - across, half }];
+          }).sort((x, y) => x.desired - y.desired);
+          const startClearMm = model.collarLengthMm('spin-in', outlet) + 100;
+          if (!windows.length) return afterCollar ? to >= startClearMm - 1e-6 : to > 0;
+          let cursor = Math.max(0, Math.min(startClearMm, ...windows.map((window) => window.desired - window.half)));
+          for (const window of windows) cursor = Math.max(window.desired - window.half, cursor) + 2 * window.half;
+          return cursor <= to + 1e-6;
+        });
+        const most = sizing.splitThroatRatio ?? SMOOTH_Y.defaultRatio;
+        throatRatio = SMOOTH_Y.autoRatios.find((ratio) => ratio <= most + 1e-9 && leadAt('y', ratio) <= room + 1e-6 && outletsFit(ratio));
+        if (throatRatio === undefined) {
+          // Not even the tightest smooth Y fits here: a bullhead tee, its outlets at the main's sides, and said.
+          splitStyle = 'bullhead';
+          if (!notes.some((note) => note.code === 'DU_AUTO_BULLHEAD')) notes.push(BULLHEAD_WHERE_NO_Y(ctx));
+        }
+      }
+      const lead = leadAt(splitStyle, throatRatio);
       let pull = Math.max(0, Math.min(lead, length - Math.max(keep, tapsKeep)));
       if (pull < lead && squareKeep < keep) {
         const squared = Math.max(0, Math.min(lead, length - Math.max(squareKeep, tapsKeep)));
@@ -558,12 +656,10 @@ export function realiseDesign(ctx: ServiceCtx, model: SizingModel, sized: SizedD
       element = buildDuctRunDraft({ origin, ...input }, ctx.ids(), scene).element;
     }
     if (end.kind === 'split') {
-      // A divided-flow Y's splitter at the outlets' airflow ratio (the +1 side's share).
-      const style = sizing.splitStyle ?? 'y';
-      const plus = end.children.find((child) => child.start.kind === 'split' && child.start.side === 1)?.airflowM3h ?? 0;
-      const minus = end.children.find((child) => child.start.kind === 'split' && child.start.side === -1)?.airflowM3h ?? 0;
-      // (Its legs taper to their outlets in their bends, where an outlet keeps the main's depth: no transition after.)
-      element = ductRunElementWithSpec(element, { ...readDuctRunSpec(element)!, end: splitEnd(style, 90, plus + minus > 0 ? plus / (plus + minus) : null, true) });
+      // A smooth Y at the r/W its outlets' rooms allow, a bullhead tee where none fits (a wye on a round main).
+      element = ductRunElementWithSpec(element, {
+        ...readDuctRunSpec(element)!, end: splitStyle === 'y' ? splitEnd('y', 90, null, false, throatRatio ?? SMOOTH_Y.defaultRatio) : splitEnd(splitStyle),
+      });
     }
     // Square vaned elbows where the take-offs needed the room, told to the planner by node.
     const squares = bends.filter((bend) => bend.square);
@@ -602,7 +698,6 @@ export function realiseDesign(ctx: ServiceCtx, model: SizingModel, sized: SizedD
       for (const child of end.children) {
         const childSizing = sized.sizing.get(child.key);
         if (!childSizing || child.start.kind !== 'split') return fail(child.key, 'sizing', 'no sizes for this split outlet');
-        const splitStyle = sizing.splitStyle ?? 'y';
         const childOrigin = placed(splitOrigin(element, settings, { side: child.start.side, style: splitStyle, vcd: false }, childSizing.sections[0]!));
         if (!childOrigin) return fail(run.key, 'origin', `the ${splitStyle} outlet cannot be made`);
         if (!realise(child, childOrigin, splitStyle === 'wye' ? 'wye' : null)) return false;

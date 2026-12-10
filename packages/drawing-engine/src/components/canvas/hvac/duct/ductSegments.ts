@@ -22,6 +22,7 @@ import type { DuctFabricationPlan, DuctPiece } from './ductFabricationPlanner';
 import { DUCT_VANES } from './ductFittingRules';
 import { distanceToPolygon, getDuctPlanPresentation, insidePolygon } from './ductPick';
 import { RADIUS_TAKEOFF, formatRadiusRatio } from './ductRadiusTakeoff';
+import { formatThroatRatio } from './ductSmoothY';
 import { splitAngleOf, type DuctLeg, type DuctSplitAngle, type DuctSplitStyle, type DuctTapStyle } from './ductTypes';
 
 export type DuctSegmentKind =
@@ -101,11 +102,16 @@ export const TAKEOFF_TITLES: Record<DuctTapStyle, string> = {
   'round-lateral': '45° lateral (Y)',
 };
 
-const SPLIT_TITLES: Record<string, string> = { y: 'Y split', bullhead: 'Bullhead tee', wye: 'Wye' };
+const SPLIT_TITLES: Record<string, string> = { y: 'Smooth Y', bullhead: 'Bullhead tee', wye: 'Wye' };
 
-/** A split's name: a Y junction (45°), a Y split (90°), a bullhead tee or a wye. */
-export function splitTitle(style: DuctSplitStyle, angle: DuctSplitAngle): string {
-  return style === 'y' && angle === 45 ? 'Y junction 45°' : SPLIT_TITLES[style] ?? 'Split';
+/**
+ * A split's name: a smooth Y (90°), a Y junction (45°), a bullhead tee or a wye; `divided`, a 90° Y with a splitter
+ * (drawn before the smooth Y): a divided-flow Y.
+ */
+export function splitTitle(style: DuctSplitStyle, angle: DuctSplitAngle, divided = false): string {
+  if (style === 'y' && angle === 45) return 'Y junction 45°';
+  if (style === 'y' && divided) return 'Divided-flow Y';
+  return SPLIT_TITLES[style] ?? 'Split';
 }
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
@@ -194,9 +200,13 @@ function describe(plan: DuctFabricationPlan, kind: DuctSegmentKind, pieces: Duct
         const legs = sides.map((branch) => sectionLabel(branch.leg)).join(' + ');
         const to = sides.some((branch) => branch.taper) ? ` · tapering to ${sides.map((branch) => sectionLabel(branch.section)).join(' + ')}`
           : sides.some((branch) => branch.transition) ? ` · to ${sides.map((branch) => sectionLabel(branch.section)).join(' + ')}` : '';
-        return { title: splitTitle(style, angle), size, detail: `divided ${sides.map((branch) => percent(branch.side)).join(' / ')} % · legs ${legs}${to}` };
+        return { title: splitTitle(style, angle, true), size, detail: `divided ${sides.map((branch) => percent(branch.side)).join(' / ')} % · legs ${legs}${to}` };
       }
       const outlets = split?.branches.map((branch) => sectionLabel(branch.section)).join(' + ');
+      if (split && split.throatRatio !== null) {
+        // "r/W 1.0 · to 350×250 + 350×250"
+        return { title: splitTitle(style, angle), size, detail: `r/W ${formatThroatRatio(split.throatRatio)}${outlets ? ` · to ${outlets}` : ' · outlets open'}` };
+      }
       return { title: splitTitle(style, angle), size, detail: outlets ? `to ${outlets}` : 'outlets open' };
     }
     case 'plenum': {

@@ -22,9 +22,10 @@ import { ductLegs } from '../duct/ductGeometry';
 import { domainOf, useDuctSegmentUiStore } from '../duct/ductSegmentUiStore';
 import type { DuctDesignSettings } from '../duct/ductSettings';
 import { ductRoundSizesMm } from '../duct/ductSizeCatalog';
+import { formatThroatRatio } from '../duct/ductSmoothY';
 import { readDuctRunSpec } from '../duct/ductTypes';
 
-import { RESIZE_LENGTH_STEP_MM, ductResizeGrips, resizeSectionStepMm, snapResizeValue, type DuctResizeGrip } from './ductResize';
+import { RESIZE_LENGTH_STEP_MM, THROAT_RATIO_FINE_STEP, THROAT_RATIO_STEP, ductResizeGrips, resizeSectionStepMm, snapResizeValue, type DuctResizeGrip } from './ductResize';
 import { useDuctResizePreviewStore } from './ductResizePreviewStore';
 import type { HvacResizeBegin } from './hvacMoveSession';
 
@@ -48,6 +49,7 @@ export function cursorFor(axis: { x: number; y: number }): string {
 }
 
 export function gripName(grip: DuctResizeGrip, subject: string): string {
+  if (grip.kind === 'y-throat') return 'Inner radius of the smooth Y (its outer bend follows at R = r + W)';
   if (grip.kind === 'tee-before') return 'Tee length A: the main, from its joint to the branch\'s centre';
   if (grip.kind === 'tee-after') return 'Tee length B: the main, from the branch\'s centre to its joint';
   if (grip.kind === 'tee-branch') return 'Tee length C: the branch, from the main\'s side to its joint';
@@ -58,8 +60,15 @@ export function gripName(grip: DuctResizeGrip, subject: string): string {
   return `Length of ${subject} (${grip.kind === 'length-end' ? 'its far end' : 'its near end'})`;
 }
 
-/** The value one arrow-key step makes (Shift: five steps; Alt: 1 mm; a round section: the next stocked size). */
+/**
+ * The value one arrow-key step makes (Shift: five steps; Alt: 1 mm, a smooth Y's inner radius r/W 0.01; a round
+ * section: the next stocked size).
+ */
 export function steppedValue(grip: DuctResizeGrip, direction: 1 | -1, event: { shiftKey: boolean; altKey: boolean }, settings: DuctDesignSettings): number {
+  if (grip.throat) {
+    const ratioStep = event.altKey ? THROAT_RATIO_FINE_STEP : THROAT_RATIO_STEP * (event.shiftKey ? 5 : 1);
+    return snapResizeValue(grip, grip.value + direction * ratioStep * grip.throat.widthMm, settings, event.altKey);
+  }
   if (event.altKey) return snapResizeValue(grip, grip.value + direction, settings, true);
   const sectional = grip.kind === 'width' || grip.kind === 'depth';
   if (sectional && grip.round) {
@@ -76,6 +85,7 @@ export function steppedValue(grip: DuctResizeGrip, direction: 1 | -1, event: { s
 /** What a pinned piece is called on its grips ("straight 2", "the take-off"). */
 export function gripSubject(key: string, hvacElements: readonly HvacElement[], runId: string): string {
   if (key === 'end:flex') return 'the runout';
+  if (key === 'end:split') return 'the smooth Y';
   if (key === 'start:takeoff') return 'the take-off';
   if (key.startsWith('inline:')) return 'the accessory';
   if (key.startsWith('transition:')) return 'the transition';
@@ -218,6 +228,20 @@ export function DuctResizeGrips(props: {
           </g>
         </g>
       );
+    } else if (dragged.throat && dragging.grip.throat) {
+      // A smooth Y's inner radius: from its bend's centre to the throat, with its r/W.
+      const a = toScreen(dragged.throat.centre);
+      const b = toScreen(dragged.point);
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const label = `r ${formatMm(dragging.made)} · ${formatThroatRatio(dragging.made / dragging.grip.throat.widthMm)}`;
+      dimension = (
+        <g data-testid="duct-resize-dimension">
+          <circle cx={a.x} cy={a.y} r={2.5} fill={COLOUR} />
+          <path d={`M${a.x},${a.y} L${b.x},${b.y}`} stroke={COLOUR} strokeWidth={1.2} strokeDasharray="5 3" fill="none" />
+          <rect x={mid.x - 46} y={mid.y - 9} width={92} height={18} rx={4} fill={COLOUR} />
+          <text x={mid.x} y={mid.y + 4} textAnchor="middle" fontSize={11.5} fontWeight={600} fill="#ffffff" style={{ fontFamily: 'ui-monospace, monospace' }}>{label}</text>
+        </g>
+      );
     } else if (dragged.slide && dragging.grip.kind === 'slide') {
       // A slid piece: how far it is from where its place is measured (the main's leg start, its own leg's, its straight's).
       const a = toScreen(dragged.slide.origin);
@@ -290,7 +314,7 @@ export function DuctResizeGrips(props: {
               tabIndex={dragged ? -1 : 0}
               aria-label={name}
               aria-valuenow={Math.round(grip.value)}
-              aria-valuetext={`${formatMm(grip.value)} mm`}
+              aria-valuetext={grip.throat ? `inner radius ${formatMm(grip.value)} mm, r/W ${formatThroatRatio(grip.value / grip.throat.widthMm)}` : `${formatMm(grip.value)} mm`}
               className="group outline-none"
               style={{ pointerEvents: 'all', cursor: cursorFor(grip.axis) }}
               onPointerDown={(event) => press(event, grip)}

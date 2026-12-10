@@ -684,7 +684,9 @@ function turnOf(ctx: ServiceCtx, model: SizingModel, main: Main, own: readonly n
       const members = own.filter((index) => sideOf(index) === entry.side && (entry.row.includes(index) || station(index) >= at - ROW_GAP_MM));
       const flow = flowOf(members);
       const estimate = trunkEstimate(model, flow);
-      // (Past an elbow, its bend on the main's section (the leg is planned at that width); past a bullhead, its outlet.)
+      // (Past an elbow, its bend on the main's section (the leg is planned at that width); past a split, a bullhead
+      // tee's outlet: the zones are laid as compactly as the tightest split allows, and the realiser makes the split a
+      // smooth Y as wide as the room they leave allows, a bullhead tee only where no smooth Y fits.)
       const firstMm = !estimate ? 0 : long.length === 1 ? endRoomMm
         : halfAt(model, main.flowM3h) + model.splitLeadMm('bullhead', main.leg, estimate.widest, flow / Math.max(main.flowM3h, 1)) + settings.tapCollarMm + 100;
       return { line: { origin: corner, dir }, dir, firstMm, members, estimate, halfMm: long.length === 1 ? main.offsetMm : halfAt(model, flow) };
@@ -786,10 +788,11 @@ function planLayout(
     const flows = sides.map((members) => members.reduce((sum, index) => sum + ctx.terminals[index]!.airflowM3h, 0));
     const estimates = flows.map((flow) => trunkEstimate(model, flow));
     if (estimates.some((estimate) => !estimate)) return `no duct section carries ${Math.round(Math.max(...flows))} m³/h in the ${Math.round(ctx.maxHeightMm)} mm void`;
-    // Each main's first take-off past its outlet. Off a collar wider than the main, the sizing may build the split as a
-    // bullhead, a divided-flow Y or a wye: the outlet as far out as the longest of them puts it, and a reducer's margin
-    // (a Y's leg off a 1765 mm drop reaches 2.45 m out, where the bullhead's planned outlet left the first take-offs
-    // overlapping it, 18 November).
+    // Each main's first take-off past its outlet. Off a collar wider than the main, the split may be built as a smooth
+    // Y (at its default r/W), a bullhead tee or a wye: the outlet as far out as the longest of them puts it, and a
+    // reducer's margin (a Y's leg off a 1765 mm drop reaches 2.45 m out, where the bullhead's planned outlet left the
+    // first take-offs overlapping it, 18 November). Else past a bullhead tee's outlet, as compactly as the tightest
+    // split allows: the realiser makes it a smooth Y as wide as the room left allows, a tee only where none fits.
     const leads = estimates.map((estimate, index) => (wideCollar
       ? Math.max(...(['bullhead', 'y', 'wye'] as const).map((style) => {
         const lead = model.splitLeadMm(style, box, estimate!.widest, flows[index]! / Math.max(total, 1));
@@ -1138,7 +1141,9 @@ function solveZone(
       const issues = option.issues.filter((issue) => issue.code !== 'DU_AUTO_DOUBLE_BACK');
       return { ...option, issues, errors: issues.filter((issue) => issue.severity === 'error').length };
     });
-    const top = [...serious].sort((a, b) => a.errors - b.errors || a.modelCost - b.modelCost)[0];
+    // (As clean, a tree of smooth Ys before one with a tee its check made: a tee only where nothing as clean has none.)
+    const tees = (option: ServiceOption) => (option.design ? teeCount(option.design.root) : 0);
+    const top = [...serious].sort((a, b) => a.errors - b.errors || tees(a) - tees(b) || a.modelCost - b.modelCost)[0];
     if (top && (!best || top.errors < best.errors)) best = { design: top.design!, errors: top.errors };
     if (best?.errors === 0) break;
     if (!(cutsFromFailures(checked.failures, cuts) + cutsFromErrors(serious, cuts, prepared.zoneCtx))) break;
@@ -1153,7 +1158,7 @@ function solveZone(
     key: `z${zone.main}.${id}.${(counter += 1)}`, start: run.start, vertices: run.vertices.map((vertex) => outOf(prepared.reframe, vertex)),
     taps: run.taps.map((tap) => ({ ...tap, child: convert(tap.child) })),
     end: run.end.kind === 'terminal' ? { kind: 'terminal', terminal: prepared.back.get(run.end.terminal) ?? run.end.terminal }
-      : run.end.kind === 'split' ? { kind: 'split', children: run.end.children.map(convert) }
+      : run.end.kind === 'split' ? { kind: 'split', children: run.end.children.map(convert), ...(run.end.tee ? { tee: true as const } : {}) }
         : run.end.kind === 'plenum' ? { ...run.end, spigots: run.end.spigots.map((spigot) => ({ ...spigot, child: convert(spigot.child) })) }
           : run.end,
     airflowM3h: run.airflowM3h, allFlex: run.allFlex,
@@ -1332,7 +1337,7 @@ function checkZoneTrees(prepared: ZoneSolve, designs: readonly ServiceDesign[], 
   // Its first run judged as the branch off the main it will be: sized by a branch's rules (start kind) and built with
   // the straight a take-off keeps first (its collar, damper and lead), not a fan collar's.
   const startClearMm = model.collarLengthMm('shoe-45', zone.rootLeg) + ctx.settings.vcdLengthMm + 100;
-  for (const routed of designs) {
+  const build = (routed: ServiceDesign, learnFrom: boolean): ServiceOption | null => {
     // (Its first section held to its window's width, as the stitched design holds it.)
     const hold = { fromMm: 0, toMm: 100, halfWidthMm: zone.rootLeg.widthMm / 2 + model.skinMm + 1 + ROUTE_CLEARANCE_MM };
     const design: ServiceDesign = {
@@ -1342,23 +1347,70 @@ function checkZoneTrees(prepared: ZoneSolve, designs: readonly ServiceDesign[], 
       ...routed, fanOutletMm: startClearMm,
       root: { ...routed.root, start: { kind: 'tap' }, corridors: [...(routed.root.corridors ?? []), hold] },
     };
-    const frontier = sizeDesign(design, model, grid, (failure) => failures.push({ design: routed, stage: 'sizing', failure }));
-    if (!frontier) continue;
+    const frontier = sizeDesign(design, model, grid, (failure) => { if (learnFrom) failures.push({ design: routed, stage: 'sizing', failure }); });
+    if (!frontier) return null;
     const pick = frontierPicks(frontier, model.pricePerPa, options.espBudgetPa)[0];
     const point = pick === undefined ? null : frontier.reconstruct(pick);
-    if (!point) continue;
-    const built = realiseDesign(ctx, model, point, (failure) => failures.push({ design: routed, stage: 'realise', failure }));
-    if (!built) continue;
+    if (!point) return null;
+    const built = realiseDesign(ctx, model, point, (failure) => { if (learnFrom) failures.push({ design: routed, stage: 'realise', failure }); });
+    if (!built) return null;
     const checked = checkRuns(ctx, built.runs, [...design.notes, ...built.notes], built.terminalUpdates);
     // (Only what the zone's loop reads: the tree, which run each built run is, its issues; the rest stays empty.)
-    out.push({
+    return {
       key: design.label, label: design.label, source: 'steiner', shape: model.shape, runs: built.runs, plans: checked.plans,
       terminalRuns: built.terminalRuns, trunkSections: built.trunkSections, pressure: EMPTY_PRESSURE(ctx.service), espPa: 0, cost: EMPTY_COST,
       errors: checked.errors, warnings: checked.warnings, issues: checked.issues, modelCost: point.modelCost, modelPressurePa: point.modelPressurePa,
       exact: false, design: routed, runKeys: built.runKeys, terminalUpdates: built.terminalUpdates,
-    });
+    };
+  };
+  for (const routed of designs) {
+    const option = build(routed, true);
+    if (option) out.push(option);
+    // A tree whose smooth Ys leave it a fault (a Y's bends running into a duct beside it), or that cannot be built with
+    // them: a split at a time made a bullhead tee (then all of them), the cleanest kept where it is cleaner. A tee only
+    // where no smooth Y goes, as where none fits; its run says so.
+    const splits = splitKeys(routed.root);
+    if (!splits.length || model.shape === 'round' || (option && seriousErrors(option) === 0)) continue;
+    const tries = [...splits.map((key) => new Set([key])), ...(splits.length > 1 ? [new Set(splits)] : [])];
+    let best: { option: ServiceOption; tees: number } | null = null;
+    for (const tees of tries) {
+      const teed = build({ ...routed, root: withTees(routed.root, tees) }, false);
+      if (!teed) continue;
+      const better = !best || seriousErrors(teed) < seriousErrors(best.option)
+        || (seriousErrors(teed) === seriousErrors(best.option) && (tees.size < best.tees || (tees.size === best.tees && teed.modelCost < best.option.modelCost)));
+      if (better) best = { option: teed, tees: tees.size };
+    }
+    if (best && (!option || seriousErrors(best.option) < seriousErrors(option))) out.push(best.option);
   }
   return { options: out, failures };
+}
+
+/** What a zone's loop holds against a tree: its errors, reaching a terminal by doubling back aside. */
+function seriousErrors(option: ServiceOption): number {
+  return option.issues.filter((issue) => issue.severity === 'error' && issue.code !== 'DU_AUTO_DOUBLE_BACK').length;
+}
+
+/** The keys of a tree's runs that end in a split. */
+function splitKeys(run: RunDesign): string[] {
+  const own = run.end.kind === 'split' ? [run.key, ...run.end.children.flatMap(splitKeys)] : [];
+  const spigots = run.end.kind === 'plenum' ? run.end.spigots.flatMap((spigot) => splitKeys(spigot.child)) : [];
+  return [...own, ...run.taps.flatMap((tap) => splitKeys(tap.child)), ...spigots];
+}
+
+/** The tree with the splits of `keys` made bullhead tees (sized and made so: sizingDp's splitStylesFor). */
+function withTees(run: RunDesign, keys: ReadonlySet<string>): RunDesign {
+  const end: DesignEnd = run.end.kind === 'split'
+    ? { kind: 'split', children: run.end.children.map((child) => withTees(child, keys)), ...(keys.has(run.key) || run.end.tee ? { tee: true as const } : {}) }
+    : run.end.kind === 'plenum' ? { ...run.end, spigots: run.end.spigots.map((spigot) => ({ ...spigot, child: withTees(spigot.child, keys) })) }
+      : run.end;
+  return { ...run, taps: run.taps.map((tap) => ({ ...tap, child: withTees(tap.child, keys) })), end };
+}
+
+/** How many of a tree's splits its zone made bullhead tees (`tee`). */
+function teeCount(run: RunDesign): number {
+  const own = run.end.kind === 'split' ? Number(Boolean(run.end.tee)) + run.end.children.reduce((sum, child) => sum + teeCount(child), 0) : 0;
+  const spigots = run.end.kind === 'plenum' ? run.end.spigots.reduce((sum, spigot) => sum + teeCount(spigot.child), 0) : 0;
+  return own + spigots + run.taps.reduce((sum, tap) => sum + teeCount(tap.child), 0);
 }
 
 /** The errors the last zone solved had when verified on its own (-1: none built): the debug report reads it. */

@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 import type { HvacElement, Point2D } from '../../../../types';
-import { tapAttachment } from '../duct/ductBranches';
+import { tapAttachment, type SplitFittingGeometry } from '../duct/ductBranches';
 import type { DuctElbow, DuctFabricationPlan, DuctJoint, DuctPiece } from '../duct/ductFabricationPlanner';
 import { ATTENUATOR_CASING_MM, getDuctRunPlan } from '../duct/ductFabricationPlanner';
 import { FLEX_HANGER_WIRE_DIAMETER_MM, FLEX_RULES, flexPointAt, flexSupportStations, saggedFlexPoints } from '../duct/ductFlex';
@@ -24,6 +24,7 @@ import { ductBranchesOf } from '../duct/ductNetwork';
 import { radiusTakeoffSections, radiusTakeoffShape, type TakeoffPoint } from '../duct/ductRadiusTakeoff';
 import { wyeLegLengthMm } from '../duct/ductRoundFittings';
 import { resolveDuctSettings, type DuctDesignSettings } from '../duct/ductSettings';
+import { smoothYCapPlates, smoothYOutline, smoothYToPlan } from '../duct/ductSmoothY';
 import { squareToRoundTriangles, type SquareToRoundInput } from '../duct/ductSquareToRound';
 import { DUCT_BAND_RADIAL_OFFSET_MM, getDuctSupportPlan, type DuctSupportPlan } from '../duct/ductSupports';
 import type { DuctLeg, DuctPoint3 } from '../duct/ductTypes';
@@ -295,6 +296,86 @@ function rectangularStraightWithOpenings(piece: DuctPiece, t: number, openings: 
  * A radius take-off's shell through its sections: flat top and bottom, the throat and heel shaded smooth so they read
  * as one sheet, then the neck. Its foot stays open: that is the hole in the main.
  */
+/** Cheek normals within this angle of each other are averaged at their shared corner: a curve shades smooth, a crotch or a flange stays sharp. */
+const SMOOTH_Y_CREASE_RAD = (25 * Math.PI) / 180;
+
+/**
+ * A smooth Y's one body (ductSmoothY): its outline `t` outside the clear shape, flat on top and bottom, its cheeks round
+ * the run's neck, the throats, the outlets' necks, the heels and the crotch (and a capped half's plate), open at its
+ * inlet and outlets. Faces wound to their normals, whichever way the plan is handed.
+ */
+export function smoothYShell(split: SplitFittingGeometry, t: number): THREE.BufferGeometry {
+  const outline = smoothYOutline(split.smooth!, t, 24);
+  const plan = outline.points.map((point) => smoothYToPlan(split.origin, split.direction, point));
+  const count = plan.length;
+  const top = split.bottomZ + split.parentSection.heightMm + t;
+  const bottom = split.bottomZ - t;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const push = (corner: THREE.Vector3, normal: THREE.Vector3) => {
+    positions.push(corner.x, corner.y, corner.z);
+    normals.push(normal.x, normal.y, normal.z);
+  };
+  const triangle = (corners: [THREE.Vector3, THREE.Vector3, THREE.Vector3], faces: [THREE.Vector3, THREE.Vector3, THREE.Vector3]) => {
+    const facing = new THREE.Vector3().crossVectors(corners[1].clone().sub(corners[0]), corners[2].clone().sub(corners[0])).dot(faces[0]);
+    const order = facing < 0 ? [0, 2, 1] : [0, 1, 2];
+    for (const index of order) push(corners[index]!, faces[index]!);
+  };
+  // Outward across each edge: the outline's turning sense says which side is in.
+  let twice = 0;
+  plan.forEach((point, index) => {
+    const next = plan[(index + 1) % count]!;
+    twice += point.x * next.y - next.x * point.y;
+  });
+  const edgeNormal = (index: number) => {
+    const a = plan[index]!;
+    const b = plan[(index + 1) % count]!;
+    const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const dx = (b.x - a.x) / length;
+    const dy = (b.y - a.y) / length;
+    return twice > 0 ? new THREE.Vector3(dy, -dx, 0) : new THREE.Vector3(-dy, dx, 0);
+  };
+  const open = new Set(outline.open);
+  const at = (index: number, z: number) => new THREE.Vector3(plan[index]!.x, plan[index]!.y, z);
+  const up = new THREE.Vector3(0, 0, 1);
+  const down = new THREE.Vector3(0, 0, -1);
+  const faces = THREE.ShapeUtils.triangulateShape(plan.map((point) => new THREE.Vector2(point.x, point.y)), []);
+  for (const [z, face] of [[top, up], [bottom, down]] as const) {
+    for (const [a, b, c] of faces) triangle([at(a!, z), at(b!, z), at(c!, z)], [face, face, face]);
+  }
+  for (let index = 0; index < count; index += 1) {
+    if (open.has(index)) continue;
+    const next = (index + 1) % count;
+    const own = edgeNormal(index);
+    const shared = (other: number) => {
+      if (open.has(other)) return own;
+      const theirs = edgeNormal(other);
+      return own.angleTo(theirs) < SMOOTH_Y_CREASE_RAD ? own.clone().add(theirs).normalize() : own;
+    };
+    const from = shared((index - 1 + count) % count);
+    const to = shared(next);
+    triangle([at(index, bottom), at(next, bottom), at(next, top)], [from, to, to]);
+    triangle([at(index, bottom), at(next, top), at(index, top)], [from, to, from]);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  return geometry;
+}
+
+/** A split leg's transition to its outlet (a divided-flow leg's, or a smooth Y's shallower outlet): flat on the bottom, its necks either end. */
+function splitTransitionShell(split: SplitFittingGeometry, branch: SplitFittingGeometry['branches'][number], t: number): THREE.BufferGeometry | null {
+  const { start, end, from, to, lengthMm } = branch.transition!;
+  const direction = branch.outlet.direction;
+  const normal = { x: -direction.y, y: direction.x };
+  const neck = Math.min(split.neckMm, lengthMm / 2);
+  const at = (distance: number) => ({ x: start.x + direction.x * distance, y: start.y + direction.y * distance });
+  const ring = (point: Point2D, section: DuctLeg): DuctSweepRing => ({
+    point, normal, halfWidth: section.widthMm / 2 + t, halfHeight: section.heightMm / 2 + t, centreZ: split.bottomZ + section.heightMm / 2,
+  });
+  return sweepRectangularRings([ring(start, from), ring(at(neck), from), ring(at(lengthMm - neck), to), ring(end, to)]);
+}
+
 export function radiusTakeoffShell(piece: DuctPiece, t: number): THREE.BufferGeometry {
   const takeoff = piece.takeoff!;
   const shape = radiusTakeoffShape(piece.widthMm, takeoff.radiusRatio);
@@ -1294,6 +1375,18 @@ function addPieceMeshes(piece: DuctPiece, t: number, metal: THREE.Material, push
       push('duct-metal', metal, sweepRectangularTube([split.origin, far], centreZ, parentHalfWidth, parentHalfHeight));
       push('duct-caps', material(DUCT_3D_COLORS.cap, 0.12, 0.55),
         orientedBox(new THREE.Vector3(far.x, far.y, centreZ), split.direction, 2, 2 * parentHalfWidth, 2 * parentHalfHeight));
+    } else if (split.smooth) {
+      // A smooth Y: its one body (ductSmoothY); a shallower outlet's transition after its leg; a side with no branch
+      // yet in the caps' colour, as every split shows one (a plate just proud of the body's, where its bends start).
+      push('duct-metal', metal, smoothYShell(split, t));
+      for (const branch of split.branches) {
+        if (branch.transition) push('duct-metal', metal, splitTransitionShell(split, branch, t));
+      }
+      for (const plate of smoothYCapPlates(split.smooth, t)) {
+        const centre = smoothYToPlan(split.origin, split.direction, { a: plate.a + 1, c: (plate.fromC + plate.toC) / 2 });
+        push('duct-caps', material(DUCT_3D_COLORS.cap, 0.12, 0.55),
+          orientedBox(new THREE.Vector3(centre.x, centre.y, centreZ), split.direction, 2, Math.abs(plate.fromC - plate.toC), 2 * parentHalfHeight));
+      }
     } else {
       for (const branch of split.branches) {
         if (!branch.elbow) continue;
@@ -1316,18 +1409,7 @@ function addPieceMeshes(piece: DuctPiece, t: number, metal: THREE.Material, push
         const elbow = branch.elbow;
         const path = [elbow.startPoint, ...sampleArc(elbow, elbow.centrelineRadiusMm, 12), elbow.endPoint];
         push('duct-metal', metal, sweepRectangularTube(path, split.bottomZ + branch.leg.heightMm / 2, branch.leg.widthMm / 2 + t, branch.leg.heightMm / 2 + t));
-        if (branch.transition) {
-          // A divided-flow leg's transition to its outlet: flat on the bottom, its necks either end.
-          const { start, end, from, to, lengthMm } = branch.transition;
-          const direction = branch.outlet.direction;
-          const normal = { x: -direction.y, y: direction.x };
-          const neck = Math.min(split.neckMm, lengthMm / 2);
-          const at = (distance: number) => ({ x: start.x + direction.x * distance, y: start.y + direction.y * distance });
-          const ring = (point: Point2D, section: DuctLeg): DuctSweepRing => ({
-            point, normal, halfWidth: section.widthMm / 2 + t, halfHeight: section.heightMm / 2 + t, centreZ: split.bottomZ + section.heightMm / 2,
-          });
-          push('duct-metal', metal, sweepRectangularRings([ring(start, from), ring(at(neck), from), ring(at(lengthMm - neck), to), ring(end, to)]));
-        }
+        if (branch.transition) push('duct-metal', metal, splitTransitionShell(split, branch, t));
       }
       if (split.splitter) {
         // The splitter between the legs.
@@ -1366,9 +1448,9 @@ export function ductPiecesOuterGeometry(plan: DuctFabricationPlan, pieceIndices:
   for (const index of pieceIndices) {
     const piece = plan.pieces[index];
     if (!piece) continue;
-    // As the run's meshes: no skin on the connector, a split, a flexible runout or a fire damper's sleeve.
-    const skinned = plan.insulationMm > 0 && piece.kind !== 'connector' && piece.kind !== 'split' && piece.kind !== 'flex' && piece.kind !== 'fire-damper'
-      && piece.kind !== 'attenuator';
+    // As the run's meshes: no skin on the connector, a split other than a smooth Y, a flexible runout or a fire damper's sleeve.
+    const skinned = plan.insulationMm > 0 && piece.kind !== 'connector' && (piece.kind !== 'split' || Boolean(piece.split?.smooth)) && piece.kind !== 'flex'
+      && piece.kind !== 'fire-damper' && piece.kind !== 'attenuator';
     addPieceMeshes(piece, (piece.sheetThicknessMm ?? 1) + (skinned ? plan.insulationMm : 0), unused, collect);
   }
   unused.dispose();

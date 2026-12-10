@@ -125,11 +125,10 @@ describe('a rectangular Y junction (outlets at 45°)', () => {
     expect(ductSegmentOf(plan, 'end:split')!.title).toBe('Y junction 45°');
     const bom = buildDuctBom([plan], [getDuctSupportPlan(plan, after, settings)]);
     expect(bom.some((line) => /^Y junction 45°, divided 50 \/ 50 %: legs \d+×\d+ \+ \d+×\d+ on radius elbows/.test(line.description))).toBe(true);
-    // And back: the Y split again.
+    // And back at 90°: a smooth Y now (each outlet on its own bend, its heels meeting at the crotch: no splitter).
     const back = evaluateDuctSegmentOption(after, settings, 'main', 'end:split', ductSegmentOptions(after, settings, 'main', 'end:split').find((candidate) => candidate.id === 'split:y')!);
     expect(back.refused).toBeUndefined();
-    // Its splitter kept.
-    expect(specOf(withUpdates(after, back.updates), 'main').end).toEqual({ kind: 'split', style: 'y', share: 0.5 });
+    expect(specOf(withUpdates(after, back.updates), 'main').end).toEqual({ kind: 'split', style: 'y', throatRatio: 1 });
   });
 
   it('loses less than a Y split, as a 45° elbow does a 90°: 0.6 of it (practice)', () => {

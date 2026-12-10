@@ -45,9 +45,20 @@ function f(value: number): string {
   return Number.isFinite(value) ? (Math.round(value * 100) / 100).toString() : '0';
 }
 
+/** A path through `points`; a point that is not finite (CENTRELINE_BREAK) lifts the pen, so one list can branch (a Y's legs). */
 export function pathData(points: readonly Point2D[], close = false): string {
   if (points.length === 0) return '';
-  return `M${points.map((point) => `${f(point.x)} ${f(point.y)}`).join(' L')}${close ? ' Z' : ''}`;
+  let move = true;
+  const parts: string[] = [];
+  for (const point of points) {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+      move = true;
+      continue;
+    }
+    parts.push(`${move ? 'M' : 'L'}${f(point.x)} ${f(point.y)}`);
+    move = false;
+  }
+  return `${parts.join(' ')}${close ? ' Z' : ''}`;
 }
 
 function escapeText(text: string): string {

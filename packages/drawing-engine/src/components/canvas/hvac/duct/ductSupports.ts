@@ -186,11 +186,20 @@ function isBreak(piece: DuctPiece): boolean {
   return Boolean(piece.vertical || piece.frame || piece.kind === 'flex');
 }
 
-/** A directly attached collar/damper can be carried with its supported parent. */
+/** The shortest straight a hanger can take, at its middle (mm): a shorter one has no seat (see `allowed` below). */
+const LEAST_SEAT_MM = 100;
+
+/**
+ * A directly attached collar/damper can be carried with its supported parent; so can one with a straight too short
+ * to take a hanger of its own between the damper and the flex (a make-up of a few mm where the runout begins: the user's
+ * Open Space 1, 9 December 2026, had six branches of collar, damper, 25–50 mm and flex, each said to have no hanger).
+ */
 function attachedRunoutStub(plan: DuctFabricationPlan): DuctPiece[] | null {
   const flex = plan.pieces.find((piece) => piece.kind === 'flex');
+  const stubPiece = (piece: DuctPiece) => ['takeoff', 'damper', 'flex'].includes(piece.kind)
+    || (piece.kind === 'straight' && piece.stationEndMm - piece.stationStartMm < LEAST_SEAT_MM);
   if (plan.spec.start.kind !== 'tap' || !flex || flex.stationStartMm > SUPPORT_RULES.branchMaxMm
-    || plan.pieces.some((piece) => piece.vertical || piece.frame || !['takeoff', 'damper', 'flex'].includes(piece.kind))) return null;
+    || plan.pieces.some((piece) => piece.vertical || piece.frame || !stubPiece(piece))) return null;
   return plan.pieces.filter((piece) => piece.kind !== 'flex');
 }
 
@@ -294,7 +303,7 @@ export function planDuctSupports(
     const clear = settings.hangerJointClearanceMm;
     let spans: Interval[] = [];
     if (length >= 2 * clear + EPSILON) spans.push({ from: piece.stationStartMm + clear, to: piece.stationEndMm - clear, piece });
-    else if (length >= 100) {
+    else if (length >= LEAST_SEAT_MM) {
       const mid = (piece.stationStartMm + piece.stationEndMm) / 2;
       spans.push({ from: mid, to: mid, piece });
     }

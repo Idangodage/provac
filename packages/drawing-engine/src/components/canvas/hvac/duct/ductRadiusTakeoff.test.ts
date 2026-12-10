@@ -456,7 +456,7 @@ describe('on the card', () => {
   it('offers the largest radius that fits, and says so', () => {
     const radius = option(crowded(), 'tight', 'tap:radius')!;
     expect(radius.disabledReason).toBeUndefined();
-    expect(radius.tile?.radiusRatio).toBe(0.5);
+    expect(radius.tile && 'radiusRatio' in radius.tile ? radius.tile.radiusRatio : null).toBe(0.5);
     expect(radius.detail).toMatch(/r\/W 0\.5: the largest that fits here, throat 150 mm/);
     expect(radius.edit).toMatchObject({ kind: 'tap', style: 'radius', radiusRatio: 0.5 });
   });
@@ -471,7 +471,7 @@ describe('on the card', () => {
     const scene = [unit, main, ...fed(main, { id: 'short', station: 4000, side: 1, first: 420 })];
     const radius = option(scene, 'short', 'tap:radius')!;
     // Its damper takes 200 mm of the 420: a sweep fits up to 170 mm.
-    expect(radius.tile?.radiusRatio).toBeLessThan(1);
+    expect(radius.tile && 'radiusRatio' in radius.tile ? radius.tile.radiusRatio : 9).toBeLessThan(1);
     expect(radius.disabledReason).toBeUndefined();
   });
 

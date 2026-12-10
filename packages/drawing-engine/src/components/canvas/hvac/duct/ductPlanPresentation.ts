@@ -13,7 +13,17 @@ import { describeJoint } from './ductGauge';
 import { add, dot, ductLegs, frameToPlan, perpToward, sampleArc, scale, squareElbowGeometry, sub, unit } from './ductGeometry';
 import { outdoorShare } from './ductInsulation';
 import { radiusTakeoffOutline, radiusTakeoffShape } from './ductRadiusTakeoff';
+import { smoothYOutline, smoothYToPlan } from './ductSmoothY';
 import type { DuctLeg } from './ductTypes';
+
+/** In the centreline's points, lifts the pen (ductOverlayMarkup's pathData): a smooth Y's two legs branch from the run's axis. */
+export const CENTRELINE_BREAK: Point2D = { x: Number.NaN, y: Number.NaN };
+
+/** A smooth Y's plan outline, `skinMm` outside its clear shape (the sheet, or the sheet and the insulation). */
+function smoothYPlanOutline(piece: DuctPiece, skinMm: number): Point2D[] {
+  const split = piece.split!;
+  return smoothYOutline(split.smooth!, skinMm).points.map((point) => smoothYToPlan(split.origin, split.direction, point));
+}
 
 /** A place the plan's tag layout (ductTagLayout.ts) may put a tag. */
 export interface DuctTagAnchor {
@@ -162,6 +172,8 @@ function pieceOutline(piece: DuctPiece, sheet: number): Point2D[] | null {
     case 'access-door':
     case 'fire-damper': return rectangle(piece.start, piece.end, piece.direction, halfWidth);
     case 'attenuator': return rectangle(piece.start, piece.end, piece.direction, halfWidth + (piece.attenuator?.casingMm ?? 0));
+    // A smooth Y is one body (its outline grows round it, the insulation's too); other splits draw their own parts.
+    case 'split': return piece.split?.smooth ? smoothYPlanOutline(piece, sheet) : null;
     default: return null;
   }
 }
@@ -478,6 +490,24 @@ export function buildDuctPlanPresentation(plan: DuctFabricationPlan): DuctPlanPr
             const turn = squareElbowGeometry(corner, split.direction, scale(split.normal, branch.side), branch.section.widthMm, 0);
             vanes.push(...vanesOf({ ...turn, style: 'square-vaned', vaneCount: branch.vaneCount }, branch.section.widthMm / 2));
           }
+        } else if (split.smooth) {
+          // A smooth Y: its one body, each leg's centreline branching from the run's axis, a shallower outlet's transition.
+          piecePolygons.push({ mark: piece.mark, kind: piece.kind, polygon: smoothYPlanOutline(piece, sheet) });
+          for (const branch of split.branches) {
+            if (!branch.elbow) continue;
+            const elbow = branch.elbow;
+            centreline.push(CENTRELINE_BREAK, split.origin, elbow.startPoint, ...sampleArc(elbow, elbow.centrelineRadiusMm, ARC_SEGMENTS), elbow.endPoint);
+            if (branch.transition) {
+              const across = normalOf(branch.outlet.direction);
+              const from = branch.leg.widthMm / 2 + sheet;
+              const to = branch.section.widthMm / 2 + sheet;
+              const { start, end } = branch.transition;
+              piecePolygons.push({ mark: piece.mark, kind: piece.kind, polygon: [
+                add(start, scale(across, from)), add(end, scale(across, to)), sub(end, scale(across, to)), sub(start, scale(across, from)),
+              ] });
+              centreline.push(end);
+            }
+          }
         } else {
           for (const branch of split.branches) {
             if (!branch.elbow) continue;
@@ -525,7 +555,12 @@ export function buildDuctPlanPresentation(plan: DuctFabricationPlan): DuctPlanPr
             piecePolygons.push({ mark: piece.mark, kind: piece.kind, polygon: [a, add(a, scale(split.direction, 6)), add(split.origin, scale(split.direction, 6)), split.origin] });
           }
         }
-        marks.push({ point: add(split.origin, scale(split.direction, split.depthMm / 2)), text: piece.mark });
+        // (A smooth Y's mark on its wider leg's centreline, mid-bend: on its axis past the crotch would be outside it.)
+        const wider = split.smooth ? [...split.branches].filter((branch) => branch.elbow).sort((a, b) => b.leg.widthMm - a.leg.widthMm)[0] : undefined;
+        marks.push({
+          point: wider?.elbow ? sampleArc(wider.elbow, wider.elbow.centrelineRadiusMm, 2)[1]! : add(split.origin, scale(split.direction, split.depthMm / 2)),
+          text: piece.mark,
+        });
         break;
       }
       case 'offset': {

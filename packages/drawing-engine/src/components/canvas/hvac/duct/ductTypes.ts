@@ -156,16 +156,20 @@ export type DuctEnd =
   | DuctSpigotStart
   /**
    * `angleDeg`: a Y's outlets leave at 45° (a Y junction); absent, at 90°.
-   * `share`: a divided-flow Y's splitter — the +1 side's share of the air as
-   * designed, which is its share of the inlet's width (so each leg starts at
-   * the inlet's velocity); absent (a Y drawn before the splitter), each
-   * outlet at its own width against its side wall.
+   * `share`: a divided-flow Y's splitter (drawings made before the smooth Y) —
+   * the +1 side's share of the air as designed, which is its share of the
+   * inlet's width (so each leg starts at the inlet's velocity). Absent, a 90°
+   * Y is a smooth Y (ductSmoothY): each outlet on its own L bend, its throat
+   * continuing the run's wall, its heel the throat offset by its width.
    * `taperLegs`: a divided-flow Y's legs reach their outlets' widths in their
    * bends (the heel on its own curve), where an outlet keeps the inlet's depth,
    * so no transition follows the legs; absent, each leg turns at its share of
    * the inlet and a transition inside the fitting takes it to its outlet.
+   * `throatRatio`: a smooth Y's r/W (its throats' radius over each outlet's
+   * width), written by every Y made since; absent (a plain Y drawn before),
+   * the project's elbow proportions, its outlets kept at their own depth.
    */
-  | { kind: 'split'; style: DuctSplitStyle; angleDeg?: 45; share?: number; taperLegs?: true }
+  | { kind: 'split'; style: DuctSplitStyle; angleDeg?: 45; share?: number; taperLegs?: true; throatRatio?: number }
   | DuctPlenumEnd
   | DuctTerminalEnd
   | { kind: 'end-cap' }
@@ -486,7 +490,8 @@ function readEnd(value: unknown): DuctEnd {
   if (candidate.kind === 'split') {
     const style: DuctSplitStyle = candidate.style === 'bullhead' || candidate.style === 'wye' ? candidate.style : 'y';
     const share = typeof candidate.share === 'number' && Number.isFinite(candidate.share) ? candidate.share : undefined;
-    return splitEnd(style, style === 'y' && candidate.angleDeg === 45 ? 45 : 90, share, candidate.taperLegs === true);
+    const throatRatio = typeof candidate.throatRatio === 'number' && Number.isFinite(candidate.throatRatio) ? candidate.throatRatio : undefined;
+    return splitEnd(style, style === 'y' && candidate.angleDeg === 45 ? 45 : 90, share, candidate.taperLegs === true, throatRatio);
   }
   if (candidate.kind === 'plenum') {
     return {
@@ -763,17 +768,30 @@ export function buildDuctRunElement(spec: DuctRunSpec, options: { id?: string; l
 /** A divided-flow Y's splitter keeps each leg at least this share of the inlet (the rest is a bullhead's job). */
 export const SPLIT_SHARE_LIMITS = { min: 0.05, max: 0.95 } as const;
 
+/** A smooth Y's r/W is made from 0.25 to 1.5 (ductSmoothY's SMOOTH_Y), kept to two places. */
+const THROAT_RATIO_LIMITS = { min: 0.25, max: 1.5 } as const;
+
 /**
  * A split end of `style`; a Y leaving at `angle` (only a Y junction's 45° is
  * stored) with its splitter at `share` (a Y's only: the +1 side's share of the
- * air, kept within SPLIT_SHARE_LIMITS).
+ * air, kept within SPLIT_SHARE_LIMITS); a smooth Y (a 90° Y without a
+ * splitter) with its throats at `throatRatio` (r/W).
  */
-export function splitEnd(style: DuctSplitStyle, angle: DuctSplitAngle = 90, share?: number | null, taperLegs = false): Extract<DuctEnd, { kind: 'split' }> {
+export function splitEnd(style: DuctSplitStyle, angle: DuctSplitAngle = 90, share?: number | null, taperLegs = false, throatRatio?: number | null): Extract<DuctEnd, { kind: 'split' }> {
   const end: Extract<DuctEnd, { kind: 'split' }> = style === 'y' && angle === 45 ? { kind: 'split', style, angleDeg: 45 } : { kind: 'split', style };
+  const divided = style === 'y' && share !== undefined && share !== null && Number.isFinite(share);
+  if (style === 'y' && angle === 90 && !divided && throatRatio !== undefined && throatRatio !== null && Number.isFinite(throatRatio)) {
+    return { ...end, throatRatio: Math.round(Math.min(THROAT_RATIO_LIMITS.max, Math.max(THROAT_RATIO_LIMITS.min, throatRatio)) * 100) / 100 };
+  }
   if (style !== 'y' || share === undefined || share === null || !Number.isFinite(share)) return end;
   const shared = { ...end, share: Math.round(Math.min(SPLIT_SHARE_LIMITS.max, Math.max(SPLIT_SHARE_LIMITS.min, share)) * 1000) / 1000 };
   // (Tapered legs: a divided-flow Y at 90° only.)
   return taperLegs && angle === 90 ? { ...shared, taperLegs: true } : shared;
+}
+
+/** A smooth Y's end: a 90° Y without a splitter (a plain Y drawn before the smooth Y reads as one). */
+export function isSmoothYEnd(end: DuctEnd): end is Extract<DuctEnd, { kind: 'split' }> {
+  return end.kind === 'split' && end.style === 'y' && end.angleDeg !== 45 && end.share === undefined;
 }
 
 /** The angle a run's split outlets leave at (90° for an end that is no split). */

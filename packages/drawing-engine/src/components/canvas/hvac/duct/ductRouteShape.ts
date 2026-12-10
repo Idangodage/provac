@@ -10,7 +10,8 @@
  */
 import type { HvacElement, Point2D } from '../../../../types';
 
-import { ductParentRunId, readDuctRunSpec, type DuctRunSpec } from './ductTypes';
+import { SMOOTH_Y } from './ductSmoothY';
+import { ductParentRunId, isSmoothYEnd, readDuctRunSpec, type DuctRunSpec } from './ductTypes';
 
 /** A terminal's own branch going this much further from its spigot before it comes back doubles back (mm). */
 export const DOUBLE_BACK_MM = 300;
@@ -113,9 +114,10 @@ export function terminalPaths(runs: readonly HvacElement[]): TerminalPath[] {
         upstream = [...parent.points.slice(0, keep), pointOnLeg(parentOwn, spec.start.legIndex, spec.start.stationMm)];
         upstreamRuns = [...parent.segmentRuns.slice(0, keep - 1), parentId];
       } else {
-        // Off a split or a plenum at the end of its run.
-        upstream = parent.points;
-        upstreamRuns = parent.segmentRuns;
+        // Off a split or a plenum at the end of its run (through a smooth Y, along its leg: smoothYLegPath).
+        const leg = spec.start.kind === 'split-branch' ? smoothYLegPath(specs.get(parentId)!, spec) : [];
+        upstream = [...parent.points, ...leg];
+        upstreamRuns = [...parent.segmentRuns, ...leg.map(() => parentId)];
       }
     }
     // (The joint from the main onto this run is on this run.)
@@ -144,6 +146,47 @@ export function terminalPaths(runs: readonly HvacElement[]): TerminalPath[] {
   }
   return out;
 }
+
+/**
+ * The air's way through a smooth Y to one outlet, as ductBranches lays the leg (the outlet itself left out: the branch
+ * starts there): from the run's end to its leg's inlet centre, straight on to where its bend starts, round the bend.
+ * A chord from the run's end straight to the outlet would cut the corner and miss how far ahead the bend takes the air
+ * (its outlets sit further out and on than a tee's). Its corner is on the leg's inlet line as far on as the outlet; its
+ * centreline radius r + W/2 at its r/W (the usual where none is stored), no more than that leaves for its neck. Empty
+ * for any other split, whose outlets are as near the run's end as its own geometry puts them.
+ */
+function smoothYLegPath(parent: DuctRunSpec, child: DuctRunSpec): Point2D[] {
+  const end = parent.end;
+  if (!isSmoothYEnd(end) || child.start.kind !== 'split-branch' || parent.path.length < 2 || !child.path.length) return [];
+  const runEnd = parent.path[parent.path.length - 1]!;
+  const before = parent.path[parent.path.length - 2]!;
+  const length = distance(before, runEnd);
+  const main = parent.legs[parent.legs.length - 1];
+  const leg = child.legs[0];
+  if (length < 1e-9 || !main || !leg) return [];
+  const d = { x: (runEnd.x - before.x) / length, y: (runEnd.y - before.y) / length };
+  const out = { x: -d.y * child.start.side, y: d.x * child.start.side };
+  const outlet = child.path[0]!;
+  const ahead = (outlet.x - runEnd.x) * d.x + (outlet.y - runEnd.y) * d.y;
+  if (ahead <= 1e-6) return [];
+  const across = main.widthMm / 2 - leg.widthMm / 2;
+  const inlet = { x: runEnd.x + out.x * across, y: runEnd.y + out.y * across };
+  const radius = Math.min(ahead, (end.throatRatio ?? SMOOTH_Y.defaultRatio) * leg.widthMm + leg.widthMm / 2);
+  const bendStart = { x: inlet.x + d.x * (ahead - radius), y: inlet.y + d.y * (ahead - radius) };
+  const centre = { x: bendStart.x + out.x * radius, y: bendStart.y + out.y * radius };
+  const path: Point2D[] = across > 1e-6 ? [inlet] : [];
+  path.push(bendStart);
+  for (let step = 1; step <= SMOOTH_Y_LEG_STEPS; step += 1) {
+    const angle = (Math.PI / 2) * (step / SMOOTH_Y_LEG_STEPS);
+    path.push({
+      x: centre.x - out.x * radius * Math.cos(angle) + d.x * radius * Math.sin(angle),
+      y: centre.y - out.y * radius * Math.cos(angle) + d.y * radius * Math.sin(angle),
+    });
+  }
+  return path;
+}
+/** A smooth Y's bend in this many straight steps (each 15°). */
+const SMOOTH_Y_LEG_STEPS = 6;
 
 /** A polyline from `fromMm` along it on. */
 function alongFrom(points: readonly Point2D[], fromMm: number): Point2D[] {

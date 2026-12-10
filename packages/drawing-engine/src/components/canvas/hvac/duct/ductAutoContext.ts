@@ -39,6 +39,8 @@ export type AutoDuctIssueCode =
   | 'DU_AUTO_BARE'
   | 'DU_AUTO_TIDY'
   | 'DU_AUTO_PLAIN_TRUNK'
+  /** A bullhead tee where no smooth Y gave a clean design (Auto route lays smooth Ys otherwise). */
+  | 'DU_AUTO_BULLHEAD'
   | 'DU_TERMINAL_VELOCITY';
 
 export interface AutoDuctIssue {

@@ -85,6 +85,7 @@ import { RADIUS_TAKEOFF, formatRadiusRatio, radiusTakeoffFootMm, radiusTakeoffRa
 import { maxRoundBranchMm, roundReducerMinLengthMm, wyeLegLengthMm, ROUND_FITTING_RULES } from './ductRoundFittings';
 import { goredElbowPieces, SMACNA_TABLE_3_1 } from './ductRoundRules';
 import type { DuctDesignSettings } from './ductSettings';
+import { smoothYCheekLengthMm, smoothYPlanAreaMm2 } from './ductSmoothY';
 import { squareToRoundAreaMm2 } from './ductSquareToRound';
 import { approachBehindLimitMm, approachPassLimitMm, sideFacing, terminalApproach, terminalFeed, terminalInletTurnable } from './ductTerminalApproach';
 import { findTerminalPort } from './ductTerminals';
@@ -396,6 +397,7 @@ const PRACTICE = {
   insulation: 'NBR thickness by service, flange bands, tape and waste',
   split: 'Split neck and tee depth (types per Fig. 2-5)',
   dividedFlow: 'Divided-flow Y (Fig. 2-5): the splitter at the airflow ratio, each leg on a radius elbow (R/W at least 1 on its own width) and a transition to its outlet inside the fitting (flat bottom, at the design taper)',
+  smoothY: 'Smooth Y (Fig. 2-5 Type 1): each outlet on an L bend, its throat continuing the run\'s wall at r/W of its width, its heel the throat offset by its width (Fig. 2-2 RE5: R2 = R1 + W2), the heels meeting at the crotch; narrower outlets widen in their bends; a shallower outlet after a transition',
   roundTap: 'Round-main tap stub and lateral collar lengths (Fig. 3-4 leaves them undimensioned)',
   wye: 'Wye leg 3A/2 read as the centreline length to the outlet',
   penetration: 'Wall penetrations: a plain straight through the wall, joints 50 mm clear of its faces, the sleeve clearance',
@@ -1661,7 +1663,15 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
           message: geometry.cappedSides.length === 2 ? 'The split has no branches yet; both outlets are capped.' : 'One outlet of the split has no branch and is capped.' });
       }
       const sharedWidth = geometry.branches.reduce((total, branch) => total + branch.section.widthMm, 0);
-      if (geometry.style === 'y' && geometry.share === null && sharedWidth > lastSection.widthMm + 0.5) {
+      if (geometry.smooth) {
+        // A smooth Y's legs may overlap where they part (their heels meet at the crotch), but no leg is wider than its run.
+        practice.add(PRACTICE.smoothY);
+        for (const branch of geometry.branches) {
+          if (branch.section.widthMm <= lastSection.widthMm + 0.5) continue;
+          issues.push({ code: 'DU_SPLIT_SIZE', severity: 'error', point: branch.outlet.point,
+            message: `A leg of the smooth Y (${Math.round(branch.section.widthMm)} mm) is wider than its run (${Math.round(lastSection.widthMm)} mm): widen the run or narrow the branch.` });
+        }
+      } else if (geometry.style === 'y' && geometry.share === null && sharedWidth > lastSection.widthMm + 0.5) {
         issues.push({ code: 'DU_SPLIT_SIZE', severity: 'error', point: geometry.origin,
           message: `The Y branches (${sharedWidth} mm together) are wider than the run (${lastSection.widthMm} mm).` });
       }
@@ -1694,6 +1704,16 @@ export function planDuctRunSpec(elementId: string, plannedSpec: DuctRunSpec, opt
         }, 0) + geometry.cappedSides.length * (Math.PI * o.w * o.w) / 4) / 1e6;
       } else if (geometry.style === 'bullhead') {
         area = (2 * (o.w + o.h) * geometry.depthMm + o.w * o.h) / 1e6;
+      } else if (geometry.smooth) {
+        // A smooth Y: its flat top and bottom and its cheeks (ductSmoothY), flange rolls at its inlet and outlets, a
+        // shallower outlet's transition.
+        const shape = geometry.smooth;
+        const ends = flangeRollEnds(heavy) > 0
+          ? TDC_FLANGE_ROLL_MM * (girthOf(lastSection, sheetOf(lastSection)) + geometry.branches.reduce((total, branch) => total + girthOf(branch.leg, sheetOf(heavy)), 0))
+          : 0;
+        area = (2 * smoothYPlanAreaMm2(shape) + lastSection.heightMm * smoothYCheekLengthMm(shape) + ends) / 1e6
+          + geometry.branches.reduce((total, branch) => total + (branch.transition ? transitionAreaM2(branch.transition.from, branch.transition.to, sheetOf(heavy), settings.elbowNeckMm,
+            branch.transition.slopeMm, flangeRollEnds(heavy), seamsOf(heavy, true)) : 0), 0);
       } else if (geometry.share !== null) {
         // Each leg's elbow on its own section, its transition to its outlet, and the splitter between them.
         area = geometry.branches.reduce((total, branch) => total

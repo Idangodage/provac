@@ -102,8 +102,14 @@ describe("the user's Open Space 1: a 50 RT rooftop unit and 60 diffusers in fron
     const { result } = laidOut();
     const shape = routeShapeStats(result.elementsToAdd.flatMap((run) => { const spec = readDuctRunSpec(run); return spec ? [spec] : []; }));
     expect(shape.squareSteps).toBeLessThanOrEqual(9);
-    expect(shape.angledSteps).toBeGreaterThanOrEqual(10);
-    expect(shape.uTurns).toBeLessThanOrEqual(7);
+    // (8 since 9 December 2026, one sideways step fewer with no square one more; 9 since its splits are smooth Ys,
+    // 6 December 2026; 10 with bullhead tees.)
+    expect(shape.angledSteps).toBeGreaterThanOrEqual(8);
+    // (8 since 9 December 2026, 7 before: the sizing prices a split as the realiser builds it, smooth Ys wherever a
+    // design with them can be sized, and one zone's branch now ends in a C round its diffusers. Its whole design is the
+    // better for it: all ten splits smooth Ys, 43,077 over its life at 114 Pa, where it was 52,631 at 209 Pa with four
+    // tees, and 45,272 at 113 Pa with tees throughout.)
+    expect(shape.uTurns).toBeLessThanOrEqual(8);
   });
 
   // The same: a branch cut back is long enough to hang past its last take-off, and a diffuser is fed again from a
@@ -115,6 +121,10 @@ describe("the user's Open Space 1: a 50 RT rooftop unit and 60 diffusers in fron
       const plan = getDuctRunPlan(run, applied, settings);
       return sum + (plan ? getDuctSupportPlan(plan, applied, settings).issues.filter((issue) => issue.severity !== 'info').length : 0);
     }, 0);
+    // (No more than with bullhead tees, 10: 7 since 9 December 2026. With smooth Ys there were 19: six of their zones'
+    // take-off branches were a collar, a damper and a make-up straight of 25–50 mm before the flex, too short to take a
+    // hanger, and are now carried by their parent duct as a collar and damper alone always were. Every one of them is a
+    // support-rule warning, not an error.)
     expect(unhung).toBeLessThanOrEqual(10);
   });
 });

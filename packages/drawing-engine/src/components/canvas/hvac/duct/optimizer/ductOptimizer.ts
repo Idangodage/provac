@@ -19,7 +19,7 @@ import { filterPanelsServed, terminalDropLookup } from '../ductTerminals';
 import { readDuctRunSpec } from '../ductTypes';
 import { clashMessage, findDuctClashes } from '../ductVolumes';
 
-import { withReplaced, type ServiceDesign } from './designTree';
+import { withReplaced, type RunDesign, type ServiceDesign } from './designTree';
 import { realiseDesign, type RealiseFailure } from './realiseDesign';
 import { frontierPoints, sizeDesign, type DesignFrontier, type DpGrid, type SizingFailure } from './sizingDp';
 import { SizingModel, type ShapeMode } from './sizingModel';
@@ -212,6 +212,43 @@ export function frontierPicks(frontier: DesignFrontier, pricePerPa: number, budg
   return [...new Set([lifeCycle.index, cheapest.index, quietest.index])];
 }
 
+/** Whether a tree ends a run in a split (sized as smooth Ys; as bullhead tees only in the fallback below). */
+function hasSplit(design: ServiceDesign): boolean {
+  const walk = (run: RunDesign): boolean => run.end.kind === 'split' || run.taps.some((tap) => walk(tap.child))
+    || (run.end.kind === 'plenum' && run.end.spigots.some((spigot) => walk(spigot.child)));
+  return walk(design.root);
+}
+
+/** `work` with the model sizing rectangular splits as bullhead tees (sizing and reading the choices back alike). */
+function withBullheads<T>(model: SizingModel, work: () => T): T {
+  model.bullheadSplits = true;
+  try {
+    return work();
+  } finally {
+    model.bullheadSplits = false;
+  }
+}
+
+/**
+ * What a design laid with bullhead tees says (the fallback): why it is not a smooth Y. Said only where its runs lay one
+ * (a round main's split is a wye whichever way it is sized).
+ */
+function bullheadNotes(ctx: ServiceCtx, runs: readonly HvacElement[]): AutoDuctIssue[] {
+  const laid = runs.some((run) => {
+    const end = readDuctRunSpec(run)?.end;
+    return end?.kind === 'split' && end.style === 'bullhead';
+  });
+  return laid ? [{
+    code: 'DU_AUTO_BULLHEAD', severity: 'info', service: ctx.service,
+    message: 'Its splits are bullhead tees: no smooth Y gave a clean design here (its bends need more room than there is). A split\'s card offers the smooth Y and says what it would break.',
+  }] : [];
+}
+
+/** Whether the fallback with bullhead tees can lay a tree otherwise: not on a round model, whose splits are wyes. */
+function teesMayHelp(design: ServiceDesign, model: SizingModel): boolean {
+  return model.shape !== 'round' && hasSplit(design);
+}
+
 /**
  * One design's sizes as runs, for a caller that sizes them again and only then checks them (constant friction, which
  * plans, checks and prices what it sizes): its life-cycle size, then its cheapest, each built only when it is reached.
@@ -221,20 +258,34 @@ export function frontierPicks(frontier: DesignFrontier, pricePerPa: number, budg
 export function* uncheckedSizes(
   ctx: ServiceCtx, design: ServiceDesign, model: SizingModel, budgetPa: number, failures: TreeFailure[],
 ): Generator<ServiceOption> {
-  const frontier = sizeDesign(design, model, frontierGrid(budgetPa), (failure) => failures.push({ design, stage: 'sizing', failure }));
+  let built = 0;
+  for (const option of sizesOf(ctx, design, model, budgetPa, failures, false)) {
+    built += 1;
+    yield option;
+  }
+  // None could be built with smooth Ys: the same tree with bullhead tees (their outlets close to the main), said so.
+  if (!built && teesMayHelp(design, model)) yield* sizesOf(ctx, design, model, budgetPa, failures, true);
+}
+
+function* sizesOf(
+  ctx: ServiceCtx, design: ServiceDesign, model: SizingModel, budgetPa: number, failures: TreeFailure[], bullheads: boolean,
+): Generator<ServiceOption> {
+  const sized = () => sizeDesign(design, model, frontierGrid(budgetPa), (failure) => failures.push({ design, stage: 'sizing', failure }));
+  const frontier = bullheads ? withBullheads(model, sized) : sized();
   if (!frontier) return;
   const picks = frontierPicks(frontier, model.pricePerPa, budgetPa);
   if (!picks.length) return;
   for (const index of new Set([picks[0]!, Math.max(...picks)])) {
-    const point = frontier.reconstruct(index);
+    const point = bullheads ? withBullheads(model, () => frontier.reconstruct(index)) : frontier.reconstruct(index);
     if (!point) continue;
     const built = realiseDesign(ctx, model, point, (failure) => failures.push({ design, stage: 'realise', failure }));
     if (!built) continue;
+    const notes = bullheads ? bullheadNotes(ctx, built.runs) : [];
     yield {
       key: `${design.label}#${index}`, label: design.label, source: design.source, shape: model.shape,
       runs: built.runs, plans: [], terminalRuns: built.terminalRuns, trunkSections: built.trunkSections,
       pressure: { service: ctx.service, terminals: [], indexTerminalId: null, indexPa: Infinity, throttlePa: {} }, espPa: Infinity,
-      cost: { ...EMPTY_COST, total: Infinity }, errors: Infinity, warnings: 0, issues: [...design.notes, ...built.notes],
+      cost: { ...EMPTY_COST, total: Infinity }, errors: Infinity, warnings: 0, issues: [...design.notes, ...notes, ...built.notes],
       modelCost: point.modelCost, modelPressurePa: point.modelPressurePa, exact: design.exact ?? false,
       design, runKeys: built.runKeys, terminalUpdates: built.terminalUpdates,
     };
@@ -263,68 +314,89 @@ export function optimiseService(
   shape: ShapeMode,
   unitAirflowM3h: number,
   budgetPa: number,
+  /**
+   * Whether trees none of which is clean with smooth Ys are built again with bullhead tees: a small service's (a large
+   * one's zoned designs keep what they find as warnings, and a split no smooth Y fits is a tee as it is built anyway).
+   */
+  bullheadFallback = true,
 ): ServiceOptimisation {
   const model = new SizingModel(ctx, shape, unitAirflowM3h);
   const grid = frontierGrid(budgetPa);
-  const sized: Array<{ frontier: DesignFrontier; best: number }> = [];
   const failures: TreeFailure[] = [];
-  for (const design of designs) {
+  const sizeAll = (list: readonly ServiceDesign[]): Array<{ frontier: DesignFrontier; best: number }> => list.flatMap((design) => {
     const frontier = sizeDesign(design, model, grid, (failure) => failures.push({ design, stage: 'sizing', failure }));
-    if (!frontier) continue;
+    if (!frontier) return [];
     let best = Number.POSITIVE_INFINITY;
     frontier.cost.forEach((cost, index) => {
       if (index * grid.stepPa <= budgetPa + 1e-9) best = Math.min(best, cost + model.pricePerPa * index * grid.stepPa);
     });
-    sized.push({ frontier, best });
-  }
+    return [{ frontier, best }];
+  });
   const options: ServiceOption[] = [];
   let realised = 0;
   let clean = 0;
-  let tried = 0;
-  for (const { frontier } of buildOrder(sized)) {
-    if (clean >= CLEAN_WANTED || tried >= TREES_TRIED) break;
-    tried += 1;
-    // The life-cycle pick first. When it fails, the tree's other sizes mostly fail the same way: only the
-    // cheapest (its smaller sections take less room) is still tried.
-    const picks = frontierPicks(frontier, model.pricePerPa, budgetPa);
-    // The cheapest pick is the one at the highest pressure (least first cost).
-    const cheapest = Math.max(...picks);
-    let leadFailed = false;
-    for (const [order, index] of picks.entries()) {
-      if (leadFailed && index !== cheapest) continue;
-      const point = frontier.reconstruct(index);
-      if (!point) continue;
-      const built = realiseDesign(ctx, model, point, (failure) => failures.push({ design: frontier.design, stage: 'realise', failure }));
-      realised += 1;
-      if (!built) { if (order === 0) leadFailed = true; continue; }
-      const verified = verifyRuns(ctx, built.runs, [...frontier.design.notes, ...built.notes], built.terminalUpdates);
-      const cost = priceDuctPlans(verified.plans, ctx.settings, verified.hangers, verified.straps, verified.filterPanels);
-      cost.total += frontier.design.penalty;
-      options.push({
-        key: `${frontier.design.label}#${index}`,
-        label: frontier.design.label,
-        source: frontier.design.source,
-        shape,
-        runs: built.runs,
-        plans: verified.plans,
-        terminalRuns: built.terminalRuns,
-        trunkSections: built.trunkSections,
-        pressure: verified.pressure,
-        espPa: verified.pressure.indexPa,
-        cost,
-        errors: verified.errors,
-        warnings: verified.warnings,
-        issues: verified.issues,
-        modelCost: point.modelCost,
-        modelPressurePa: point.modelPressurePa,
-        exact: frontier.design.exact ?? false,
-        design: frontier.design,
-        runKeys: built.runKeys,
-        terminalUpdates: built.terminalUpdates,
-      });
-      if (verified.errors === 0) clean += 1;
-      else if (order === 0) leadFailed = true;
+  /** The trees built with smooth Ys: the only ones the fallback builds again, with bullhead tees. */
+  const builtTrees = new Set<ServiceDesign>();
+  /** The trees in order of promise, each built and verified until enough are clean (`bullheads`: the fallback, said so). */
+  const buildAll = (entries: Array<{ frontier: DesignFrontier; best: number }>, bullheads: boolean): void => {
+    let tried = 0;
+    for (const { frontier } of buildOrder(entries)) {
+      if (clean >= CLEAN_WANTED || tried >= TREES_TRIED) break;
+      tried += 1;
+      if (!bullheads) builtTrees.add(frontier.design);
+      // The life-cycle pick first. When it fails, the tree's other sizes mostly fail the same way: only the
+      // cheapest (its smaller sections take less room) is still tried.
+      const picks = frontierPicks(frontier, model.pricePerPa, budgetPa);
+      // The cheapest pick is the one at the highest pressure (least first cost).
+      const cheapest = Math.max(...picks);
+      let leadFailed = false;
+      for (const [order, index] of picks.entries()) {
+        if (leadFailed && index !== cheapest) continue;
+        const point = bullheads ? withBullheads(model, () => frontier.reconstruct(index)) : frontier.reconstruct(index);
+        if (!point) continue;
+        const built = realiseDesign(ctx, model, point, (failure) => failures.push({ design: frontier.design, stage: 'realise', failure }));
+        realised += 1;
+        if (!built) { if (order === 0) leadFailed = true; continue; }
+        const notes = bullheads ? bullheadNotes(ctx, built.runs) : [];
+        const verified = verifyRuns(ctx, built.runs, [...frontier.design.notes, ...notes, ...built.notes], built.terminalUpdates);
+        const cost = priceDuctPlans(verified.plans, ctx.settings, verified.hangers, verified.straps, verified.filterPanels);
+        cost.total += frontier.design.penalty;
+        options.push({
+          key: `${frontier.design.label}#${index}`,
+          label: frontier.design.label,
+          source: frontier.design.source,
+          shape,
+          runs: built.runs,
+          plans: verified.plans,
+          terminalRuns: built.terminalRuns,
+          trunkSections: built.trunkSections,
+          pressure: verified.pressure,
+          espPa: verified.pressure.indexPa,
+          cost,
+          errors: verified.errors,
+          warnings: verified.warnings,
+          issues: verified.issues,
+          modelCost: point.modelCost,
+          modelPressurePa: point.modelPressurePa,
+          exact: frontier.design.exact ?? false,
+          design: frontier.design,
+          runKeys: built.runKeys,
+          terminalUpdates: built.terminalUpdates,
+        });
+        if (verified.errors === 0) clean += 1;
+        else if (order === 0) leadFailed = true;
+      }
     }
+  };
+  const sized = sizeAll(designs);
+  buildAll(sized, false);
+  // No tree gave a clean design with smooth Ys: the trees just built that split, sized again with bullhead tees (their
+  // outlets close to the main), as Auto route laid them before the smooth Y. A clean one stands in, and says so. Only
+  // those trees: the fallback is the same search with the tees the smooth Y replaced, never a wider one (a tree that
+  // was not worth building with smooth Ys, such as a return winding round a long duct, is not built with tees either).
+  if (clean === 0 && bullheadFallback) {
+    const fallback = withBullheads(model, () => sizeAll(designs.filter((design) => builtTrees.has(design) && teesMayHelp(design, model))));
+    if (fallback.length) buildAll(fallback, true);
   }
   return { options, frontiers: sized.length, realised, pricePerPa: model.pricePerPa, failures };
 }

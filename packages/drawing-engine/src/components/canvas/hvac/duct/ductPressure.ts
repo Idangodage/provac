@@ -460,9 +460,11 @@ function splitLossPa(tree: DuctFlowTree, run: DuctFlowRun, piece: DuctPiece, chi
   const last = run.plan.spec.legs[run.plan.spec.legs.length - 1];
   const combinedFlow = tree.flowAt(run, piece.stationStartMm - 1e-3);
   if (!first || child.airflowM3h <= 0) return 0;
-  // A divided-flow Y: its leg's own parts at the airflows it carries.
+  // A divided-flow Y or a smooth Y: its leg's own parts at the airflows it carries (the change of speed into it, its bend
+  // at its own radius, a transition to its outlet).
   const start = child.plan.spec.start;
-  const branch = piece.split?.share !== null && start.kind === 'split-branch' ? piece.split?.branches.find((candidate) => candidate.side === start.side) : undefined;
+  const parts = piece.split ? piece.split.share !== null || (piece.split.throatRatio ?? null) !== null : false;
+  const branch = parts && start.kind === 'split-branch' ? piece.split?.branches.find((candidate) => candidate.side === start.side) : undefined;
   if (branch?.elbow && last) {
     return dividedFlowOutletLossPa({
       inlet: last, leg: branch.leg, outlet: branch.section, radiusRatio: branch.elbow.centrelineRadiusMm / Math.max(1, branch.leg.widthMm),

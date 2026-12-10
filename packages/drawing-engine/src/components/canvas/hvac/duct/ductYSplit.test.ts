@@ -15,6 +15,7 @@ import { ductSegmentOptions } from './ductSegmentOptions';
 import { ductSegmentOf } from './ductSegments';
 import { resolveDuctSettings } from './ductSettings';
 import { velocityMs, velocityPressurePa } from './ductSizing';
+import { smoothYOutlet } from './ductSmoothY';
 import { defaultSizingBasis, sizeDuctSystem } from './ductSystemSizing';
 import { terminalEnvelope, terminalSpigotPort, typicalTerminalSpec } from './ductTerminals';
 import { readDuctRunSpec, roundLeg, splitEnd, type DuctLeg } from './ductTypes';
@@ -207,18 +208,24 @@ describe('its losses, from its own flow and area ratios', () => {
     expect(at(800)).toBeGreaterThan(at(600));
   });
 
-  it('the optimiser prices the same fitting: its outlets lead from the run\'s end as it is built', () => {
+  it('the optimiser now prices a smooth Y: its outlets lead from the run\'s end as built, at the r/W their rooms allow', () => {
     const model = geometryModel(settings, 'supply', 'gi-bare');
-    // (Auto route's Ys taper their legs: priced so.)
-    expect(model.splitLeadMm('y', inlet, outlet, 0.6)).toBeCloseTo(dividedFlowLeg(inlet, outlet, 0.6, 1, 90, settings, true).alongMm, 6);
-    expect(model.dividedFlowShareOk(inlet, 0.6)).toBe(true);
-    expect(model.dividedFlowShareOk(inlet, 0.2)).toBe(false);
+    const neck = settings.elbowNeckMm;
+    expect(model.splitLeadMm('y', inlet, outlet, 0.6)).toBeCloseTo(smoothYOutlet(inlet.widthMm, 1, outlet.widthMm, 1, neck).a, 6);
+    expect(model.splitLeadMm('y', inlet, outlet, 0.6, 0.5)).toBeCloseTo(neck + 0.5 * outlet.widthMm + outlet.widthMm / 2, 6);
+    // The default r/W where its outlet's run has the room, else the largest that leaves it room, else the tightest.
+    const need = (ratio: number) => inlet.widthMm / 2 + ratio * outlet.widthMm + neck + model.elbowSetbackMm(outlet) + neck;
+    expect(model.smoothYRatioFor(inlet, outlet, need(1))).toBe(1);
+    expect(model.smoothYRatioFor(inlet, outlet, need(1) - 1)).toBe(0.75);
+    expect(model.smoothYRatioFor(inlet, outlet, 0)).toBe(0.25);
   });
 });
 
 describe('the splitter set at the airflow ratio', () => {
-  it('the card offers it on a Y drawn before it; taken, the outlets\' runs follow their new flanges', () => {
-    const scene = ySystem(null, rect(250), rect(150), { airflows: [700, 300] });
+  it('the card offers it on a divided-flow Y re-shared since (a smooth Y has none); taken, the outlets\' runs follow their new flanges', () => {
+    const plain = ySystem(null, rect(250), rect(150), { airflows: [700, 300] });
+    expect(ductSegmentOptions(plain, settings, 'main', 'end:split').some((entry) => entry.id === 'split:share')).toBe(false);
+    const scene = ySystem(0.5, rect(250), rect(150), { airflows: [700, 300] });
     expect(splitAirflowShare(scene, settings, 'main')).toBeCloseTo(0.7, 9);
     const option = ductSegmentOptions(scene, settings, 'main', 'end:split').find((entry) => entry.id === 'split:share')!;
     expect(option.title).toBe('Splitter at the airflow ratio (70 / 30 %)');
@@ -231,14 +238,17 @@ describe('the splitter set at the airflow ratio', () => {
     expect(ductSegmentOptions(after, settings, 'main', 'end:split').some((entry) => entry.id === 'split:share')).toBe(false);
   });
 
-  it('sizing the system by constant friction sets the splitter at its terminals\' airflow ratio', () => {
-    const scene = ySystem(null, rect(250), rect(150), { airflows: [550, 450] });
-    const basis = { ...defaultSizingBasis(settings, 'supply', null), airflowM3h: 1000 };
-    const result = sizeDuctSystem(scene, 'main', { basis, verify: false }, settings);
-    const after = withUpdates(scene, result.runs);
-    const end = readDuctRunSpec(after.find((element) => element.id === 'main')!)!.end;
-    expect(end).toMatchObject({ kind: 'split', style: 'y' });
-    expect(end.kind === 'split' ? end.share : null).toBeCloseTo(0.55, 3);
-    expect(clean(after).flatMap((entry) => entry.stale ? [entry.id] : [])).toEqual([]);
+  it('sizing the system by constant friction moves a divided-flow Y\'s splitter to its terminals\' airflow ratio; a smooth Y has none', () => {
+    for (const share of [0.5, null]) {
+      const scene = ySystem(share, rect(250), rect(150), { airflows: [550, 450] });
+      const basis = { ...defaultSizingBasis(settings, 'supply', null), airflowM3h: 1000 };
+      const result = sizeDuctSystem(scene, 'main', { basis, verify: false }, settings);
+      const after = withUpdates(scene, result.runs);
+      const end = readDuctRunSpec(after.find((element) => element.id === 'main')!)!.end;
+      expect(end).toMatchObject({ kind: 'split', style: 'y' });
+      if (share === null) expect(end.kind === 'split' ? end.share : 'none').toBeUndefined();
+      else expect(end.kind === 'split' ? end.share : null).toBeCloseTo(0.55, 3);
+      expect(clean(after).flatMap((entry) => entry.stale ? [entry.id] : [])).toEqual([]);
+    }
   });
 });

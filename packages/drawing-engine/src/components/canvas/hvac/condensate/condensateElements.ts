@@ -281,6 +281,49 @@ export interface RelieveShortJogsOptions {
   clear?: JogClearanceCheck;
 }
 
+/**
+ * `after` (a repair of `before`) with the stretch the repair changed graded again: from the last point it left as it
+ * was to the first one after, each part between a riser, a drop or a leg steeper than 45 degrees (whose ends keep their
+ * levels) falling evenly by plan length. A corner moved, or a jog lengthened, keeps no level of its own: kept, a jog's
+ * fall of a millimetre on a leg lengthened to the least spacing is under the least fall (a 54 mm jog lengthened to
+ * 105 mm with its 1 mm: 0.95 %), and a run's last legs share what is left unevenly (the user's insulated building,
+ * 9 December 2026: 0.77 % then 1.33 % on a 1.10 % branch).
+ */
+function regradeRepair(before: readonly Point3[], after: readonly Point3[]): Point3[] {
+  const same = (p: Point3, q: Point3) => Math.abs(p.x - q.x) < 1e-6 && Math.abs(p.y - q.y) < 1e-6 && Math.abs(p.z - q.z) < 1e-6;
+  let head = 0;
+  while (head < before.length && head < after.length && same(before[head]!, after[head]!)) head += 1;
+  let tail = 0;
+  while (tail < before.length - head && tail < after.length - head && same(before[before.length - 1 - tail]!, after[after.length - 1 - tail]!)) tail += 1;
+  const out = after.map((point) => ({ ...point }));
+  const from = Math.max(0, head - 1);
+  const to = Math.min(out.length - 1, out.length - tail);
+  // (A riser, a drop or a steep leg: its two ends are where the levels were set, not a stretch to grade.)
+  const fixed = (p: Point3, q: Point3) => planLength3(p, q) < 0.5 || Math.abs(p.z - q.z) > planLength3(p, q);
+  const grade = (start: number, end: number) => {
+    if (end - start < 2) return;
+    let total = 0;
+    for (let k = start + 1; k <= end; k += 1) total += planLength3(out[k - 1]!, out[k]!);
+    if (!(total > 1e-6)) return;
+    const fall = out[start]!.z - out[end]!.z;
+    let run = 0;
+    for (let k = start + 1; k < end; k += 1) {
+      run += planLength3(out[k - 1]!, out[k]!);
+      out[k] = { ...out[k]!, z: out[start]!.z - fall * (run / total) };
+    }
+  };
+  let start = from;
+  for (let index = from + 1; index <= to; index += 1) {
+    if (fixed(out[index - 1]!, out[index]!)) {
+      grade(start, index - 1);
+      start = index;
+    } else if (index === to) {
+      grade(start, index);
+    }
+  }
+  return out;
+}
+
 /** A point `distance` along the leg from `from` towards `to`, its level between theirs. */
 function alongLeg(from: Point3, to: Point3, distanceMm: number): Point3 {
   const t = distanceMm / (planLength3(from, to) || 1);
@@ -299,8 +342,8 @@ function alongLeg(from: Point3, to: Point3, distanceMm: number): Point3 {
  *   length, where the diagonal is long enough for its two bends (`leastDiagonalMm`).
  * - Or, last, the long leg moves away instead, the short leg lengthened to `least`.
  * - A short last leg after a drop (into the run of a tee at a junction): the drop slides back along the run before it.
- * A repair is made only where its new legs are clear (`clear`) and no leg ends shorter than `least`. Each point keeps
- * its level: the legs' falls change by a few millimetres at most.
+ * A repair is made only where its new legs are clear (`clear`) and no leg ends shorter than `least`. The stretch it
+ * changes falls evenly again between the levels either side of it (regradeRepair): no leg of it under the stretch's fall.
  */
 export function relieveShortJogs(input: Point3[], least: number, options: RelieveShortJogsOptions = {}): Point3[] {
   if (!(least > 0)) return input;
@@ -309,7 +352,9 @@ export function relieveShortJogs(input: Point3[], least: number, options: Reliev
   const level = (p: Point3, q: Point3) => planLength3(p, q) >= 0.5 && Math.abs(p.z - q.z) <= planLength3(p, q);
   const forward = (from: Point3, to: Point3, direction: Point3) => (to.x - from.x) * direction.x + (to.y - from.y) * direction.y;
   /** Takes `next` where its new legs (`legs`: unless named, those not lying along a leg of `points`) are clear. */
-  const accept = (next: Point3[], legs?: ReadonlyArray<readonly [Point3, Point3]>): boolean => {
+  const accept = (repaired: Point3[], legs?: ReadonlyArray<readonly [Point3, Point3]>): boolean => {
+    // (The stretch it changed falls evenly again: regradeRepair.)
+    const next = regradeRepair(points, repaired);
     if (options.clear) {
       const old = points.slice(1).map((point, index) => [points[index]!, point] as const);
       // (A leg that was there, or a piece of one the repair shortened, comes no nearer anything than it did.)

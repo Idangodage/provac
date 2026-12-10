@@ -724,7 +724,11 @@ export function sizeDuctSystem(
       const outlets = endChildren.filter((child) => child.spec.start.kind === 'split-branch').map(firstSection);
       if (outlets.length) {
         if (style === 'wye') raise(last, { diameter: Math.max(...outlets.map((outlet) => outlet.diameterMm ?? outlet.widthMm)) }, 'split', 'the wye\'s outlets');
-        else if (style === 'y') {
+        else if (style === 'y' && node.spec.end.share === undefined) {
+          // A smooth Y: no leg wider than the main (its legs may overlap where they part, its heels crossing at the
+          // crotch), the outlets no taller than it (a flat bottom).
+          raise(last, { height: Math.max(...outlets.map((outlet) => outlet.heightMm)), width: Math.max(...outlets.map((outlet) => outlet.widthMm)) }, 'split', 'the smooth Y\'s outlets');
+        } else if (style === 'y') {
           // A divided-flow Y: each leg its share of the main, at least DIVIDED_FLOW_MIN_LEG_MM wide (its transition takes it
           // to its outlet); the outlets no taller than the main (a flat bottom).
           const flows = endChildren.filter((child) => child.spec.start.kind === 'split-branch').map((child) => child.airflow);
@@ -1054,9 +1058,10 @@ export function sizeDuctSystem(
     });
     const path = node.flexTail ? [...rigid, spec.path[spec.path.length - 1]!] : rigid;
     const allLegs = node.flexTail ? [...legs, spec.legs[spec.legs.length - 1]!] : legs;
-    // A divided-flow Y's splitter at its outlets' airflow ratio (its branches re-anchor on it, below).
+    // A divided-flow Y's splitter at its outlets' airflow ratio (its branches re-anchor on it, below). A smooth Y has no
+    // splitter: its crotch is where its heels meet, its outlets on their own throats.
     let end = spec.end;
-    if (end.kind === 'split' && end.style === 'y') {
+    if (end.kind === 'split' && end.style === 'y' && end.share !== undefined) {
       const flowOn = (side: 1 | -1) => node.children.find((child) => child.spec.start.kind === 'split-branch' && child.spec.start.side === side)?.airflow ?? 0;
       const total = flowOn(1) + flowOn(-1);
       if (total > 0) end = splitEnd('y', splitAngleOf(end), flowOn(1) / total);
